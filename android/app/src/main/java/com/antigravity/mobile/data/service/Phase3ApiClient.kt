@@ -330,7 +330,7 @@ suspend fun ApiClient.updateCascadePermissionPreset(cascadeId: String, mode: Str
     if (res.isFailure) {
         val msg = res.exceptionOrNull()?.message.orEmpty()
         if (msg.contains("404") || msg.lowercase().contains("not found")) {
-            return Result.failure(IllegalStateException("当前电脑端网关版本暂不支持单会话权限，请升级 mgy 网关".loc))
+            return Result.failure(IllegalStateException("当前电脑端网关版本暂不支持单会话权限，请升级 agy 网关".loc))
         }
     }
     return res

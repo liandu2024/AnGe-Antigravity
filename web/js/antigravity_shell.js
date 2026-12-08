@@ -1952,7 +1952,7 @@
         <span class="agy-pop-item-main">
           <span class="agy-pop-item-text">
             <span class="agy-pop-item-title">${esc(tr("本机电脑"))}</span>
-            <span class="agy-pop-item-sub">${esc(tr("当前本地直连 mgy 网关"))}</span>
+            <span class="agy-pop-item-sub">${esc(tr("当前本地直连 agy 网关"))}</span>
           </span>
         </span>
         <span>${localSelected ? "✓" : ""}</span>

@@ -3914,7 +3914,7 @@
         }
       }
     },
-    "2. 电脑端 mgy 网关连通性": {
+    "2. 电脑端 agy 网关连通性": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -3926,19 +3926,19 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "2. PC側 mgy ゲートウェイ疎通"
+            "value": "2. PC側 agy ゲートウェイ疎通"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "2. 电脑端 mgy 网关连通性"
+            "value": "2. 电脑端 agy 网关连通性"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "2. 電腦端 mgy 閘道連通性"
+            "value": "2. 電腦端 agy 閘道連通性"
           }
         }
       }
@@ -5019,30 +5019,30 @@
         }
       }
     },
-    "Antigravity 桌面端与 mgy 网关均有新版本": {
+    "Antigravity 桌面端与 agy 网关均有新版本": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updates available for both Antigravity Desktop and mgy Gateway"
+            "value": "Updates available for both Antigravity Desktop and agy Gateway"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Antigravity デスクトップと mgy ゲートウェイの両方に更新があります"
+            "value": "Antigravity デスクトップと agy ゲートウェイの両方に更新があります"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Antigravity 桌面端与 mgy 网关均有新版本"
+            "value": "Antigravity 桌面端与 agy 网关均有新版本"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Antigravity 桌面版與 mgy 閘道皆有新版本"
+            "value": "Antigravity 桌面版與 agy 閘道皆有新版本"
           }
         }
       }
@@ -9387,147 +9387,147 @@
         }
       }
     },
-    "mgy 网关": {
+    "agy 网关": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy Gateway"
+            "value": "agy Gateway"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイ"
+            "value": "agy ゲートウェイ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关"
+            "value": "agy 网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道"
+            "value": "agy 閘道"
           }
         }
       }
     },
-    "mgy 网关可升级至 %@": {
+    "agy 网关可升级至 %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy Gateway can be updated to %@"
+            "value": "agy Gateway can be updated to %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを %@ に更新できます"
+            "value": "agy ゲートウェイを %@ に更新できます"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关可升级至 %@"
+            "value": "agy 网关可升级至 %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道可升級至 %@"
+            "value": "agy 閘道可升級至 %@"
           }
         }
       }
     },
-    "mgy 网关已升级至 v%@": {
+    "agy 网关已升级至 v%@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy Gateway updated to v%@"
+            "value": "agy Gateway updated to v%@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを v%@ に更新しました"
+            "value": "agy ゲートウェイを v%@ に更新しました"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关已升级至 v%@"
+            "value": "agy 网关已升级至 v%@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道已升級至 v%@"
+            "value": "agy 閘道已升級至 v%@"
           }
         }
       }
     },
-    "mgy 网关更新失败": {
+    "agy 网关更新失败": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy Gateway update failed"
+            "value": "agy Gateway update failed"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイの更新に失敗しました"
+            "value": "agy ゲートウェイの更新に失敗しました"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关更新失败"
+            "value": "agy 网关更新失败"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道更新失敗"
+            "value": "agy 閘道更新失敗"
           }
         }
       }
     },
-    "mgy 网关更新完成": {
+    "agy 网关更新完成": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy Gateway update completed"
+            "value": "agy Gateway update completed"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイの更新が完了しました"
+            "value": "agy ゲートウェイの更新が完了しました"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关更新完成"
+            "value": "agy 网关更新完成"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道更新完成"
+            "value": "agy 閘道更新完成"
           }
         }
       }
     },
-    "mgy 网关正在重启并恢复连接，请稍候": {
+    "agy 网关正在重启并恢复连接，请稍候": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -9538,19 +9538,19 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを再起動して再接続しています。しばらくお待ちください"
+            "value": "agy ゲートウェイを再起動して再接続しています。しばらくお待ちください"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 网关正在重启并恢复连接，请稍候"
+            "value": "agy 网关正在重启并恢复连接，请稍候"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy 閘道正在重新啟動並恢復連線，請稍候"
+            "value": "agy 閘道正在重新啟動並恢復連線，請稍候"
           }
         }
       }
@@ -11618,7 +11618,7 @@
         }
       }
     },
-    "中继服务器未能联系到你电脑上运行的 mgy 网关进程。": {
+    "中继服务器未能联系到你电脑上运行的 agy 网关进程。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -11630,19 +11630,19 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リレーサーバーからPC上の mgy ゲートウェイへ到達できませんでした。"
+            "value": "リレーサーバーからPC上の agy ゲートウェイへ到達できませんでした。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "中继服务器未能联系到你电脑上运行的 mgy 网关进程。"
+            "value": "中继服务器未能联系到你电脑上运行的 agy 网关进程。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "中繼伺服器未能聯繫到您電腦上執行的 mgy 閘道程式。"
+            "value": "中繼伺服器未能聯繫到您電腦上執行的 agy 閘道程式。"
           }
         }
       }
@@ -19220,30 +19220,30 @@
         }
       }
     },
-    "升级并重启 mgy 网关": {
+    "升级并重启 agy 网关": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update & Restart mgy Gateway"
+            "value": "Update & Restart agy Gateway"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを更新して再起動"
+            "value": "agy ゲートウェイを更新して再起動"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "升级并重启 mgy 网关"
+            "value": "升级并重启 agy 网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "升級並重啟 mgy 閘道"
+            "value": "升級並重啟 agy 閘道"
           }
         }
       }
@@ -23097,31 +23097,31 @@
         }
       }
     },
-    "在电脑终端执行 mgy update 升级至最新版并重启，自动切换到多节点加密中继": {
+    "在电脑终端执行 agy update 升级至最新版并重启，自动切换到多节点加密中继": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run `mgy update` on your computer and restart to migrate to the encrypted relay pool."
+            "value": "Run `agy update` on your computer and restart to migrate to the encrypted relay pool."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PCのターミナルで `mgy update` を実行して最新版へ更新・再起動してください。"
+            "value": "PCのターミナルで `agy update` を実行して最新版へ更新・再起動してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在电脑终端执行 mgy update 升级至最新版并重启，自动切换到多节点加密中继"
+            "value": "在电脑终端执行 agy update 升级至最新版并重启，自动切换到多节点加密中继"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在電腦終端機執行 mgy update 升級至最新版並重啟，自動切換至多節點加密中繼"
+            "value": "在電腦終端機執行 agy update 升級至最新版並重啟，自動切換至多節點加密中繼"
           }
         }
       }
@@ -23184,31 +23184,31 @@
         }
       }
     },
-    "在电脑终端运行 mgy update 将网关升级至最新版本并重启": {
+    "在电脑终端运行 agy update 将网关升级至最新版本并重启": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run `mgy update` on your computer and restart the gateway."
+            "value": "Run `agy update` on your computer and restart the gateway."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PCのターミナルで `mgy update` を実行して更新・再起動してください。"
+            "value": "PCのターミナルで `agy update` を実行して更新・再起動してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在电脑终端运行 mgy update 将网关升级至最新版本并重启"
+            "value": "在电脑终端运行 agy update 将网关升级至最新版本并重启"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在電腦終端機執行 mgy update 將閘道升級至最新版本並重啟"
+            "value": "在電腦終端機執行 agy update 將閘道升級至最新版本並重啟"
           }
         }
       }
@@ -26065,30 +26065,30 @@
         }
       }
     },
-    "宿主机 Antigravity 与 mgy 网关均已是最新版本": {
+    "宿主机 Antigravity 与 agy 网关均已是最新版本": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Both Antigravity Desktop and mgy Gateway are up to date"
+            "value": "Both Antigravity Desktop and agy Gateway are up to date"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ホストの Antigravity と mgy ゲートウェイはどちらも最新です"
+            "value": "ホストの Antigravity と agy ゲートウェイはどちらも最新です"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "宿主机 Antigravity 与 mgy 网关均已是最新版本"
+            "value": "宿主机 Antigravity 与 agy 网关均已是最新版本"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "主機端 Antigravity 與 mgy 閘道皆已為最新版本"
+            "value": "主機端 Antigravity 與 agy 閘道皆已為最新版本"
           }
         }
       }
@@ -26121,30 +26121,30 @@
         }
       }
     },
-    "宿主机 mgy 网关已是最新版本": {
+    "宿主机 agy 网关已是最新版本": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Host mgy Gateway is up to date"
+            "value": "Host agy Gateway is up to date"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ホストの mgy ゲートウェイは最新です"
+            "value": "ホストの agy ゲートウェイは最新です"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "宿主机 mgy 网关已是最新版本"
+            "value": "宿主机 agy 网关已是最新版本"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "主機端 mgy 閘道已為最新版本"
+            "value": "主機端 agy 閘道已為最新版本"
           }
         }
       }
@@ -33456,30 +33456,30 @@
         }
       }
     },
-    "当前安装环境不支持一键覆盖，请在电脑端执行 mgy update 升级。": {
+    "当前安装环境不支持一键覆盖，请在电脑端执行 agy update 升级。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In-place update is not available in this installation. Run `mgy update` on the host computer."
+            "value": "In-place update is not available in this installation. Run `agy update` on the host computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このインストール環境では自動上書きできません。PC で `mgy update` を実行してください。"
+            "value": "このインストール環境では自動上書きできません。PC で `agy update` を実行してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前安装环境不支持一键覆盖，请在电脑端执行 mgy update 升级。"
+            "value": "当前安装环境不支持一键覆盖，请在电脑端执行 agy update 升级。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前安裝環境不支援一鍵覆寫，請在電腦端執行 mgy update 升級。"
+            "value": "目前安裝環境不支援一鍵覆寫，請在電腦端執行 agy update 升級。"
           }
         }
       }
@@ -33796,7 +33796,7 @@
         }
       }
     },
-    "当前有 %lld 个活跃会话正在运行。重启 mgy 网关会短暂断开重连，不会中断电脑端任务。": {
+    "当前有 %lld 个活跃会话正在运行。重启 agy 网关会短暂断开重连，不会中断电脑端任务。": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -33813,13 +33813,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前有 %lld 个活跃会话正在运行。重启 mgy 网关会短暂断开重连，不会中断电脑端任务。"
+            "value": "当前有 %lld 个活跃会话正在运行。重启 agy 网关会短暂断开重连，不会中断电脑端任务。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前有 %lld 個活躍對話正在執行。重啟 mgy 閘道會短暫中斷並重新連線，不會中斷電腦端任務。"
+            "value": "目前有 %lld 個活躍對話正在執行。重啟 agy 閘道會短暫中斷並重新連線，不會中斷電腦端任務。"
           }
         }
       }
@@ -34168,7 +34168,7 @@
         }
       }
     },
-    "当前电脑端网关版本暂不支持单会话权限，请升级 mgy 网关": {
+    "当前电脑端网关版本暂不支持单会话权限，请升级 agy 网关": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -34186,13 +34186,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前电脑端网关版本暂不支持单会话权限，请升级 mgy 网关"
+            "value": "当前电脑端网关版本暂不支持单会话权限，请升级 agy 网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前電腦端閘道版本暫不支援單對話權限，請升級 mgy 閘道"
+            "value": "目前電腦端閘道版本暫不支援單對話權限，請升級 agy 閘道"
           }
         }
       }
@@ -34366,30 +34366,30 @@
         }
       }
     },
-    "当前网关版本暂不支持远程自更新检测，请在电脑端执行 mgy update 升级。": {
+    "当前网关版本暂不支持远程自更新检测，请在电脑端执行 agy update 升级。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This gateway version does not support remote self-update yet. Run `mgy update` on the host computer."
+            "value": "This gateway version does not support remote self-update yet. Run `agy update` on the host computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このゲートウェイバージョンはリモート更新確認に未対応です。PC で `mgy update` を実行してください。"
+            "value": "このゲートウェイバージョンはリモート更新確認に未対応です。PC で `agy update` を実行してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前网关版本暂不支持远程自更新检测，请在电脑端执行 mgy update 升级。"
+            "value": "当前网关版本暂不支持远程自更新检测，请在电脑端执行 agy update 升级。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前閘道版本尚未支援遠端自動更新偵測，請在電腦端執行 mgy update 升級。"
+            "value": "目前閘道版本尚未支援遠端自動更新偵測，請在電腦端執行 agy update 升級。"
           }
         }
       }
@@ -48346,30 +48346,30 @@
         }
       }
     },
-    "检测到可用的 mgy 网关新版本": {
+    "检测到可用的 agy 网关新版本": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A new mgy Gateway version is available"
+            "value": "A new agy Gateway version is available"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイの新しいバージョンがあります"
+            "value": "agy ゲートウェイの新しいバージョンがあります"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检测到可用的 mgy 网关新版本"
+            "value": "检测到可用的 agy 网关新版本"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "偵測到可用的 mgy 閘道新版本"
+            "value": "偵測到可用的 agy 閘道新版本"
           }
         }
       }
@@ -49556,30 +49556,30 @@
         }
       }
     },
-    "正在更新 mgy 网关...": {
+    "正在更新 agy 网关...": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updating mgy Gateway..."
+            "value": "Updating agy Gateway..."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを更新中..."
+            "value": "agy ゲートウェイを更新中..."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更新 mgy 网关..."
+            "value": "正在更新 agy 网关..."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更新 mgy 閘道..."
+            "value": "正在更新 agy 閘道..."
           }
         }
       }
@@ -53692,7 +53692,7 @@
         }
       }
     },
-    "电脑端 mgy 网关在线，但尚未检测到运行中的 Antigravity": {
+    "电脑端 agy 网关在线，但尚未检测到运行中的 Antigravity": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -53704,24 +53704,24 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイはオンラインですが、稼働中の Antigravity が見つかりません。"
+            "value": "agy ゲートウェイはオンラインですが、稼働中の Antigravity が見つかりません。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电脑端 mgy 网关在线，但尚未检测到运行中的 Antigravity"
+            "value": "电脑端 agy 网关在线，但尚未检测到运行中的 Antigravity"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "電腦端 mgy 閘道在線，但尚未偵測到執行中的 Antigravity"
+            "value": "電腦端 agy 閘道在線，但尚未偵測到執行中的 Antigravity"
           }
         }
       }
     },
-    "电脑端 mgy 网关当前离线": {
+    "电脑端 agy 网关当前离线": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -53733,29 +53733,29 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PC側 mgy ゲートウェイがオフラインです"
+            "value": "PC側 agy ゲートウェイがオフラインです"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电脑端 mgy 网关当前离线"
+            "value": "电脑端 agy 网关当前离线"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "電腦端 mgy 閘道目前離線"
+            "value": "電腦端 agy 閘道目前離線"
           }
         }
       }
     },
-    "电脑端将下载校验最新 mgy 网关并重启，期间手机会短暂断开并自动恢复连接。": {
+    "电脑端将下载校验最新 agy 网关并重启，期间手机会短暂断开并自动恢复连接。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host will download, verify, and restart mgy Gateway. Mobile connection will briefly reconnect automatically."
+            "value": "The host will download, verify, and restart agy Gateway. Mobile connection will briefly reconnect automatically."
           }
         },
         "ja": {
@@ -53767,13 +53767,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电脑端将下载校验最新 mgy 网关并重启，期间手机会短暂断开并自动恢复连接。"
+            "value": "电脑端将下载校验最新 agy 网关并重启，期间手机会短暂断开并自动恢复连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "電腦端將下載校驗最新 mgy 閘道並重啟，期間手機會短暫中斷連線並自動恢復連線。"
+            "value": "電腦端將下載校驗最新 agy 閘道並重啟，期間手機會短暫中斷連線並自動恢復連線。"
           }
         }
       }
@@ -55839,30 +55839,30 @@
         }
       }
     },
-    "确认更新并重启 mgy 网关？": {
+    "确认更新并重启 agy 网关？": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update and restart mgy Gateway?"
+            "value": "Update and restart agy Gateway?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイを更新して再起動しますか？"
+            "value": "agy ゲートウェイを更新して再起動しますか？"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确认更新并重启 mgy 网关？"
+            "value": "确认更新并重启 agy 网关？"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確認更新並重啟 mgy 閘道？"
+            "value": "確認更新並重啟 agy 閘道？"
           }
         }
       }
@@ -55895,7 +55895,7 @@
         }
       }
     },
-    "确认电脑处于开机联网状态，且 mgy 网关进程仍在运行": {
+    "确认电脑处于开机联网状态，且 agy 网关进程仍在运行": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -55907,19 +55907,19 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "PCが起動・オンラインで、mgy ゲートウェイが稼働しているか確認してください。"
+            "value": "PCが起動・オンラインで、agy ゲートウェイが稼働しているか確認してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "确认电脑处于开机联网状态，且 mgy 网关进程仍在运行"
+            "value": "确认电脑处于开机联网状态，且 agy 网关进程仍在运行"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "確認電腦處於開機連網狀態，且 mgy 閘道程式仍在執行"
+            "value": "確認電腦處於開機連網狀態，且 agy 閘道程式仍在執行"
           }
         }
       }
@@ -60374,31 +60374,31 @@
         }
       }
     },
-    "若使用新功能时报错，请在电脑运行 mgy update 升级网关": {
+    "若使用新功能时报错，请在电脑运行 agy update 升级网关": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If this happened on a new feature, run `mgy update` on your computer."
+            "value": "If this happened on a new feature, run `agy update` on your computer."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新機能で発生した場合はPCで `mgy update` を実行してください。"
+            "value": "新機能で発生した場合はPCで `agy update` を実行してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "若使用新功能时报错，请在电脑运行 mgy update 升级网关"
+            "value": "若使用新功能时报错，请在电脑运行 agy update 升级网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "若使用新功能時報錯，請在電腦執行 mgy update 升級閘道"
+            "value": "若使用新功能時報錯，請在電腦執行 agy update 升級閘道"
           }
         }
       }
@@ -60518,31 +60518,31 @@
         }
       }
     },
-    "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 mgy update 升级网关": {
+    "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 agy update 升级网关": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If new chats also fail, verify the workspace folder still exists and run `mgy update`."
+            "value": "If new chats also fail, verify the workspace folder still exists and run `agy update`."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新規会話でも失敗する場合はワークスペースの移動・削除有無と `mgy update` を確認してください。"
+            "value": "新規会話でも失敗する場合はワークスペースの移動・削除有無と `agy update` を確認してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 mgy update 升级网关"
+            "value": "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 agy update 升级网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "若新建會話即報錯，請檢查對應工作區目錄是否被移動/刪除，或執行 mgy update 升級閘道"
+            "value": "若新建會話即報錯，請檢查對應工作區目錄是否被移動/刪除，或執行 agy update 升級閘道"
           }
         }
       }
@@ -62254,30 +62254,30 @@
         }
       }
     },
-    "触发 mgy 网关更新失败": {
+    "触发 agy 网关更新失败": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Failed to start mgy Gateway update"
+            "value": "Failed to start agy Gateway update"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "mgy ゲートウェイ更新の開始に失敗しました"
+            "value": "agy ゲートウェイ更新の開始に失敗しました"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "触发 mgy 网关更新失败"
+            "value": "触发 agy 网关更新失败"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "觸發 mgy 閘道更新失敗"
+            "value": "觸發 agy 閘道更新失敗"
           }
         }
       }
@@ -64204,7 +64204,7 @@
         }
       }
     },
-    "请用普通权限重启 Antigravity，或以相同权限重新启动 mgy 网关": {
+    "请用普通权限重启 Antigravity，或以相同权限重新启动 agy 网关": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -64222,13 +64222,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请用普通权限重启 Antigravity，或以相同权限重新启动 mgy 网关"
+            "value": "请用普通权限重启 Antigravity，或以相同权限重新启动 agy 网关"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請以一般權限重啟 Antigravity，或以相同權限重新啟動 mgy 閘道"
+            "value": "請以一般權限重啟 Antigravity，或以相同權限重新啟動 agy 閘道"
           }
         }
       }

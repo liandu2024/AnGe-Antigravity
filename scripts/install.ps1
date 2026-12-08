@@ -498,7 +498,7 @@ if ($downloadSuccess) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
     try {
-        $targetEntry = $archive.Entries | Where-Object { $_.Name -ieq "mgy.exe" -and $_.FullName -notmatch "\.\." } | Select-Object -First 1
+        $targetEntry = $archive.Entries | Where-Object { ($_.Name -ieq "agy.exe" -or $_.Name -ieq "mgy.exe") -and $_.FullName -notmatch "\.\." } | Select-Object -First 1
         if (-not $targetEntry) {
             throw (Get-Msg `
                 "归档中未找到合法的 mgy.exe" `

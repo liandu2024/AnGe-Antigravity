@@ -242,7 +242,7 @@ extension APIClient {
                 throw NSError(
                     domain: "Multigravity.Permissions",
                     code: 404,
-                    userInfo: [NSLocalizedDescriptionKey: String(localized: "当前电脑端网关版本暂不支持单会话权限，请升级 mgy 网关")]
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "当前电脑端网关版本暂不支持单会话权限，请升级 agy 网关")]
                 )
             }
             throw error

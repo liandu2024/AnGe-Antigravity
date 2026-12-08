@@ -106,8 +106,8 @@
         title: tr("电脑端隧道未连接"),
         summary: tr("当前使用的旧版远程隧道已断开，手机暂时无法抵达电脑端网关。"),
         checks: [
-          tr("确认电脑处于开机联网状态，且 mgy 网关进程仍在运行"),
-          tr("在电脑终端执行 mgy update 升级至最新版并重启，自动切换到多节点加密中继"),
+          tr("确认电脑处于开机联网状态，且 agy 网关进程仍在运行"),
+          tr("在电脑终端执行 agy update 升级至最新版并重启，自动切换到多节点加密中继"),
           tr("若与电脑在同一 Wi-Fi，可点击重试自动切回局域网直连")
         ],
         primaryAction: "retry",
@@ -129,7 +129,7 @@
       if (reason === "ls_access_denied" || lower.includes("ls_access_denied") || lower.includes("权限隔离")) {
         checks = [
           tr("检测到电脑端 Antigravity 与 mgy 运行权限不一致（如管理员权限启动）"),
-          tr("请用普通权限重启 Antigravity，或以相同权限重新启动 mgy 网关"),
+          tr("请用普通权限重启 Antigravity，或以相同权限重新启动 agy 网关"),
           tr("重启完成后点击下方「重试」即可恢复")
         ];
       } else if (reason === "ls_not_ready" || lower.includes("ls_not_ready") || lower.includes("等待服务就绪")) {
@@ -140,7 +140,7 @@
         ];
       } else {
         checks = [
-          tr("电脑端 mgy 网关在线，但尚未检测到运行中的 Antigravity"),
+          tr("电脑端 agy 网关在线，但尚未检测到运行中的 Antigravity"),
           tr("请先在电脑上打开 Antigravity 并确认已登录进入主界面"),
           tr("如使用无头模式，请确认电脑端 agy 守护进程正在运行")
         ];
@@ -162,10 +162,10 @@
       return {
         category: "gateway_offline",
         severity: "critical",
-        title: isCap ? tr("中继节点当前繁忙") : tr("电脑端 mgy 网关当前离线"),
+        title: isCap ? tr("中继节点当前繁忙") : tr("电脑端 agy 网关当前离线"),
         summary: isCap
           ? tr("当前远程中继节点连接数已满，请稍候重试或切换连接节点。")
-          : tr("中继服务器未能联系到你电脑上运行的 mgy 网关进程。"),
+          : tr("中继服务器未能联系到你电脑上运行的 agy 网关进程。"),
         checks: isCap
           ? [
               tr("稍等 10 秒后点击重试，客户端会自动尝试切换到空闲节点"),
@@ -243,7 +243,7 @@
         title: tr("客户端与网关版本不匹配"),
         summary: tr("两端加密传输协议或字段版本存在差异，导致请求被网关拒绝。"),
         checks: [
-          tr("在电脑终端运行 mgy update 将网关升级至最新版本并重启"),
+          tr("在电脑终端运行 agy update 将网关升级至最新版本并重启"),
           tr("刷新当前网页（清除旧版缓存）后重试"),
           tr("如升级后仍报错，可尝试重新扫码配对")
         ],
@@ -270,7 +270,7 @@
         checks: [
           tr("先「新建对话」发送一句纯文字测试（原对话上下文可能异常或超限）"),
           tr("检查是否切换了当前账号暂不支持的模型，可切回默认模型重试"),
-          tr("若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 mgy update 升级网关")
+          tr("若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 agy update 升级网关")
         ],
         primaryAction: "new_session",
         technicalDetail: techDetail,
@@ -350,7 +350,7 @@
         summary: tr("该对话可能已在电脑端被删除，或电脑端网关版本较旧暂不支持此接口。"),
         checks: [
           tr("返回会话列表刷新，确认该对话是否仍存在"),
-          tr("若使用新功能时报错，请在电脑运行 mgy update 升级网关")
+          tr("若使用新功能时报错，请在电脑运行 agy update 升级网关")
         ],
         primaryAction: "retry",
         technicalDetail: techDetail,
@@ -651,7 +651,7 @@
       if (resp.ok) {
         hops.push({
           id: "gateway",
-          title: tr("2. 电脑端 mgy 网关连通性"),
+          title: tr("2. 电脑端 agy 网关连通性"),
           status: "ok",
           detail: tr("网关在线并正常响应"),
           latencyMs: ms
@@ -661,7 +661,7 @@
         const g = buildHttpError(resp, body, "healthz").guide;
         hops.push({
           id: "gateway",
-          title: tr("2. 电脑端 mgy 网关连通性"),
+          title: tr("2. 电脑端 agy 网关连通性"),
           status: "failed",
           detail: `${g.title} (HTTP ${resp.status})`,
           latencyMs: ms
@@ -674,7 +674,7 @@
       const ms = Math.max(1, Math.round(performance.now() - hStart));
       hops.push({
         id: "gateway",
-        title: tr("2. 电脑端 mgy 网关连通性"),
+        title: tr("2. 电脑端 agy 网关连通性"),
         status: "failed",
         detail: diagnoseError(e, "healthz").title,
         latencyMs: ms

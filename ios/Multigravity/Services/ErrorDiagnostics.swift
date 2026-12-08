@@ -269,8 +269,8 @@ public enum ErrorDiagnostics {
                 title: String(localized: "电脑端隧道未连接"),
                 summary: String(localized: "当前使用的旧版远程隧道已断开，手机暂时无法抵达电脑端网关。"),
                 checks: [
-                    String(localized: "确认电脑处于开机联网状态，且 mgy 网关进程仍在运行"),
-                    String(localized: "在电脑终端执行 mgy update 升级至最新版并重启，自动切换到多节点加密中继"),
+                    String(localized: "确认电脑处于开机联网状态，且 agy 网关进程仍在运行"),
+                    String(localized: "在电脑终端执行 agy update 升级至最新版并重启，自动切换到多节点加密中继"),
                     String(localized: "若与电脑在同一 Wi-Fi，可点击重试自动切回局域网直连")
                 ],
                 primaryAction: .retry,
@@ -302,7 +302,7 @@ public enum ErrorDiagnostics {
             if reason == "ls_access_denied" || lower.contains("ls_access_denied") || lower.contains("权限隔离") || lower.contains("權限隔離") || lower.contains("privilege") || lower.contains("権限") {
                 checks = [
                     String(localized: "检测到电脑端 Antigravity 与 mgy 运行权限不一致（如管理员权限启动）"),
-                    String(localized: "请用普通权限重启 Antigravity，或以相同权限重新启动 mgy 网关"),
+                    String(localized: "请用普通权限重启 Antigravity，或以相同权限重新启动 agy 网关"),
                     String(localized: "重启完成后点击下方「重试」即可恢复")
                 ]
             } else if reason == "ls_not_ready" || lower.contains("ls_not_ready") || lower.contains("等待服务就绪") || lower.contains("等待服務就緒") || lower.contains("warming up") || lower.contains("waiting for service") || lower.contains("起動処理") {
@@ -313,7 +313,7 @@ public enum ErrorDiagnostics {
                 ]
             } else {
                 checks = [
-                    String(localized: "电脑端 mgy 网关在线，但尚未检测到运行中的 Antigravity"),
+                    String(localized: "电脑端 agy 网关在线，但尚未检测到运行中的 Antigravity"),
                     String(localized: "请先在电脑上打开 Antigravity 并确认已登录进入主界面"),
                     String(localized: "如使用无头模式，请确认电脑端 agy 守护进程正在运行")
                 ]
@@ -337,10 +337,10 @@ public enum ErrorDiagnostics {
             return FriendlyErrorGuide(
                 category: .gatewayOffline,
                 severity: .critical,
-                title: isCapacity ? String(localized: "中继节点当前繁忙") : String(localized: "电脑端 mgy 网关当前离线"),
+                title: isCapacity ? String(localized: "中继节点当前繁忙") : String(localized: "电脑端 agy 网关当前离线"),
                 summary: isCapacity
                     ? String(localized: "当前远程中继节点连接数已满，请稍候重试或切换连接节点。")
-                    : String(localized: "中继服务器未能联系到你电脑上运行的 mgy 网关进程。"),
+                    : String(localized: "中继服务器未能联系到你电脑上运行的 agy 网关进程。"),
                 checks: isCapacity ? [
                     String(localized: "稍等 10 秒后点击重试，客户端会自动尝试切换到空闲节点"),
                     String(localized: "如果和电脑在同一 Wi-Fi，点击「智能重测端点」优先走局域网直连")
@@ -418,7 +418,7 @@ public enum ErrorDiagnostics {
                 title: String(localized: "客户端与网关版本不匹配"),
                 summary: String(localized: "两端加密传输协议或字段版本存在差异，导致请求被网关拒绝。"),
                 checks: [
-                    String(localized: "在电脑终端运行 mgy update 将网关升级至最新版本并重启"),
+                    String(localized: "在电脑终端运行 agy update 将网关升级至最新版本并重启"),
                     String(localized: "确认手机端 AnGe-Gravity App 也已更新到最新版本"),
                     String(localized: "如升级后仍报错，可尝试在设置中重新扫码配对")
                 ],
@@ -445,7 +445,7 @@ public enum ErrorDiagnostics {
                 checks: [
                     String(localized: "先「新建对话」发送一句纯文字测试（原对话上下文可能异常或超限）"),
                     String(localized: "检查是否切换了当前账号暂不支持的模型，可切回默认模型重试"),
-                    String(localized: "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 mgy update 升级网关")
+                    String(localized: "若新建会话即报错，请检查对应工作区目录是否被移动/删除，或运行 agy update 升级网关")
                 ],
                 primaryAction: .newSession,
                 secondaryAction: .retry,
@@ -527,7 +527,7 @@ public enum ErrorDiagnostics {
                 summary: String(localized: "该对话可能已在电脑端被删除，或电脑端网关版本较旧暂不支持此接口。"),
                 checks: [
                     String(localized: "返回会话列表下拉刷新，确认该对话是否仍存在"),
-                    String(localized: "若使用新功能时报错，请在电脑运行 mgy update 升级网关")
+                    String(localized: "若使用新功能时报错，请在电脑运行 agy update 升级网关")
                 ],
                 primaryAction: .retry,
                 secondaryAction: .newSession,
@@ -955,7 +955,7 @@ public enum LinkDiagnosticRunner {
                 if http.statusCode == 200 {
                     hops.append(DiagnosticHopResult(
                         id: "gateway",
-                        title: String(localized: "2. 电脑端 mgy 网关连通性"),
+                        title: String(localized: "2. 电脑端 agy 网关连通性"),
                         status: .ok,
                         detail: String(localized: "网关在线并正常响应"),
                         latencyMs: ms
@@ -965,7 +965,7 @@ public enum LinkDiagnosticRunner {
                     let guide = ErrorDiagnostics.diagnose(statusCode: http.statusCode, mgyError: parsed.mgyError, rawMessage: parsed.detail)
                     hops.append(DiagnosticHopResult(
                         id: "gateway",
-                        title: String(localized: "2. 电脑端 mgy 网关连通性"),
+                        title: String(localized: "2. 电脑端 agy 网关连通性"),
                         status: .failed,
                         detail: "\(guide.title) (HTTP \(http.statusCode))",
                         latencyMs: ms
@@ -989,7 +989,7 @@ public enum LinkDiagnosticRunner {
             let ms = max(1, Int((CFAbsoluteTimeGetCurrent() - healthStart) * 1000))
             hops.append(DiagnosticHopResult(
                 id: "gateway",
-                title: String(localized: "2. 电脑端 mgy 网关连通性"),
+                title: String(localized: "2. 电脑端 agy 网关连通性"),
                 status: .failed,
                 detail: ErrorDiagnostics.diagnose(message: error.localizedDescription).title,
                 latencyMs: ms

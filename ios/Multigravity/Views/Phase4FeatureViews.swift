@@ -998,12 +998,12 @@ public struct DesktopUpdateSheet: View {
         if isLoading && !hasAnyLoadedData { return nil }
         if bothFailed { return nil }
         if isWaitingGatewayReconnect {
-            return String(localized: "mgy 网关正在重启并恢复连接，请稍候")
+            return String(localized: "agy 网关正在重启并恢复连接，请稍候")
         }
         let dUp = status?.hasUpdate == true
         let gUp = gatewayStatus?.hasUpdate == true
         if dUp && gUp {
-            return String(localized: "Antigravity 桌面端与 mgy 网关均有新版本")
+            return String(localized: "Antigravity 桌面端与 agy 网关均有新版本")
         }
         if dUp {
             if let latest = desktopLatestVersionDisplay {
@@ -1013,15 +1013,15 @@ public struct DesktopUpdateSheet: View {
         }
         if gUp {
             if let latest = gatewayLatestVersionDisplay {
-                return String(localized: "mgy 网关可升级至 \(latest)")
+                return String(localized: "agy 网关可升级至 \(latest)")
             }
-            return String(localized: "检测到可用的 mgy 网关新版本")
+            return String(localized: "检测到可用的 agy 网关新版本")
         }
         if status != nil && gatewayStatus != nil {
-            return String(localized: "宿主机 Antigravity 与 mgy 网关均已是最新版本")
+            return String(localized: "宿主机 Antigravity 与 agy 网关均已是最新版本")
         }
         if gatewayStatus != nil {
-            return String(localized: "宿主机 mgy 网关已是最新版本")
+            return String(localized: "宿主机 agy 网关已是最新版本")
         }
         if status != nil {
             return String(localized: "宿主机 Antigravity 已是最新版本")
@@ -1048,7 +1048,7 @@ public struct DesktopUpdateSheet: View {
         case "restarting":
             return String(localized: "正在重启网关并自动重连...")
         default:
-            return String(localized: "正在更新 mgy 网关...")
+            return String(localized: "正在更新 agy 网关...")
         }
     }
 
@@ -1115,13 +1115,13 @@ public struct DesktopUpdateSheet: View {
         } message: {
             Text("电脑端将安装新版本并短暂停机重启，网关会自动重连。")
         }
-        .confirmationDialog("确认更新并重启 mgy 网关？", isPresented: $showConfirmGatewayApply, titleVisibility: .visible) {
+        .confirmationDialog("确认更新并重启 agy 网关？", isPresented: $showConfirmGatewayApply, titleVisibility: .visible) {
             Button("确认升级并重启") {
                 Task { await triggerApplyGatewayUpdate() }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("电脑端将下载校验最新 mgy 网关并重启，期间手机会短暂断开并自动恢复连接。")
+            Text("电脑端将下载校验最新 agy 网关并重启，期间手机会短暂断开并自动恢复连接。")
         }
         .task {
             if status == nil, let initialStatus { status = initialStatus }
@@ -1255,7 +1255,7 @@ public struct DesktopUpdateSheet: View {
     private var gatewaySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionHeaderRow(
-                title: String(localized: "mgy 网关"),
+                title: String(localized: "agy 网关"),
                 badgeText: gatewayStatus?.hasUpdate == true ? String(localized: "有新版") : nil
             )
 
@@ -1263,7 +1263,7 @@ public struct DesktopUpdateSheet: View {
                 noticeBanner(
                     icon: "info.circle.fill",
                     color: OnyxTheme.inkMuted,
-                    text: String(localized: "当前网关版本暂不支持远程自更新检测，请在电脑端执行 mgy update 升级。"),
+                    text: String(localized: "当前网关版本暂不支持远程自更新检测，请在电脑端执行 agy update 升级。"),
                     textColor: OnyxTheme.inkMuted
                 )
             } else {
@@ -1318,7 +1318,7 @@ public struct DesktopUpdateSheet: View {
                     noticeBanner(
                         icon: "exclamationmark.triangle.fill",
                         color: OnyxTheme.warning,
-                        text: String(localized: "当前有 \(running) 个活跃会话正在运行。重启 mgy 网关会短暂断开重连，不会中断电脑端任务。"),
+                        text: String(localized: "当前有 \(running) 个活跃会话正在运行。重启 agy 网关会短暂断开重连，不会中断电脑端任务。"),
                         textColor: OnyxTheme.inkMuted
                     )
                 }
@@ -1336,7 +1336,7 @@ public struct DesktopUpdateSheet: View {
                         Button {
                             showConfirmGatewayApply = true
                         } label: {
-                            Text(String(localized: "升级并重启 mgy 网关"))
+                            Text(String(localized: "升级并重启 agy 网关"))
                         }
                         .buttonStyle(OnyxPrimaryButtonStyle(isFullWidth: true, verticalPadding: 13))
                     } else {
@@ -1344,7 +1344,7 @@ public struct DesktopUpdateSheet: View {
                         noticeBanner(
                             icon: "terminal.fill",
                             color: OnyxTheme.warning,
-                            text: (reason?.isEmpty == false ? reason! : String(localized: "当前安装环境不支持一键覆盖，请在电脑端执行 mgy update 升级。")),
+                            text: (reason?.isEmpty == false ? reason! : String(localized: "当前安装环境不支持一键覆盖，请在电脑端执行 agy update 升级。")),
                             textColor: OnyxTheme.inkMuted
                         )
                     }
@@ -1532,7 +1532,7 @@ public struct DesktopUpdateSheet: View {
             let resp = try await APIClient.shared.applyGatewaySelfUpdate(baseURL: gw)
             if resp.ok == false {
                 isApplyingGateway = false
-                gatewayErrorText = resp.error ?? String(localized: "触发 mgy 网关更新失败")
+                gatewayErrorText = resp.error ?? String(localized: "触发 agy 网关更新失败")
                 return
             }
             startPollingGatewayUpdate(gw: gw, previousVersion: prevVer, expectedVersion: expectedVer)
@@ -1577,7 +1577,7 @@ public struct DesktopUpdateSheet: View {
                     if st.state == "failed" {
                         isApplyingGateway = false
                         isWaitingGatewayReconnect = false
-                        gatewayErrorText = st.error ?? String(localized: "mgy 网关更新失败")
+                        gatewayErrorText = st.error ?? String(localized: "agy 网关更新失败")
                         onStatusUpdated?(status, st)
                         return
                     }
@@ -1589,9 +1589,9 @@ public struct DesktopUpdateSheet: View {
                         isApplyingGateway = false
                         isWaitingGatewayReconnect = false
                         if !cur.isEmpty && (versionChanged || reachedExpected || sawRestarting) {
-                            gatewayMessageText = String(localized: "mgy 网关已升级至 v\(cur)")
+                            gatewayMessageText = String(localized: "agy 网关已升级至 v\(cur)")
                         } else {
-                            gatewayMessageText = st.stageMessage ?? String(localized: "mgy 网关更新完成")
+                            gatewayMessageText = st.stageMessage ?? String(localized: "agy 网关更新完成")
                         }
                         let refreshBaseURL = gatewayURL ?? pollBaseURL
                         if let refreshed = try? await APIClient.shared.fetchGatewaySelfUpdateStatus(baseURL: refreshBaseURL, refresh: true) {

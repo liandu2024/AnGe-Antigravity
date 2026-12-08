@@ -247,19 +247,19 @@ jobs:
           VERSION_NUM="${TAG_NAME#v}"
 
           # 1. 编译 Apple Silicon (M系列)
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/mgy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/agy ./cmd/gateway
           # 2. 编译 Intel Mac (x86_64)
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/mgy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy ./cmd/gateway
 
           # 3. 合成 Universal 二进制
-          llvm-lipo -create -output dist/universal/mgy dist/arm64/mgy dist/amd64/mgy
-          chmod +x dist/arm64/mgy dist/amd64/mgy dist/universal/mgy
+          llvm-lipo -create -output dist/universal/agy dist/arm64/agy dist/amd64/agy
+          chmod +x dist/arm64/agy dist/amd64/agy dist/universal/agy
 
       - name: Package macOS Tarballs
         run: |
-          tar -czf dist/multigravity-darwin-arm64.tar.gz -C dist/arm64 mgy
-          tar -czf dist/multigravity-darwin-amd64.tar.gz -C dist/amd64 mgy
-          tar -czf dist/multigravity-darwin-universal.tar.gz -C dist/universal mgy
+          tar -czf dist/multigravity-darwin-arm64.tar.gz -C dist/arm64 agy
+          tar -czf dist/multigravity-darwin-amd64.tar.gz -C dist/amd64 agy
+          tar -czf dist/multigravity-darwin-universal.tar.gz -C dist/universal agy
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -299,9 +299,9 @@ jobs:
           fi
           VERSION_NUM="${TAG_NAME#v}"
 
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/mgy.exe ./cmd/gateway
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy.exe ./cmd/gateway
 
-          (cd dist/amd64 && zip -q -9 ../out/multigravity-windows-amd64.zip mgy.exe)
+          (cd dist/amd64 && zip -q -9 ../out/multigravity-windows-amd64.zip agy.exe)
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -338,12 +338,12 @@ jobs:
           fi
           VERSION_NUM="${TAG_NAME#v}"
 
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/mgy ./cmd/gateway
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/mgy ./cmd/gateway
-          chmod +x dist/amd64/mgy dist/arm64/mgy
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/agy ./cmd/gateway
+          chmod +x dist/amd64/agy dist/arm64/agy
 
-          tar -czf dist/out/multigravity-linux-amd64.tar.gz -C dist/amd64 mgy
-          tar -czf dist/out/multigravity-linux-arm64.tar.gz -C dist/arm64 mgy
+          tar -czf dist/out/multigravity-linux-amd64.tar.gz -C dist/amd64 agy
+          tar -czf dist/out/multigravity-linux-arm64.tar.gz -C dist/arm64 agy
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

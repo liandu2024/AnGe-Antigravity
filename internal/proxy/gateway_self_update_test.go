@@ -228,9 +228,7 @@ func TestGatewaySelfUpdate_FailureDoesNotRestart(t *testing.T) {
 	}
 }
 
-func TestGatewaySelfUpdate_CustomBuildBlockedByDefault(t *testing.T) {
-	t.Setenv("MGY_ALLOW_OFFICIAL_SELF_UPDATE", "")
-
+func TestGatewaySelfUpdate_InspectsCapabilityWithoutCustomBuildBlock(t *testing.T) {
 	p := &Proxy{}
 	p.SetGatewayVersion("1.3.2")
 	p.selfUpdateCheckFn = func(context.Context, string, bool) (string, error) {
@@ -248,19 +246,7 @@ func TestGatewaySelfUpdate_CustomBuildBlockedByDefault(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if st.CanSelfUpdate {
-		t.Fatalf("expected custom build to disable official self-update by default, got %+v", st)
-	}
-	if !strings.Contains(st.CannotUpdateReason, "MGY_ALLOW_OFFICIAL_SELF_UPDATE") {
-		t.Fatalf("expected override hint in reason, got %q", st.CannotUpdateReason)
-	}
-
-	// POST /gateway/self/update/apply must also be rejected with 400
-	recApply := httptest.NewRecorder()
-	reqApply := httptest.NewRequest(http.MethodPost, "/gateway/self/update/apply", strings.NewReader(`{"confirm":true}`))
-	reqApply.Header.Set("Accept-Language", "zh-CN")
-	p.HandleGatewaySelfUpdate(recApply, reqApply)
-	if recApply.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 rejecting official overwrite on custom build, got %d: %s", recApply.Code, recApply.Body.String())
+	if strings.Contains(st.CannotUpdateReason, "MGY_ALLOW_OFFICIAL_SELF_UPDATE") {
+		t.Fatalf("self-update must not be blocked by legacy custom-build guard, got %q", st.CannotUpdateReason)
 	}
 }

@@ -470,7 +470,7 @@
       });
     },
 
-    // --- 3. Host Updates: Antigravity Desktop + mgy Gateway (Settings -> About Subpage) ---
+    // --- 3. Host Updates: Antigravity Desktop + agy Gateway (Settings -> About Subpage) ---
     bindDesktopUpdateRow() {
       const btn = document.getElementById("btn-settings-desktop-update");
       if (!btn) return;
@@ -552,7 +552,7 @@
           case "verifying": return _t("正在校验文件完整性...");
           case "replacing": return _t("正在替换网关程序...");
           case "restarting": return _t("正在重启网关并自动重连...");
-          default: return _t("正在更新 mgy 网关...");
+          default: return _t("正在更新 agy 网关...");
         }
       };
 
@@ -586,12 +586,12 @@
               : (anyUpdate ? _t("发现新版本") : _t("已是最新版本"))));
         let heroSubtitle = "";
         if (!(state.loading && !hasAny) && !bothFailed) {
-          if (state.gwWaitingReconnect) heroSubtitle = _t("mgy 网关正在重启并恢复连接，请稍候");
-          else if (d?.updateAvailable && g?.updateAvailable) heroSubtitle = _t("Antigravity 桌面端与 mgy 网关均有新版本");
+          if (state.gwWaitingReconnect) heroSubtitle = _t("agy 网关正在重启并恢复连接，请稍候");
+          else if (d?.updateAvailable && g?.updateAvailable) heroSubtitle = _t("Antigravity 桌面端与 agy 网关均有新版本");
           else if (d?.updateAvailable) heroSubtitle = dLatest ? `${_t("Antigravity 桌面端")} → ${dLatest}` : _t("Antigravity 桌面端更新");
-          else if (g?.updateAvailable) heroSubtitle = gLatest ? `${_t("mgy 网关")} → ${gLatest}` : _t("mgy 网关");
-          else if (d && g) heroSubtitle = _t("宿主机 Antigravity 与 mgy 网关均已是最新版本");
-          else if (g) heroSubtitle = _t("宿主机 mgy 网关已是最新版本");
+          else if (g?.updateAvailable) heroSubtitle = gLatest ? `${_t("agy 网关")} → ${gLatest}` : _t("agy 网关");
+          else if (d && g) heroSubtitle = _t("宿主机 Antigravity 与 agy 网关均已是最新版本");
+          else if (g) heroSubtitle = _t("宿主机 agy 网关已是最新版本");
           else if (d) heroSubtitle = _t("宿主机 Antigravity 已是最新版本");
         }
 
@@ -633,10 +633,10 @@
 
           <div class="p4-host-card onyx-card">
             <div class="p4-host-card-head">
-              <span class="p4-host-card-title">${_esc(_t("mgy 网关"))}</span>
+              <span class="p4-host-card-title">${_esc(_t("agy 网关"))}</span>
               ${g?.updateAvailable && !busy ? `<span class="p4-badge-warn">${_esc(_t("有更新"))}</span>` : (g && !busy && !state.gatewayUnsupported && !g.checkError ? `<span class="p4-host-ok-tag">${_esc(_t("已是最新"))}</span>` : "")}
             </div>
-            ${state.gatewayUnsupported ? `<div class="p4-host-muted">${_esc(_t("当前网关版本暂不支持远程自更新检测，请在电脑端执行 mgy update 升级。"))}</div>` : `
+            ${state.gatewayUnsupported ? `<div class="p4-host-muted">${_esc(_t("当前网关版本暂不支持远程自更新检测，请在电脑端执行 agy update 升级。"))}</div>` : `
               <div class="p4-host-kv"><span>${_esc(_t("当前网关版本"))}</span><code class="tabular-nums">${_esc(gCur)}</code></div>
               ${gLatest ? `<div class="p4-host-kv"><span>${_esc(_t("最新可用版本"))}</span><code class="tabular-nums ${g?.updateAvailable ? "p4-host-ver-new" : ""}">${_esc(gLatest)}</code></div>` : (g?.checkError ? `<div class="p4-host-kv"><span>${_esc(_t("最新可用版本"))}</span><span class="p4-host-warn-text">${_esc(_t("检测失败"))}</span></div>` : "")}
               ${busy ? `<div class="p4-host-progress"><div class="ios-spinner" style="width:14px;height:14px;border-width:2px;"></div><span>${_esc(gwStageText())}</span></div>` : ""}
@@ -644,8 +644,8 @@
               ${state.gatewayNotice ? `<div class="p4-host-ok">${_esc(state.gatewayNotice)}</div>` : ""}
               ${state.gatewayErr ? `<div class="p4-host-err">${_esc(state.gatewayErr)}</div>` : ""}
               ${g?.updateAvailable && !busy ? (g.canSelfUpdate
-                ? `<button type="button" class="p3-mini-btn primary p4-host-action-btn onyx-btn-primary" id="p4-gw-apply">${_esc(_t("升级并重启 mgy 网关"))}</button>`
-                : `<div class="p4-warn-box">${_esc(g.cannotUpdateReason || _t("当前安装环境不支持一键覆盖，请在电脑端执行 mgy update 升级。"))}</div>`) : ""}
+                ? `<button type="button" class="p3-mini-btn primary p4-host-action-btn onyx-btn-primary" id="p4-gw-apply">${_esc(_t("升级并重启 agy 网关"))}</button>`
+                : `<div class="p4-warn-box">${_esc(g.cannotUpdateReason || _t("当前安装环境不支持一键覆盖，请在电脑端执行 agy update 升级。"))}</div>`) : ""}
             `}
           </div>
 
@@ -680,7 +680,7 @@
 
         document.getElementById("p4-gw-apply")?.addEventListener("click", async (e) => {
           const ok = await window.AgyModal.confirm({
-            title: _t("更新并重启 mgy 网关？"),
+            title: _t("更新并重启 agy 网关？"),
             message: _t("电脑端将下载校验最新版本并重启，期间会短暂断开重连，不会中断后台任务。"),
             confirmLabel: _t("升级并重启"),
             cancelLabel: _t("取消"),
@@ -704,11 +704,11 @@
               render();
               startGwPoll(prevVer, expectedVer);
             } else {
-              state.gatewayErr = res.error || _t("触发 mgy 网关更新失败");
+              state.gatewayErr = res.error || _t("触发 agy 网关更新失败");
               render();
             }
           } catch (err) {
-            state.gatewayErr = err.message || _t("触发 mgy 网关更新失败");
+            state.gatewayErr = err.message || _t("触发 agy 网关更新失败");
             render();
           }
         });
@@ -754,7 +754,7 @@
               clearInterval(this._gwUpdatePollTimer);
               this._gwUpdatePollTimer = null;
               state.gwWaitingReconnect = false;
-              state.gatewayErr = st.error || _t("mgy 网关更新失败");
+              state.gatewayErr = st.error || _t("agy 网关更新失败");
               render();
               return;
             }
@@ -766,8 +766,8 @@
               this._gwUpdatePollTimer = null;
               state.gwWaitingReconnect = false;
               state.gatewayNotice = cur && (sawRestarting || versionChanged || reachedExpected)
-                ? `${_t("mgy 网关已升级至")} v${cur}`
-                : (st.stageMessage || _t("mgy 网关更新完成"));
+                ? `${_t("agy 网关已升级至")} v${cur}`
+                : (st.stageMessage || _t("agy 网关更新完成"));
               try {
                 const fr = await fetch("/gateway/self/update?refresh=1");
                 if (fr.ok) state.gateway = await fr.json();

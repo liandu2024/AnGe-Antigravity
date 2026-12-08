@@ -744,11 +744,11 @@ func InspectSelfUpdateCapabilityForLang(targetPathOverride, currentVersion, lang
 	if IsHomebrewManagedPath(targetPath) {
 		cap.CanUpdate = false
 		cap.Reason = i18n.T5For(l,
-			"当前由 Homebrew 管理安装，请在电脑端执行 `brew upgrade mgy` 升级",
-			"目前由 Homebrew 管理安裝，請在電腦端執行 `brew upgrade mgy` 升級",
-			"Managed by Homebrew. Run `brew upgrade mgy` on your computer to upgrade.",
-			"Homebrew で管理されているため、PC側で `brew upgrade mgy` を実行して更新してください。",
-			"Homebrew tarafından yönetiliyor. Yükseltmek için bilgisayarınızda `brew upgrade mgy` çalıştırın.",
+			"当前由 Homebrew 管理安装，请在电脑端执行 `brew upgrade agy` 升级",
+			"目前由 Homebrew 管理安裝，請在電腦端執行 `brew upgrade agy` 升級",
+			"Managed by Homebrew. Run `brew upgrade agy` on your computer to upgrade.",
+			"Homebrew で管理されているため、PC側で `brew upgrade agy` を実行して更新してください。",
+			"Homebrew tarafından yönetiliyor. Yükseltmek için bilgisayarınızda `brew upgrade agy` çalıştırın.",
 		)
 		return cap
 	}
@@ -767,20 +767,20 @@ func InspectSelfUpdateCapabilityForLang(targetPathOverride, currentVersion, lang
 		cap.CanUpdate = false
 		if runtime.GOOS != "windows" {
 			cap.Reason = i18n.Sprintf5For(l,
-				"目录 %s 无写入权限，请在电脑端执行 sudo mgy update",
-				"目錄 %s 無寫入權限，請在電腦端執行 sudo mgy update",
-				"Directory %s is not writable. Run `sudo mgy update` on your computer.",
-				"ディレクトリ %s に書き込み権限がありません。PCで `sudo mgy update` を実行してください。",
-				"%s dizini yazılabilir değil. Bilgisayarınızda `sudo mgy update` çalıştırın.",
+				"目录 %s 无写入权限，请在电脑端执行 sudo agy update",
+				"目錄 %s 無寫入權限，請在電腦端執行 sudo agy update",
+				"Directory %s is not writable. Run `sudo agy update` on your computer.",
+				"ディレクトリ %s に書き込み権限がありません。PCで `sudo agy update` を実行してください。",
+				"%s dizini yazılabilir değil. Bilgisayarınızda `sudo agy update` çalıştırın.",
 				targetDir,
 			)
 		} else {
 			cap.Reason = i18n.Sprintf5For(l,
-				"目录 %s 无写入权限，请以管理员身份执行 mgy update",
-				"目錄 %s 無寫入權限，請以管理員身分執行 mgy update",
-				"Directory %s is not writable. Run `mgy update` as Administrator.",
-				"ディレクトリ %s に書き込み権限がありません。管理者権限で `mgy update` を実行してください。",
-				"%s dizini yazılabilir değil. Yönetici olarak `mgy update` çalıştırın.",
+				"目录 %s 无写入权限，请以管理员身份执行 agy update",
+				"目錄 %s 無寫入權限，請以管理員身分執行 agy update",
+				"Directory %s is not writable. Run `agy update` as Administrator.",
+				"ディレクトリ %s に書き込み権限がありません。管理者権限で `agy update` を実行してください。",
+				"%s dizini yazılabilir değil. Yönetici olarak `agy update` çalıştırın.",
 				targetDir,
 			)
 		}
@@ -1203,9 +1203,9 @@ func extractBinary(archivePath, destPath, goos string) error {
 func isCandidateBinaryName(name, goos string) bool {
 	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	if goos == "windows" {
-		return strings.EqualFold(base, "mgy.exe") || strings.EqualFold(base, "gateway.exe")
+		return strings.EqualFold(base, "agy.exe") || strings.EqualFold(base, "mgy.exe") || strings.EqualFold(base, "gateway.exe")
 	}
-	return base == "mgy" || base == "gateway"
+	return base == "agy" || base == "mgy" || base == "gateway"
 }
 
 func extractBinaryFromTarGz(archivePath, destPath, goos string) error {

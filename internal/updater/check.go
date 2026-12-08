@@ -23,15 +23,16 @@ const (
 type updateCheckCache struct {
 	CheckedAt time.Time `json:"checked_at"`
 	LatestTag string    `json:"latest_tag"`
+	Repo      string    `json:"repo,omitempty"`
 }
 
 // CheckLatestCached returns the latest release tag using a short-lived local cache (15m)
 // unless force is true. If a live refresh fails, any previously cached tag is still returned
 // alongside the error so callers can degrade gracefully offline.
 func CheckLatestCached(ctx context.Context, currentVersion string, force bool, opts Options) (string, time.Time, error) {
+	o := opts.withDefaults()
 	cachePath := filepath.Join(config.GetDataDir(), "update_check.json")
-	return checkLatestWithCache(ctx, currentVersion, cachePath, time.Now(), interactiveCheckInterval, force, func(c context.Context) (string, error) {
-		o := opts
+	return checkLatestWithCache(ctx, currentVersion, o.Repo, cachePath, time.Now(), interactiveCheckInterval, force, func(c context.Context) (string, error) {
 		if o.CurrentVersion == "" {
 			o.CurrentVersion = currentVersion
 		}
@@ -49,12 +50,14 @@ func SaveCachedLatestTag(latestTag string) {
 	saveUpdateCheckCache(cachePath, updateCheckCache{
 		CheckedAt: time.Now().UTC(),
 		LatestTag: tag,
+		Repo:      RepoFromEnv(),
 	})
 }
 
 func checkLatestWithCache(
 	ctx context.Context,
 	currentVersion string,
+	repo string,
 	cachePath string,
 	now time.Time,
 	ttl time.Duration,
@@ -64,6 +67,10 @@ func checkLatestWithCache(
 	var cached updateCheckCache
 	if data, err := os.ReadFile(cachePath); err == nil {
 		_ = json.Unmarshal(data, &cached)
+	}
+	repoMatches := repo == "" || cached.Repo == repo
+	if !repoMatches {
+		cached = updateCheckCache{}
 	}
 	if !force && cached.LatestTag != "" && !cached.CheckedAt.IsZero() && now.Sub(cached.CheckedAt) < ttl {
 		return cached.LatestTag, cached.CheckedAt, nil
@@ -84,6 +91,7 @@ func checkLatestWithCache(
 	saveUpdateCheckCache(cachePath, updateCheckCache{
 		CheckedAt: checkedAt,
 		LatestTag: latestTag,
+		Repo:      repo,
 	})
 	return latestTag, checkedAt, nil
 }
@@ -122,10 +130,10 @@ func StartBackgroundUpdateCheck(ctx context.Context, currentVersion string) {
 			return FetchLatestTag(fctx, Options{CurrentVersion: currentVersion})
 		})
 		if hasUpdate {
-			upgradeCmd := "mgy update"
+			upgradeCmd := "agy update"
 			if resolved, err := ResolveExecutablePath(""); err == nil {
 				if IsHomebrewManagedPath(resolved) {
-					upgradeCmd = "brew upgrade mgy"
+					upgradeCmd = "brew upgrade agy"
 				} else if IsWinGetManagedPath(resolved) {
 					upgradeCmd = "winget upgrade AnGe.Antigravity"
 				}
@@ -143,9 +151,10 @@ func checkForUpdateWithCache(
 	fetchFn func(context.Context) (string, error),
 ) (string, bool) {
 	var cached updateCheckCache
+	curRepo := RepoFromEnv()
 	if data, err := os.ReadFile(cachePath); err == nil {
 		if err := json.Unmarshal(data, &cached); err == nil {
-			if cached.LatestTag != "" && !cached.CheckedAt.IsZero() && now.Sub(cached.CheckedAt) < backgroundCheckInterval {
+			if cached.Repo == curRepo && cached.LatestTag != "" && !cached.CheckedAt.IsZero() && now.Sub(cached.CheckedAt) < backgroundCheckInterval {
 				return cached.LatestTag, IsNewer(cached.LatestTag, currentVersion)
 			}
 		}
@@ -163,6 +172,7 @@ func checkForUpdateWithCache(
 	saveUpdateCheckCache(cachePath, updateCheckCache{
 		CheckedAt: now.UTC(),
 		LatestTag: latestTag,
+		Repo:      curRepo,
 	})
 	return latestTag, IsNewer(latestTag, currentVersion)
 }

@@ -816,7 +816,7 @@ fun HostUpdatesSubpageContent(
                     if (st.state == "failed") {
                         isApplyingGateway = false
                         isWaitingGatewayReconnect = false
-                        gatewayErrorMsg = st.error?.takeIf { it.isNotBlank() } ?: "mgy 网关更新失败".loc
+                        gatewayErrorMsg = st.error?.takeIf { it.isNotBlank() } ?: "agy 网关更新失败".loc
                         onStatusUpdated?.invoke(desktopStatus, st)
                         return@launch
                     }
@@ -828,9 +828,9 @@ fun HostUpdatesSubpageContent(
                         isApplyingGateway = false
                         isWaitingGatewayReconnect = false
                         gatewayResultNotice = if (cur.isNotBlank() && (sawRestarting || versionChanged || reachedExpected)) {
-                            "mgy 网关已升级至 v%s".loc(cur)
+                            "agy 网关已升级至 v%s".loc(cur)
                         } else {
-                            st.stageMessage?.takeIf { it.isNotBlank() } ?: "mgy 网关更新完成".loc
+                            st.stageMessage?.takeIf { it.isNotBlank() } ?: "agy 网关更新完成".loc
                         }
                         val refreshed = api.fetchGatewaySelfUpdateStatus(refresh = true).getOrNull()
                         if (refreshed != null) {
@@ -949,16 +949,16 @@ fun HostUpdatesSubpageContent(
     val heroSubtitle: String? = when {
         isLoading && !hasAnyLoadedData -> null
         bothFailed -> null
-        isWaitingGatewayReconnect -> "mgy 网关正在重启并恢复连接，请稍候".loc
+        isWaitingGatewayReconnect -> "agy 网关正在重启并恢复连接，请稍候".loc
         desktopStatus?.updateAvailable == true && gatewayStatus?.updateAvailable == true ->
-            "Antigravity 桌面端与 mgy 网关均有新版本".loc
+            "Antigravity 桌面端与 agy 网关均有新版本".loc
         desktopStatus?.updateAvailable == true ->
             if (dLatest != null) "桌面端可升级至 %s".loc(dLatest) else "检测到可用的桌面端新版本".loc
         gatewayStatus?.updateAvailable == true ->
-            if (gLatest != null) "mgy 网关可升级至 %s".loc(gLatest) else "检测到可用的 mgy 网关新版本".loc
+            if (gLatest != null) "agy 网关可升级至 %s".loc(gLatest) else "检测到可用的 agy 网关新版本".loc
         desktopStatus != null && gatewayStatus != null ->
-            "宿主机 Antigravity 与 mgy 网关均已是最新版本".loc
-        gatewayStatus != null -> "宿主机 mgy 网关已是最新版本".loc
+            "宿主机 Antigravity 与 agy 网关均已是最新版本".loc
+        gatewayStatus != null -> "宿主机 agy 网关已是最新版本".loc
         desktopStatus != null -> "宿主机 Antigravity 已是最新版本".loc
         else -> null
     }
@@ -971,7 +971,7 @@ fun HostUpdatesSubpageContent(
         gatewayStatus?.state == "verifying" -> "正在校验文件完整性...".loc
         gatewayStatus?.state == "replacing" -> "正在替换网关程序...".loc
         gatewayStatus?.state == "restarting" -> "正在重启网关并自动重连...".loc
-        else -> "正在更新 mgy 网关...".loc
+        else -> "正在更新 agy 网关...".loc
     }
 
     Column(
@@ -1186,7 +1186,7 @@ fun HostUpdatesSubpageContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "mgy 网关".loc,
+                        text = "agy 网关".loc,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textSecondary
@@ -1207,7 +1207,7 @@ fun HostUpdatesSubpageContent(
 
                 if (gatewayUnsupported) {
                     Text(
-                        text = "当前网关版本暂不支持远程自更新检测，请在电脑端执行 mgy update 升级。".loc,
+                        text = "当前网关版本暂不支持远程自更新检测，请在电脑端执行 agy update 升级。".loc,
                         fontSize = 13.sp,
                         color = colors.textSecondary,
                         modifier = Modifier
@@ -1329,7 +1329,7 @@ fun HostUpdatesSubpageContent(
                                 colors = onyxPrimaryButtonColors()
                             ) {
                                 Text(
-                                    text = "升级并重启 mgy 网关".loc,
+                                    text = "升级并重启 agy 网关".loc,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1337,7 +1337,7 @@ fun HostUpdatesSubpageContent(
                         } else {
                             Text(
                                 text = gatewayStatus?.cannotUpdateReason?.takeIf { it.isNotBlank() }
-                                    ?: "当前安装环境不支持一键覆盖，请在电脑端执行 mgy update 升级。".loc,
+                                    ?: "当前安装环境不支持一键覆盖，请在电脑端执行 agy update 升级。".loc,
                                 fontSize = 13.sp,
                                 color = colors.accentOrange,
                                 modifier = Modifier
@@ -1435,10 +1435,10 @@ fun HostUpdatesSubpageContent(
             tonalElevation = 0.dp,
             titleContentColor = colors.textPrimary,
             textContentColor = colors.textSecondary,
-            title = { Text("确认更新并重启 mgy 网关？".loc, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("确认更新并重启 agy 网关？".loc, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "电脑端将下载校验最新 mgy 网关并重启，期间手机会短暂断开并自动恢复连接。".loc,
+                    "电脑端将下载校验最新 agy 网关并重启，期间手机会短暂断开并自动恢复连接。".loc,
                     fontSize = 13.sp,
                     color = colors.textSecondary
                 )
@@ -1459,12 +1459,12 @@ fun HostUpdatesSubpageContent(
                                         startPollingGateway(previousVersion = prevVer, expectedVersion = expectedVer)
                                     } else {
                                         isApplyingGateway = false
-                                        gatewayErrorMsg = resp.error ?: "触发 mgy 网关更新失败".loc
+                                        gatewayErrorMsg = resp.error ?: "触发 agy 网关更新失败".loc
                                     }
                                 }
                                 ?.onFailure {
                                     isApplyingGateway = false
-                                    gatewayErrorMsg = it.message ?: "触发 mgy 网关更新失败".loc
+                                    gatewayErrorMsg = it.message ?: "触发 agy 网关更新失败".loc
                                 }
                         }
                     },

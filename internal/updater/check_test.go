@@ -20,31 +20,39 @@ func TestCheckLatestWithCache_TTLForceAndOfflineFallback(t *testing.T) {
 		}
 	}
 
+	const repo = "liandu2024/AnGe-Antigravity"
+
 	// 1. Cold cache fetches live
-	tag, _, err := checkLatestWithCache(context.Background(), "1.2.7", cachePath, t0, 15*time.Minute, false, fetchOK("v1.2.8"))
+	tag, _, err := checkLatestWithCache(context.Background(), "1.2.7", repo, cachePath, t0, 15*time.Minute, false, fetchOK("v1.2.8"))
 	if err != nil || tag != "v1.2.8" || calls != 1 {
 		t.Fatalf("cold fetch failed: tag=%q err=%v calls=%d", tag, err, calls)
 	}
 
 	// 2. Within TTL hits cache without calling fetch
-	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", cachePath, t0.Add(5*time.Minute), 15*time.Minute, false, fetchOK("v1.2.9"))
+	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", repo, cachePath, t0.Add(5*time.Minute), 15*time.Minute, false, fetchOK("v1.2.9"))
 	if err != nil || tag != "v1.2.8" || calls != 1 {
 		t.Fatalf("cache hit expected: tag=%q err=%v calls=%d", tag, err, calls)
 	}
 
 	// 3. Force=true bypasses cache and updates it
-	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", cachePath, t0.Add(6*time.Minute), 15*time.Minute, true, fetchOK("v1.2.9"))
+	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", repo, cachePath, t0.Add(6*time.Minute), 15*time.Minute, true, fetchOK("v1.2.9"))
 	if err != nil || tag != "v1.2.9" || calls != 2 {
 		t.Fatalf("force refresh expected: tag=%q err=%v calls=%d", tag, err, calls)
 	}
 
 	// 4. Offline error still returns previously cached tag alongside error
-	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", cachePath, t0.Add(30*time.Minute), 15*time.Minute, false, func(context.Context) (string, error) {
+	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", repo, cachePath, t0.Add(30*time.Minute), 15*time.Minute, false, func(context.Context) (string, error) {
 		calls++
 		return "", errors.New("dial tcp timeout")
 	})
 	if err == nil || tag != "v1.2.9" || calls != 3 {
 		t.Fatalf("offline fallback expected cached v1.2.9 + error: tag=%q err=%v calls=%d", tag, err, calls)
+	}
+
+	// 5. Different repo invalidates stale cache from another repository
+	tag, _, err = checkLatestWithCache(context.Background(), "1.2.7", "other/repo", cachePath, t0.Add(31*time.Minute), 15*time.Minute, false, fetchOK("v2.0.0"))
+	if err != nil || tag != "v2.0.0" || calls != 4 {
+		t.Fatalf("repo switch should invalidate cache: tag=%q err=%v calls=%d", tag, err, calls)
 	}
 }
 

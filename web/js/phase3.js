@@ -314,7 +314,7 @@
           body: JSON.stringify({ cascadeId: cid, mode: normalized }),
         });
         if (res.status === 404) {
-          throw new Error(tr("当前网关版本不支持单会话权限，请先更新本机 mgy 网关"));
+          throw new Error(tr("当前网关版本不支持单会话权限，请先更新本机 agy 网关"));
         }
         const st = await res.json();
         if (!res.ok || st.ok === false) throw new Error(st.error || tr("切换失败"));
@@ -353,7 +353,7 @@
         body: JSON.stringify({ cascadeId: cid, mode: normalized }),
       });
       if (res.status === 404) {
-        throw new Error(tr("当前网关版本不支持单会话权限，请先更新本机 mgy 网关"));
+        throw new Error(tr("当前网关版本不支持单会话权限，请先更新本机 agy 网关"));
       }
       const st = await res.json();
       if (!res.ok || st.ok === false) {

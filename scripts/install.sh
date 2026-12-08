@@ -531,11 +531,14 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
     # HIGH-02: 仅定向流式提取单一目标二进制文件，绝不全量解压归档（防止路径穿越与软链接逃逸）
     if [ "${PKG_EXT}" = "zip" ]; then
         if command -v unzip >/dev/null 2>&1; then
-            unzip -p "${PKG_FILE}" "${BIN_NAME}" > "${STAGED_BIN}"
+            ZIP_MEMBER="$(unzip -Z1 "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            [ -n "${ZIP_MEMBER}" ] && unzip -p "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         elif command -v tar.exe >/dev/null 2>&1; then
-            tar.exe -xOf "${PKG_FILE}" "${BIN_NAME}" > "${STAGED_BIN}"
+            ZIP_MEMBER="$(tar.exe -tf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            [ -n "${ZIP_MEMBER}" ] && tar.exe -xOf "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         elif command -v tar >/dev/null 2>&1; then
-            tar -xOf "${PKG_FILE}" "${BIN_NAME}" > "${STAGED_BIN}"
+            ZIP_MEMBER="$(tar -tf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            [ -n "${ZIP_MEMBER}" ] && tar -xOf "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         else
             msg \
                 "❌ 未找到安全的 zip 单文件提取工具 (unzip / tar)。" \
@@ -544,12 +547,12 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
             exit 1
         fi
     else
-        TAR_MEMBER="$(tar -tzf "${PKG_FILE}" | grep -E '(^|/)(mgy|gateway)$' | head -n 1 || true)"
+        TAR_MEMBER="$(tar -tzf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)$' | head -n 1 || true)"
         if [ -z "${TAR_MEMBER}" ]; then
             msg \
-                "❌ 归档中未找到合法的 mgy 可执行文件条目。" \
-                "❌ Valid mgy binary entry not found in archive." \
-                "❌ アーカイブ内に有効な mgy 実行ファイルが見つかりませんでした。"
+                "❌ 归档中未找到合法的 agy 可执行文件条目。" \
+                "❌ Valid agy binary entry not found in archive." \
+                "❌ アーカイブ内に有効な agy 実行ファイルが見つかりませんでした。"
             exit 1
         fi
         tar -xOzf "${PKG_FILE}" "${TAR_MEMBER}" > "${STAGED_BIN}"

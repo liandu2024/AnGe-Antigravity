@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -122,30 +121,9 @@ func (p *Proxy) SetSelfRestartFunc(fn func(binaryPath string), mode string) {
 	p.selfRestartMode = strings.TrimSpace(mode)
 }
 
-func isOfficialSelfUpdateUnlocked() bool {
-	v := strings.TrimSpace(os.Getenv("MGY_ALLOW_OFFICIAL_SELF_UPDATE"))
-	return v == "1" || strings.EqualFold(v, "true")
-}
-
-func customBuildSelfUpdateBlockedReason(lang string) string {
-	return i18n.T5For(lang,
-		"当前为本地定制构建版（AnGe-Gravity），已禁用官方在线覆盖更新以保护本地改动；请在电脑端通过源码手动更新（设置 MGY_ALLOW_OFFICIAL_SELF_UPDATE=1 可解除限制）",
-		"目前為本機客製建置版（AnGe-Gravity），已停用官方線上覆蓋更新以保護本機修改；請在電腦端透過原始碼手動更新（設定 MGY_ALLOW_OFFICIAL_SELF_UPDATE=1 可解除限制）",
-		"This is a local custom build (AnGe-Gravity); official online self-update is disabled to protect local customizations. Please update manually on your computer from source (set MGY_ALLOW_OFFICIAL_SELF_UPDATE=1 to override).",
-		"これはローカルカスタムビルド（AnGe-Gravity）のため、ローカル変更を保護する目的で公式オンライン自動更新は無効化されています。PCでソースから手動更新してください（MGY_ALLOW_OFFICIAL_SELF_UPDATE=1 で解除可能）。",
-		"Bu yerel bir özel derlemedir (AnGe-Gravity); yerel değişiklikleri korumak için resmi çevrimiçi otomatik güncelleme devre dışıdır. Lütfen bilgisayarınızda kaynak koddan manuel güncelleyin (MGY_ALLOW_OFFICIAL_SELF_UPDATE=1 ile açılabilir).",
-	)
-}
-
 func (p *Proxy) inspectSelfUpdateCapability(curVer, lang string) updater.SelfUpdateCapability {
 	if p.selfUpdateCapFn != nil {
 		return p.selfUpdateCapFn(curVer)
-	}
-	if norm := updater.NormalizeVersion(curVer); norm != "" && !strings.EqualFold(norm, "dev") && !isOfficialSelfUpdateUnlocked() {
-		return updater.SelfUpdateCapability{
-			CanUpdate: false,
-			Reason:    customBuildSelfUpdateBlockedReason(lang),
-		}
 	}
 	return updater.InspectSelfUpdateCapabilityForLang("", curVer, lang)
 }

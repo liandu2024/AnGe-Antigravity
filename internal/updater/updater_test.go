@@ -291,8 +291,8 @@ func TestInspectSelfUpdateCapabilityForLang_FourLocales(t *testing.T) {
 			t.Errorf("InspectSelfUpdateCapabilityForLang(go-build, %q) = %+v, want %q", tc.lang, capRun, tc.wantGoRun)
 		}
 		capBrew := InspectSelfUpdateCapabilityForLang("/opt/homebrew/Cellar/mgy/1.3.0/bin/mgy", "1.3.0", tc.lang)
-		if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade mgy") {
-			t.Errorf("InspectSelfUpdateCapabilityForLang(Cellar, %q) = %+v, want brew upgrade mgy", tc.lang, capBrew)
+		if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade agy") {
+			t.Errorf("InspectSelfUpdateCapabilityForLang(Cellar, %q) = %+v, want brew upgrade agy", tc.lang, capBrew)
 		}
 	}
 }
@@ -357,7 +357,7 @@ func TestIsHomebrewManagedPath_AndSymlinkRegression(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 	capBrew := InspectSelfUpdateCapabilityForLang(brewSymlink, "1.3.0", "en")
-	if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade mgy") {
+	if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade agy") {
 		t.Fatalf("Cellar-backed symlink should be detected as Homebrew-managed, got %+v", capBrew)
 	}
 }
