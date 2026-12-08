@@ -7256,20 +7256,29 @@ body.font-comfortable pre, body.font-comfortable code {
 /* Segmented Control in Sheets */
 .sheet-segmented-bar {
   display: flex;
+  align-items: center;
+  height: 36px;
   background: rgba(120, 120, 128, 0.12);
   border-radius: var(--agy-radius-field);
   padding: 3px;
+  gap: 2px;
   margin: 10px 16px 14px;
+  box-sizing: border-box;
 }
 .sheet-segment-btn {
   flex: 1;
+  height: 100%;
   border: none;
   background: transparent;
-  padding: 6px 8px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: var(--agy-text-compact);
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   color: var(--ios-secondary-label, #8e8e93);
   cursor: pointer;
   transition: all 0.2s ease;
@@ -12148,21 +12157,29 @@ dialog::backdrop {
 }
 .p4-seg-bar {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  height: 36px;
+  gap: 2px;
   padding: 3px;
   margin: 8px 16px 4px;
   border-radius: var(--agy-radius-field);
   background: var(--ios-tertiary-bg, rgba(120, 120, 128, 0.14));
+  box-sizing: border-box;
 }
 .p4-seg-btn {
   flex: 1;
+  height: 100%;
   border: none;
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   background: transparent;
   color: var(--ios-secondary-label);
   font-size: var(--agy-text-compact);
   font-weight: 500;
-  padding: 6px 8px;
+  line-height: 1;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 .p4-seg-btn.active {
@@ -12741,19 +12758,27 @@ dialog::backdrop {
 .lp-config-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  align-items: stretch;
+  height: 36px;
+  gap: 2px;
   padding: 3px;
   border-radius: var(--agy-radius-field);
   background: var(--ios-secondary-bg);
+  box-sizing: border-box;
 }
 .lp-config-tab {
+  height: 100%;
   border: none;
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
-  padding: 7px 4px;
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   color: var(--ios-secondary-label);
   font-size: var(--agy-text-compact);
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   min-width: 0;
   overflow: hidden;

@@ -3580,25 +3580,33 @@ html[data-ios-standalone="1"] #view-conversations.agy-sidebar {
 .agy-mp-effort-seg {
   display: flex;
   align-items: center;
-  gap: 3px;
+  height: 36px;
+  gap: 2px;
   padding: 3px;
   border-radius: var(--agy-radius-field);
   background-color: var(--agy-surface);
   border: 1px solid var(--agy-border);
+  box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .agy-mp-effort-opt {
   flex: 1 1 auto;
   min-width: 0;
-  height: 30px;
+  height: 100%;
+  min-height: 0;
   padding: 0 6px;
-  border: none;
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  border: 1px solid transparent;
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   background: transparent;
   color: var(--agy-fg-secondary);
   font-size: var(--agy-text-sm);
   font-weight: var(--agy-weight-medium);
+  line-height: 1;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -5429,38 +5437,46 @@ html[data-ios-standalone="1"] .swarm-page-header {
 .swarm-graph-seg {
   display: inline-flex;
   align-items: center;
+  height: 36px;
   gap: 2px;
   padding: 3px;
   background-color: var(--agy-muted);
   border: 1px solid var(--agy-border);
   border-radius: var(--agy-radius-field);
+  box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .swarm-graph-seg-btn {
   appearance: none;
-  border: none;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--agy-fg-muted);
   font-family: var(--agy-font-sans);
   font-size: var(--agy-text-sm);
   font-weight: var(--agy-weight-medium);
+  line-height: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 5px 10px;
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  padding: 0 10px;
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .swarm-graph-seg-btn.active {
   background-color: var(--agy-surface);
   color: var(--agy-fg);
   font-weight: var(--agy-weight-semibold);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  border-color: var(--agy-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 .swarm-graph-meta-actions {
@@ -6176,23 +6192,31 @@ html[data-ios-standalone="1"] .swarm-page-header {
 
 .agy-radius-presets.settings-segmented {
   width: 100%;
+  height: 36px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   padding: 3px;
-  gap: 3px;
+  gap: 2px;
   border-radius: var(--agy-radius-field);
   background-color: var(--agy-muted);
   border: 1px solid var(--agy-border);
+  box-sizing: border-box;
 }
 
 .agy-radius-presets .settings-seg-btn {
   width: 100%;
-  min-height: var(--agy-btn-h);
-  height: var(--agy-btn-h);
+  min-height: 0;
+  height: 100%;
   padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: var(--agy-text-compact);
   font-weight: var(--agy-weight-medium);
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   color: var(--agy-fg-secondary);
   text-align: center;
   overflow: hidden;
@@ -6203,7 +6227,8 @@ html[data-ios-standalone="1"] .swarm-page-header {
   background-color: var(--agy-surface);
   color: var(--agy-fg);
   font-weight: var(--agy-weight-semibold);
-  box-shadow: var(--agy-shadow-card);
+  border-color: var(--agy-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 .agy-radius-stepper-row {
@@ -10184,7 +10209,7 @@ input.ios-switch-input:disabled {
   background-color: var(--agy-action-fg);
 }
 
-/* Unified Segmented Controls */
+/* Unified Segmented Controls (compact 3px track inset + uniform 36px height) */
 .onyx-seg-bar,
 .quota-seg-control,
 .sheet-segmented-bar,
@@ -10194,12 +10219,14 @@ input.ios-switch-input:disabled {
 .p3-tabs {
   display: flex;
   align-items: center;
-  gap: var(--agy-card-gap);
-  padding: var(--agy-card-pad);
-  border-radius: var(--agy-radius-card);
+  height: 36px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--agy-radius-field);
   background-color: var(--agy-surface-muted);
   border: 1px solid var(--agy-border);
   box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .onyx-seg-bar,
@@ -10207,7 +10234,7 @@ input.ios-switch-input:disabled {
 .sheet-segmented-bar,
 .changes-tabs,
 .p4-seg-bar {
-  margin: var(--agy-card-gap) var(--agy-card-gap) 0;
+  margin: var(--agy-card-gap) var(--agy-card-pad) 0;
 }
 
 .onyx-ctx-tabs,
@@ -10224,16 +10251,18 @@ input.ios-switch-input:disabled {
 .onyx-ctx-tab,
 .p3-tabs > button {
   flex: 1 1 0;
-  min-height: var(--agy-btn-h-sm);
-  padding: 0 var(--agy-btn-pad-x-sm);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: var(--agy-radius-field);
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
   background-color: transparent;
   color: var(--agy-fg-muted);
   font-family: var(--agy-font-sans);
   font-size: var(--agy-text-compact);
   font-weight: var(--agy-weight-medium);
-  line-height: 1.25;
+  line-height: 1;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -10241,6 +10270,7 @@ input.ios-switch-input:disabled {
   gap: 5px;
   cursor: pointer;
   touch-action: manipulation;
+  box-sizing: border-box;
   transition: background-color 150ms var(--agy-ease), color 150ms var(--agy-ease), border-color 150ms var(--agy-ease), box-shadow 150ms var(--agy-ease);
 }
 
@@ -10275,28 +10305,42 @@ input.ios-switch-input:disabled {
   color: var(--agy-fg);
   font-weight: var(--agy-weight-semibold);
   border-color: var(--agy-border);
-  box-shadow: var(--agy-shadow-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 .settings-segmented {
+  height: 36px;
   background-color: var(--agy-surface-muted);
   border: 1px solid var(--agy-border);
-  padding: 2px;
+  padding: 3px;
+  gap: 2px;
   border-radius: var(--agy-radius-field);
+  box-sizing: border-box;
+  flex-shrink: 0;
 }
 
 .settings-seg-btn {
+  height: 100%;
+  min-height: 0;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--agy-fg-muted);
   font-size: var(--agy-text-compact);
   font-weight: var(--agy-weight-medium);
-  border-radius: max(0px, calc(var(--agy-radius-field) - 2px));
+  line-height: 1;
+  border-radius: max(0px, calc(var(--agy-radius-field) - 3px));
+  box-sizing: border-box;
 }
 
 .settings-seg-btn.active {
   background-color: var(--agy-surface);
   color: var(--agy-fg);
   font-weight: var(--agy-weight-semibold);
-  box-shadow: var(--agy-shadow-card);
+  border-color: var(--agy-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 /* --- 6.3 Page 1: Settings Center (#sheet-settings) --- */
