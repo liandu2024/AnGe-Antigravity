@@ -946,7 +946,7 @@ function renderQuotaSheet(data) {
             ${copySvg}<span class="onyx-btn-label">复制 GitHub 链接</span>
           </button>
           <button type="button" class="btn-copy-cockpit-cmd onyx-btn-secondary">
-            ${copySvg}<span class="onyx-btn-label">复制 mgy cockpit 命令</span>
+            ${copySvg}<span class="onyx-btn-label">复制 agy cockpit 命令</span>
           </button>
         </div>
         <details class="onyx-details">
@@ -956,7 +956,7 @@ function renderQuotaSheet(data) {
           </summary>
           <div class="onyx-details-body">
             <div>1. 下载安装：从 <a href="https://github.com/jlcodes99/cockpit-tools/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> 下载 Cockpit Tools 桌面端并登录备用账号；</div>
-            <div>2. 网关联动：在网关宿主机终端运行 <code class="onyx-code-pill" data-i18n-skip="1">mgy cockpit</code>，按回车一键开启 HTTP 报表服务与 Token 并重启；</div>
+            <div>2. 网关联动：在网关宿主机终端运行 <code class="onyx-code-pill" data-i18n-skip="1">agy cockpit</code>，按回车一键开启 HTTP 报表服务与 Token 并重启；</div>
             <div>3. 页面刷新：刷新配额面板，即可在此处查看所有账号额度并自由切换。</div>
           </div>
         </details>
@@ -999,7 +999,7 @@ function renderQuotaSheet(data) {
       const cmdBtn = hint.querySelector(".btn-copy-cockpit-cmd");
       if (cmdBtn) {
         cmdBtn.addEventListener("click", () => {
-          copyWithFeedback(cmdBtn, "mgy cockpit", "已复制命令 ✓");
+          copyWithFeedback(cmdBtn, "agy cockpit", "已复制命令 ✓");
         });
       }
       otherContainer.appendChild(hint);
