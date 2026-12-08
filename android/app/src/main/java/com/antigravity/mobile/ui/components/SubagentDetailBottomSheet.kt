@@ -1,0 +1,425 @@
+package com.antigravity.mobile.ui.components
+
+import com.antigravity.mobile.ui.util.loc
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.LiveHelp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import com.antigravity.mobile.data.model.BrowserSubagentResponse
+import com.antigravity.mobile.data.model.SubagentItem
+import com.antigravity.mobile.data.service.ApiClient
+import com.antigravity.mobile.data.service.fetchBrowserSubagent
+import com.antigravity.mobile.data.service.sendSubagentMessage
+import com.antigravity.mobile.data.service.skipBrowserSubagent
+import com.antigravity.mobile.data.service.whitelistBrowserUrl
+import com.antigravity.mobile.ui.theme.AntigravityTheme
+import com.antigravity.mobile.ui.theme.LocalOnyxRadius
+import com.antigravity.mobile.ui.theme.withTabularNums
+import com.antigravity.mobile.ui.util.rememberHaptic
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 工作流子智能体原位详情半屏抽屉 (SubagentDetailBottomSheet)。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubagentDetailBottomSheet(
+    subagent: SubagentItem,
+    onDismissRequest: () -> Unit,
+    onStopSubagent: (suspend (SubagentItem) -> Unit)? = null,
+    onAskBtw: ((String) -> Unit)? = null
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val colors = AntigravityTheme.colors
+    val onyxRadius = LocalOnyxRadius.current
+    val context = LocalContext.current
+    val haptic = rememberHaptic()
+    val scope = rememberCoroutineScope()
+    var isStopping by remember { mutableStateOf(false) }
+    var didCopySessionId by remember { mutableStateOf(false) }
+    var copyResetJob by remember { mutableStateOf<Job?>(null) }
+    val isRunning = subagent.isRunning
+    val isBrowser = (subagent.typeName ?: "").contains("browser", ignoreCase = true)
+    var messageInput by remember { mutableStateOf("") }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
+    var browserState by remember { mutableStateOf<BrowserSubagentResponse?>(null) }
+    var showBrowserViewer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(subagent.conversationId, isBrowser) {
+        if (isBrowser && subagent.conversationId.isNotBlank()) {
+            ApiClient.defaultInstance?.fetchBrowserSubagent(subagent.conversationId)?.onSuccess {
+                browserState = it
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = colors.background,
+        tonalElevation = 0.dp,
+        dragHandle = null,
+        shape = onyxRadius.panelTopShape
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = 24.dp)
+        ) {
+            SheetGrabHandle(color = colors.textMuted.copy(alpha = 0.30f))
+            OnyxSheetHeader(
+                title = subagent.displayName,
+                subtitle = buildString {
+                    append(if (isRunning) "执行中".loc else "已完成".loc)
+                    if ((subagent.stepCount ?: 0) > 0) {
+                        append(" · ")
+                        append("%d 步".loc(subagent.stepCount ?: 0))
+                    }
+                },
+                titleBadge = subagent.modelBadgeText?.takeIf { it.isNotBlank() }?.let { badge ->
+                    {
+                        val rawLower = (subagent.runtimeModel ?: subagent.modelTier ?: "").lowercase()
+                        val isHighTier = rawLower.contains("pro") || rawLower.contains("neon") || rawLower.contains("opus") || rawLower.contains("carbon")
+                        OnyxMonochromeBadge(text = badge, inverted = isHighTier)
+                    }
+                },
+                onDone = onDismissRequest
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+            // Prompt Section
+            subagent.prompt?.takeIf { it.isNotBlank() }?.let { prompt ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OnyxSectionHeader(
+                        title = "分配指令 (Initial Prompt)".loc,
+                        trailing = if (onAskBtw != null) {
+                            {
+                                OnyxOutlineActionButton(
+                                    label = "旁路快问".loc,
+                                    icon = Icons.AutoMirrored.Outlined.LiveHelp,
+                                    compact = true,
+                                    onClick = {
+                                        onDismissRequest()
+                                        onAskBtw(prompt)
+                                    }
+                                )
+                            }
+                        } else null
+                    )
+
+                    OnyxGroupedCard(contentPadding = PaddingValues(14.dp)) {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+            }
+
+            // Metadata info
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OnyxSectionHeader(title = "运行时元数据".loc)
+
+                OnyxGroupedCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("智能体类型".loc, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(end = 8.dp))
+                            Text(
+                                text = subagent.typeName ?: "self",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        subagent.runtimeModel?.trim()?.takeIf { it.isNotEmpty() }?.let { rt ->
+                            OnyxHairlineDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("实际模型".loc, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(end = 8.dp))
+                                val suffix = subagent.requestedTierDisplay?.let { " (${"请求".loc}: $it)" } ?: ""
+                                Text(
+                                    text = "$rt$suffix",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                        }
+                        OnyxHairlineDivider()
+                        val trimmedConvId = subagent.conversationId.trim()
+                        if (trimmedConvId.isEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("会话 ID".loc, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(end = 8.dp))
+                                Text(
+                                    text = "未生成".loc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(onyxRadius.fieldShape)
+                                    .clickable {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Conversation ID", trimmedConvId))
+                                        haptic.light()
+                                        didCopySessionId = true
+                                        copyResetJob?.cancel()
+                                        copyResetJob = scope.launch {
+                                            delay(1500L)
+                                            didCopySessionId = false
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("会话 ID".loc, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(end = 8.dp))
+                                Row(
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = trimmedConvId,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        imageVector = if (didCopySessionId) Icons.Default.Check else Icons.Default.ContentCopy,
+                                        contentDescription = "复制会话 ID".loc,
+                                        tint = if (didCopySessionId) colors.accentGreen else colors.textSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Browser Subagent Live View / Takeover / Skip / Whitelist
+            if (isBrowser) {
+                val b = browserState
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "浏览器实时画布".loc,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        FilledTonalButton(
+                            onClick = { showBrowserViewer = true },
+                            shape = onyxRadius.fieldShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 30.dp)
+                        ) {
+                            Text("实时接管浏览器".loc, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    b?.url?.takeIf { it.isNotBlank() }?.let { url ->
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = colors.accentBlue
+                        )
+                    }
+                    b?.imageBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                        val bmp = remember(b64) {
+                            try {
+                                val pure = if (b64.contains(",")) b64.substringAfter(",") else b64
+                                val bytes = Base64.decode(pure, Base64.DEFAULT)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            } catch (_: Exception) { null }
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "浏览器截图".loc,
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(onyxRadius.fieldShape)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        b?.url?.takeIf { it.isNotBlank() }?.let { url ->
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        ApiClient.defaultInstance?.whitelistBrowserUrl(url)?.onSuccess {
+                                            actionNotice = "已添加到浏览器允许名单".loc
+                                        }
+                                    }
+                                },
+                                shape = onyxRadius.fieldShape
+                            ) {
+                                Text("加白名单".loc, fontSize = 12.sp)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    ApiClient.defaultInstance?.skipBrowserSubagent(subagent.conversationId)?.onSuccess {
+                                        actionNotice = "已请求跳过此步骤".loc
+                                    }
+                                }
+                            },
+                            shape = onyxRadius.fieldShape
+                        ) {
+                            Text("跳过此步".loc, color = colors.accentOrange, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Mid-run SendAgentMessage box
+            if (subagent.conversationId.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "向子代理发送指示".loc,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textSecondary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = messageInput,
+                            onValueChange = { messageInput = it },
+                            placeholder = { Text("中途插话 / 补充要求…".loc, fontSize = 13.sp) },
+                            singleLine = true,
+                            shape = onyxRadius.fieldShape,
+                            colors = onyxOutlinedTextFieldColors(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val txt = messageInput.trim()
+                                if (txt.isNotEmpty()) {
+                                    messageInput = ""
+                                    scope.launch {
+                                        ApiClient.defaultInstance?.sendSubagentMessage(subagent.conversationId, txt)
+                                            ?.onSuccess { actionNotice = "指示已送达子代理".loc }
+                                            ?.onFailure { actionNotice = "发送失败: %s".loc(it.message.orEmpty()) }
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = "发送".loc, tint = colors.accentBlue)
+                        }
+                    }
+                    actionNotice?.let { note ->
+                        Text(note, style = MaterialTheme.typography.bodySmall, color = colors.accentGreen)
+                    }
+                }
+            }
+
+            // Stop Subagent Button (if running)
+            if (isRunning && onStopSubagent != null) {
+                Button(
+                    onClick = {
+                        haptic.heavy()
+                        isStopping = true
+                        // Coroutine launch
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = onyxRadius.fieldShape,
+                    colors = onyxDangerButtonColors(),
+                    enabled = !isStopping
+                ) {
+                    if (isStopping) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = Icons.Default.StopCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("终止该子代理".loc, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+            }
+        }
+    }
+
+    if (showBrowserViewer) {
+        BrowserViewerDialog(
+            initialUrl = browserState?.url,
+            onDismiss = { showBrowserViewer = false }
+        )
+    }
+}

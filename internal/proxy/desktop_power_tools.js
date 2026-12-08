@@ -1,0 +1,7522 @@
+(() => {
+  if (window.__MGY_DESKTOP_POWER_TOOLS_LOADED__) return;
+  window.__MGY_DESKTOP_POWER_TOOLS_LOADED__ = true;
+
+  const UI_LANG = String(window.__MGY_DESKTOP_LANG__ || "zh").toLowerCase();
+  const IS_ZH = UI_LANG === "zh" || UI_LANG === "zh-hans";
+  const IS_ZH_HANT = UI_LANG === "zh-hant";
+  const IS_JA = UI_LANG === "ja";
+  const IS_TR = UI_LANG === "tr";
+  const IS_EN = !IS_ZH && !IS_ZH_HANT && !IS_JA && !IS_TR;
+
+  // Crisp monochrome stroke SVGs matching Antigravity native icon weight (zero emojis anywhere)
+  const ICONS = {
+    toc: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>`,
+    up: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`,
+    down: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+    arrowDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>`,
+    toTop: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v13"/></svg>`,
+    toBottom: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14"/><path d="m18 11-6 6-6-6"/><path d="M12 17V4"/></svg>`,
+    chevronRight: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+    chevronDownSm: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+    chart: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+    settings: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+    refresh: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
+    close: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+    closeSm: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+    edit: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+    reply: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`,
+    compress: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+    search: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+    checkCircle: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+    bell: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,
+    alertCircle: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+    sfAll: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2.5" y1="4" x2="13.5" y2="4"/><line x1="2.5" y1="8" x2="11" y2="8"/><line x1="2.5" y1="12" x2="8.5" y2="12"/></svg>`,
+    sfRunning: `<svg class="mgy-ico-4dot" width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle class="d1" cx="5.2" cy="5.2" r="1.65"/><circle class="d2" cx="10.8" cy="5.2" r="1.65"/><circle class="d3" cx="10.8" cy="10.8" r="1.65"/><circle class="d4" cx="5.2" cy="10.8" r="1.65"/></svg>`,
+    sfWaiting: `<svg class="mgy-ico-wait" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.4" stroke="currentColor" stroke-width="1.45" stroke-opacity="0.72"/><circle class="mgy-wait-core" cx="8" cy="8" r="2.1" fill="currentColor"/></svg>`,
+    sfDraft: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.35 2.45a1.62 1.62 0 1 1 2.28 2.28L5.6 12.76 2.5 13.5l.74-3.1 8.11-7.95Z"/></svg>`,
+    sfDone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`,
+    sfError: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><line x1="8" y1="5.1" x2="8" y2="8.4"/><circle cx="8" cy="10.9" r="0.7" fill="currentColor" stroke="none"/></svg>`,
+    brandMark: `<svg width="18" height="18" viewBox="0 0 512 512" fill="none" aria-hidden="true"><g fill="currentColor" transform="translate(256 256) scale(1.32) translate(-256 -252)"><path d="M 256.00 98.16 C 312.43 98.16, 330.19 176.54, 349.00 254.91 C 362.59 321.79, 402.30 374.04, 416.93 392.85 C 421.11 399.12, 414.84 406.44, 404.39 405.39 C 399.16 405.39, 396.03 403.30, 392.89 401.21 C 316.61 349.53, 323.93 239.24, 256.00 239.24 C 188.07 239.24, 195.39 349.53, 119.11 401.21 C 115.97 403.30, 112.84 405.39, 107.61 405.39 C 97.16 406.44, 90.89 399.12, 95.07 392.85 C 109.70 374.04, 149.41 321.79, 163.00 254.91 C 181.81 176.54, 199.57 98.16, 256.00 98.16 Z"/><path d="M 256.00 275.00 C 288.00 275.00, 300.00 312.00, 316.00 348.00 C 326.00 371.00, 342.00 386.00, 351.00 394.00 C 355.00 398.00, 351.00 404.00, 342.00 404.00 C 335.00 404.00, 329.00 400.00, 323.00 394.00 C 296.00 371.00, 286.00 332.00, 256.00 332.00 C 226.00 332.00, 216.00 371.00, 189.00 394.00 C 183.00 400.00, 177.00 404.00, 170.00 404.00 C 161.00 404.00, 157.00 398.00, 161.00 394.00 C 170.00 386.00, 186.00 371.00, 196.00 348.00 C 212.00 312.00, 224.00 275.00, 256.00 275.00 Z"/></g></svg>`,
+    check: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`
+  };
+
+  const T = IS_EN ? {
+    turnFmt: (cur, tot) => `${cur} / ${tot}`,
+    turnTip: (cur, tot) => `Turn ${cur} of ${tot} · Conversation Outline`,
+    outlineTitle: "Conversation Outline",
+    filterPh: "Filter turns...",
+    jumpTop: "Top",
+    jumpBottom: "Bottom",
+    prevTurn: "Previous turn",
+    nextTurn: "Next turn",
+    toolsUnit: (n) => `${n} tools`,
+    noTurns: "No turns yet",
+    ctxTitle: "Context Window & Token Usage",
+    ctxUsed: "Context Window",
+    ctxCompacted: (n) => `Compacted${n > 1 ? " x" + n : ""}`,
+    turnIn: "Last Input",
+    turnOut: "Last Output",
+    turnCache: "Cache Read",
+    turnThink: "Thinking",
+    sessTotal: "Session Total",
+    sessSplitTitle: "Session Token Breakdown",
+    sessMainLabel: (steps) => steps > 0 ? `Main Chat (${steps} steps)` : "Main Chat",
+    sessSubLabel: (n, steps) => steps > 0 ? `Subagents ×${n} (${steps} steps)` : `Subagents ×${n}`,
+    cacheHit: "Cache Hit Rate",
+    genSpeed: "Gen Speed",
+    estCost: "Est. API Value",
+    composition: "Context Composition",
+    topSteps: "Highest Token Steps",
+    compactBtn: "Compact Context Now (/compact)",
+    compactSending: "Starting /compact...",
+    compactSentTitle: "Compacting Context",
+    compactSentBody: "Triggered /compact for this conversation.",
+    compactFailBody: "Failed to trigger /compact. Please try again.",
+    ctxLoadingTip: "Loading context usage...",
+    cockpitTitle: "AnGe-Gravity Control Center",
+    tabAccounts: "Accounts & Quotas",
+    tabTokens: "Token History & ROI",
+    tabNotif: "Browser Alerts",
+    refresh: "Refresh",
+    refreshing: "Refreshing...",
+    maskEmail: "Mask emails",
+    currentBadge: "Active",
+    switchBtn: "Switch Account",
+    switching: "Switching...",
+    switchConfirm: (em) => `Switch active Antigravity account to ${em}?`,
+    paceOk: "Healthy pace",
+    paceFast: "Fast burn",
+    w5h: "5-Hour",
+    wWeek: "Weekly",
+    kpiToday: "Today",
+    kpi7d: "Last 7 Days",
+    kpiMonth: "This Month",
+    kpiValue: "Est. API Value",
+    dailyChart: "Daily Token Trend (Last 14 Days)",
+    modelRank: "Usage by Model",
+    nextSugLabel: "Follow-up",
+    editTip: "Insert into composer to edit",
+    dismissTip: "Dismiss suggestions",
+    notifSecTitle: "Browser Live Alerts",
+    notifEnable: "Task completion & approval alerts",
+    notifEnableDesc: "Notify when a background conversation finishes, needs approval, or encounters an error.",
+    notifSound: "Alert chime",
+    notifSoundDesc: "Play a subtle audio chime on state transitions (works on LAN HTTP as well).",
+    notifSysPerm: "System Desktop Notification",
+    notifGrantBtn: "Allow",
+    notifTestBtn: "Send Test",
+    notifGranted: "Allowed",
+    notifDenied: "Blocked by browser",
+    notifDefault: "Not set",
+    notifInsecure: "LAN HTTP mode (chime + tab title blink active)",
+    notifDoneTitle: "Task Completed",
+    notifActionTitle: "Approval Required",
+    notifErrorTitle: "Execution Error",
+    notifClickView: "Open conversation →",
+    notifClearAll: "Clear All",
+    notifCountLabel: (n) => `${n} alerts`,
+    notifSteps: (n) => `${n} steps`,
+    notifTestBody: "Browser alert chime, system notification, and tab title indicator are working.",
+    copiedToast: "Copied to clipboard",
+    filePreviewTitle: "Inline preview size limit",
+    filePreviewDesc: "Files above this limit skip inline preview to protect memory and offer direct download (relay capped at 64 MB; text preview capped at 10 MB).",
+    fileDownloadTitle: "Max single-file download limit",
+    fileDownloadDesc: "Relay enforces a hard 64 MB single-file ceiling; higher options apply to direct LAN connections only.",
+    fileUnlimited: "Unlimited (LAN only)",
+    fileLanOnlyTag: "LAN only",
+    fileRelayCapTag: "Relay cap",
+    previewBlockedMsg: (sizeMB, capMB) => `File size (${sizeMB} MB) exceeds the ${capMB} MB inline preview limit. Preview is disabled; please download directly below.`,
+    downloadBlockedMsg: (sizeMB, capMB) => `File (${sizeMB} MB) exceeds your ${capMB} MB download limit. You can adjust it in AnGe-Gravity Settings Center.`,
+    relayDownloadBlockedMsg: (sizeMB) => `File (${sizeMB} MB) exceeds the 64 MB relay single-file limit. Please switch to direct LAN to preview or download.`,
+    directDownloadBtn: (sizeMB) => sizeMB > 0 ? `Direct Download (${sizeMB} MB)` : "Direct Download",
+    sbFilterAll: "All",
+    sbFilterRunning: "Running",
+    sbFilterWaiting: "Action",
+    sbFilterDrafts: "Drafts",
+    sbFilterDone: "Done",
+    sbBadgeRunning: "Running",
+    sbBadgeWaiting: "Action",
+    sbBadgeDraft: "Draft",
+    sbBadgeError: "Error",
+    sbBackAll: "All",
+    sbEmptyRunning: "No running conversations right now.",
+    sbEmptyWaiting: "No conversations waiting for approval or input.",
+    sbEmptyDrafts: "No unsent drafts across devices.",
+    sbEmptyDone: "No completed conversations found.",
+    sbStandaloneWs: "Standalone",
+    sbUntitled: "Untitled Conversation",
+    sbNewDraftTag: "New Draft",
+    sbAttCount: (n) => `${n} file${n > 1 ? "s" : ""}`,
+    sbStepsUnit: (n) => `${n} steps`,
+    sbDraftPreviewTip: (txt, att, dev) => `Draft${dev ? " · " + dev : ""}${att ? " · " + att + " attachment(s)" : ""}${txt ? "\n" + txt : ""}`,
+    sbDeleteDraftTip: "Delete draft",
+    sbJustNow: "Just now",
+    sbMinsAgo: (m) => `${m}m`,
+    sbHoursAgo: (h) => `${h}h`,
+    sbDaysAgo: (d) => `${d}d`
+  } : IS_TR ? {
+    turnFmt: (cur, tot) => `${cur} / ${tot}`,
+    turnTip: (cur, tot) => `Tur ${cur} / ${tot} · Sohbet Anahattı`,
+    outlineTitle: "Sohbet Anahattı",
+    filterPh: "Turları filtrele...",
+    jumpTop: "Başa",
+    jumpBottom: "Sona",
+    prevTurn: "Önceki tur",
+    nextTurn: "Sonraki tur",
+    toolsUnit: (n) => `${n} araç`,
+    noTurns: "Henüz tur yok",
+    ctxTitle: "Bağlam Penceresi ve Token Kullanımı",
+    ctxUsed: "Bağlam Penceresi",
+    ctxCompacted: (n) => `Sıkıştırıldı${n > 1 ? " x" + n : ""}`,
+    turnIn: "Son Girdi",
+    turnOut: "Son Çıktı",
+    turnCache: "Önbellek Okuma",
+    turnThink: "Düşünme",
+    sessTotal: "Oturum Toplamı",
+    sessSplitTitle: "Oturum Token Dağılımı",
+    sessMainLabel: (steps) => steps > 0 ? `Ana Sohbet (${steps} adım)` : "Ana Sohbet",
+    sessSubLabel: (n, steps) => steps > 0 ? `Alt Ajanlar ×${n} (${steps} adım)` : `Alt Ajanlar ×${n}`,
+    cacheHit: "Önbellek İsabeti",
+    genSpeed: "Üretim Hızı",
+    estCost: "Tahmini API Değeri",
+    composition: "Bağlam Bileşimi",
+    topSteps: "En Yüksek Token Adımları",
+    compactBtn: "Bağlamı Şimdi Sıkıştır (/compact)",
+    compactSending: "/compact başlatılıyor...",
+    compactSentTitle: "Bağlam Sıkıştırılıyor",
+    compactSentBody: "Bu sohbet için /compact tetiklendi.",
+    compactFailBody: "/compact tetiklenemedi. Lütfen tekrar deneyin.",
+    ctxLoadingTip: "Bağlam kullanımı yükleniyor...",
+    cockpitTitle: "AnGe-Gravity Kontrol Merkezi",
+    tabAccounts: "Hesaplar ve Kotalar",
+    tabTokens: "Token Geçmişi ve Değeri",
+    tabNotif: "Tarayıcı Uyarıları",
+    refresh: "Yenile",
+    refreshing: "Yenileniyor...",
+    maskEmail: "E-postaları gizle",
+    currentBadge: "Etkin",
+    switchBtn: "Hesap Değiştir",
+    switching: "Değiştiriliyor...",
+    switchConfirm: (em) => `Etkin Antigravity hesabı ${em} olarak değiştirilsin mi?`,
+    paceOk: "Dengeli hız",
+    paceFast: "Hızlı tüketim",
+    w5h: "5 Saatlik",
+    wWeek: "Haftalık",
+    kpiToday: "Bugün",
+    kpi7d: "Son 7 Gün",
+    kpiMonth: "Bu Ay",
+    kpiValue: "Tahmini API Değeri",
+    dailyChart: "Günlük Token Eğilimi (Son 14 Gün)",
+    modelRank: "Modele Göre Kullanım",
+    nextSugLabel: "Takip Önerisi",
+    editTip: "Düzenlemek için giriş kutusuna ekle",
+    dismissTip: "Önerileri kapat",
+    notifSecTitle: "Canlı Tarayıcı Uyarıları",
+    notifEnable: "Görev tamamlama ve onay uyarıları",
+    notifEnableDesc: "Arka plandaki bir sohbet tamamlandığında, onay gerektirdiğinde veya hata verdiğinde bildir.",
+    notifSound: "Uyarı sesi",
+    notifSoundDesc: "Durum değişikliklerinde hafif uyarı sesi çal (LAN HTTP üzerinde de çalışır).",
+    notifSysPerm: "Sistem Masaüstü Bildirimi",
+    notifGrantBtn: "İzin Ver",
+    notifTestBtn: "Test Gönder",
+    notifGranted: "İzin verildi",
+    notifDenied: "Tarayıcı tarafından engellendi",
+    notifDefault: "Ayarlanmadı",
+    notifInsecure: "LAN HTTP modu (ses + sekme başlığı yanıp sönme etkin)",
+    notifDoneTitle: "Görev Tamamlandı",
+    notifActionTitle: "Onay Gerekli",
+    notifErrorTitle: "Yürütme Hatası",
+    notifClickView: "Sohbeti aç →",
+    notifClearAll: "Tümünü Temizle",
+    notifCountLabel: (n) => `${n} uyarı`,
+    notifSteps: (n) => `${n} adım`,
+    notifTestBody: "Tarayıcı uyarı sesi, sistem bildirimi ve sekme göstergesi çalışıyor.",
+    copiedToast: "Panoya kopyalandı",
+    filePreviewTitle: "Çevrimiçi önizleme boyut sınırı",
+    filePreviewDesc: "Bu sınırın üzerindeki dosyalar belleği korumak için önizlenmez ve indirme önerilir (Relay sınırı 64 MB; metin önizleme 10 MB).",
+    fileDownloadTitle: "Tek dosya maksimum indirme sınırı",
+    fileDownloadDesc: "Relay bağlantısında tek dosya kesin sınırı 64 MB'tır; daha yüksek seçenekler yalnızca doğrudan LAN için geçerlidir.",
+    fileUnlimited: "Sınırsız (yalnızca LAN)",
+    fileLanOnlyTag: "yalnızca LAN",
+    fileRelayCapTag: "Relay sınırı",
+    previewBlockedMsg: (sizeMB, capMB) => `Dosya boyutu (${sizeMB} MB), ${capMB} MB çevrimiçi önizleme sınırını aşıyor. Önizleme devre dışı; lütfen aşağıdan doğrudan indirin.`,
+    downloadBlockedMsg: (sizeMB, capMB) => `Dosya (${sizeMB} MB), ${capMB} MB indirme sınırınızı aşıyor. AnGe-Gravity Ayar Merkezi'nden değiştirebilirsiniz.`,
+    relayDownloadBlockedMsg: (sizeMB) => `Dosya (${sizeMB} MB), 64 MB Relay tek dosya sınırını aşıyor. Önizlemek veya indirmek için doğrudan LAN'a geçin.`,
+    directDownloadBtn: (sizeMB) => sizeMB > 0 ? `Doğrudan İndir (${sizeMB} MB)` : "Doğrudan İndir",
+    sbFilterAll: "Tümü",
+    sbFilterRunning: "Çalışıyor",
+    sbFilterWaiting: "Onay",
+    sbFilterDrafts: "Taslaklar",
+    sbFilterDone: "Tamamlandı",
+    sbBadgeRunning: "Çalışıyor",
+    sbBadgeWaiting: "Onay",
+    sbBadgeDraft: "Taslak",
+    sbBadgeError: "Hata",
+    sbBackAll: "Tümü",
+    sbEmptyRunning: "Şu anda çalışan sohbet yok.",
+    sbEmptyWaiting: "Onay veya girdi bekleyen sohbet yok.",
+    sbEmptyDrafts: "Cihazlar arasında gönderilmemiş taslak yok.",
+    sbEmptyDone: "Tamamlanmış sohbet bulunamadı.",
+    sbStandaloneWs: "Bağımsız",
+    sbUntitled: "Başlıksız Sohbet",
+    sbNewDraftTag: "Yeni Taslak",
+    sbAttCount: (n) => `${n} dosya`,
+    sbStepsUnit: (n) => `${n} adım`,
+    sbDraftPreviewTip: (txt, att, dev) => `Taslak${dev ? " · " + dev : ""}${att ? " · " + att + " ek" : ""}${txt ? "\n" + txt : ""}`,
+    sbDeleteDraftTip: "Taslağı sil",
+    sbJustNow: "Az önce",
+    sbMinsAgo: (m) => `${m}dk`,
+    sbHoursAgo: (h) => `${h}sa`,
+    sbDaysAgo: (d) => `${d}g`
+  } : IS_JA ? {
+    turnFmt: (cur, tot) => `${cur} / ${tot}`,
+    turnTip: (cur, tot) => `${cur}/${tot} ターン · 会話アウトライン`,
+    outlineTitle: "会話アウトライン",
+    filterPh: "プロンプトやターンを検索...",
+    jumpTop: "先頭",
+    jumpBottom: "末尾",
+    prevTurn: "前のターン",
+    nextTurn: "次のターン",
+    toolsUnit: (n) => `ツール ${n}`,
+    noTurns: "まだターンがありません",
+    ctxTitle: "コンテキストとトークン詳細",
+    ctxUsed: "コンテキスト使用量",
+    ctxCompacted: (n) => `圧縮済み${n > 1 ? " x" + n : ""}`,
+    turnIn: "直近入力",
+    turnOut: "直近出力",
+    turnCache: "キャッシュ読取",
+    turnThink: "思考トークン",
+    sessTotal: "セッション累計",
+    sessSplitTitle: "累計トークン内訳",
+    sessMainLabel: (steps) => steps > 0 ? `メイン会話 (${steps} ステップ)` : "メイン会話",
+    sessSubLabel: (n, steps) => steps > 0 ? `サブエージェント ×${n} (${steps} ステップ)` : `サブエージェント ×${n}`,
+    cacheHit: "キャッシュ効率",
+    genSpeed: "生成速度",
+    estCost: "API 換算価値",
+    composition: "コンテキスト内訳",
+    topSteps: "消費上位ステップ",
+    compactBtn: "今すぐコンテキストを圧縮 (/compact)",
+    compactSending: "圧縮を開始中...",
+    compactSentTitle: "コンテキスト圧縮を開始",
+    compactSentBody: "この会話で /compact を実行しました。",
+    compactFailBody: "/compact の開始に失敗しました。もう一度お試しください。",
+    ctxLoadingTip: "トークン使用量を読み込み中...",
+    cockpitTitle: "AnGe-Gravity 統合設定センター",
+    tabAccounts: "アカウントと残枠",
+    tabTokens: "トークン履歴 & ROI",
+    tabNotif: "ブラウザ通知",
+    refresh: "更新",
+    refreshing: "更新中...",
+    maskEmail: "メールを隠す",
+    currentBadge: "使用中",
+    switchBtn: "切替",
+    switching: "切替中...",
+    switchConfirm: (em) => `${em} に切り替えますか？`,
+    paceOk: "ペース良好",
+    paceFast: "消費速め",
+    w5h: "5時間枠",
+    wWeek: "週間枠",
+    kpiToday: "今日",
+    kpi7d: "直近7日",
+    kpiMonth: "今月",
+    kpiValue: "API 換算価値",
+    dailyChart: "日別トークン推移（直近14日）",
+    modelRank: "モデル別内訳",
+    nextSugLabel: "次の提案",
+    editTip: "入力欄に挿入して編集",
+    dismissTip: "閉じる",
+    notifSecTitle: "ブラウザリアルタイム通知",
+    notifEnable: "完了・承認待ち通知",
+    notifEnableDesc: "バックグラウンドの会話が完了・承認待ち・エラーになった際に通知します。",
+    notifSound: "通知サウンド",
+    notifSoundDesc: "状態変化時に控えめな通知音を再生します（LAN HTTP でも動作）。",
+    notifSysPerm: "OS デスクトップ通知権限",
+    notifGrantBtn: "許可する",
+    notifTestBtn: "テスト送信",
+    notifGranted: "許可済み",
+    notifDenied: "ブラウザでブロック中",
+    notifDefault: "未設定",
+    notifInsecure: "LAN HTTP モード（通知音・タブ点滅が有効）",
+    notifDoneTitle: "タスク完了",
+    notifActionTitle: "承認・入力待ち",
+    notifErrorTitle: "エラー発生",
+    notifClickView: "会話を開く →",
+    notifClearAll: "すべて消去",
+    notifCountLabel: (n) => `${n} 件の通知`,
+    notifSteps: (n) => `${n} ステップ`,
+    notifTestBody: "システム通知・サウンド・タブ点滅は正常に動作しています。",
+    copiedToast: "クリップボードにコピーしました",
+    filePreviewTitle: "オンラインプレビュー上限サイズ",
+    filePreviewDesc: "上限を超えるファイルはメモリ保護のためプレビューせず直接ダウンロードを案内します（リレー上限 64 MB・テキスト上限 10 MB）。",
+    fileDownloadTitle: "単一ファイルの最大ダウンロード上限",
+    fileDownloadDesc: "リレー接続の単一ファイル絶対上限は 64 MB です。64 MB 超の設定は LAN 直結時のみ有効です。",
+    fileUnlimited: "無制限（LAN限定）",
+    fileLanOnlyTag: "LAN限定",
+    fileRelayCapTag: "リレー上限",
+    previewBlockedMsg: (sizeMB, capMB) => `ファイルサイズ（${sizeMB} MB）がプレビュー上限（${capMB} MB）を超えているためプレビューできません。下のボタンから直接ダウンロードしてください。`,
+    downloadBlockedMsg: (sizeMB, capMB) => `ファイル（${sizeMB} MB）がダウンロード上限（${capMB} MB）を超えています。AnGe-Gravity 設定センターで変更できます。`,
+    relayDownloadBlockedMsg: (sizeMB) => `ファイル（${sizeMB} MB）がリレー単一ファイル上限（64 MB）を超えています。LAN 直結に切り替えてください。`,
+    directDownloadBtn: (sizeMB) => sizeMB > 0 ? `直接ダウンロード (${sizeMB} MB)` : "直接ダウンロード",
+    sbFilterAll: "すべて",
+    sbFilterRunning: "実行中",
+    sbFilterWaiting: "要対応",
+    sbFilterDrafts: "下書き",
+    sbFilterDone: "完了",
+    sbBadgeRunning: "実行中",
+    sbBadgeWaiting: "要対応",
+    sbBadgeDraft: "下書き",
+    sbBadgeError: "エラー",
+    sbBackAll: "すべて表示",
+    sbEmptyRunning: "実行中の会話はありません",
+    sbEmptyWaiting: "承認・入力待ちの会話はありません",
+    sbEmptyDrafts: "未送信の下書きはありません",
+    sbEmptyDone: "完了済みの会話はありません",
+    sbStandaloneWs: "独立した会話",
+    sbUntitled: "無題の会話",
+    sbNewDraftTag: "新規下書き",
+    sbAttCount: (n) => `添付 ${n} 件`,
+    sbStepsUnit: (n) => `${n} ステップ`,
+    sbDraftPreviewTip: (txt, att, dev) => `下書き${dev ? " · " + dev : ""}${att ? " · 添付 " + att + " 件" : ""}${txt ? "\n" + txt : ""}`,
+    sbDeleteDraftTip: "下書きを削除",
+    sbJustNow: "たった今",
+    sbMinsAgo: (m) => `${m}分`,
+    sbHoursAgo: (h) => `${h}時間`,
+    sbDaysAgo: (d) => `${d}日`
+  } : IS_ZH_HANT ? {
+    turnFmt: (cur, tot) => `第 ${cur}/${tot} 輪`,
+    turnTip: (cur, tot) => `第 ${cur}/${tot} 輪 · 點擊展開對話大綱`,
+    outlineTitle: "對話大綱",
+    filterPh: "搜尋提問或輪次...",
+    jumpTop: "頂部",
+    jumpBottom: "底部",
+    prevTurn: "上一輪提問",
+    nextTurn: "下一輪提問",
+    toolsUnit: (n) => `${n} 次工具`,
+    noTurns: "暫無對話輪次",
+    ctxTitle: "上下文視窗與 Token 明細",
+    ctxUsed: "上下文視窗佔用",
+    ctxCompacted: (n) => `已壓縮${n > 1 ? " x" + n : ""}`,
+    turnIn: "本輪輸入",
+    turnOut: "本輪輸出",
+    turnCache: "快取讀取",
+    turnThink: "思考消耗",
+    sessTotal: "會話累計",
+    sessSplitTitle: "累計消耗分項明細",
+    sessMainLabel: (steps) => steps > 0 ? `主對話（${steps} 步）` : "主對話",
+    sessSubLabel: (n, steps) => steps > 0 ? `子智慧體 ×${n}（${steps} 步）` : `子智慧體 ×${n}`,
+    cacheHit: "快取命中率",
+    genSpeed: "生成速度",
+    estCost: "折算 API 價值",
+    composition: "上下文構成",
+    topSteps: "高消耗步驟 Top 3",
+    compactBtn: "立即壓縮上下文 (/compact)",
+    compactSending: "正在發起壓縮...",
+    compactSentTitle: "已發起上下文壓縮",
+    compactSentBody: "正在對目前對話執行 /compact 壓縮。",
+    compactFailBody: "發起壓縮失敗，請稍後重試。",
+    ctxLoadingTip: "正在載入上下文與 Token 用量...",
+    cockpitTitle: "AnGe-Gravity 統一設定中心",
+    tabAccounts: "多帳號配額與切號",
+    tabTokens: "Token 歷史與價值",
+    tabNotif: "瀏覽器通知",
+    refresh: "重新整理",
+    refreshing: "整理中...",
+    maskEmail: "隱藏信箱",
+    currentBadge: "目前生效",
+    switchBtn: "切換帳號",
+    switching: "切換中...",
+    switchConfirm: (em) => `確定將目前生效帳號切換為 ${em} 嗎？`,
+    paceOk: "進度健康",
+    paceFast: "消耗偏快",
+    w5h: "5小時",
+    wWeek: "每週",
+    kpiToday: "今日消耗",
+    kpi7d: "近 7 日",
+    kpiMonth: "本月累計",
+    kpiValue: "折算 API 價值",
+    dailyChart: "近 14 日 Token 消耗趨勢",
+    modelRank: "模型消耗分佈",
+    nextSugLabel: "後續建議",
+    editTip: "填入輸入框編輯",
+    dismissTip: "收起建議",
+    notifSecTitle: "瀏覽器即時提醒",
+    notifEnable: "任務完成與待審批提醒",
+    notifEnableDesc: "當背景對話執行完成、等待確認審批或發生錯誤時即時提醒。",
+    notifSound: "狀態提示音",
+    notifSoundDesc: "狀態切換時播放輕柔提示音（區網 HTTP 環境下同樣生效）。",
+    notifSysPerm: "系統桌面通知權限",
+    notifGrantBtn: "授權通知",
+    notifTestBtn: "測試提醒",
+    notifGranted: "已授權",
+    notifDenied: "瀏覽器已封鎖",
+    notifDefault: "未決定（需授權）",
+    notifInsecure: "區網 HTTP 模式（已自動啟用提示音與標籤頁閃爍）",
+    notifDoneTitle: "任務已完成",
+    notifActionTitle: "等待審批或輸入",
+    notifErrorTitle: "任務執行出錯",
+    notifClickView: "點擊切換至該對話 →",
+    notifClearAll: "一鍵清除",
+    notifCountLabel: (n) => `${n} 則提醒`,
+    notifSteps: (n) => `${n} 步`,
+    notifTestBody: "提示音、系統通知與標籤頁提醒均運作正常。",
+    copiedToast: "已複製到剪貼簿",
+    filePreviewTitle: "線上預覽大小上限",
+    filePreviewDesc: "超過該大小將禁止線上預覽以保護記憶體並引導下載（中繼強制封頂 64 MB，純文字預覽上限 10 MB）。",
+    fileDownloadTitle: "單一檔案最大下載上限",
+    fileDownloadDesc: "中繼節點單檔絕對上限 64 MB；高於 64 MB 的選項僅在區域網路直連生效。",
+    fileUnlimited: "不限制（僅區網）",
+    fileLanOnlyTag: "僅區網",
+    fileRelayCapTag: "中繼上限",
+    previewBlockedMsg: (sizeMB, capMB) => `檔案大小（${sizeMB} MB）超過目前線上預覽上限（${capMB} MB），已禁止預覽，請點擊下方按鈕直接下載。`,
+    downloadBlockedMsg: (sizeMB, capMB) => `檔案（${sizeMB} MB）超過目前設定的單檔下載上限（${capMB} MB），可在 AnGe-Gravity 設定中心調整。`,
+    relayDownloadBlockedMsg: (sizeMB) => `檔案（${sizeMB} MB）超過中繼 64 MB 單檔傳輸上限，請切換區域網路直連後預覽或下載。`,
+    directDownloadBtn: (sizeMB) => sizeMB > 0 ? `直接下載原檔案 (${sizeMB} MB)` : "直接下載原檔案",
+    sbFilterAll: "全部",
+    sbFilterRunning: "執行中",
+    sbFilterWaiting: "待處理",
+    sbFilterDrafts: "草稿",
+    sbFilterDone: "已完成",
+    sbBadgeRunning: "執行中",
+    sbBadgeWaiting: "待處理",
+    sbBadgeDraft: "草稿",
+    sbBadgeError: "異常",
+    sbBackAll: "返回全部",
+    sbEmptyRunning: "目前沒有執行中的對話",
+    sbEmptyWaiting: "目前沒有等待確認或輸入的對話",
+    sbEmptyDrafts: "暫無未傳送的草稿（跨端自動同步）",
+    sbEmptyDone: "暫無已完成的對話",
+    sbStandaloneWs: "獨立對話",
+    sbUntitled: "未命名對話",
+    sbNewDraftTag: "新建草稿",
+    sbAttCount: (n) => `${n} 個附件`,
+    sbStepsUnit: (n) => `${n} 步`,
+    sbDraftPreviewTip: (txt, att, dev) => `草稿${dev ? " · " + dev : ""}${att ? " · " + att + " 個附件" : ""}${txt ? "\n" + txt : ""}`,
+    sbDeleteDraftTip: "刪除草稿",
+    sbJustNow: "剛剛",
+    sbMinsAgo: (m) => `${m}分鐘`,
+    sbHoursAgo: (h) => `${h}小時`,
+    sbDaysAgo: (d) => `${d}天`
+  } : {
+    turnFmt: (cur, tot) => `第 ${cur}/${tot} 轮`,
+    turnTip: (cur, tot) => `第 ${cur}/${tot} 轮 · 点击展开对话大纲`,
+    outlineTitle: "对话大纲",
+    filterPh: "搜索提问或轮次...",
+    jumpTop: "顶部",
+    jumpBottom: "底部",
+    prevTurn: "上一轮提问",
+    nextTurn: "下一轮提问",
+    toolsUnit: (n) => `${n} 次工具`,
+    noTurns: "暂无对话轮次",
+    ctxTitle: "上下文窗口与 Token 明细",
+    ctxUsed: "上下文窗口占用",
+    ctxCompacted: (n) => `已压缩${n > 1 ? " x" + n : ""}`,
+    turnIn: "本轮输入",
+    turnOut: "本轮输出",
+    turnCache: "缓存读取",
+    turnThink: "思考消耗",
+    sessTotal: "会话累计",
+    sessSplitTitle: "累计消耗分项明细",
+    sessMainLabel: (steps) => steps > 0 ? `主对话（${steps} 步）` : "主对话",
+    sessSubLabel: (n, steps) => steps > 0 ? `子智能体 ×${n}（${steps} 步）` : `子智能体 ×${n}`,
+    cacheHit: "缓存命中率",
+    genSpeed: "生成速度",
+    estCost: "折算 API 价值",
+    composition: "上下文构成",
+    topSteps: "高消耗步骤 Top 3",
+    compactBtn: "立即压缩上下文 (/compact)",
+    compactSending: "正在发起压缩...",
+    compactSentTitle: "已发起上下文压缩",
+    compactSentBody: "正在对当前对话执行 /compact 压缩。",
+    compactFailBody: "发起压缩失败，请稍后重试。",
+    ctxLoadingTip: "正在加载上下文与 Token 用量...",
+    cockpitTitle: "AnGe-Gravity 统一设置中心",
+    tabAccounts: "多账号配额与切号",
+    tabTokens: "Token 历史与价值",
+    tabNotif: "浏览器通知",
+    refresh: "刷新",
+    refreshing: "刷新中...",
+    maskEmail: "隐藏邮箱",
+    currentBadge: "当前生效",
+    switchBtn: "切换账号",
+    switching: "切换中...",
+    switchConfirm: (em) => `确定将当前 Antigravity 账号切换为 ${em} 吗？`,
+    paceOk: "节奏健康",
+    paceFast: "消耗偏快",
+    w5h: "5小时",
+    wWeek: "每周",
+    kpiToday: "今日消耗",
+    kpi7d: "近 7 日",
+    kpiMonth: "本月累计",
+    kpiValue: "折算 API 价值",
+    dailyChart: "近 14 日每日 Token 趋势",
+    modelRank: "各模型消耗明细",
+    nextSugLabel: "建议下一步",
+    editTip: "填入输入框微调",
+    dismissTip: "收起本轮建议",
+    notifSecTitle: "浏览器实时提醒",
+    notifEnable: "任务完成与待审批提醒",
+    notifEnableDesc: "当后台会话执行完成、等待审批确认或运行出错时自动发出提醒。",
+    notifSound: "播放状态提示音",
+    notifSoundDesc: "状态变更时播放轻柔提示音（局域网 HTTP 访问下同样生效）。",
+    notifSysPerm: "系统桌面通知权限",
+    notifGrantBtn: "授权通知",
+    notifTestBtn: "测试提醒",
+    notifGranted: "已开启系统通知",
+    notifDenied: "浏览器已拦截权限",
+    notifDefault: "未决定（需授权）",
+    notifInsecure: "局域网 HTTP 模式（已自动启用提示音与标签页闪烁）",
+    notifDoneTitle: "任务已完成",
+    notifActionTitle: "等待审批确认",
+    notifErrorTitle: "任务运行出错",
+    notifClickView: "点击切换至该对话 →",
+    notifClearAll: "一键清除",
+    notifCountLabel: (n) => `${n} 条提醒`,
+    notifSteps: (n) => `${n} 步`,
+    notifTestBody: "提示音、系统通知与标签页提醒均工作正常。",
+    copiedToast: "已复制到剪贴板",
+    filePreviewTitle: "文件在线预览大小上限",
+    filePreviewDesc: "超过该大小将禁止在线预览以保护内存并引导下载（中继强制封顶 64 MB，文本预览固定上限 10 MB）。",
+    fileDownloadTitle: "单文件最大下载上限",
+    fileDownloadDesc: "中继节点单文件绝对上限 64 MB；超过 64 MB 的档位仅在局域网直连生效。",
+    fileUnlimited: "不限制（仅局域网）",
+    fileLanOnlyTag: "仅局域网",
+    fileRelayCapTag: "中继上限",
+    previewBlockedMsg: (sizeMB, capMB) => `文件大小（${sizeMB} MB）超过当前在线预览上限（${capMB} MB），已禁止在线预览，请点击下方按钮直接下载。`,
+    downloadBlockedMsg: (sizeMB, capMB) => `文件（${sizeMB} MB）超过当前设置的单文件下载上限（${capMB} MB），可在 AnGe-Gravity 设置中心调整。`,
+    relayDownloadBlockedMsg: (sizeMB) => `文件（${sizeMB} MB）超过中继 64 MB 单文件传输上限，请切换局域网直连后预览或下载。`,
+    directDownloadBtn: (sizeMB) => sizeMB > 0 ? `直接下载原文件 (${sizeMB} MB)` : "直接下载原文件",
+    sbFilterAll: "全部",
+    sbFilterRunning: "运行中",
+    sbFilterWaiting: "待处理",
+    sbFilterDrafts: "草稿",
+    sbFilterDone: "已完成",
+    sbBadgeRunning: "运行中",
+    sbBadgeWaiting: "待处理",
+    sbBadgeDraft: "草稿",
+    sbBadgeError: "异常",
+    sbBackAll: "返回全部",
+    sbEmptyRunning: "当前没有运行中的会话",
+    sbEmptyWaiting: "当前没有等待确认或输入的会话",
+    sbEmptyDrafts: "暂无未发送的草稿（跨端自动同步）",
+    sbEmptyDone: "暂无已完成的会话",
+    sbStandaloneWs: "独立会话",
+    sbUntitled: "未命名会话",
+    sbNewDraftTag: "新建草稿",
+    sbAttCount: (n) => `${n} 个附件`,
+    sbStepsUnit: (n) => `${n} 步`,
+    sbDraftPreviewTip: (txt, att, dev) => `草稿${dev ? " · " + dev : ""}${att ? " · " + att + " 个附件" : ""}${txt ? "\n" + txt : ""}`,
+    sbDeleteDraftTip: "删除草稿",
+    sbJustNow: "刚刚",
+    sbMinsAgo: (m) => `${m}分钟`,
+    sbHoursAgo: (h) => `${h}小时`,
+    sbDaysAgo: (d) => `${d}天`
+  };
+
+  // ---- Sandboxed HTML Artifact / Embed Iframe Clipboard Bridge ----
+  // Electron grants `clipboard-sanitized-write` to opaque-origin `sandbox="allow-scripts"` iframes,
+  // whereas standard browsers block `navigator.clipboard.writeText` without `allow="clipboard-write"`
+  // and omit `navigator.clipboard` altogether on non-HTTPS LAN origins.
+
+  const IFRAME_CLIPBOARD_BRIDGE_BODY = `(function(){
+    if (window.__MGY_IFRAME_CLIPBOARD_BRIDGE__) return;
+    window.__MGY_IFRAME_CLIPBOARD_BRIDGE__ = true;
+    var seq = 0;
+    var pending = Object.create(null);
+    window.addEventListener("message", function(e) {
+      if (!e || e.source !== window.parent || !e.data || e.data.type !== "mgy:clipboard-write:ack") return;
+      var entry = pending[e.data.id];
+      if (!entry) return;
+      delete pending[e.data.id];
+      clearTimeout(entry.timer);
+      if (e.data.ok !== false) entry.resolve();
+      else entry.reject(new Error(e.data.error || "Clipboard write failed"));
+    });
+    function execCopySync(text) {
+      try {
+        var host = document.body || document.documentElement;
+        if (!host) return false;
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.setAttribute("aria-hidden", "true");
+        ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;";
+        var prev = document.activeElement;
+        host.appendChild(ta);
+        try { ta.focus({ preventScroll: true }); } catch (_) { try { ta.focus(); } catch (__) {} }
+        ta.select();
+        try { ta.setSelectionRange(0, text.length); } catch (_) {}
+        var ok = false;
+        try { ok = !!document.execCommand("copy"); } catch (_) {}
+        ta.remove();
+        if (prev && prev !== ta && typeof prev.focus === "function") {
+          try { prev.focus({ preventScroll: true }); } catch (_) {}
+        }
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+    var nav = window.navigator;
+    if (!nav) return;
+    var origClipboard = null;
+    try { origClipboard = nav.clipboard || null; } catch (_) {}
+    var origWriteText = origClipboard && typeof origClipboard.writeText === "function"
+      ? origClipboard.writeText.bind(origClipboard)
+      : null;
+    function bridgeWriteText(rawText) {
+      var text = String(rawText == null ? "" : rawText);
+      var syncOk = execCopySync(text);
+      var nativePromise = null;
+      if (origWriteText) {
+        try { nativePromise = origWriteText(text); } catch (_) { nativePromise = null; }
+      }
+      function postToHost(alreadyCopied) {
+        if (!window.parent || window.parent === window || typeof window.parent.postMessage !== "function") {
+          return alreadyCopied ? Promise.resolve() : Promise.reject(new Error("Clipboard unavailable"));
+        }
+        return new Promise(function(resolve, reject) {
+          var id = "mgy_cb_" + (++seq) + "_" + Date.now();
+          var timer = setTimeout(function() {
+            if (!pending[id]) return;
+            delete pending[id];
+            resolve();
+          }, 300);
+          pending[id] = { resolve: resolve, reject: reject, timer: timer };
+          try {
+            window.parent.postMessage({
+              type: "mgy:clipboard-write",
+              id: id,
+              text: text,
+              syncCopied: !!alreadyCopied
+            }, "*");
+          } catch (err) {
+            delete pending[id];
+            clearTimeout(timer);
+            if (alreadyCopied) resolve();
+            else reject(err);
+          }
+        });
+      }
+      if (nativePromise && typeof nativePromise.then === "function") {
+        return nativePromise.then(
+          function() {
+            try {
+              if (window.parent && window.parent !== window) {
+                window.parent.postMessage({
+                  type: "mgy:clipboard-write",
+                  id: "mgy_cb_native_" + (++seq),
+                  text: text,
+                  syncCopied: true
+                }, "*");
+              }
+            } catch (_) {}
+          },
+          function() { return postToHost(syncOk); }
+        );
+      }
+      return postToHost(syncOk);
+    }
+    function fallbackWriteItems(items, fallbackErr) {
+      if (Array.isArray(items) && items.length > 0 && items[0] && typeof items[0].getType === "function") {
+        return items[0].getType("text/plain")
+          .then(function(blob) { return blob.text(); })
+          .then(function(txt) { return bridgeWriteText(txt); });
+      }
+      return Promise.reject(fallbackErr);
+    }
+    function bridgeWrite(items) {
+      if (origClipboard && typeof origClipboard.write === "function") {
+        try {
+          return origClipboard.write(items).catch(function(err) { return fallbackWriteItems(items, err); });
+        } catch (_) {}
+      }
+      return fallbackWriteItems(items, new Error("ClipboardItem write unavailable"));
+    }
+    try {
+      if (origClipboard) {
+        try {
+          Object.defineProperty(origClipboard, "writeText", { configurable: true, writable: true, value: bridgeWriteText });
+          return;
+        } catch (_) {}
+        if (typeof Clipboard !== "undefined" && Clipboard.prototype) {
+          try {
+            Object.defineProperty(Clipboard.prototype, "writeText", { configurable: true, writable: true, value: bridgeWriteText });
+            return;
+          } catch (_) {}
+        }
+      }
+      var shim = { writeText: bridgeWriteText, write: bridgeWrite };
+      try {
+        Object.defineProperty(nav, "clipboard", { configurable: true, get: function() { return shim; } });
+        return;
+      } catch (_) {}
+      if (typeof Navigator !== "undefined" && Navigator.prototype) {
+        Object.defineProperty(Navigator.prototype, "clipboard", { configurable: true, get: function() { return shim; } });
+      }
+    } catch (_) {}
+  })();`;
+
+  function injectClipboardBridgeIntoSrcdoc(rawHtml) {
+    if (typeof rawHtml !== "string" || !rawHtml) return rawHtml;
+    if (rawHtml.includes('id="mgy-iframe-clipboard-bridge"')) return rawHtml;
+
+    let nonceAttr = "";
+    const cspMatch = rawHtml.match(/<meta\b[^>]*http-equiv\s*=\s*(["']?)Content-Security-Policy\1[^>]*>/i);
+    if (cspMatch) {
+      const tag = cspMatch[0];
+      const contentMatch = tag.match(/\bcontent\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (contentMatch) {
+        const policy = contentMatch[2];
+        const scriptSrcMatch = policy.match(/(?:^|;)\s*script-src\s+([^;]+)/i);
+        if (scriptSrcMatch) {
+          const dir = scriptSrcMatch[1];
+          if (/\b'none'/i.test(dir)) return rawHtml;
+          if (!/'unsafe-inline'/i.test(dir)) {
+            const nonceMatch = dir.match(/'nonce-([^']+)'/i);
+            if (!nonceMatch) return rawHtml;
+            nonceAttr = ` nonce="${nonceMatch[1]}"`;
+          }
+        } else if (/(?:^|;)\s*default-src\s+[^;]*'none'/i.test(policy)) {
+          return rawHtml;
+        }
+      }
+    }
+
+    const scriptTag = `<script id="mgy-iframe-clipboard-bridge"${nonceAttr}>${IFRAME_CLIPBOARD_BRIDGE_BODY}\x3c/script>`;
+    if (cspMatch && typeof cspMatch.index === "number") {
+      const insertPos = cspMatch.index + cspMatch[0].length;
+      return rawHtml.slice(0, insertPos) + scriptTag + rawHtml.slice(insertPos);
+    }
+    if (/<head\b[^>]*>(?:\s*<meta\s+[^>]*charset[^>]*>)?/i.test(rawHtml)) {
+      return rawHtml.replace(/<head\b[^>]*>(?:\s*<meta\s+[^>]*charset[^>]*>)?/i, (m) => m + scriptTag);
+    }
+    if (/<html\b[^>]*>/i.test(rawHtml)) {
+      return rawHtml.replace(/<html\b[^>]*>/i, (m) => m + scriptTag);
+    }
+    return scriptTag + rawHtml;
+  }
+
+  function execParentCopyFallback(text, restoreEl) {
+    try {
+      const host = document.body || document.documentElement;
+      if (!host) return false;
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.setAttribute("aria-hidden", "true");
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;";
+      host.appendChild(ta);
+      try { ta.focus({ preventScroll: true }); } catch (_) { try { ta.focus(); } catch (__) {} }
+      ta.select();
+      try { ta.setSelectionRange(0, text.length); } catch (_) {}
+      let ok = false;
+      try { ok = !!document.execCommand("copy"); } catch (_) {}
+      ta.remove();
+      if (restoreEl && typeof restoreEl.focus === "function") {
+        try { restoreEl.focus({ preventScroll: true }); } catch (_) {}
+      }
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function findMountedSourceIframe(sourceWin) {
+    if (!sourceWin) return null;
+    const frames = document.querySelectorAll("iframe");
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].isConnected && frames[i].contentWindow === sourceWin) {
+        return frames[i];
+      }
+    }
+    return null;
+  }
+
+  function showCompactCopyToast() {
+    // Disabled: do not render floating in-app toast banners.
+    const stack = document.getElementById("mgy-toast-stack");
+    if (stack) stack.remove();
+    return null;
+  }
+
+  function installSandboxedIframeClipboardBridge() {
+    const prevSetAttribute = Element.prototype.setAttribute;
+    function ensureAllowClipboardWrite(iframe) {
+      if (!iframe || iframe.tagName !== "IFRAME") return;
+      const cur = iframe.getAttribute("allow") || "";
+      if (/\bclipboard-write\b/i.test(cur)) return;
+      const next = cur.trim() ? `${cur.trim().replace(/;\s*$/, "")}; clipboard-write` : "clipboard-write";
+      prevSetAttribute.call(iframe, "allow", next);
+    }
+
+    if (typeof HTMLIFrameElement !== "undefined" && HTMLIFrameElement.prototype) {
+      const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "srcdoc");
+      if (desc && typeof desc.set === "function" && desc.configurable) {
+        Object.defineProperty(HTMLIFrameElement.prototype, "srcdoc", {
+          configurable: true,
+          enumerable: desc.enumerable,
+          get: desc.get,
+          set: function(val) {
+            try {
+              ensureAllowClipboardWrite(this);
+              if (val != null) {
+                const str = typeof val === "string" ? val : String(val);
+                return desc.set.call(this, injectClipboardBridgeIntoSrcdoc(str));
+              }
+            } catch (_) {}
+            return desc.set.call(this, val);
+          }
+        });
+      }
+    }
+
+    Element.prototype.setAttribute = function(name, val) {
+      if (this && this.tagName === "IFRAME" && typeof name === "string") {
+        const lower = name.toLowerCase();
+        if (lower === "srcdoc") {
+          ensureAllowClipboardWrite(this);
+          val = injectClipboardBridgeIntoSrcdoc(String(val == null ? "" : val));
+        } else if (lower === "sandbox" && String(val || "").includes("allow-scripts")) {
+          ensureAllowClipboardWrite(this);
+        }
+      }
+      return prevSetAttribute.call(this, name, val);
+    };
+
+    const copyWriteTimestamps = [];
+    window.addEventListener("message", async (e) => {
+      if (!e || !e.data || typeof e.data !== "object" || e.data.type !== "mgy:clipboard-write") return;
+      const sourceFrame = findMountedSourceIframe(e.source);
+      if (!sourceFrame) return;
+      e.stopImmediatePropagation();
+
+      const text = typeof e.data.text === "string" ? e.data.text : "";
+      const reqId = e.data.id;
+      const reply = (ok, error) => {
+        try {
+          sourceFrame.contentWindow?.postMessage({
+            type: "mgy:clipboard-write:ack",
+            id: reqId,
+            ok: !!ok,
+            error: error || undefined
+          }, "*");
+        } catch (_) {}
+      };
+
+      if (!text || text.length > 1048576) {
+        reply(false, "Invalid clipboard payload");
+        return;
+      }
+
+      const now = Date.now();
+      while (copyWriteTimestamps.length > 0 && now - copyWriteTimestamps[0] > 2000) {
+        copyWriteTimestamps.shift();
+      }
+      if (copyWriteTimestamps.length >= 8) {
+        reply(false, "Rate limited");
+        return;
+      }
+      copyWriteTimestamps.push(now);
+
+      let copied = !!e.data.syncCopied;
+      if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_) {}
+      }
+      if (!copied) {
+        copied = execParentCopyFallback(text, sourceFrame);
+      }
+
+      reply(copied, copied ? undefined : "Clipboard write blocked");
+      if (copied) {
+        showCompactCopyToast();
+      }
+    }, true);
+  }
+
+  installSandboxedIframeClipboardBridge();
+
+  // ---- Shared Utilities ----
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtTok(n) {
+    const v = Number(n || 0);
+    if (!Number.isFinite(v) || v <= 0) return "0";
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
+    if (v >= 1e6) return (v / 1e6).toFixed(2) + "M";
+    if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + "K";
+    return String(Math.round(v));
+  }
+
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString();
+  }
+
+  function serverNow() {
+    return window.__mgyServerNow ? window.__mgyServerNow() : Date.now();
+  }
+
+  function fmtCountdown(iso) {
+    if (!iso) return "";
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return "";
+    const diff = Math.max(0, Math.floor((ts - serverNow()) / 1000));
+    if (diff < 60) return "";
+    const d = Math.floor(diff / 86400);
+    const h = Math.floor((diff % 86400) / 3600);
+    const m = Math.floor((diff % 3600) / 60);
+    if (IS_EN) return d > 0 ? `${d}d ${h}h` : (h > 0 ? `${h}h ${m}m` : `${m}m`);
+    if (IS_TR) return d > 0 ? `${d}g ${h}sa` : (h > 0 ? `${h}sa ${m}dk` : `${m}dk`);
+    if (IS_JA) return d > 0 ? `${d}日${h}時間` : (h > 0 ? `${h}時間${m}分` : `${m}分`);
+    const uH = IS_ZH_HANT ? "時" : "时";
+    return d > 0 ? `${d}天${h}${uH}` : (h > 0 ? `${h}${uH}${m}分` : `${m}分`);
+  }
+
+  function getActiveCascadeId() {
+    const m = location.pathname.match(/\/c\/([0-9a-fA-F-]{8,})/);
+    return m ? m[1] : "";
+  }
+
+  function maskEmailAddr(email, masked) {
+    const s = String(email || "");
+    if (!masked || !s.includes("@")) return s;
+    const [u, dom] = s.split("@");
+    const head = u.slice(0, Math.min(2, u.length));
+    const tail = u.length > 3 ? u.slice(-1) : "";
+    return `${head}***${tail}@${dom}`;
+  }
+
+  function pctColor(pct, invertForUsage) {
+    if (invertForUsage) {
+      if (pct >= 85) return "var(--mgy-red-text)";
+      if (pct >= 62) return "var(--mgy-orange-text)";
+      return "var(--mgy-green-text)";
+    }
+    if (pct <= 15) return "var(--mgy-red-text)";
+    if (pct < 40) return "var(--mgy-orange-text)";
+    return "var(--mgy-green-text)";
+  }
+
+  function contextRingSvg(pct, color) {
+    const r = 5.5;
+    const c = 2 * Math.PI * r;
+    const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+    const dash = (clamped / 100) * c;
+    return `<svg width="13" height="13" viewBox="0 0 16 16" style="flex:0 0 auto;transform:rotate(-90deg);"><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}"/></svg>`;
+  }
+
+  // ---- Native Design-Token Styles (100% bound to Antigravity CSS variables) ----
+
+  function ensureStyles() {
+    if (document.getElementById("mgy-power-tools-css")) return;
+    const st = document.createElement("style");
+    st.id = "mgy-power-tools-css";
+    st.textContent = `
+      /* Composer context-bar inline turn controls — aligned right beside host/project/branch triggers */
+      #mgy-titlebar-turn-group {
+        display: none;
+        align-items: center;
+        gap: 2px;
+        height: 28px;
+        margin-left: auto;
+        margin-right: 0;
+        flex: 0 0 auto;
+        flex-shrink: 0;
+        -webkit-app-region: no-drag;
+        user-select: none;
+      }
+      .mgy-tb-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 7px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+      .mgy-tb-btn.icon-only {
+        width: calc(28px * var(--app-font-scale, 1));
+        min-width: 28px;
+        padding: 0;
+      }
+      .mgy-tb-btn:hover:not(:disabled),
+      .mgy-tb-btn.active {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+      .mgy-tb-btn:disabled {
+        opacity: 0.32;
+        cursor: default;
+        pointer-events: none;
+      }
+      .mgy-tb-sep {
+        width: 1px;
+        height: 14px;
+        background: var(--mgy-line-strong);
+        margin: 0 3px;
+        flex: 0 0 auto;
+      }
+
+      /* Composer footer context indicator — matches native agy-composer-footer controls with zero layout shift */
+      @keyframes mgyCtxPulse {
+        0%, 100% { opacity: 0.34; }
+        50% { opacity: 0.72; }
+      }
+      #mgy-composer-ctx-btn {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-width: calc(82px * var(--app-font-scale, 1));
+        height: calc(var(--spacing, 0.25rem) * 7);
+        padding: 0 8px;
+        margin-right: 2px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+        cursor: pointer;
+        white-space: nowrap;
+        user-select: none;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      #mgy-composer-ctx-btn.mgy-ctx-loading {
+        cursor: default;
+        pointer-events: none;
+      }
+      .mgy-ctx-skel-ring {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        border: 1.75px solid var(--mgy-ink-3);
+        flex: 0 0 auto;
+        animation: mgyCtxPulse 1.35s ease-in-out infinite;
+      }
+      .mgy-ctx-skel-bar {
+        width: 48px;
+        height: 9px;
+        border-radius: var(--agy-radius-micro, 8px);
+        background: var(--mgy-surface-hover);
+        flex: 0 0 auto;
+        animation: mgyCtxPulse 1.35s ease-in-out infinite;
+      }
+      :root,
+      #mgy-pt-modal,
+      #mgy-sc-select-popover,
+      #mgy-global-tooltip,
+      .mgy-native-popover,
+      #mgy-next-prompt-bar,
+      #mgy-desktop-quota-card {
+        --mgy-fs-2xs: calc(0.75rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));
+        --mgy-fs-xs: var(--text-xs, calc(0.8125rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+        --mgy-fs-sm: var(--text-sm, calc(0.8125rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+        --mgy-fs-md: var(--text-compact, calc(0.875rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+        --mgy-fs-base: var(--text-base, calc(0.875rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+        --mgy-fs-lg: var(--text-lg, calc(1rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+        --mgy-fs-xl: var(--text-xl, calc(1.125rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));
+      }
+      :root {
+        --mgy-ease: cubic-bezier(0.16, 1, 0.3, 1);
+        --mgy-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+        --mgy-ink: #18181b;
+        --mgy-ink-2: #52525b;
+        --mgy-ink-3: #71717a;
+        --mgy-on-ink: #ffffff;
+        --mgy-accent: #0f766e;
+        --mgy-accent-soft: rgba(15, 118, 110, 0.09);
+        --mgy-green: #15803d;
+        --mgy-green-text: #15803d;
+        --mgy-green-soft: rgba(21, 128, 61, 0.1);
+        --mgy-orange: #b45309;
+        --mgy-orange-text: #b45309;
+        --mgy-orange-soft: rgba(180, 83, 9, 0.1);
+        --mgy-red: #b91c1c;
+        --mgy-red-text: #b91c1c;
+        --mgy-red-soft: rgba(185, 28, 28, 0.09);
+        --mgy-link: #0f766e;
+        --mgy-line: #e4e4e7;
+        --mgy-line-strong: #d4d4d8;
+        --mgy-border: #e4e4e7;
+        --mgy-surface: #ffffff;
+        --mgy-surface-sub: #fafafa;
+        --mgy-surface-card: #ffffff;
+        --mgy-popover: #ffffff;
+        --mgy-surface-hover: rgba(24, 24, 27, 0.045);
+        --mgy-surface-active: rgba(24, 24, 27, 0.07);
+        --mgy-seg-active: #ffffff;
+        --mgy-switch-off: #d4d4d8;
+        --mgy-shadow: 0 12px 32px -6px rgba(24, 24, 27, 0.12), 0 4px 12px -2px rgba(24, 24, 27, 0.06), 0 0 0 1px rgba(24, 24, 27, 0.07);
+        --mgy-modal-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+      }
+      :root:has(> body.dark),
+      :root:has(> body.dark-theme),
+      :root:has(> body.theme-dark),
+      body.dark,
+      body.dark-theme,
+      body.theme-dark,
+      html.dark,
+      html.dark-theme,
+      html.theme-dark,
+      html[style*="color-scheme: dark"],
+      html[style*="color-scheme:dark"],
+      [data-theme="dark"] {
+        --mgy-ink: #edf2f7;
+        --mgy-ink-2: #c5d1e0;
+        --mgy-ink-3: #94a3b8;
+        --mgy-on-ink: #0f172a;
+        --mgy-accent: #2dd4bf;
+        --mgy-accent-soft: rgba(45, 212, 191, 0.16);
+        --mgy-green: #4ade80;
+        --mgy-green-text: #4ade80;
+        --mgy-green-soft: rgba(74, 222, 128, 0.16);
+        --mgy-orange: #fbbf24;
+        --mgy-orange-text: #fbbf24;
+        --mgy-orange-soft: rgba(251, 191, 36, 0.16);
+        --mgy-red: #f87171;
+        --mgy-red-text: #f87171;
+        --mgy-red-soft: rgba(248, 113, 113, 0.16);
+        --mgy-link: #2dd4bf;
+        --mgy-line: rgba(148, 179, 218, 0.22);
+        --mgy-line-strong: rgba(148, 179, 218, 0.36);
+        --mgy-border: rgba(148, 179, 218, 0.26);
+        --mgy-surface: #1e293b;
+        --mgy-surface-sub: #131c2e;
+        --mgy-surface-card: #263449;
+        --mgy-popover: #2b3b52;
+        --mgy-surface-hover: rgba(148, 179, 218, 0.10);
+        --mgy-surface-active: rgba(74, 93, 128, 0.36);
+        --mgy-seg-active: rgba(74, 93, 128, 0.56);
+        --mgy-switch-off: rgba(148, 179, 218, 0.26);
+        --mgy-shadow: 0 24px 60px rgba(4, 10, 22, 0.72), 0 0 0 1px rgba(148, 179, 218, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        --mgy-modal-shadow: 0 24px 60px rgba(4, 10, 22, 0.72), 0 0 0 1px rgba(148, 179, 218, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      #mgy-composer-ctx-btn:hover,
+      #mgy-composer-ctx-btn.active {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+      #mgy-desktop-cockpit-btn {
+        flex: 0 0 auto;
+        width: calc(24px * var(--app-font-scale, 1));
+        height: calc(24px * var(--app-font-scale, 1));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+        border: none;
+        color: var(--mgy-ink-3);
+        cursor: pointer;
+        padding: 0;
+        border-radius: var(--agy-radius-field, 18px);
+        line-height: 1;
+        transition: background-color 160ms var(--mgy-ease), color 160ms var(--mgy-ease), transform 220ms var(--mgy-spring);
+      }
+      #mgy-desktop-cockpit-btn svg {
+        width: calc(14px * var(--app-font-scale, 1));
+        height: calc(14px * var(--app-font-scale, 1));
+        display: block;
+      }
+      #mgy-desktop-cockpit-btn:hover {
+        color: var(--mgy-ink);
+        background: var(--sidebar-muted, var(--mgy-surface-hover));
+      }
+      #mgy-desktop-cockpit-btn:active {
+        transform: scale(0.92);
+      }
+
+      /* Custom Global-Radius Tooltip (replaces native OS/browser title tooltips) */
+      #mgy-global-tooltip {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 100020;
+        max-width: min(340px, calc(100vw - 16px));
+        padding: calc(5px * var(--app-font-scale, 1)) calc(11px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--card, var(--mgy-surface));
+        color: var(--foreground, var(--mgy-ink));
+        border: 1px solid var(--border, var(--mgy-border));
+        box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.14), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.4;
+        font-weight: 450;
+        white-space: pre-line;
+        word-break: break-word;
+        pointer-events: none;
+        opacity: 0;
+        transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(0.96);
+        transition: opacity 130ms var(--mgy-ease), transform 170ms var(--mgy-ease);
+      }
+      #mgy-global-tooltip.is-visible {
+        opacity: 1;
+        transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0) scale(1);
+      }
+      :root:has(> body.dark) #mgy-global-tooltip,
+      :root:has(> body.dark-theme) #mgy-global-tooltip,
+      :root:has(> body.theme-dark) #mgy-global-tooltip,
+      body.dark #mgy-global-tooltip,
+      body.dark-theme #mgy-global-tooltip,
+      body.theme-dark #mgy-global-tooltip,
+      html.dark #mgy-global-tooltip,
+      html.dark-theme #mgy-global-tooltip,
+      html.theme-dark #mgy-global-tooltip,
+      html[style*="color-scheme: dark"] #mgy-global-tooltip,
+      html[style*="color-scheme:dark"] #mgy-global-tooltip,
+      [data-theme="dark"] #mgy-global-tooltip {
+        background: var(--popover, #2b3b52);
+        color: var(--popover-foreground, #edf2f7);
+        border-color: rgba(148, 179, 218, 0.38);
+        box-shadow: 0 14px 36px -6px rgba(4, 10, 22, 0.68), 0 0 0 1px rgba(148, 179, 218, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+
+      /* Floating popovers (Outline & Context Details) — smooth entrance & exit, zero hard cuts */
+      @keyframes mgyPopIn {
+        from { opacity: 0; transform: translateY(6px) scale(0.98); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .mgy-native-popover {
+        position: fixed;
+        z-index: 8100;
+        background: var(--mgy-popover);
+        color: var(--mgy-ink);
+        border: 1px solid var(--mgy-line-strong);
+        border-radius: var(--agy-radius-panel, 21px);
+        box-shadow: var(--mgy-shadow);
+        font-family: inherit;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transform: translateY(6px) scale(0.978);
+        transition: opacity 180ms var(--mgy-ease), transform 240ms var(--mgy-ease), visibility 0s linear 180ms;
+      }
+      .mgy-native-popover[data-mgy-pop-dir="down"]:not(.is-open) {
+        transform: translateY(-6px) scale(0.978);
+      }
+      .mgy-native-popover.is-open {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: translateY(0) scale(1);
+        transition: opacity 180ms var(--mgy-ease), transform 240ms var(--mgy-ease), visibility 0s linear 0s;
+      }
+      #mgy-outline-popover {
+        width: min(calc(380px * var(--app-font-scale, 1)), calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+        max-height: calc(100dvh - 64px);
+        font-size: var(--mgy-fs-sm);
+      }
+      .mgy-ol-filter-input {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: calc(30px * var(--app-font-scale, 1));
+        padding: calc(5px * var(--app-font-scale, 1)) 10px calc(5px * var(--app-font-scale, 1)) calc(28px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--mgy-border);
+        background: var(--mgy-surface-sub);
+        color: var(--mgy-ink);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        outline: none;
+      }
+      .mgy-ol-filter-input:focus {
+        border-color: var(--mgy-ink-2);
+      }
+      #mgy-ctx-popover {
+        width: min(calc(412px * var(--app-font-scale, 1)), calc(100vw - 16px));
+        max-width: calc(100vw - 16px);
+        max-height: calc(100dvh - 16px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+        padding: 8px;
+        gap: 8px;
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        box-sizing: border-box;
+      }
+      #mgy-ctx-popover::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+      .mgy-ctx-summary-card,
+      .mgy-ctx-split-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--mgy-surface-card);
+        border: 1px solid var(--mgy-line);
+        font-size: var(--mgy-fs-sm);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .mgy-ctx-metrics-card {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--mgy-surface-card);
+        border: 1px solid var(--mgy-line);
+        overflow: hidden;
+        font-size: var(--mgy-fs-sm);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .mgy-ctx-metric-cell {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px;
+        min-width: 0;
+        box-sizing: border-box;
+        border-bottom: 1px solid var(--mgy-line);
+      }
+      .mgy-ctx-metric-cell:nth-child(odd) {
+        border-right: 1px solid var(--mgy-line);
+      }
+      .mgy-ctx-metric-cell:nth-last-child(-n+2) {
+        border-bottom: none;
+      }
+      .mgy-ctx-metric-lbl {
+        color: var(--mgy-ink-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-ctx-metric-val {
+        color: var(--mgy-ink);
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mgy-ctx-sec-lbl {
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        color: var(--mgy-ink-3);
+      }
+      .mgy-ctx-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: calc(3px * var(--app-font-scale, 1)) 9px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink-2);
+        font-size: var(--mgy-fs-xs);
+        line-height: 1.35;
+        white-space: nowrap;
+      }
+      .mgy-turn-item {
+        padding: 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        cursor: pointer;
+        border: 1px solid transparent;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        transition: background-color 100ms ease, border-color 100ms ease;
+      }
+      .mgy-turn-item:hover {
+        background: var(--mgy-surface-hover);
+      }
+      .mgy-turn-item.active {
+        background: var(--mgy-accent-soft);
+        border-color: color-mix(in srgb, var(--mgy-accent) 35%, transparent);
+      }
+      .mgy-ctx-step-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: calc(32px * var(--app-font-scale, 1));
+        padding: 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--mgy-line);
+        background: var(--mgy-surface-card);
+        color: var(--mgy-ink);
+        cursor: pointer;
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+        text-align: left;
+        transition: background-color 120ms var(--mgy-ease), border-color 120ms var(--mgy-ease);
+      }
+      .mgy-ctx-step-btn:hover {
+        background: var(--mgy-surface-hover);
+        border-color: var(--mgy-line-strong);
+      }
+      .mgy-ctx-compact-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: calc(36px * var(--app-font-scale, 1));
+        padding: calc(7px * var(--app-font-scale, 1)) 12px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--mgy-line-strong);
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.25;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 140ms var(--mgy-ease), border-color 140ms var(--mgy-ease), color 140ms var(--mgy-ease), transform 120ms var(--mgy-spring);
+      }
+      .mgy-ctx-compact-btn:hover:not(:disabled) {
+        border-color: var(--mgy-accent);
+        background: var(--mgy-accent-soft);
+        color: var(--mgy-accent);
+      }
+      .mgy-ctx-compact-btn:active:not(:disabled) {
+        transform: scale(0.985);
+      }
+      .mgy-ghost-sm {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: calc(28px * var(--app-font-scale, 1));
+        padding: 4px 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--mgy-border);
+        background: transparent;
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        cursor: pointer;
+        transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+      }
+      .mgy-ghost-sm:hover:not(:disabled) {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+
+      /* Next-prompt suggestion strip */
+      #mgy-next-prompt-bar {
+        width: 100%;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 0 0 8px 0;
+        user-select: none;
+      }
+      .mgy-sug-chip {
+        display: inline-flex;
+        align-items: center;
+        max-width: 100%;
+        min-height: calc(26px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--mgy-border);
+        background: var(--mgy-surface);
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        overflow: hidden;
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+      }
+      .mgy-sug-chip:hover {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+        border-color: color-mix(in srgb, var(--mgy-accent) 40%, transparent);
+      }
+      .mgy-sug-send {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 100%;
+        padding: calc(3px * var(--app-font-scale, 1)) 9px;
+        background: transparent;
+        border: none;
+        color: inherit;
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        cursor: pointer;
+        max-width: 310px;
+      }
+      .mgy-sug-edit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 100%;
+        padding: 0 7px;
+        background: transparent;
+        border: none;
+        border-left: 1px solid var(--mgy-border);
+        color: inherit;
+        opacity: 0.65;
+        cursor: pointer;
+      }
+      .mgy-sug-edit:hover {
+        opacity: 1;
+      }
+
+      /* Unified Multigravity Settings Center — Restrained Architectural Studio Modal */
+      #mgy-pt-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 99992;
+        background: rgba(7, 13, 26, 0.56);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        opacity: 0;
+        transition: opacity 220ms var(--mgy-ease);
+      }
+      #mgy-pt-backdrop.is-open {
+        opacity: 1;
+      }
+      #mgy-pt-backdrop.is-closing {
+        opacity: 0;
+        transition: opacity 150ms ease-in;
+        pointer-events: none;
+      }
+      @keyframes mgySkelPulse {
+        0%, 100% { opacity: 0.35; }
+        50% { opacity: 0.72; }
+      }
+      @keyframes mgyTabIn {
+        from { opacity: 0; transform: translateY(7px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      #mgy-pt-modal {
+        width: min(calc(920px * var(--app-font-scale, 1)), 94vw);
+        height: min(calc(690px * var(--app-font-scale, 1)), 88vh);
+        background: var(--background, var(--mgy-surface));
+        color: var(--foreground, var(--mgy-ink));
+        border: 1px solid var(--border, var(--mgy-border));
+        border-radius: var(--agy-radius-panel, 21px);
+        display: flex;
+        flex-direction: row;
+        overflow: hidden;
+        box-shadow: var(--mgy-modal-shadow);
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        -webkit-font-smoothing: antialiased;
+        transform: translateY(10px) scale(0.976);
+        opacity: 0;
+        transition: transform 280ms var(--mgy-ease), opacity 220ms var(--mgy-ease);
+      }
+      #mgy-pt-backdrop.is-open #mgy-pt-modal {
+        transform: translateY(0) scale(1);
+        opacity: 1;
+      }
+      #mgy-pt-backdrop.is-closing #mgy-pt-modal {
+        transform: translateY(6px) scale(0.982);
+        opacity: 0;
+        transition: transform 150ms ease-in, opacity 140ms ease-in;
+      }
+      .mgy-sc-sidebar {
+        width: clamp(216px, calc(224px * var(--app-font-scale, 1)), 304px);
+        flex: 0 0 clamp(216px, calc(224px * var(--app-font-scale, 1)), 304px);
+        min-height: 0;
+        overflow-y: auto;
+        background: var(--sidebar, var(--mgy-surface-sub));
+        border-right: 1px solid var(--border, var(--mgy-line));
+        display: flex;
+        flex-direction: column;
+        padding: 8px;
+        gap: 8px;
+        user-select: none;
+      }
+      .mgy-sc-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: calc(48px * var(--app-font-scale, 1));
+        box-sizing: border-box;
+        padding: 0 8px 8px 8px;
+        margin-bottom: 0;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-sc-brand-badge {
+        width: calc(32px * var(--app-font-scale, 1));
+        height: calc(32px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--background, var(--mgy-surface));
+        border: 1px solid var(--border, var(--mgy-line));
+        color: var(--foreground, var(--mgy-ink));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        box-shadow: none;
+      }
+      .mgy-sc-brand-logo {
+        width: calc(20px * var(--app-font-scale, 1));
+        height: calc(20px * var(--app-font-scale, 1));
+        display: block;
+        object-fit: contain;
+      }
+      .mgy-sc-brand-title {
+        font-size: var(--mgy-fs-base);
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+        color: var(--mgy-ink);
+      }
+      .mgy-sc-brand-sub {
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        margin-top: 2px;
+      }
+      .mgy-sc-nav-wrap {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mgy-sc-nav-indicator {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: calc(36px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--sidebar-secondary, var(--mgy-surface-active));
+        box-shadow: none;
+        transform: translateY(var(--y, 0px));
+        opacity: 0;
+        pointer-events: none;
+        transition: transform 320ms var(--mgy-spring), height 220ms var(--mgy-ease), opacity 180ms var(--mgy-ease);
+      }
+      .mgy-sc-nav-indicator.is-ready {
+        opacity: 1;
+      }
+      .mgy-sc-nav-group-lbl {
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        padding: 0 8px;
+        margin-top: 8px;
+      }
+      .mgy-sc-nav-wrap > .mgy-sc-nav-group-lbl:first-of-type {
+        padding: 8px 8px 0;
+        margin-top: 0;
+      }
+      .mgy-sc-nav-btn {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: calc(36px * var(--app-font-scale, 1));
+        height: auto;
+        padding: 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: none;
+        background: transparent;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        line-height: 1.3;
+        font-weight: 400;
+        cursor: pointer;
+        text-align: left;
+        transition: color 180ms var(--mgy-ease), background-color 140ms var(--mgy-ease);
+      }
+      .mgy-sc-nav-btn:hover:not(.active) {
+        background: var(--sidebar-muted, var(--mgy-surface-hover));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-sc-nav-btn.active {
+        color: var(--foreground, var(--mgy-ink));
+        font-weight: 500;
+      }
+      .mgy-sc-nav-btn svg {
+        width: calc(15px * var(--app-font-scale, 1));
+        height: calc(15px * var(--app-font-scale, 1));
+        flex: 0 0 auto;
+        opacity: 0.72;
+        transition: opacity 180ms var(--mgy-ease), transform 260ms var(--mgy-spring);
+      }
+      .mgy-sc-nav-btn.active svg {
+        opacity: 1;
+      }
+      .mgy-sc-sidebar-foot {
+        margin-top: auto;
+        padding: 8px 8px 0 8px;
+        border-top: 1px solid var(--border, var(--mgy-line));
+        font-size: var(--mgy-fs-xs);
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-sc-main {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        background: var(--background, var(--mgy-surface));
+      }
+      .mgy-sc-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: calc(56px * var(--app-font-scale, 1));
+        box-sizing: border-box;
+        padding: 8px;
+        background: var(--background, var(--mgy-surface));
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+        flex-shrink: 0;
+      }
+      .mgy-sc-header-title {
+        font-size: var(--mgy-fs-lg);
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+        color: var(--mgy-ink);
+        transition: opacity 160ms var(--mgy-ease), transform 220ms var(--mgy-ease);
+      }
+      .mgy-sc-header-sub {
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-3);
+        margin-top: 2px;
+        line-height: 1.4;
+      }
+      .mgy-sc-sync-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        font-size: var(--mgy-fs-xs);
+        font-weight: 600;
+        background: var(--mgy-green-soft);
+        color: var(--mgy-green);
+        opacity: 0;
+        transform: translateY(-3px) scale(0.96);
+        transition: opacity 180ms var(--mgy-ease), transform 240ms var(--mgy-spring);
+        pointer-events: none;
+      }
+      .mgy-sc-sync-pill.show {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+      .mgy-sc-sync-pill.err {
+        background: var(--mgy-red-soft);
+        color: var(--mgy-red);
+      }
+      .mgy-sc-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .mgy-sc-body.is-entering > * {
+        animation: mgyTabIn 240ms var(--mgy-ease) both;
+      }
+      .mgy-sc-body > * {
+        flex-shrink: 0;
+      }
+      #mgy-sc-ai-mount {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        flex-shrink: 0;
+      }
+      #mgy-sc-ai-mount > * {
+        flex-shrink: 0;
+      }
+      .mgy-sc-sec-title {
+        font-size: var(--mgy-fs-sm);
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: var(--mgy-ink-3);
+        padding: 0 8px;
+        margin-bottom: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .mgy-sc-sec-title + .mgy-sc-card,
+      .mgy-sc-sec-title + .mgy-sc-sec-hint {
+        margin-top: -8px;
+      }
+      .mgy-sc-sec-hint {
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-3);
+        padding: 0 8px;
+        margin-top: 0;
+        margin-bottom: 0;
+        line-height: 1.5;
+      }
+      .mgy-sc-card {
+        border: 1px solid var(--border, var(--mgy-border));
+        border-radius: var(--agy-radius-card, 19px);
+        background: transparent;
+        box-shadow: none;
+        overflow: hidden;
+        flex-shrink: 0;
+        transition: border-color 180ms var(--mgy-ease);
+      }
+      .mgy-sc-card-pad {
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mgy-sc-card-accent {
+        position: relative;
+        padding: 8px;
+        font-size: var(--mgy-fs-md);
+        font-weight: 500;
+        border-color: var(--border, var(--mgy-border));
+        background: var(--accent, var(--mgy-accent-soft));
+      }
+      .mgy-sc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+        transition: background-color 140ms var(--mgy-ease), opacity 200ms var(--mgy-ease);
+      }
+      .mgy-sc-row:last-child {
+        border-bottom: none;
+      }
+      .mgy-sc-row-main {
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-sc-row-title {
+        font-size: var(--mgy-fs-base);
+        line-height: 1.38;
+        font-weight: 500;
+        color: var(--mgy-ink);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        letter-spacing: -0.01em;
+      }
+      .mgy-sc-row-desc {
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-3);
+        margin-top: 4px;
+        line-height: 1.48;
+      }
+      .mgy-sc-btn {
+        min-height: calc(30px * var(--app-font-scale, 1));
+        height: auto;
+        padding: calc(4px * var(--app-font-scale, 1)) 10px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid transparent;
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.25;
+        font-weight: 500;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        flex-shrink: 0;
+        transition: background-color 150ms var(--mgy-ease), border-color 150ms var(--mgy-ease), color 150ms var(--mgy-ease), transform 200ms var(--mgy-spring);
+      }
+      .mgy-sc-btn.sm {
+        min-height: calc(28px * var(--app-font-scale, 1));
+        padding: calc(4px * var(--app-font-scale, 1)) 10px;
+      }
+      .mgy-sc-btn:hover:not(:disabled) {
+        background: var(--sidebar-secondary, var(--secondary, var(--mgy-surface-active)));
+        border-color: var(--border, var(--mgy-line));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-sc-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+      .mgy-sc-btn:disabled {
+        opacity: 0.44;
+        cursor: not-allowed;
+      }
+      .mgy-sc-btn.primary {
+        border-color: transparent;
+        background: var(--mgy-ink);
+        color: var(--mgy-on-ink);
+        font-weight: 600;
+      }
+      .mgy-sc-btn.primary:hover:not(:disabled) {
+        opacity: 0.88;
+        background: var(--mgy-ink);
+        color: var(--mgy-on-ink);
+        border-color: transparent;
+      }
+      .mgy-sc-btn.active {
+        border-color: color-mix(in srgb, var(--primary, var(--mgy-accent)) 55%, var(--border, var(--mgy-line)));
+        background: var(--accent, var(--mgy-accent-soft));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-sc-btn.danger {
+        border-color: transparent;
+        background: #dc2626;
+        color: #ffffff;
+        font-weight: 600;
+      }
+      .mgy-sc-select {
+        min-height: calc(32px * var(--app-font-scale, 1));
+        height: auto;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid transparent;
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        padding: calc(5px * var(--app-font-scale, 1)) 8px;
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        font-weight: 400;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: border-color 150ms var(--mgy-ease), background-color 150ms var(--mgy-ease), color 150ms var(--mgy-ease);
+      }
+      .mgy-sc-select option {
+        background: var(--popover, var(--mgy-popover));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-sc-select:focus {
+        border-color: var(--primary, var(--mgy-accent));
+        outline: none;
+      }
+      select.mgy-sc-select-native-hidden {
+        position: absolute !important;
+        width: 1px !important;
+        height: 1px !important;
+        padding: 0 !important;
+        margin: -1px !important;
+        overflow: hidden !important;
+        clip: rect(0, 0, 0, 0) !important;
+        white-space: nowrap !important;
+        border: 0 !important;
+        pointer-events: none !important;
+      }
+      .mgy-sc-select-trigger {
+        appearance: none;
+        -webkit-appearance: none;
+        min-height: calc(32px * var(--app-font-scale, 1));
+        min-width: 120px;
+        width: 100%;
+        padding: calc(5px * var(--app-font-scale, 1)) 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid transparent;
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        line-height: 1.25;
+        font-weight: 400;
+        cursor: pointer;
+        box-sizing: border-box;
+        display: inline-flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-shrink: 0;
+        transition: border-color 150ms var(--mgy-ease), background-color 150ms var(--mgy-ease), color 150ms var(--mgy-ease), box-shadow 150ms var(--mgy-ease);
+      }
+      .mgy-sc-row > .mgy-sc-select-trigger,
+      .mgy-sc-row > div > .mgy-sc-select-trigger,
+      #mgy-desktop-conversation-order + .mgy-sc-select-trigger,
+      .mgy-ai-row > .mgy-sc-select-trigger {
+        width: auto;
+        min-width: calc(140px * var(--app-font-scale, 1));
+      }
+      .mgy-sc-select-trigger:hover:not(:disabled),
+      .mgy-sc-select-trigger.is-open {
+        background: var(--sidebar-secondary, var(--secondary, var(--mgy-surface-active)));
+        color: var(--foreground, var(--mgy-ink));
+        border-color: var(--border, var(--mgy-line));
+      }
+      .mgy-sc-select-trigger:disabled {
+        opacity: 0.44;
+        cursor: not-allowed;
+      }
+      .mgy-sc-select-label {
+        flex: 1 1 auto;
+        min-width: 0;
+        text-align: left;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-sc-select-chevron {
+        flex: 0 0 auto;
+        color: var(--mgy-ink-3);
+        transition: transform 160ms var(--mgy-ease);
+      }
+      .mgy-sc-select-trigger.is-open .mgy-sc-select-chevron {
+        transform: rotate(180deg);
+      }
+      #mgy-sc-select-popover {
+        position: fixed;
+        z-index: 100010;
+        box-sizing: border-box;
+        font-family: inherit;
+        background: var(--card, var(--mgy-surface));
+        color: var(--foreground, var(--mgy-ink));
+        border: 1px solid var(--border, var(--mgy-line-strong));
+        border-radius: var(--agy-radius-card, 19px);
+        box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.08);
+        padding: 8px;
+        min-width: 160px;
+        max-width: min(320px, calc(100vw - 16px));
+        max-height: min(300px, calc(100dvh - 16px));
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        animation: mgyPopIn 140ms var(--mgy-ease);
+      }
+      :root:has(> body.dark) #mgy-sc-select-popover,
+      :root:has(> body.dark-theme) #mgy-sc-select-popover,
+      :root:has(> body.theme-dark) #mgy-sc-select-popover,
+      body.dark #mgy-sc-select-popover,
+      body.dark-theme #mgy-sc-select-popover,
+      body.theme-dark #mgy-sc-select-popover,
+      html.dark #mgy-sc-select-popover,
+      html.dark-theme #mgy-sc-select-popover,
+      html.theme-dark #mgy-sc-select-popover,
+      html[style*="color-scheme: dark"] #mgy-sc-select-popover,
+      html[style*="color-scheme:dark"] #mgy-sc-select-popover,
+      [data-theme="dark"] #mgy-sc-select-popover {
+        background: var(--popover, #2b3b52);
+        color: var(--popover-foreground, #edf2f7);
+        border-color: rgba(148, 179, 218, 0.38);
+        box-shadow: 0 24px 60px rgba(4, 10, 22, 0.72), 0 0 0 1px rgba(148, 179, 218, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+      .mgy-sc-select-option {
+        appearance: none;
+        -webkit-appearance: none;
+        border: none;
+        margin: 0;
+        width: 100%;
+        min-height: calc(32px * var(--app-font-scale, 1));
+        padding: calc(6px * var(--app-font-scale, 1)) 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: transparent;
+        color: inherit;
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        line-height: 1.3;
+        font-weight: 400;
+        text-align: left;
+        cursor: pointer;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        transition: background-color 120ms ease;
+      }
+      .mgy-sc-select-option:hover,
+      .mgy-sc-select-option:focus-visible {
+        background: var(--sidebar-muted, var(--mgy-surface-hover));
+        outline: none;
+      }
+      .mgy-sc-select-option.is-selected {
+        background: var(--sidebar-secondary, var(--mgy-surface-active));
+        color: var(--foreground, var(--mgy-ink));
+        font-weight: 500;
+      }
+      .mgy-sc-seg {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--muted, var(--mgy-surface-hover));
+        border: 1px solid var(--border, var(--mgy-line));
+        box-shadow: none;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+      .mgy-sc-seg-btn {
+        border: none;
+        background: transparent;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        font-weight: 400;
+        padding: calc(4px * var(--app-font-scale, 1)) 10px;
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 3px));
+        cursor: pointer;
+        transition: background-color 180ms var(--mgy-ease), color 180ms var(--mgy-ease), box-shadow 180ms var(--mgy-ease);
+      }
+      .mgy-sc-seg-btn:hover:not(.active) {
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-sc-seg-btn.active {
+        background: var(--mgy-seg-active);
+        color: var(--foreground, var(--mgy-ink));
+        font-weight: 500;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      }
+      .mgy-sc-close-btn {
+        width: calc(30px * var(--app-font-scale, 1));
+        height: calc(30px * var(--app-font-scale, 1));
+        border-radius: var(--agy-radius-field, 18px);
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-3);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: background-color 150ms var(--mgy-ease), color 150ms var(--mgy-ease), transform 200ms var(--mgy-spring);
+      }
+      .mgy-sc-close-btn:hover {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+      .mgy-sc-close-btn:active {
+        transform: scale(0.92);
+      }
+      .mgy-sc-skel {
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--mgy-surface-hover);
+        animation: mgySkelPulse 1.3s ease-in-out infinite;
+      }
+
+      /* Accessible keyboard focus rings & clean hidden scrollbars across all Multigravity overlays */
+      #mgy-pt-modal :is(button, select, input, a):focus-visible,
+      .mgy-native-popover :is(button, input):focus-visible,
+      #mgy-toast-stack button:focus-visible,
+      #mgy-desktop-cockpit-btn:focus-visible {
+        outline: 2px solid var(--mgy-accent);
+        outline-offset: 2px;
+      }
+      #mgy-pt-modal .mgy-sc-body,
+      #mgy-pt-modal .mgy-sc-sidebar,
+      #mgy-pt-modal .mgy-ai-body,
+      #mgy-pt-modal .mgy-ai-models-scroll,
+      .mgy-sc-body,
+      .mgy-sc-sidebar,
+      #mgy-outline-popover [data-ol-list],
+      #mgy-sc-select-popover,
+      #mgy-sidebar-filtered-view,
+      .mgy-sc-chart-scroll,
+      #mgy-toast-stack {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      #mgy-pt-modal .mgy-sc-body::-webkit-scrollbar,
+      #mgy-pt-modal .mgy-sc-sidebar::-webkit-scrollbar,
+      #mgy-pt-modal .mgy-ai-body::-webkit-scrollbar,
+      #mgy-pt-modal .mgy-ai-models-scroll::-webkit-scrollbar,
+      .mgy-sc-body::-webkit-scrollbar,
+      .mgy-sc-sidebar::-webkit-scrollbar,
+      #mgy-outline-popover [data-ol-list]::-webkit-scrollbar,
+      #mgy-sc-select-popover::-webkit-scrollbar,
+      #mgy-sidebar-filtered-view::-webkit-scrollbar,
+      .mgy-sc-chart-scroll::-webkit-scrollbar,
+      #mgy-toast-stack::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+
+      @media (max-width: 720px) {
+        #mgy-pt-modal {
+          flex-direction: column;
+          height: 90vh;
+        }
+        .mgy-sc-sidebar {
+          width: 100%;
+          flex: 0 0 auto;
+          flex-direction: row;
+          overflow-x: auto;
+          scrollbar-width: none;
+          border-right: none;
+          border-bottom: 1px solid var(--mgy-line);
+          padding: 8px 10px;
+        }
+        .mgy-sc-nav-wrap {
+          flex-direction: row;
+          align-items: center;
+        }
+        .mgy-sc-nav-indicator {
+          display: none;
+        }
+        .mgy-sc-sidebar::-webkit-scrollbar {
+          display: none;
+        }
+        .mgy-sc-brand, .mgy-sc-nav-group-lbl, .mgy-sc-sidebar-foot {
+          display: none;
+        }
+        .mgy-sc-nav-btn {
+          width: auto;
+          flex: 0 0 auto;
+          white-space: nowrap;
+        }
+        .mgy-sc-nav-btn.active {
+          background: var(--sidebar-secondary, var(--mgy-surface-active));
+        }
+        .mgy-sc-row {
+          flex-wrap: wrap;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #mgy-pt-backdrop, #mgy-pt-modal, .mgy-native-popover, .mgy-notif-toast, .mgy-sc-skel,
+        .mgy-sf-thumb, .mgy-sf-glide-tip, #mgy-global-tooltip, #mgy-sc-select-popover, .mgy-sc-nav-indicator, .mgy-switch-thumb,
+        .mgy-ico-4dot circle, .mgy-wait-core, .mgy-sc-body > * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+
+      /* Tactile Stretchy Switch Toggle aligned with native Antigravity switch */
+      .mgy-switch {
+        position: relative;
+        width: 40px;
+        height: 22px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--mgy-switch-off);
+        box-shadow: none;
+        border: none;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: background-color 220ms var(--mgy-ease);
+        padding: 0;
+      }
+      .mgy-switch[aria-checked="true"] {
+        background: var(--primary, var(--mgy-accent));
+        box-shadow: none;
+      }
+      .mgy-switch:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+      .mgy-switch-thumb {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 2px));
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+        transition: transform 280ms var(--mgy-spring), width 160ms var(--mgy-ease);
+        pointer-events: none;
+      }
+      .mgy-switch:active:not(:disabled) .mgy-switch-thumb {
+        width: 20px;
+      }
+      .mgy-switch[aria-checked="true"] .mgy-switch-thumb {
+        transform: translateX(18px);
+      }
+      .mgy-switch[aria-checked="true"]:active:not(:disabled) .mgy-switch-thumb {
+        transform: translateX(14px);
+      }
+
+      /* In-app floating toast notifications disabled */
+      #mgy-toast-stack,
+      .mgy-notif-toast {
+        display: none !important;
+      }
+      .mgy-notif-clear-bar {
+        pointer-events: auto;
+        flex-shrink: 0;
+        width: 356px;
+        max-width: calc(100vw - 36px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 5px 10px 5px 12px;
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--mgy-surface);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid var(--mgy-border);
+        box-shadow: var(--mgy-shadow);
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-2);
+      }
+      .mgy-notif-clear-btn {
+        border: none;
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        padding: 3px 9px;
+        border-radius: var(--agy-radius-field, 18px);
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      .mgy-notif-clear-btn:hover {
+        background: var(--mgy-red-soft);
+        color: var(--mgy-red-text);
+      }
+      .mgy-notif-toast {
+        position: relative;
+        pointer-events: auto;
+        flex-shrink: 0;
+        cursor: pointer;
+        width: 356px;
+        max-width: calc(100vw - 36px);
+        padding: 11px 32px 11px 13px;
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--mgy-surface);
+        color: var(--mgy-ink);
+        border: 1px solid var(--mgy-border);
+        box-shadow: var(--mgy-shadow);
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: var(--mgy-fs-sm);
+        animation: mgyPopIn 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+        transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+      }
+      .mgy-notif-toast[data-mgy-copy-toast="1"] {
+        width: auto;
+        min-width: 180px;
+      }
+      .mgy-notif-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.35;
+      }
+      .mgy-notif-status {
+        font-weight: 600;
+      }
+      .mgy-notif-ws-pill {
+        display: inline-flex;
+        align-items: center;
+        max-width: 132px;
+        padding: 1px 6px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink-2);
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-notif-steps {
+        color: var(--mgy-ink-3);
+        font-size: var(--mgy-fs-sm);
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-notif-title {
+        font-weight: 600;
+        font-size: var(--mgy-fs-base);
+        color: var(--mgy-ink);
+        margin-top: 3px;
+        line-height: 1.4;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-notif-summary {
+        color: var(--mgy-ink-2);
+        font-size: var(--mgy-fs-sm);
+        margin-top: 3px;
+        line-height: 1.45;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-word;
+      }
+      .mgy-notif-cta {
+        font-size: 11px;
+        color: var(--mgy-link);
+        margin-top: 5px;
+        font-weight: 500;
+      }
+      .mgy-notif-close {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 22px;
+        height: 22px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-3);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      .mgy-notif-close:hover {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+      .mgy-notif-toast:hover {
+        border-color: var(--mgy-accent);
+        box-shadow: var(--mgy-shadow), 0 0 0 1px color-mix(in srgb, var(--mgy-accent) 30%, transparent);
+      }
+
+      /* Dual-pinned conversation (pinned inside a pinned folder): highlight native pin icon cleanly */
+      [data-sidebar-row-folder-id] [data-testid="conversation-pinned-indicator"] {
+        color: #f59e0b !important;
+        opacity: 0.92;
+      }
+      :root.light [data-sidebar-row-folder-id] [data-testid="conversation-pinned-indicator"],
+      body.light [data-sidebar-row-folder-id] [data-testid="conversation-pinned-indicator"],
+      html[style*="color-scheme: light"] [data-sidebar-row-folder-id] [data-testid="conversation-pinned-indicator"],
+      [data-theme="light"] [data-sidebar-row-folder-id] [data-testid="conversation-pinned-indicator"] {
+        color: #d97706 !important;
+      }
+
+      /* Desktop Sidebar Iconographic Status Rail — Official Antigravity 4-Dot Monochrome Language */
+      /* Opacity-only animations on SVG circles avoid SVG fill-box layout churn (0.00 layouts/sec). */
+      @keyframes mgy4DotOrbit {
+        0%, 100% { opacity: 0.24; }
+        35% { opacity: 1; }
+      }
+      @keyframes mgyWaitPulse {
+        0%, 100% { opacity: 0.36; }
+        50% { opacity: 1; }
+      }
+      @keyframes mgySfPanelIn {
+        from { opacity: 0; transform: translateY(5px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .is-live .mgy-ico-4dot .d1, .mgy-ico-4dot.is-live .d1 { animation: mgy4DotOrbit 1.35s ease-in-out infinite 0s; }
+      .is-live .mgy-ico-4dot .d2, .mgy-ico-4dot.is-live .d2 { animation: mgy4DotOrbit 1.35s ease-in-out infinite 0.34s; }
+      .is-live .mgy-ico-4dot .d3, .mgy-ico-4dot.is-live .d3 { animation: mgy4DotOrbit 1.35s ease-in-out infinite 0.68s; }
+      .is-live .mgy-ico-4dot .d4, .mgy-ico-4dot.is-live .d4 { animation: mgy4DotOrbit 1.35s ease-in-out infinite 1.02s; }
+      .is-live .mgy-wait-core, .mgy-ico-wait.is-live .mgy-wait-core {
+        animation: mgyWaitPulse 1.9s ease-in-out infinite;
+      }
+
+      #mgy-sidebar-status-bar {
+        display: none !important;
+      }
+      .mgy-sf-track {
+        position: relative;
+        display: flex;
+        align-items: center;
+        width: 100%;
+        height: 30px;
+        padding: 2.5px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: color-mix(in srgb, var(--mgy-ink) 5%, transparent);
+        box-shadow: inset 0 0 0 1px var(--mgy-line);
+      }
+      .mgy-sf-thumb {
+        position: absolute;
+        top: 2.5px;
+        bottom: 2.5px;
+        left: 0;
+        width: var(--w, 40px);
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 3px));
+        background: var(--mgy-surface-active);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), inset 0 0 0 1px var(--mgy-line);
+        transform: translateX(var(--x, 2.5px));
+        opacity: 0;
+        pointer-events: none;
+        transition: transform 320ms var(--mgy-spring), width 320ms var(--mgy-spring), opacity 160ms var(--mgy-ease);
+      }
+      .mgy-sf-thumb.is-ready {
+        opacity: 1;
+      }
+      .mgy-sf-btn {
+        position: relative;
+        z-index: 1;
+        flex: 1 1 0;
+        min-width: 0;
+        height: 100%;
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-3);
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 3px));
+        padding: 0 3px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        cursor: pointer;
+        transition: color 180ms var(--mgy-ease), background-color 160ms var(--mgy-ease), transform 200ms var(--mgy-spring);
+      }
+      .mgy-sf-btn.has-items {
+        color: var(--mgy-ink-2);
+      }
+      .mgy-sf-btn:hover {
+        color: var(--mgy-ink);
+      }
+      .mgy-sf-btn:hover:not(.active) {
+        background: var(--mgy-surface-hover);
+      }
+      .mgy-sf-btn:active {
+        transform: scale(0.93);
+      }
+      .mgy-sf-btn.active,
+      .mgy-sf-btn.has-items.active {
+        color: var(--mgy-ink);
+      }
+      .mgy-sf-btn.sf-waiting.has-items .mgy-wait-core {
+        fill: var(--mgy-orange);
+      }
+      .mgy-sf-btn .mgy-sf-pin {
+        position: absolute;
+        top: 4px;
+        right: 5px;
+        width: 4px;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--mgy-orange);
+        opacity: 0;
+        transform: scale(0.4);
+        transition: opacity 200ms var(--mgy-ease), transform 260ms var(--mgy-spring);
+        pointer-events: none;
+      }
+      .mgy-sf-btn.sf-waiting.has-items .mgy-sf-pin {
+        opacity: 1;
+        transform: scale(1);
+      }
+      .mgy-sf-cnt {
+        font-size: var(--mgy-fs-2xs);
+        font-weight: 560;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+        opacity: 1;
+        transition: opacity 160ms var(--mgy-ease);
+      }
+      .mgy-sf-cnt:empty {
+        display: none;
+      }
+      .mgy-sf-btn.active .mgy-sf-cnt {
+        opacity: 1;
+      }
+
+      /* Gliding Liquid Tooltip (Bencho glide-tip pattern) */
+      .mgy-sf-glide-tip {
+        position: absolute;
+        left: 8px;
+        top: calc(100% + 1px);
+        padding: 4px 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--mgy-ink);
+        color: var(--mgy-on-ink);
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 520;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+        box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.34);
+        opacity: 0;
+        transform: translate3d(var(--tx, 0px), -3px, 0) scale(0.95);
+        transition: transform 220ms var(--mgy-ease), opacity 150ms var(--mgy-ease);
+        z-index: 20;
+      }
+      .mgy-sf-glide-tip.is-visible {
+        opacity: 1;
+        transform: translate3d(var(--tx, 0px), 0px, 0) scale(1);
+      }
+
+      /* Native Sidebar Row Pure Graphic Status Micro-Icons (Zero Colored Text Pills) */
+      .mgy-row-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex: 0 0 auto;
+        margin-right: 2px;
+      }
+      .mgy-ri {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 15px;
+        height: 15px;
+        flex: 0 0 auto;
+        color: var(--mgy-ink-3);
+        transition: color 160ms var(--mgy-ease), opacity 160ms var(--mgy-ease);
+      }
+      .mgy-ri-waiting {
+        color: var(--mgy-orange);
+      }
+      .mgy-ri-draft {
+        color: var(--mgy-ink-3);
+        opacity: 0.68;
+      }
+      [data-testid="conversation-row-sidebar"]:hover .mgy-ri-draft,
+      .mgy-sf-item:hover .mgy-ri-draft {
+        color: var(--mgy-ink);
+        opacity: 1;
+      }
+      .mgy-ri-error {
+        color: var(--mgy-red);
+      }
+      .mgy-ri-running {
+        color: var(--mgy-ink-2);
+      }
+
+      /* Filtered Results Panel — Smooth Crossfade Reveal */
+      #mgy-sidebar-filtered-view {
+        display: none;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 2px 6px 14px;
+        gap: 2px;
+      }
+      #mgy-sidebar-filtered-view.is-visible {
+        display: flex;
+        animation: mgySfPanelIn 200ms var(--mgy-ease) both;
+      }
+      .mgy-sf-subheader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 3px 6px 6px;
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        color: var(--mgy-ink-3);
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-sf-clear-btn {
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        cursor: pointer;
+        padding: 2px 6px;
+        border-radius: var(--agy-radius-field, 18px);
+        transition: background-color 140ms var(--mgy-ease), color 140ms var(--mgy-ease);
+      }
+      .mgy-sf-clear-btn:hover {
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink);
+      }
+      .mgy-sf-group-hdr {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 6px 3px;
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 600;
+        color: var(--mgy-ink-3);
+        user-select: none;
+      }
+      .mgy-sf-group-cnt {
+        font-size: var(--mgy-fs-2xs);
+        opacity: 0.65;
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-sf-item {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 7px 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background-color 140ms var(--mgy-ease), border-color 140ms var(--mgy-ease), transform 200ms var(--mgy-spring);
+      }
+      .mgy-sf-item:hover {
+        background: var(--sidebar-muted, var(--mgy-surface-hover));
+      }
+      .mgy-sf-item:active {
+        transform: scale(0.99);
+      }
+      .mgy-sf-item.is-active {
+        background: var(--sidebar-secondary, var(--mgy-surface-active));
+        border-color: var(--mgy-line);
+      }
+      .mgy-sf-item-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
+      }
+      .mgy-sf-item-title {
+        font-family: inherit;
+        font-size: var(--mgy-fs-md);
+        font-weight: 500;
+        color: var(--mgy-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-sf-item-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-sf-draft-preview {
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.42;
+        color: var(--mgy-ink-2);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-word;
+        background: var(--mgy-surface-hover);
+        padding: 4px 7px;
+        border-radius: var(--agy-radius-field, 18px);
+        margin-top: 1px;
+      }
+      .mgy-sf-del-btn {
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-3);
+        width: 18px;
+        height: 18px;
+        border-radius: var(--agy-radius-field, 18px);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        opacity: 0;
+        flex: 0 0 auto;
+        transition: opacity 140ms var(--mgy-ease), background-color 140ms var(--mgy-ease), color 140ms var(--mgy-ease);
+      }
+      .mgy-sf-item:hover .mgy-sf-del-btn { opacity: 0.85; }
+      .mgy-sf-del-btn:hover { background: var(--mgy-red-soft); color: var(--mgy-red); opacity: 1; }
+      .mgy-sf-empty {
+        padding: 32px 14px;
+        text-align: center;
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-3);
+        line-height: 1.5;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  // ---- Lexical Composer & Direct Cascade Message Helpers ----
+
+  function findComposerEditor() {
+    const comp =
+      document.getElementById("antigravity.agentSidePanelInputBox") ||
+      document.querySelector('[data-testid="agent-input-box"]') ||
+      document.querySelector('[data-testid="chat-composer"]');
+    if (!comp) return null;
+    return comp.querySelector('[contenteditable="true"]');
+  }
+
+  async function sendCascadeDirectText(cascadeId, text) {
+    if (!cascadeId || !text) return false;
+    const msgId = (typeof crypto !== "undefined" && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ("mgy-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10));
+    try {
+      const res = await fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "X-Client-Message-Id": msgId
+        },
+        body: JSON.stringify({
+          cascadeId: cascadeId,
+          items: [{ text: text }]
+        })
+      });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function fillComposerText(text, autoSend) {
+    const cid = getActiveCascadeId();
+    if (autoSend && cid) {
+      sendCascadeDirectText(cid, text).then((ok) => {
+        if (ok) {
+          setTimeout(() => fetchActiveSessionMeta(true), 350);
+        }
+      });
+      return true;
+    }
+    const editor = findComposerEditor();
+    if (!editor) return false;
+    editor.focus();
+    try {
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      let ok = false;
+      try {
+        ok = document.execCommand("insertText", false, text);
+      } catch (_) {}
+      if (!ok || (editor.textContent || "").trim() !== text.trim()) {
+        const dt = new DataTransfer();
+        dt.setData("text/plain", text);
+        const pasteEv = new ClipboardEvent("paste", {
+          clipboardData: dt,
+          bubbles: true,
+          cancelable: true
+        });
+        editor.dispatchEvent(pasteEv);
+      }
+    } catch (_) {}
+
+    if (autoSend) {
+      setTimeout(() => {
+        const sendBtn =
+          document.querySelector('[data-testid="chat-composer-send"]') ||
+          document.querySelector('[data-testid="chat-composer-send-wrapper"] button');
+        if (sendBtn && !sendBtn.disabled) {
+          sendBtn.click();
+        }
+      }, 90);
+    }
+    return true;
+  }
+
+  // ---- Per-Conversation Live Session Metadata (/gateway/cascade/messages?fields=meta) ----
+
+  const sessionState = {
+    cascadeId: "",
+    loadedForCid: "",
+    status: "",
+    title: "",
+    turnOutline: [],
+    contextMeter: null,
+    suggestedResponses: [],
+    dismissedSugKey: "",
+    currentTurnIdx: 1,
+    totalTurns: 0,
+    atTop: true,
+    atBottom: true,
+    manualNavTurn: 0,
+    manualNavUntil: 0,
+    pinnedTurn: 0,
+    jumpSeq: 0,
+    activeReanchorCleanup: null,
+    ctxPopoverOpen: false,
+    outlineOpen: false,
+    outlineFilter: "",
+    fetching: false,
+    lastFetchedAt: 0,
+    etag: ""
+  };
+
+  async function fetchActiveSessionMeta(force) {
+    const cid = getActiveCascadeId();
+    if (!cid) {
+      if (sessionState.cascadeId) {
+        sessionState.cascadeId = "";
+        sessionState.loadedForCid = "";
+        sessionState.turnOutline = [];
+        sessionState.contextMeter = null;
+        sessionState.suggestedResponses = [];
+        sessionState.outlineOpen = false;
+        sessionState.ctxPopoverOpen = false;
+        syncConversationWidgets();
+      }
+      return;
+    }
+    const switched = cid !== sessionState.cascadeId;
+    if (switched) {
+      sessionState.cascadeId = cid;
+      sessionState.loadedForCid = "";
+      sessionState.turnOutline = [];
+      sessionState.contextMeter = null;
+      sessionState.suggestedResponses = [];
+      sessionState.ctxPopoverOpen = false;
+      sessionState.outlineOpen = false;
+      sessionState.outlineFilter = "";
+      sessionState.etag = "";
+      sessionState.manualNavTurn = 0;
+      sessionState.manualNavUntil = 0;
+      sessionState.pinnedTurn = 0;
+      sessionState.jumpSeq = (sessionState.jumpSeq || 0) + 1;
+      if (typeof sessionState.activeReanchorCleanup === "function") {
+        try { sessionState.activeReanchorCleanup(); } catch (_) {}
+        sessionState.activeReanchorCleanup = null;
+      }
+      updateVisibleTurnFromDOM();
+      syncConversationWidgets();
+      if (sessionState.abortCtrl) {
+        try { sessionState.abortCtrl.abort(); } catch (_) {}
+        sessionState.abortCtrl = null;
+        sessionState.fetching = false;
+      }
+    }
+    if (sessionState.fetching && !switched) return;
+    if (!force && !switched && Date.now() - sessionState.lastFetchedAt < 3500) return;
+
+    const reqSeq = (sessionState.fetchSeq = (sessionState.fetchSeq || 0) + 1);
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    sessionState.abortCtrl = ctrl;
+    sessionState.fetching = true;
+    try {
+      const headers = {};
+      if (!force && sessionState.etag) headers["If-None-Match"] = sessionState.etag;
+      const res = await fetch(`/gateway/cascade/messages?cascadeId=${encodeURIComponent(cid)}&fields=meta`, {
+        credentials: "same-origin",
+        headers: headers,
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (sessionState.fetchSeq !== reqSeq || getActiveCascadeId() !== cid) return;
+      if (res.status === 304) {
+        sessionState.loadedForCid = cid;
+        sessionState.lastFetchedAt = Date.now();
+        renderComposerContextButton();
+        return;
+      }
+      if (!res.ok) {
+        if (getActiveCascadeId() === cid) {
+          sessionState.loadedForCid = cid;
+          renderComposerContextButton();
+        }
+        return;
+      }
+      const et = res.headers.get("ETag") || "";
+      const data = await res.json();
+      if (sessionState.fetchSeq !== reqSeq || getActiveCascadeId() !== cid) return;
+      sessionState.loadedForCid = cid;
+      sessionState.etag = et;
+      sessionState.lastFetchedAt = Date.now();
+      sessionState.status = data.status || "";
+      sessionState.title = data.title || "";
+      sessionState.turnOutline = Array.isArray(data.turnOutline) ? data.turnOutline : [];
+      sessionState.contextMeter = data.contextMeter || null;
+      sessionState.suggestedResponses = Array.isArray(data.suggestedResponses) ? data.suggestedResponses : [];
+      updateVisibleTurnFromDOM();
+      syncConversationWidgets();
+      if (sessionState.outlineOpen) {
+        renderOutlinePopover();
+      }
+      if (sessionState.ctxPopoverOpen) {
+        renderContextPopover();
+      }
+    } catch (_) {
+    } finally {
+      if (sessionState.fetchSeq === reqSeq) {
+        sessionState.fetching = false;
+        sessionState.abortCtrl = null;
+      }
+    }
+  }
+
+  // ---- Chat Viewport & Turn Scroll Tracking ----
+
+  function findChatOverlayHost() {
+    return document.querySelector("[data-autoscroll-overlay-host]");
+  }
+
+  function findChatScrollViewport(host) {
+    const h = host || findChatOverlayHost();
+    if (!h) return null;
+    const byTestId = h.querySelector('[data-testid="autoscroll-viewport"]');
+    if (byTestId) return byTestId;
+    const stepList = h.querySelector("[data-step-list]");
+    let el = stepList ? stepList.parentElement : null;
+    while (el && el !== h) {
+      const oy = getComputedStyle(el).overflowY;
+      if (oy === "auto" || oy === "scroll" || el.scrollHeight > el.clientHeight + 20) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function parseStepIndex(el) {
+    if (!el) return -1;
+    const raw = el.getAttribute("data-step-index");
+    if (raw === null || raw === "") return -1;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : -1;
+  }
+
+  function resolveElementStepIndex(el) {
+    const direct = parseStepIndex(el);
+    if (direct >= 0) return direct;
+    if (!el) return -1;
+    const anc = el.closest ? el.closest("[data-step-index]") : null;
+    const ancIdx = parseStepIndex(anc);
+    if (ancIdx >= 0) return ancIdx;
+    const desc = el.querySelector ? el.querySelector("[data-step-index]") : null;
+    return parseStepIndex(desc);
+  }
+
+  function getDomUserMessages(host) {
+    const h = host || findChatOverlayHost() || document;
+    const all = h.querySelectorAll('[data-testid="user-message"]');
+    const out = [];
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      // Skip inner [data-bubble-side="user"] bubble nested inside an outer [data-testid="user-message"] wrapper
+      if (el.parentElement && el.parentElement.closest('[data-testid="user-message"]')) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function mapStepToTurn(stepIdx, outline) {
+    let best = outline[0].turnIndex || 1;
+    for (let i = 0; i < outline.length; i++) {
+      const s = outline[i].startStepIndex;
+      const e = outline[i].endStepIndex;
+      const tIdx = outline[i].turnIndex || (i + 1);
+      if (s != null && stepIdx >= s) {
+        best = tIdx;
+        if (e != null && stepIdx <= e) {
+          return tIdx;
+        }
+      }
+    }
+    return best;
+  }
+
+  function collectDomTurns(host, outline, totalHint) {
+    const h = host || findChatOverlayHost() || document;
+    const vp = findChatScrollViewport(h);
+    const domMsgs = getDomUserMessages(h);
+    const out = [];
+    if (!domMsgs.length) return out;
+
+    const ancestorCounts = new Map();
+    for (let i = 0; i < domMsgs.length; i++) {
+      let p = domMsgs[i].parentElement;
+      let depth = 0;
+      while (p && p !== h && p !== vp && depth < 6) {
+        if (p.hasAttribute && p.hasAttribute("data-quotable-root")) break;
+        ancestorCounts.set(p, (ancestorCounts.get(p) || 0) + 1);
+        p = p.parentElement;
+        depth++;
+      }
+    }
+
+    const anchors = [];
+    for (let i = 0; i < domMsgs.length; i++) {
+      const userEl = domMsgs[i];
+      let turnEl = userEl;
+      let p = userEl.parentElement;
+      let depth = 0;
+      while (p && p !== h && p !== vp && depth < 6) {
+        if (p.hasAttribute && p.hasAttribute("data-quotable-root")) break;
+        if (ancestorCounts.get(p) !== 1) break;
+        if (p.querySelector && p.querySelector('[data-testid="load-older-messages-button"]')) break;
+        turnEl = p;
+        p = p.parentElement;
+        depth++;
+      }
+
+      let mappedTurn = 0;
+      if (outline && outline.length > 0) {
+        const directStep = resolveElementStepIndex(userEl);
+        if (directStep >= 0) {
+          mappedTurn = mapStepToTurn(directStep, outline);
+        } else {
+          const stepNodes = turnEl.querySelectorAll("[data-step-index]");
+          for (let j = 0; j < stepNodes.length; j++) {
+            const s = parseStepIndex(stepNodes[j]);
+            if (s >= 0) {
+              mappedTurn = mapStepToTurn(s, outline);
+              break;
+            }
+          }
+        }
+      }
+      if (mappedTurn > 0) {
+        anchors.push({ idx: i, turnIndex: mappedTurn });
+      }
+      out.push({ idx: i, turnIndex: mappedTurn, anchored: mappedTurn > 0, userEl, turnEl });
+    }
+
+    const effectiveTotal = outline && outline.length > 0
+      ? outline.length
+      : Math.max(totalHint || 0, domMsgs.length);
+    if (anchors.length > 0) {
+      for (let i = 0; i < out.length; i++) {
+        if (out[i].turnIndex > 0) continue;
+        let prevA = null;
+        let nextA = null;
+        for (let k = 0; k < anchors.length; k++) {
+          if (anchors[k].idx < i) prevA = anchors[k];
+          else if (anchors[k].idx > i && !nextA) {
+            nextA = anchors[k];
+            break;
+          }
+        }
+        let inferred = 1;
+        if (prevA && nextA) {
+          if (prevA.turnIndex >= nextA.turnIndex) {
+            inferred = prevA.turnIndex;
+          } else {
+            const spanIdx = nextA.idx - prevA.idx;
+            const spanTurn = nextA.turnIndex - prevA.turnIndex;
+            inferred = prevA.turnIndex + Math.round(((i - prevA.idx) / spanIdx) * spanTurn);
+            inferred = Math.max(prevA.turnIndex, Math.min(nextA.turnIndex, inferred));
+          }
+        } else if (prevA) {
+          inferred = Math.min(effectiveTotal, prevA.turnIndex + (i - prevA.idx));
+        } else if (nextA) {
+          inferred = Math.max(1, nextA.turnIndex - (nextA.idx - i));
+        }
+        out[i].turnIndex = Math.max(1, Math.min(effectiveTotal, inferred));
+      }
+    } else {
+      const offset = Math.max(0, effectiveTotal - out.length);
+      for (let i = 0; i < out.length; i++) {
+        out[i].turnIndex = Math.max(1, Math.min(effectiveTotal, offset + i + 1));
+      }
+    }
+
+    return out;
+  }
+
+  function updateVisibleTurnFromDOM() {
+    const host = findChatOverlayHost();
+    if (!host) return;
+    const vp = findChatScrollViewport(host);
+    const outline = sessionState.turnOutline;
+    const domTurns = collectDomTurns(host, outline, Math.max(outline.length, sessionState.totalTurns || 0));
+    const total = outline.length > 0 ? outline.length : domTurns.length;
+    sessionState.totalTurns = total;
+
+    if (vp) {
+      sessionState.atTop = vp.scrollTop <= 20;
+      sessionState.atBottom = (vp.scrollHeight - vp.scrollTop - vp.clientHeight) <= 80;
+    }
+
+    if (!total) {
+      sessionState.currentTurnIdx = 0;
+      return;
+    }
+
+    // Hold explicit user turn-jump target while smooth scroll / lazy-load reanchor settles
+    if (sessionState.manualNavTurn > 0 && Date.now() < sessionState.manualNavUntil) {
+      sessionState.currentTurnIdx = Math.max(1, Math.min(total, sessionState.manualNavTurn));
+      return;
+    }
+
+    const vpRect = vp ? vp.getBoundingClientRect() : host.getBoundingClientRect();
+
+    // Respect user-pinned turn (e.g. clicking Prev on short bottom turns where atBottom stays true) while that bubble remains visible
+    if (sessionState.pinnedTurn > 0 && domTurns.length > 0) {
+      const pinned = domTurns.find((t) => t.turnIndex === sessionState.pinnedTurn);
+      if (pinned && pinned.userEl && pinned.userEl.isConnected) {
+        const pr = pinned.userEl.getBoundingClientRect();
+        if (pr.top >= vpRect.top - 32 && pr.top <= vpRect.bottom - 24) {
+          sessionState.currentTurnIdx = Math.max(1, Math.min(total, sessionState.pinnedTurn));
+          return;
+        }
+      }
+    }
+
+    if (domTurns.length > 0) {
+      const anchorTop = vpRect.top + 24;
+      const probeY = vpRect.top + Math.min(140, vpRect.height * 0.28);
+
+      // 1. If a user message bubble sits in the upper landing zone of the viewport, prefer the one closest to anchorTop
+      let landingBest = null;
+      let landingDist = Infinity;
+      for (let i = 0; i < domTurns.length; i++) {
+        const r = domTurns[i].userEl.getBoundingClientRect();
+        if (r.height === 0 && r.width === 0) continue;
+        if (r.top >= vpRect.top - 24 && r.top <= probeY) {
+          const dist = Math.abs(r.top - anchorTop);
+          if (dist < landingDist) {
+            landingDist = dist;
+            landingBest = domTurns[i];
+          }
+        }
+      }
+      if (landingBest) {
+        sessionState.currentTurnIdx = Math.max(1, Math.min(total, landingBest.turnIndex));
+        return;
+      }
+
+      // 2. When naturally scrolled all the way to the bottom (not pinned to an earlier short turn), show latest turn
+      if (sessionState.atBottom && !sessionState.pinnedTurn) {
+        sessionState.currentTurnIdx = total;
+        return;
+      }
+
+      // 3. Otherwise select the last turn whose top has passed the upper probe line (reading inside a long turn)
+      let chosen = null;
+      for (let i = 0; i < domTurns.length; i++) {
+        const tr = domTurns[i].turnEl.getBoundingClientRect();
+        if (tr.height === 0 && tr.width === 0) continue;
+        if (tr.top <= probeY) {
+          chosen = domTurns[i];
+        } else {
+          break;
+        }
+      }
+      if (chosen) {
+        sessionState.currentTurnIdx = Math.max(1, Math.min(total, chosen.turnIndex));
+        return;
+      }
+      sessionState.currentTurnIdx = Math.max(1, Math.min(total, domTurns[0].turnIndex));
+      return;
+    }
+
+    if (sessionState.atBottom) {
+      sessionState.currentTurnIdx = total;
+      return;
+    }
+
+    // Fallback when no user-message nodes are rendered yet
+    if (outline.length > 0) {
+      const probeY = vpRect.top + Math.min(200, vpRect.height * 0.32);
+      const stepEls = host.querySelectorAll("[data-step-index]");
+      let bestStep = -1;
+      let firstVisibleStep = -1;
+      for (let i = 0; i < stepEls.length; i++) {
+        const el = stepEls[i];
+        const sIdx = parseStepIndex(el);
+        if (sIdx < 0) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height === 0 && r.width === 0) continue;
+        if (r.bottom >= vpRect.top && firstVisibleStep < 0) {
+          firstVisibleStep = sIdx;
+        }
+        if (r.top <= probeY && r.bottom >= vpRect.top - 2000) {
+          if (sIdx >= bestStep) bestStep = sIdx;
+        }
+      }
+      const chosenStep = bestStep >= 0 ? bestStep : firstVisibleStep;
+      if (chosenStep >= 0) {
+        sessionState.currentTurnIdx = mapStepToTurn(chosenStep, outline);
+        return;
+      }
+    }
+
+    sessionState.currentTurnIdx = total;
+  }
+
+  function cancelActiveJumpReanchor() {
+    if (typeof sessionState.activeReanchorCleanup === "function") {
+      try { sessionState.activeReanchorCleanup(); } catch (_) {}
+      sessionState.activeReanchorCleanup = null;
+    }
+  }
+
+  async function jumpToTurn(turnNumber) {
+    const host = findChatOverlayHost();
+    if (!host) return;
+    const vp = findChatScrollViewport(host);
+    const outline = sessionState.turnOutline;
+    const initialTurns = collectDomTurns(host, outline, Math.max(outline.length, sessionState.totalTurns || 0));
+    const total = outline.length > 0 ? outline.length : Math.max(sessionState.totalTurns || 0, initialTurns.length, turnNumber || 1);
+    sessionState.totalTurns = total;
+    const clampedTurn = Math.max(1, Math.min(total, turnNumber));
+
+    cancelActiveJumpReanchor();
+    const mySeq = (sessionState.jumpSeq = (sessionState.jumpSeq || 0) + 1);
+    sessionState.manualNavTurn = clampedTurn;
+    sessionState.manualNavUntil = Date.now() + 950;
+    sessionState.pinnedTurn = clampedTurn;
+    sessionState.currentTurnIdx = clampedTurn;
+    renderTitlebarTurnNav();
+
+    const targetOutline = outline.find((t) => t.turnIndex === clampedTurn) || outline[clampedTurn - 1];
+    const targetStep = targetOutline && targetOutline.startStepIndex != null ? targetOutline.startStepIndex : null;
+    const targetEndStep = targetOutline && targetOutline.endStepIndex != null ? targetOutline.endStepIndex : targetStep;
+
+    const tryFindTargetEl = () => {
+      const domTurns = collectDomTurns(host, outline, total);
+      const matched = domTurns.find((t) => t.turnIndex === clampedTurn);
+      if (matched && matched.userEl && matched.userEl.isConnected) {
+        return { el: matched.userEl, domTurns };
+      }
+      if (targetStep != null) {
+        const exactUser = host.querySelector(`[data-testid="user-message"][data-step-index="${targetStep}"]`);
+        if (exactUser) return { el: exactUser, domTurns };
+        const exactAny = host.querySelector(`[data-step-index="${targetStep}"]`);
+        if (exactAny) return { el: exactAny, domTurns };
+        if (targetEndStep != null) {
+          const allSteps = host.querySelectorAll("[data-step-index]");
+          for (let i = 0; i < allSteps.length; i++) {
+            const s = parseStepIndex(allSteps[i]);
+            if (s >= targetStep && s <= targetEndStep) return { el: allSteps[i], domTurns };
+          }
+        }
+      }
+      return { el: null, domTurns };
+    };
+
+    let found = tryFindTargetEl();
+    let el = found.el;
+    let loadedOlderPages = false;
+
+    // Only trigger older-message loading if the requested turn is genuinely earlier than the oldest rendered DOM turn
+    if (!el && vp) {
+      const earliestRendered = found.domTurns.length ? found.domTurns[0].turnIndex : (total + 1);
+      if (clampedTurn >= total) {
+        vp.scrollTo({ top: Math.max(0, vp.scrollHeight - vp.clientHeight), behavior: "smooth" });
+        return;
+      }
+      if (clampedTurn < earliestRendered) {
+        let stagnantRounds = 0;
+        for (let attempt = 0; attempt < 30 && !el; attempt++) {
+          if (sessionState.jumpSeq !== mySeq) return;
+          sessionState.manualNavUntil = Date.now() + 1200;
+          const prevCount = found.domTurns.length;
+          const prevEarliest = found.domTurns.length ? found.domTurns[0].turnIndex : earliestRendered;
+          const loadBtn = host.querySelector('[data-testid="load-older-messages-button"], [data-testid="load-more-status-pill"] button');
+          if (loadBtn) {
+            if (!loadBtn.disabled) loadBtn.click();
+          } else if (vp.scrollTop > 4) {
+            vp.scrollTop = 0;
+            vp.dispatchEvent(new Event("scroll"));
+          } else {
+            break;
+          }
+
+          let progressed = false;
+          const waitStart = Date.now();
+          while (Date.now() - waitStart < 1200) {
+            await new Promise((r) => setTimeout(r, 80));
+            if (sessionState.jumpSeq !== mySeq) return;
+            found = tryFindTargetEl();
+            if (found.el) {
+              el = found.el;
+              progressed = true;
+              loadedOlderPages = true;
+              break;
+            }
+            const curEarliest = found.domTurns.length ? found.domTurns[0].turnIndex : prevEarliest;
+            if (found.domTurns.length > prevCount || curEarliest < prevEarliest) {
+              progressed = true;
+              loadedOlderPages = true;
+              break;
+            }
+          }
+          if (el) break;
+          if (!progressed) {
+            stagnantRounds++;
+            if (stagnantRounds >= 2) break;
+          } else {
+            stagnantRounds = 0;
+          }
+        }
+      }
+    }
+
+    if (sessionState.jumpSeq !== mySeq) return;
+    if (!el || !el.isConnected) return;
+
+    const TOP_PAD = 24;
+    const computeDesiredTop = (targetEl) => {
+      if (!vp || !targetEl || !targetEl.isConnected) return 0;
+      const vpRect = vp.getBoundingClientRect();
+      const elRect = targetEl.getBoundingClientRect();
+      const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      const raw = vp.scrollTop + (elRect.top - vpRect.top) - TOP_PAD;
+      return Math.max(0, Math.min(maxTop, raw));
+    };
+
+    const highlightEl = (targetEl) => {
+      if (!targetEl || !targetEl.isConnected) return;
+      const prevShadow = targetEl.style.boxShadow;
+      const prevTrans = targetEl.style.transition;
+      targetEl.style.transition = "outline-color 260ms ease, box-shadow 260ms ease";
+      targetEl.style.boxShadow = "0 0 0 1.5px var(--mgy-accent, #0f766e)";
+      setTimeout(() => {
+        if (targetEl && targetEl.isConnected) {
+          targetEl.style.boxShadow = prevShadow;
+          targetEl.style.transition = prevTrans;
+        }
+      }, 1050);
+    };
+
+    if (vp) {
+      sessionState.manualNavUntil = Date.now() + 1200;
+      let lastScrollHeight = vp.scrollHeight;
+      let targetRef = el;
+      const initialTop = computeDesiredTop(targetRef);
+      const jumpDist = Math.abs(initialTop - vp.scrollTop);
+      const useInstant = loadedOlderPages || jumpDist > vp.clientHeight * 3.5;
+      vp.scrollTo({ top: initialTop, behavior: useInstant ? "instant" : "smooth" });
+      highlightEl(targetRef);
+
+      // Guard against Antigravity lazy-loading older turns mid-scroll (which spikes scrollHeight and shifts the target down)
+      const reanchorIfShifted = (forceCorrect) => {
+        if (sessionState.jumpSeq !== mySeq) return;
+        if (!targetRef || !targetRef.isConnected) {
+          const refound = tryFindTargetEl().el;
+          if (!refound || !refound.isConnected) return;
+          targetRef = refound;
+        }
+        const curSh = vp.scrollHeight;
+        const heightChanged = Math.abs(curSh - lastScrollHeight) > 30;
+        if (heightChanged) {
+          lastScrollHeight = curSh;
+        }
+        if (heightChanged || forceCorrect) {
+          const vpRect = vp.getBoundingClientRect();
+          const elRect = targetRef.getBoundingClientRect();
+          const curOffset = elRect.top - vpRect.top;
+          const maxTop = Math.max(0, curSh - vp.clientHeight);
+          const desired = computeDesiredTop(targetRef);
+          const canMove = Math.abs(desired - vp.scrollTop) > 12 && (desired > 0 || vp.scrollTop > 0) && (desired < maxTop || vp.scrollTop < maxTop);
+          if ((heightChanged && Math.abs(curOffset - TOP_PAD) > 12) || (forceCorrect && Math.abs(curOffset - TOP_PAD) > 28 && canMove)) {
+            sessionState.manualNavUntil = Math.max(sessionState.manualNavUntil, Date.now() + 450);
+            vp.scrollTo({ top: desired, behavior: "instant" });
+          }
+        }
+      };
+
+      let ro = null;
+      const quotableRoot = host.querySelector('[data-quotable-root="true"]');
+      const watchNode = vp.firstElementChild || vp;
+      if (typeof ResizeObserver === "function") {
+        ro = new ResizeObserver(() => reanchorIfShifted(false));
+        try { if (watchNode) ro.observe(watchNode); } catch (_) {}
+        try { if (quotableRoot && quotableRoot !== watchNode) ro.observe(quotableRoot); } catch (_) {}
+      }
+      const t1 = setTimeout(() => {
+        reanchorIfShifted(true);
+        if (sessionState.jumpSeq === mySeq) {
+          updateVisibleTurnFromDOM();
+          renderTitlebarTurnNav();
+          if (sessionState.outlineOpen) renderOutlinePopover();
+        }
+      }, 480);
+      const t2 = setTimeout(() => {
+        reanchorIfShifted(true);
+        cancelActiveJumpReanchor();
+        if (sessionState.jumpSeq === mySeq) {
+          updateVisibleTurnFromDOM();
+          renderTitlebarTurnNav();
+          if (sessionState.outlineOpen) renderOutlinePopover();
+        }
+      }, 1050);
+
+      sessionState.activeReanchorCleanup = () => {
+        if (ro) {
+          try { ro.disconnect(); } catch (_) {}
+          ro = null;
+        }
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    } else {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      highlightEl(el);
+    }
+  }
+
+  function jumpToTop() {
+    const host = findChatOverlayHost();
+    const domTurns = host ? collectDomTurns(host, sessionState.turnOutline, sessionState.totalTurns || 0) : [];
+    const firstTurnLoaded = domTurns.some((t) => t.turnIndex === 1);
+    if (sessionState.totalTurns > 1 && !firstTurnLoaded) {
+      jumpToTurn(1);
+      return;
+    }
+    cancelActiveJumpReanchor();
+    const mySeq = (sessionState.jumpSeq = (sessionState.jumpSeq || 0) + 1);
+    sessionState.manualNavTurn = 1;
+    sessionState.manualNavUntil = Date.now() + 750;
+    sessionState.pinnedTurn = 1;
+    sessionState.currentTurnIdx = 1;
+    renderTitlebarTurnNav();
+    const vp = findChatScrollViewport(host);
+    if (vp) {
+      const useInstant = vp.scrollTop > vp.clientHeight * 3.5;
+      vp.scrollTo({ top: 0, behavior: useInstant ? "instant" : "smooth" });
+      setTimeout(() => {
+        if (sessionState.jumpSeq !== mySeq) return;
+        updateVisibleTurnFromDOM();
+        renderTitlebarTurnNav();
+      }, useInstant ? 160 : 480);
+    }
+  }
+
+  function jumpToBottom() {
+    cancelActiveJumpReanchor();
+    const mySeq = (sessionState.jumpSeq = (sessionState.jumpSeq || 0) + 1);
+    const total = sessionState.totalTurns || 1;
+    sessionState.manualNavTurn = total;
+    sessionState.manualNavUntil = Date.now() + 850;
+    sessionState.pinnedTurn = 0;
+    sessionState.currentTurnIdx = total;
+    renderTitlebarTurnNav();
+    const vp = findChatScrollViewport();
+    if (vp) {
+      const targetTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+      const useInstant = Math.abs(targetTop - vp.scrollTop) > vp.clientHeight * 3.5;
+      vp.scrollTo({ top: targetTop, behavior: useInstant ? "instant" : "smooth" });
+      setTimeout(() => {
+        if (sessionState.jumpSeq !== mySeq) return;
+        const maxNow = Math.max(0, vp.scrollHeight - vp.clientHeight);
+        if (maxNow - vp.scrollTop > 36) {
+          vp.scrollTo({ top: maxNow, behavior: "instant" });
+        }
+        updateVisibleTurnFromDOM();
+        renderTitlebarTurnNav();
+      }, useInstant ? 160 : 520);
+    }
+  }
+
+  // ---- Feature 1: Native Titlebar Turn Navigator + Dropdown Outline ----
+
+  let boundViewport = null;
+  let boundViewportCleanup = null;
+  let vpScrollRaf = false;
+
+  function ensureScrollListener() {
+    const vp = findChatScrollViewport();
+    if (vp && vp !== boundViewport) {
+      if (typeof boundViewportCleanup === "function") {
+        try { boundViewportCleanup(); } catch (_) {}
+        boundViewportCleanup = null;
+      }
+      boundViewport = vp;
+      const clearManualNav = () => {
+        cancelActiveJumpReanchor();
+        sessionState.jumpSeq = (sessionState.jumpSeq || 0) + 1;
+        sessionState.manualNavTurn = 0;
+        sessionState.manualNavUntil = 0;
+        sessionState.pinnedTurn = 0;
+      };
+      const onScroll = () => {
+        if (vpScrollRaf) return;
+        vpScrollRaf = true;
+        requestAnimationFrame(() => {
+          vpScrollRaf = false;
+          updateVisibleTurnFromDOM();
+          renderTitlebarTurnNav();
+        });
+      };
+      vp.addEventListener("wheel", clearManualNav, { passive: true });
+      vp.addEventListener("touchmove", clearManualNav, { passive: true });
+      vp.addEventListener("pointerdown", clearManualNav, { passive: true });
+      vp.addEventListener("scroll", onScroll, { passive: true });
+      boundViewportCleanup = () => {
+        vp.removeEventListener("wheel", clearManualNav);
+        vp.removeEventListener("touchmove", clearManualNav);
+        vp.removeEventListener("pointerdown", clearManualNav);
+        vp.removeEventListener("scroll", onScroll);
+      };
+    }
+  }
+
+  function isInsideAuxPaneNode(el) {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const id = String((cur.getAttribute && cur.getAttribute("id")) || cur.id || "").toLowerCase();
+      const cls = typeof cur.className === "string" ? cur.className.toLowerCase() : "";
+      const tid = String((cur.getAttribute && cur.getAttribute("data-testid")) || "").toLowerCase();
+      const pane = String((cur.getAttribute && cur.getAttribute("data-pane")) || "").toLowerCase();
+      // Main conversation lives inside the outer split container [data-testid="aux-pane-split"];
+      // reaching [data-testid="conversation-view"] confirms this is the primary chat pane.
+      if (tid === "conversation-view") {
+        return false;
+      }
+      if (tid === "aux-pane-split" || id === "aux-pane-split") {
+        cur = cur.parentElement;
+        continue;
+      }
+      if (
+        cur.hasAttribute("data-side-panel-body") ||
+        id.indexOf("aux-pane") !== -1 ||
+        cls.indexOf("aux-pane") !== -1 ||
+        tid.indexOf("aux-pane") !== -1 ||
+        pane.indexOf("aux") !== -1
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function findComposerContextBarHost() {
+    // 1. Primary: conversation context bar mounted at the top of the main .surface-composer
+    const ctxBars = document.querySelectorAll('#mgy-convo-context-bar, [data-mgy-context-bar="1"]');
+    for (let i = 0; i < ctxBars.length; i++) {
+      const bar = ctxBars[i];
+      if (!bar || !bar.isConnected || isInsideAuxPaneNode(bar)) continue;
+      if (bar.closest(".surface-composer")) return bar;
+    }
+
+    // 2. Fallback: native context toolbar sitting above .surface-composer-card inside main composer
+    const composers = document.querySelectorAll(".surface-composer:not(.agy-floating-composer-pill)");
+    for (let i = 0; i < composers.length; i++) {
+      const comp = composers[i];
+      if (!comp || !comp.isConnected || isInsideAuxPaneNode(comp)) continue;
+      const card = comp.querySelector(".surface-composer-card");
+      if (!card) continue;
+      const nativeTb = comp.querySelector('[data-testid="input-box-bottom-toolbar"]');
+      if (nativeTb && !card.contains(nativeTb)) {
+        return nativeTb;
+      }
+    }
+    return null;
+  }
+
+  function renderTitlebarTurnNav() {
+    ensureStyles();
+    ensureScrollListener();
+
+    // Clean up any legacy overlay elements if present
+    const legacyHud = document.getElementById("mgy-chat-top-hud");
+    if (legacyHud) legacyHud.remove();
+    const legacyStep = document.getElementById("mgy-jump-stepper");
+    if (legacyStep) legacyStep.remove();
+
+    const host = findComposerContextBarHost();
+    const cid = getActiveCascadeId();
+
+    // Deduplicate any stray turn groups outside the active host
+    const allGroups = document.querySelectorAll("#mgy-titlebar-turn-group");
+    let group = (host && host.querySelector("#mgy-titlebar-turn-group")) || allGroups[0] || null;
+    for (let i = 0; i < allGroups.length; i++) {
+      if (allGroups[i] !== group) {
+        allGroups[i].remove();
+      }
+    }
+
+    if (!host) {
+      if (group) {
+        group.style.display = "none";
+        if (!group.closest || !group.closest(".surface-composer")) {
+          group.remove();
+        }
+      }
+      return;
+    }
+
+    if (!group) {
+      group = document.createElement("div");
+      group.id = "mgy-titlebar-turn-group";
+      group.className = "no-focus-agent-input";
+      group.setAttribute("data-mgy-ai-ui", "1");
+      group.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+      });
+
+      const prevBtn = document.createElement("button");
+      prevBtn.type = "button";
+      prevBtn.id = "mgy-tb-prev";
+      prevBtn.className = "mgy-tb-btn icon-only";
+      prevBtn.setAttribute("data-mgy-tip", T.prevTurn);
+      prevBtn.setAttribute("aria-label", T.prevTurn);
+      prevBtn.innerHTML = ICONS.up;
+      prevBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const cur = Math.max(1, Math.min(sessionState.totalTurns || 1, sessionState.currentTurnIdx || sessionState.totalTurns || 1));
+        if (cur > 1) jumpToTurn(cur - 1);
+        else jumpToTop();
+      });
+
+      const outlineBtn = document.createElement("button");
+      outlineBtn.type = "button";
+      outlineBtn.id = "mgy-tb-outline";
+      outlineBtn.className = "mgy-tb-btn";
+      outlineBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        sessionState.outlineOpen = !sessionState.outlineOpen;
+        if (sessionState.outlineOpen) {
+          sessionState.ctxPopoverOpen = false;
+          fetchActiveSessionMeta(true);
+        }
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+        renderContextPopover();
+      });
+
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.id = "mgy-tb-next";
+      nextBtn.className = "mgy-tb-btn icon-only";
+      nextBtn.setAttribute("data-mgy-tip", T.nextTurn);
+      nextBtn.setAttribute("aria-label", T.nextTurn);
+      nextBtn.innerHTML = ICONS.down;
+      nextBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const total = sessionState.totalTurns || 1;
+        const cur = Math.max(1, Math.min(total, sessionState.currentTurnIdx || total));
+        if (cur < total) jumpToTurn(cur + 1);
+      });
+
+      group.appendChild(prevBtn);
+      group.appendChild(outlineBtn);
+      group.appendChild(nextBtn);
+    } else {
+      if (!group.classList.contains("no-focus-agent-input")) {
+        group.classList.add("no-focus-agent-input");
+      }
+      const staleSep = group.querySelector(".mgy-tb-sep");
+      if (staleSep) staleSep.remove();
+    }
+
+    if (group.parentElement !== host || host.lastElementChild !== group) {
+      host.appendChild(group);
+    }
+
+    if (!cid || sessionState.totalTurns <= 0) {
+      group.style.display = "none";
+      return;
+    }
+
+    group.style.display = "inline-flex";
+    const cur = Math.max(1, Math.min(sessionState.totalTurns, sessionState.currentTurnIdx || sessionState.totalTurns));
+    const navSig = `${cur}:${sessionState.totalTurns}:${sessionState.atTop ? 1 : 0}:${sessionState.atBottom ? 1 : 0}:${sessionState.outlineOpen ? 1 : 0}`;
+    if (group.dataset.navSig === navSig) return;
+    group.dataset.navSig = navSig;
+
+    const prevBtn = group.querySelector("#mgy-tb-prev");
+    const outlineBtn = group.querySelector("#mgy-tb-outline");
+    const nextBtn = group.querySelector("#mgy-tb-next");
+    const singleTurn = sessionState.totalTurns <= 1;
+
+    if (prevBtn) {
+      prevBtn.style.display = "inline-flex";
+      prevBtn.disabled = singleTurn || (cur <= 1 && sessionState.atTop);
+    }
+    if (outlineBtn) {
+      outlineBtn.classList.toggle("active", !!sessionState.outlineOpen);
+      const tipText = T.turnTip(cur, sessionState.totalTurns);
+      outlineBtn.setAttribute("data-mgy-tip", tipText);
+      outlineBtn.setAttribute("aria-label", tipText);
+      outlineBtn.innerHTML = `${ICONS.toc}<span>${esc(T.turnFmt(cur, sessionState.totalTurns))}</span>`;
+    }
+    if (nextBtn) {
+      const onLast = cur >= sessionState.totalTurns;
+      nextBtn.style.display = "inline-flex";
+      nextBtn.disabled = singleTurn || onLast;
+      nextBtn.innerHTML = ICONS.down;
+    }
+  }
+
+  function ensureBodyPopover(id) {
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = id;
+      el.className = "mgy-native-popover";
+      el.setAttribute("data-mgy-ai-ui", "1");
+      el.addEventListener("click", (ev) => ev.stopPropagation());
+      document.body.appendChild(el);
+    } else if (el.parentElement !== document.body) {
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function renderOutlinePopover() {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    const pop = ensureBodyPopover("mgy-outline-popover");
+    const anchor = document.getElementById("mgy-tb-outline");
+
+    if (!sessionState.outlineOpen || !anchor || !anchor.isConnected) {
+      pop.classList.remove("is-open");
+      return;
+    }
+
+    const wasOpen = pop.classList.contains("is-open");
+
+    const r = anchor.getBoundingClientRect();
+    const composerEl = anchor.closest && anchor.closest(".surface-composer");
+    const composerRect = composerEl ? composerEl.getBoundingClientRect() : null;
+    const topEdge = composerRect ? composerRect.top : r.top;
+    const topSafeMargin = 54;
+    const spaceAbove = Math.floor(topEdge - topSafeMargin - 8);
+    const spaceBelow = Math.floor(window.innerHeight - r.bottom - 18);
+    const openUpward = spaceAbove >= 220 || spaceAbove >= spaceBelow;
+    const maxH = Math.max(220, openUpward ? spaceAbove : spaceBelow);
+
+    let turns = sessionState.turnOutline.slice();
+    if (!turns.length) {
+      const domMsgs = getDomUserMessages();
+      turns = domMsgs.map((el, i) => ({
+        turnIndex: i + 1,
+        startStepIndex: Number(el.getAttribute("data-step-index") || i),
+        promptSummary: (el.textContent || "").replace(/^You said\s*/i, "").trim().slice(0, 100)
+      }));
+    }
+
+    // Build header + search input ONCE so CJK IME composition & input focus never break
+    if (!pop.querySelector("[data-ol-list]")) {
+      pop.innerHTML = `
+        <div style="padding:8px;border-bottom:1px solid var(--mgy-line);display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="font-weight:600;font-size:var(--mgy-fs-base);color:var(--mgy-ink);letter-spacing:-0.01em;">${esc(T.outlineTitle)} <span data-ol-count style="color:var(--mgy-ink-3);font-weight:400;"></span></span>
+            <div style="display:inline-flex;align-items:center;gap:8px;">
+              <button data-ol-top type="button" class="mgy-ghost-sm">${ICONS.toTop}<span>${esc(T.jumpTop)}</span></button>
+              <button data-ol-bot type="button" class="mgy-ghost-sm">${ICONS.toBottom}<span>${esc(T.jumpBottom)}</span></button>
+            </div>
+          </div>
+          <div style="position:relative;display:flex;align-items:center;">
+            <span style="position:absolute;left:9px;display:inline-flex;color:var(--mgy-ink-3);pointer-events:none;">${ICONS.search}</span>
+            <input data-ol-filter type="text" class="mgy-ol-filter-input" placeholder="${esc(T.filterPh)}" />
+          </div>
+        </div>
+        <div data-ol-list style="flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px;display:flex;flex-direction:column;gap:8px;"></div>
+      `;
+      pop.querySelector("[data-ol-top]").addEventListener("click", () => {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+        jumpToTop();
+      });
+      pop.querySelector("[data-ol-bot]").addEventListener("click", () => {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+        jumpToBottom();
+      });
+      const filterInp = pop.querySelector("[data-ol-filter]");
+      filterInp.value = sessionState.outlineFilter || "";
+      filterInp.addEventListener("input", () => {
+        sessionState.outlineFilter = filterInp.value;
+        renderOutlinePopover();
+      });
+      filterInp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          sessionState.outlineOpen = false;
+          renderTitlebarTurnNav();
+          renderOutlinePopover();
+          return;
+        }
+        ev.stopPropagation();
+      });
+    }
+
+    const countEl = pop.querySelector("[data-ol-count]");
+    if (countEl) countEl.textContent = `(${turns.length})`;
+    const filterInp = pop.querySelector("[data-ol-filter]");
+    if (filterInp && document.activeElement !== filterInp && filterInp.value !== (sessionState.outlineFilter || "")) {
+      filterInp.value = sessionState.outlineFilter || "";
+    }
+
+    const q = (sessionState.outlineFilter || "").trim().toLowerCase();
+    const qNum = q.replace(/^#/, "");
+    const filtered = q
+      ? turns.filter((t) => String(t.promptSummary || "").toLowerCase().includes(q) || String(t.turnIndex) === qNum)
+      : turns;
+
+    let listHtml = "";
+    if (!filtered.length) {
+      listHtml = `<div style="color:var(--mgy-ink-3);font-size:var(--mgy-fs-sm);padding:18px;text-align:center;">${esc(T.noTurns)}</div>`;
+    } else {
+      listHtml = filtered.map(renderTurnRowHtml).join("");
+    }
+
+    const listEl = pop.querySelector("[data-ol-list]");
+    const prevScroll = listEl ? listEl.scrollTop : 0;
+    if (listEl) {
+      listEl.innerHTML = listHtml;
+      listEl.scrollTop = prevScroll;
+      listEl.querySelectorAll("[data-turn-jump]").forEach((row) => {
+        row.addEventListener("click", () => {
+          const tn = Number(row.getAttribute("data-turn-jump"));
+          sessionState.outlineOpen = false;
+          renderTitlebarTurnNav();
+          renderOutlinePopover();
+          jumpToTurn(tn);
+        });
+      });
+    }
+    const popW = Math.min(window.innerWidth - 16, Math.ceil(pop.offsetWidth || 380));
+    const groupEl = document.getElementById("mgy-titlebar-turn-group");
+    const alignRight = composerRect
+      ? composerRect.right
+      : ((groupEl && groupEl.isConnected) ? groupEl.getBoundingClientRect().right : r.right);
+    const leftPos = Math.max(8, Math.min(window.innerWidth - popW - 8, alignRight - popW));
+    pop.style.left = `${Math.round(leftPos)}px`;
+    pop.style.right = "auto";
+    if (openUpward) {
+      const bottomGap = Math.max(8, window.innerHeight - topEdge + 8);
+      pop.style.bottom = `${Math.round(bottomGap)}px`;
+      pop.style.top = "auto";
+      pop.setAttribute("data-mgy-pop-dir", "up");
+    } else {
+      pop.style.top = `${Math.round(r.bottom + 8)}px`;
+      pop.style.bottom = "auto";
+      pop.setAttribute("data-mgy-pop-dir", "down");
+    }
+    pop.style.maxHeight = `${Math.round(maxH)}px`;
+    const centerActiveRow = () => {
+      if (!listEl || !listEl.isConnected) return;
+      const activeRow = listEl.querySelector(".mgy-turn-item.active");
+      if (!activeRow) return;
+      const lr = listEl.getBoundingClientRect();
+      const rr = activeRow.getBoundingClientRect();
+      if (lr.height <= 0) return;
+      const targetTop = listEl.scrollTop + (rr.top - lr.top) - Math.max(0, (lr.height - rr.height) / 2);
+      listEl.scrollTop = Math.max(0, Math.min(Math.max(0, listEl.scrollHeight - listEl.clientHeight), Math.round(targetTop)));
+    };
+    if (!wasOpen) {
+      requestAnimationFrame(() => {
+        if (!sessionState.outlineOpen) return;
+        pop.classList.add("is-open");
+        if (!q) centerActiveRow();
+      });
+    }
+  }
+
+  function renderTurnRowHtml(t) {
+    const idx = Number(t.turnIndex || 1);
+    const active = idx === sessionState.currentTurnIdx;
+    const summary = (t.promptSummary || "").trim() || `Turn #${idx}`;
+    const metaParts = [];
+    if (t.modelName) metaParts.push(t.modelName.replace(/\s*\([^)]*\)/g, ""));
+    if (t.totalTools > 0) metaParts.push(T.toolsUnit(t.totalTools));
+    return `
+      <div data-turn-jump="${idx}" class="mgy-turn-item${active ? " active" : ""}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:var(--mgy-fs-xs);">
+          <span style="font-weight:600;color:${active ? "var(--mgy-accent)" : "var(--mgy-ink-2)"};">#${idx}</span>
+          <span style="color:var(--mgy-ink-3);font-size:var(--mgy-fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(metaParts.join(" · "))}</span>
+        </div>
+        <div style="font-size:var(--mgy-fs-sm);line-height:1.38;color:var(--mgy-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;">${esc(summary)}</div>
+      </div>
+    `;
+  }
+
+  // ---- Feature 2: Native Composer Footer Context Window Ring + Popover ----
+
+  function findComposerRightSlot() {
+    const box = document.querySelector('[data-testid="agent-input-box"]') || document.querySelector('[data-testid="chat-composer"]');
+    if (!box) return null;
+    const footer = box.querySelector(".agy-composer-footer");
+    if (!footer || !footer.lastElementChild) return null;
+    return footer.lastElementChild;
+  }
+
+  function renderComposerContextButton() {
+    ensureStyles();
+    const rightSlot = findComposerRightSlot();
+    if (!rightSlot) return;
+
+    let btn = document.getElementById("mgy-composer-ctx-btn");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "mgy-composer-ctx-btn";
+      btn.setAttribute("data-mgy-ai-ui", "1");
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        sessionState.ctxPopoverOpen = !sessionState.ctxPopoverOpen;
+        if (sessionState.ctxPopoverOpen) {
+          sessionState.outlineOpen = false;
+          fetchActiveSessionMeta(true);
+        }
+        renderComposerContextButton();
+        renderContextPopover();
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+      });
+    }
+
+    // Insert right before the Send/Mic button (last child of rightSlot)
+    const sendTarget = rightSlot.lastElementChild;
+    if (btn.parentElement !== rightSlot || (sendTarget && btn.nextElementSibling !== sendTarget)) {
+      rightSlot.insertBefore(btn, sendTarget || null);
+    }
+
+    const cid = getActiveCascadeId();
+    if (!cid) {
+      btn.style.display = "none";
+      btn.classList.remove("mgy-ctx-loading", "active");
+      btn.removeAttribute("data-ctx-state");
+      return;
+    }
+
+    const isLoaded = sessionState.loadedForCid === cid;
+    if (!isLoaded) {
+      btn.classList.add("mgy-ctx-loading");
+      btn.classList.remove("active");
+      btn.setAttribute("data-mgy-tip", T.ctxLoadingTip);
+      btn.setAttribute("aria-label", T.ctxLoadingTip);
+      if (btn.getAttribute("data-ctx-state") !== "loading") {
+        btn.setAttribute("data-ctx-state", "loading");
+        btn.innerHTML = `<span class="mgy-ctx-skel-ring"></span><span class="mgy-ctx-skel-bar"></span>`;
+      }
+      btn.style.display = "inline-flex";
+      return;
+    }
+
+    btn.classList.remove("mgy-ctx-loading");
+    const cm = sessionState.contextMeter;
+    const usedTok = cm ? Number(cm.usedTokens || 0) : 0;
+    const sessTok = cm ? Number(cm.sessionTotalTokens || 0) : 0;
+    const maxTok = cm ? Number(cm.maxTokens || 0) : 0;
+    const pct = cm ? Math.max(0, Math.min(100, Number(cm.percentage || 0))) : 0;
+    const col = pctColor(pct, true);
+    const shortLabel = (usedTok <= 0 && sessTok <= 0)
+      ? "0% · 0"
+      : (maxTok > 0
+          ? `${pct.toFixed(pct >= 10 ? 0 : 1)}% · ${fmtTok(usedTok)}`
+          : `${fmtTok(sessTok || usedTok)}`);
+    const fullTip = maxTok > 0
+      ? `${T.ctxUsed}: ${pct.toFixed(1)}% (${fmtNum(usedTok)} / ${fmtNum(maxTok)})`
+      : T.ctxTitle;
+
+    btn.classList.toggle("active", !!sessionState.ctxPopoverOpen);
+    btn.setAttribute("data-mgy-tip", fullTip);
+    btn.setAttribute("aria-label", fullTip);
+    const stateKey = `ready:${pct.toFixed(1)}:${shortLabel}`;
+    if (btn.getAttribute("data-ctx-state") !== stateKey) {
+      btn.setAttribute("data-ctx-state", stateKey);
+      btn.innerHTML = `${contextRingSvg(pct, col)}<span>${esc(shortLabel)}</span>`;
+    }
+    btn.style.display = "inline-flex";
+  }
+
+  function renderContextPopover() {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    const pop = ensureBodyPopover("mgy-ctx-popover");
+    const btn = document.getElementById("mgy-composer-ctx-btn");
+    const cm = sessionState.contextMeter || {
+      percentage: 0,
+      usedTokens: 0,
+      maxTokens: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      thinkingTokens: 0,
+      sessionTotalTokens: 0
+    };
+
+    if (!sessionState.ctxPopoverOpen || !getActiveCascadeId() || !btn || !btn.isConnected) {
+      pop.classList.remove("is-open");
+      return;
+    }
+
+    const r = btn.getBoundingClientRect();
+    const bottomGap = Math.max(8, window.innerHeight - r.top + 8);
+    const maxH = Math.max(240, Math.floor(r.top - 16));
+    const prevScroll = pop.scrollTop;
+
+    const pct = Math.max(0, Math.min(100, Number(cm.percentage || 0)));
+    const col = pctColor(pct, true);
+    const hitRate = cm.cacheHitRate != null
+      ? (cm.cacheHitRate * (cm.cacheHitRate <= 1 ? 100 : 1)).toFixed(1) + "%"
+      : (cm.sessionCacheHitRate != null ? (cm.sessionCacheHitRate * (cm.sessionCacheHitRate <= 1 ? 100 : 1)).toFixed(1) + "%" : "—");
+    const speed = cm.tokensPerSecond ? `${Number(cm.tokensPerSecond).toFixed(1)} tok/s` : "—";
+    const cost = cm.sessionCostUsd > 0 ? `$${Number(cm.sessionCostUsd).toFixed(3)}` : "—";
+
+    const cats = cm.breakdown && Array.isArray(cm.breakdown.categories) ? cm.breakdown.categories : [];
+    const topSteps = cm.breakdown && Array.isArray(cm.breakdown.topConsumers) ? cm.breakdown.topConsumers.slice(0, 3) : [];
+    const subCount = Number(cm.subagentCount || 0);
+    const subTok = Number(cm.subagentTotalTokens || 0);
+    const hasSubSplit = subCount > 0 || subTok > 0;
+    const mainTok = Number(cm.mainSessionTotalTokens != null ? cm.mainSessionTotalTokens : Math.max(0, Number(cm.sessionTotalTokens || 0) - subTok));
+    const mainSteps = Number(cm.mainSessionSteps || 0);
+    const subSteps = Number(cm.subagentSteps || 0);
+    const mainCostStr = cm.mainSessionCostUsd > 0 ? ` · $${Number(cm.mainSessionCostUsd).toFixed(3)}` : "";
+    const subCostStr = cm.subagentCostUsd > 0 ? ` · $${Number(cm.subagentCostUsd).toFixed(3)}` : "";
+    const isCompacting = sessionState.compactingCid && sessionState.compactingCid === getActiveCascadeId();
+
+    pop.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">
+        <span style="font-weight:600;font-size:var(--mgy-fs-base);color:var(--mgy-ink);letter-spacing:-0.01em;">${esc(T.ctxTitle)}</span>
+        <button data-ctx-close type="button" class="mgy-sc-close-btn" style="width:calc(26px * var(--app-font-scale, 1));height:calc(26px * var(--app-font-scale, 1));" aria-label="Close">${ICONS.closeSm}</button>
+      </div>
+      <div class="mgy-ctx-summary-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="color:var(--mgy-ink-2);">${esc(T.ctxUsed)}</span>
+          <span style="font-weight:600;color:${col};white-space:nowrap;">${pct.toFixed(1)}% (${fmtTok(cm.usedTokens)} / ${fmtTok(cm.maxTokens)})</span>
+        </div>
+        <div style="height:5px;border-radius:min(999px, var(--agy-radius-micro, 8px));background:var(--mgy-surface-hover);overflow:hidden;">
+          <div style="height:100%;width:${pct}%;background:${col};border-radius:min(999px, var(--agy-radius-micro, 8px));"></div>
+        </div>
+        ${cm.compacted ? `<div style="font-size:var(--mgy-fs-xs);color:var(--mgy-link);">${esc(T.ctxCompacted(cm.checkpointCount || 1))}</div>` : ""}
+      </div>
+      <div class="mgy-ctx-metrics-card">
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.turnIn)}</span><b class="mgy-ctx-metric-val">${fmtTok(cm.inputTokens)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.turnOut)}</span><b class="mgy-ctx-metric-val">${fmtTok(cm.outputTokens)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.turnCache)}</span><b class="mgy-ctx-metric-val">${fmtTok(cm.cacheReadTokens)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.turnThink)}</span><b class="mgy-ctx-metric-val">${fmtTok(cm.thinkingTokens)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.cacheHit)}</span><b class="mgy-ctx-metric-val">${esc(hitRate)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.genSpeed)}</span><b class="mgy-ctx-metric-val">${esc(speed)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.sessTotal)}</span><b class="mgy-ctx-metric-val">${fmtTok(cm.sessionTotalTokens)}</b></div>
+        <div class="mgy-ctx-metric-cell"><span class="mgy-ctx-metric-lbl">${esc(T.estCost)}</span><b class="mgy-ctx-metric-val">${esc(cost)}</b></div>
+      </div>
+      ${hasSubSplit ? `
+        <div class="mgy-ctx-split-card">
+          <div class="mgy-ctx-sec-lbl">${esc(T.sessSplitTitle)}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="color:var(--mgy-ink-2);">${esc(T.sessMainLabel(mainSteps))}</span>
+            <b style="color:var(--mgy-ink);white-space:nowrap;">${fmtTok(mainTok)}<span style="font-weight:400;color:var(--mgy-ink-3);">${esc(mainCostStr)}</span></b>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="color:var(--mgy-ink-2);">${esc(T.sessSubLabel(Math.max(1, subCount), subSteps))}</span>
+            <b style="color:var(--mgy-ink);white-space:nowrap;">${fmtTok(subTok)}<span style="font-weight:400;color:var(--mgy-ink-3);">${esc(subCostStr)}</span></b>
+          </div>
+        </div>
+      ` : ""}
+      ${cats.length ? `
+        <div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
+          <div class="mgy-ctx-sec-lbl">${esc(T.composition)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${cats.map((c) => `<span class="mgy-ctx-tag">${esc(c.key || c.label || "")}: <b style="color:var(--mgy-ink);">${fmtTok(c.tokens)}</b> (${Number(c.percent || 0).toFixed(0)}%)</span>`).join("")}
+          </div>
+        </div>
+      ` : ""}
+      ${topSteps.length ? `
+        <div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
+          <div class="mgy-ctx-sec-lbl">${esc(T.topSteps)}</div>
+          ${topSteps.map((s) => `
+            <button data-jump-step="${Number(s.stepIndex || 0)}" type="button" class="mgy-ctx-step-btn">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">#${Number(s.stepIndex || 0)} · ${esc(s.label || s.kind || "step")}</span>
+              <b style="flex:0 0 auto;color:var(--mgy-ink-2);">${fmtTok(s.tokens)}</b>
+            </button>
+          `).join("")}
+        </div>
+      ` : ""}
+      <button data-ctx-compact type="button" class="mgy-ctx-compact-btn" ${isCompacting ? "disabled" : ""}>
+        ${ICONS.compress}<span>${esc(isCompacting ? T.compactSending : T.compactBtn)}</span>
+      </button>
+    `;
+    const popW = Math.min(window.innerWidth - 16, Math.ceil(pop.getBoundingClientRect().width || pop.offsetWidth || 412));
+    const leftPos = Math.max(8, Math.min(window.innerWidth - popW - 8, r.right - popW));
+    pop.style.bottom = `${Math.round(bottomGap)}px`;
+    pop.style.left = `${Math.round(leftPos)}px`;
+    pop.style.right = "auto";
+    pop.style.top = "auto";
+    pop.style.maxHeight = `${Math.round(maxH)}px`;
+    pop.scrollTop = prevScroll;
+    if (!pop.classList.contains("is-open")) {
+      requestAnimationFrame(() => { if (sessionState.ctxPopoverOpen) pop.classList.add("is-open"); });
+    }
+
+    pop.querySelector("[data-ctx-close]").addEventListener("click", () => {
+      sessionState.ctxPopoverOpen = false;
+      renderComposerContextButton();
+      renderContextPopover();
+    });
+    pop.querySelector("[data-ctx-compact]").addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const cid = getActiveCascadeId();
+      if (!cid || sessionState.compactingCid === cid) return;
+      sessionState.compactingCid = cid;
+      const compactBtn = ev.currentTarget;
+      compactBtn.disabled = true;
+      compactBtn.innerHTML = `${ICONS.compress}<span>${esc(T.compactSending)}</span>`;
+      const ok = await sendCascadeDirectText(cid, "/compact");
+      if (sessionState.compactingCid === cid) sessionState.compactingCid = "";
+      sessionState.ctxPopoverOpen = false;
+      renderComposerContextButton();
+      renderContextPopover();
+      if (ok) {
+        setTimeout(() => fetchActiveSessionMeta(true), 450);
+      } else {
+        console.warn("[AnGe-Gravity] /compact trigger failed");
+      }
+    });
+    pop.querySelectorAll("[data-jump-step]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const targetStep = Number(b.getAttribute("data-jump-step"));
+        const turns = sessionState.turnOutline;
+        let tNum = 1;
+        for (let i = 0; i < turns.length; i++) {
+          if ((turns[i].startStepIndex || 0) <= targetStep) tNum = turns[i].turnIndex || (i + 1);
+        }
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+        jumpToTurn(tNum);
+      });
+    });
+  }
+
+  // ---- Feature 4: Next-Prompt Suggestions Strip Above Input Card ----
+
+  function renderNextPromptBar() {
+    const inputBox = document.querySelector('[data-testid="agent-input-box"]');
+    const cardOuter = document.getElementById("antigravity.agentSidePanelInputBox") || document.querySelector('[data-testid="chat-composer"]');
+    if (!cardOuter || !cardOuter.parentElement) return;
+    ensureStyles();
+
+    const mountParent = (inputBox && cardOuter.parentElement === inputBox) ? inputBox : cardOuter.parentElement;
+
+    let bar = document.getElementById("mgy-next-prompt-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "mgy-next-prompt-bar";
+      bar.setAttribute("data-mgy-ai-ui", "1");
+      mountParent.insertBefore(bar, cardOuter);
+    } else if (bar.parentElement !== mountParent || bar.nextElementSibling !== cardOuter) {
+      mountParent.insertBefore(bar, cardOuter);
+    }
+
+    const sugs = Array.isArray(sessionState.suggestedResponses)
+      ? sessionState.suggestedResponses.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    const isIdle = !sessionState.status || sessionState.status.includes("IDLE");
+    const sugKey = sessionState.cascadeId + "::" + sugs.join("|");
+
+    if (!sugs.length || !isIdle || sessionState.dismissedSugKey === sugKey) {
+      if (bar.style.display !== "none" || bar.dataset.sugKey) {
+        bar.style.display = "none";
+        bar.textContent = "";
+        bar.dataset.sugKey = "";
+      }
+      return;
+    }
+
+    if (bar.dataset.sugKey === sugKey && bar.style.display === "flex") return;
+    bar.dataset.sugKey = sugKey;
+    bar.style.display = "flex";
+    bar.innerHTML = `
+      <span style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);margin-right:2px;">${esc(T.nextSugLabel)}</span>
+      ${sugs.slice(0, 3).map((s, idx) => `
+        <span class="mgy-sug-chip">
+          <button data-sug-send="${idx}" type="button" class="mgy-sug-send" data-mgy-tip="${esc(s)}" aria-label="${esc(s)}">
+            ${ICONS.reply}
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s)}</span>
+          </button>
+          <button data-sug-edit="${idx}" type="button" class="mgy-sug-edit" data-mgy-tip="${esc(T.editTip)}" aria-label="${esc(T.editTip)}">${ICONS.edit}</button>
+        </span>
+      `).join("")}
+      <button data-sug-dismiss type="button" data-mgy-tip="${esc(T.dismissTip)}" aria-label="${esc(T.dismissTip)}" style="margin-left:auto;background:transparent;border:none;border-radius:var(--agy-radius-field, 18px);color:var(--mgy-ink-3);cursor:pointer;padding:3px;display:inline-flex;">${ICONS.closeSm}</button>
+    `;
+
+    bar.querySelectorAll("[data-sug-send]").forEach((b) => {
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        const s = sugs[Number(b.getAttribute("data-sug-send"))];
+        if (s) {
+          sessionState.dismissedSugKey = sugKey;
+          renderNextPromptBar();
+          fillComposerText(s, true);
+        }
+      });
+    });
+    bar.querySelectorAll("[data-sug-edit]").forEach((b) => {
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        const s = sugs[Number(b.getAttribute("data-sug-edit"))];
+        if (s) fillComposerText(s, false);
+      });
+    });
+    const dis = bar.querySelector("[data-sug-dismiss]");
+    if (dis) {
+      dis.addEventListener("click", () => {
+        sessionState.dismissedSugKey = sugKey;
+        renderNextPromptBar();
+      });
+    }
+  }
+
+  function syncConversationWidgets() {
+    renderTitlebarTurnNav();
+    renderComposerContextButton();
+    renderNextPromptBar();
+  }
+
+  // ---- Feature 5: Browser Live Notifications + Native System Settings Integration ----
+
+  const notifPrefs = {
+    enabled: (() => {
+      try {
+        const v = localStorage.getItem("mgy_desktop_notif_enabled");
+        return v === null ? true : v === "1";
+      } catch (_) { return true; }
+    })(),
+    sound: (() => {
+      try {
+        const v = localStorage.getItem("mgy_desktop_notif_sound");
+        return v === null ? true : v === "1";
+      } catch (_) { return true; }
+    })()
+  };
+
+  let prevSummariesMap = null;
+  let titleBlinkTimer = null;
+  let baseDocTitle = document.title || "AnGe-Gravity";
+  let audioCtx = null;
+
+  function playAlertChime(kind) {
+    if (!notifPrefs.sound) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      const notes = kind === "action" ? [587.33, 880] : (kind === "error" ? [330, 261.63] : [523.25, 659.25, 783.99]);
+      notes.forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + i * 0.11);
+        gain.gain.setValueAtTime(0.001, now + i * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.08, now + i * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.24);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + i * 0.11);
+        osc.stop(now + i * 0.11 + 0.25);
+      });
+    } catch (_) {}
+  }
+
+  function startTitleBlink(badgeText) {
+    if (!document.hidden) return;
+    stopTitleBlink();
+    baseDocTitle = document.title.replace(/^\[[^\]]+\]\s*/, "") || "AnGe-Gravity";
+    let flip = false;
+    titleBlinkTimer = setInterval(() => {
+      if (!document.hidden) {
+        stopTitleBlink();
+        return;
+      }
+      flip = !flip;
+      document.title = flip ? `[${badgeText}] ${baseDocTitle}` : baseDocTitle;
+    }, 1100);
+  }
+
+  function stopTitleBlink() {
+    if (titleBlinkTimer) {
+      clearInterval(titleBlinkTimer);
+      titleBlinkTimer = null;
+      document.title = baseDocTitle;
+    }
+  }
+
+  window.addEventListener("focus", stopTitleBlink);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) stopTitleBlink();
+  });
+
+  const activeSysNotifs = new Map();
+
+  function lookupSidebarTitleByCascadeId(cascadeId) {
+    if (!cascadeId) return "";
+    try {
+      const link = document.querySelector(`a[href="/c/${CSS.escape(cascadeId)}"], [data-cascade-id="${CSS.escape(cascadeId)}"]`);
+      if (link) {
+        const txt = String(link.getAttribute("title") || link.textContent || "").trim().split("\n")[0].trim();
+        if (txt && txt.length >= 2) return txt.slice(0, 80);
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function clearAllInAppToasts() {
+    const stack = document.getElementById("mgy-toast-stack");
+    if (stack) {
+      stack.querySelectorAll('.mgy-notif-toast:not([data-mgy-copy-toast="1"])').forEach((el) => el.remove());
+      const bar = stack.querySelector(".mgy-notif-clear-bar");
+      if (bar) bar.remove();
+    }
+    activeSysNotifs.forEach((n) => {
+      try { n.close(); } catch (_) {}
+    });
+    activeSysNotifs.clear();
+    stopTitleBlink();
+  }
+
+  function syncToastClearBar(stack) {
+    if (!stack) return;
+    const cards = Array.from(stack.querySelectorAll('.mgy-notif-toast:not([data-mgy-copy-toast="1"])'));
+    let bar = stack.querySelector(".mgy-notif-clear-bar");
+    if (cards.length < 2) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "mgy-notif-clear-bar";
+      bar.innerHTML = `
+        <span data-notif-count></span>
+        <button type="button" class="mgy-notif-clear-btn" data-notif-clear-all="1">${esc(T.notifClearAll)}</button>
+      `;
+      bar.querySelector("[data-notif-clear-all]").addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        clearAllInAppToasts();
+      });
+      stack.prepend(bar);
+    }
+    const countEl = bar.querySelector("[data-notif-count]");
+    if (countEl) countEl.textContent = T.notifCountLabel(cards.length);
+  }
+
+  function showInAppToast() {
+    // Disabled: floating in-app toast cards are intentionally suppressed.
+    const stack = document.getElementById("mgy-toast-stack");
+    if (stack) stack.remove();
+    return null;
+  }
+
+  function dispatchConversationNotification(kind, payloadOrBody, cascadeId, forceEvenIfActive) {
+    if (!notifPrefs.enabled && !forceEvenIfActive) return;
+    const isObj = payloadOrBody && typeof payloadOrBody === "object";
+    const resolvedCid = String(cascadeId || (isObj ? payloadOrBody.cascadeId : "") || "").trim();
+    const isViewingSame = !document.hidden && document.hasFocus() && resolvedCid && getActiveCascadeId() === resolvedCid;
+    if (isViewingSame && !forceEvenIfActive) return;
+
+    const heading = kind === "action" ? T.notifActionTitle : (kind === "error" ? T.notifErrorTitle : T.notifDoneTitle);
+    const rawBody = stripPushEmojiPrefix(isObj ? (payloadOrBody.body || payloadOrBody.title || "") : String(payloadOrBody || ""));
+    const rawConvTitle = stripPushEmojiPrefix(isObj ? (payloadOrBody.conversationTitle || "") : "") || lookupSidebarTitleByCascadeId(resolvedCid);
+    const rawWorkspace = String(isObj ? (payloadOrBody.workspaceName || "") : "").trim();
+    const rawSummary = String(isObj ? (payloadOrBody.summary || "") : "").trim();
+    const stepCount = Number(isObj ? (payloadOrBody.stepCount || 0) : 0);
+
+    const meta = {
+      conversationTitle: rawConvTitle,
+      workspaceName: rawWorkspace,
+      summary: rawSummary || rawBody,
+      body: rawBody,
+      stepCount: stepCount
+    };
+
+    playAlertChime(kind);
+    startTitleBlink(rawConvTitle ? `${heading} · ${rawConvTitle}` : heading);
+
+    const osTitle = rawConvTitle
+      ? (rawWorkspace ? `[${rawWorkspace}] ${rawConvTitle}` : rawConvTitle)
+      : heading;
+    const osBody = meta.summary ? `${heading} · ${meta.summary}` : heading;
+
+    let sysNotif = null;
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        if (resolvedCid && activeSysNotifs.has(resolvedCid)) {
+          try { activeSysNotifs.get(resolvedCid).close(); } catch (_) {}
+          activeSysNotifs.delete(resolvedCid);
+        }
+        const n = new Notification(osTitle, {
+          body: osBody,
+          tag: "mgy-" + (resolvedCid || "test"),
+          requireInteraction: true
+        });
+        sysNotif = n;
+        if (resolvedCid) activeSysNotifs.set(resolvedCid, n);
+        n.onclick = () => {
+          window.focus();
+          if (resolvedCid) {
+            const stack = document.getElementById("mgy-toast-stack");
+            if (stack) {
+              stack.querySelectorAll(`[data-notif-cid="${CSS.escape(resolvedCid)}"]`).forEach((el) => el.remove());
+              syncToastClearBar(stack);
+            }
+            if (getActiveCascadeId() !== resolvedCid) {
+              history.pushState(null, "", `/c/${resolvedCid}`);
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }
+            activeSysNotifs.delete(resolvedCid);
+          }
+          n.close();
+        };
+      } catch (_) {}
+    }
+
+    // Floating in-app toast cards disabled; OS notification / chime / title indicator remain available when enabled.
+  }
+
+  function buildNotificationControlsHtml(includeHeading) {
+    const hasSys = "Notification" in window && window.isSecureContext;
+    const perm = ("Notification" in window) ? Notification.permission : "unsupported";
+    const permText = !hasSys
+      ? T.notifInsecure
+      : (perm === "granted"
+          ? T.notifGranted
+          : (perm === "denied"
+              ? T.notifDenied
+              : (perm === "default" ? T.notifDefault : perm)));
+
+    return `
+      ${includeHeading ? `<div class="mgy-sc-sec-title">${esc(T.notifSecTitle)}</div>` : ""}
+      <div class="mgy-sc-card">
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.notifEnable)}</div>
+            <div class="mgy-sc-row-desc">${esc(T.notifEnableDesc)}</div>
+          </div>
+          <button data-nf-switch="enabled" type="button" role="switch" aria-checked="${notifPrefs.enabled ? "true" : "false"}" class="mgy-switch"><span class="mgy-switch-thumb"></span></button>
+        </div>
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.notifSound)}</div>
+            <div class="mgy-sc-row-desc">${esc(T.notifSoundDesc)}</div>
+          </div>
+          <button data-nf-switch="sound" type="button" role="switch" aria-checked="${notifPrefs.sound ? "true" : "false"}" class="mgy-switch"><span class="mgy-switch-thumb"></span></button>
+        </div>
+        <div class="mgy-sc-row" style="flex-wrap:wrap;">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.notifSysPerm)}</div>
+            <div class="mgy-sc-row-desc">${esc(permText)}</div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;">
+            ${hasSys && perm === "default" ? `
+              <button data-nf-grant type="button" class="mgy-sc-btn primary sm">${esc(T.notifGrantBtn)}</button>
+            ` : ""}
+            <button data-nf-test type="button" class="mgy-sc-btn sm">${esc(T.notifTestBtn)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindNotificationControlEvents(container, rerender) {
+    container.querySelectorAll("[data-nf-switch]").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        const key = sw.getAttribute("data-nf-switch");
+        notifPrefs[key] = !notifPrefs[key];
+        sw.setAttribute("aria-checked", notifPrefs[key] ? "true" : "false");
+        try {
+          localStorage.setItem(
+            key === "enabled" ? "mgy_desktop_notif_enabled" : "mgy_desktop_notif_sound",
+            notifPrefs[key] ? "1" : "0"
+          );
+        } catch (_) {}
+        if (typeof flashCockpitSyncPill === "function" && container.closest("#mgy-pt-modal")) {
+          flashCockpitSyncPill(IS_EN ? "Saved" : IS_TR ? "Kaydedildi" : IS_JA ? "保存済み" : IS_ZH_HANT ? "已儲存" : "已保存", false);
+        }
+      });
+    });
+    const grantBtn = container.querySelector("[data-nf-grant]");
+    if (grantBtn) {
+      grantBtn.addEventListener("click", async () => {
+        try { await Notification.requestPermission(); } catch (_) {}
+        rerender();
+      });
+    }
+    const testBtn = container.querySelector("[data-nf-test]");
+    if (testBtn) {
+      testBtn.addEventListener("click", () => {
+        const activeCid = getActiveCascadeId();
+        const fallbackTitle = IS_EN
+          ? "AnGe-Gravity Test Session"
+          : (IS_TR ? "AnGe-Gravity Test Oturumu" : (IS_JA ? "AnGe-Gravity テスト会話" : (IS_ZH_HANT ? "AnGe-Gravity 測試對話" : "AnGe-Gravity 测试对话")));
+        dispatchConversationNotification("done", {
+          conversationTitle: lookupSidebarTitleByCascadeId(activeCid) || fallbackTitle,
+          workspaceName: "AnGe-Gravity",
+          summary: T.notifTestBody,
+          stepCount: 18
+        }, "", true);
+      });
+    }
+  }
+
+  // ---- Feature 6: Configurable File Inline Preview Limit & Direct Disk-Streamed Download ----
+
+  const DEFAULT_MAX_PREVIEW_MB = 20;
+  const RELAY_MAX_SINGLE_FILE_MB = 64;
+
+  function isRelayOriginDesktop() {
+    try {
+      if (window.__MGY_E2EE__ && typeof window.__MGY_E2EE__.isRelayOrigin === "function") {
+        return Boolean(window.__MGY_E2EE__.isRelayOrigin());
+      }
+      const h = String(window.location.hostname || "").toLowerCase();
+      return window.location.protocol === "https:" && h.startsWith("r-");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function formatFileLimitOption(v, isDownload) {
+    if (isDownload && v === 0) return T.fileUnlimited;
+    const base = v >= 1024 && v % 1024 === 0 ? `${v / 1024} GB` : `${v} MB`;
+    if (isDownload && v === RELAY_MAX_SINGLE_FILE_MB) return `${base} (${T.fileRelayCapTag})`;
+    if (v > RELAY_MAX_SINGLE_FILE_MB) return `${base} (${T.fileLanOnlyTag})`;
+    return base;
+  }
+
+  function syncFileLimitSelects() {
+    const modal = document.getElementById("mgy-pt-modal");
+    if (!modal) return;
+    const prevSel = modal.querySelector('[data-fl-sel="maxPreviewMB"]');
+    if (prevSel && Array.from(prevSel.options).some((o) => Number(o.value) === fileLimitPrefs.maxPreviewMB)) {
+      prevSel.value = String(fileLimitPrefs.maxPreviewMB);
+    }
+    const dlSel = modal.querySelector('[data-fl-sel="maxDownloadMB"]');
+    if (dlSel && Array.from(dlSel.options).some((o) => Number(o.value) === fileLimitPrefs.maxDownloadMB)) {
+      dlSel.value = String(fileLimitPrefs.maxDownloadMB);
+    }
+  }
+
+  const fileLimitPrefs = {
+    maxPreviewMB: (() => {
+      try {
+        const v = Number(localStorage.getItem("mgy_max_preview_mb") || String(DEFAULT_MAX_PREVIEW_MB));
+        return Number.isFinite(v) && v >= 5 ? v : DEFAULT_MAX_PREVIEW_MB;
+      } catch (_) { return DEFAULT_MAX_PREVIEW_MB; }
+    })(),
+    maxDownloadMB: (() => {
+      try {
+        const raw = localStorage.getItem("mgy_max_download_mb");
+        if (raw === null) return 0;
+        const v = Number(raw);
+        return Number.isFinite(v) && v >= 0 ? v : 0;
+      } catch (_) { return 0; }
+    })()
+  };
+
+  function applyFileLimitStateFromServer(d) {
+    if (!d || typeof d !== "object") return false;
+    let changed = false;
+    if (typeof d.maxPreviewMB === "number" && d.maxPreviewMB >= 5) {
+      if (fileLimitPrefs.maxPreviewMB !== d.maxPreviewMB) changed = true;
+      fileLimitPrefs.maxPreviewMB = d.maxPreviewMB;
+      try { localStorage.setItem("mgy_max_preview_mb", String(d.maxPreviewMB)); } catch (_) {}
+    }
+    if (typeof d.maxDownloadMB === "number" && d.maxDownloadMB >= 0) {
+      if (fileLimitPrefs.maxDownloadMB !== d.maxDownloadMB) changed = true;
+      fileLimitPrefs.maxDownloadMB = d.maxDownloadMB;
+      try { localStorage.setItem("mgy_max_download_mb", String(d.maxDownloadMB)); } catch (_) {}
+    }
+    return changed;
+  }
+
+  async function pullFileLimitsFromGateway() {
+    try {
+      const res = await fetch("/gateway/file-limits", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const d = await res.json();
+      const changed = applyFileLimitStateFromServer(d);
+      if (changed && typeof cockpitState !== "undefined" && cockpitState.tab === "system") {
+        const modal = document.getElementById("mgy-pt-modal");
+        if (modal) renderCockpitBody(modal, { resetScroll: false });
+      } else {
+        syncFileLimitSelects();
+      }
+    } catch (_) {}
+  }
+
+  async function pushFileLimitsToGateway(patch) {
+    if (typeof patch.maxPreviewMB === "number") {
+      fileLimitPrefs.maxPreviewMB = patch.maxPreviewMB;
+      try { localStorage.setItem("mgy_max_preview_mb", String(patch.maxPreviewMB)); } catch (_) {}
+    }
+    if (typeof patch.maxDownloadMB === "number") {
+      fileLimitPrefs.maxDownloadMB = patch.maxDownloadMB;
+      try { localStorage.setItem("mgy_max_download_mb", String(patch.maxDownloadMB)); } catch (_) {}
+    }
+    try {
+      const res = await fetch("/gateway/file-limits", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      if (!res.ok) return false;
+      try {
+        const d = await res.json();
+        applyFileLimitStateFromServer(d);
+      } catch (_) {}
+      if (typeof cockpitState !== "undefined" && cockpitState.tab === "system") {
+        const modal = document.getElementById("mgy-pt-modal");
+        if (modal) renderCockpitBody(modal, { resetScroll: false });
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  window.__mgyPreviewLimitBytes = function(_isMedia) {
+    const raw = Number(fileLimitPrefs.maxPreviewMB) > 0 ? Number(fileLimitPrefs.maxPreviewMB) : DEFAULT_MAX_PREVIEW_MB;
+    const eff = isRelayOriginDesktop() ? Math.min(raw, RELAY_MAX_SINGLE_FILE_MB) : raw;
+    return eff * 1024 * 1024;
+  };
+
+  window.__mgyPreviewBlockedMsg = function(sizeBytes, capBytes) {
+    const sizeMB = Math.max(1, Math.ceil((Number(sizeBytes) || 0) / 1048576));
+    if (isRelayOriginDesktop() && Number(sizeBytes) > RELAY_MAX_SINGLE_FILE_MB * 1048576) {
+      return T.relayDownloadBlockedMsg(sizeMB);
+    }
+    const capMB = Math.max(1, Math.round((Number(capBytes) || DEFAULT_MAX_PREVIEW_MB * 1048576) / 1048576));
+    return T.previewBlockedMsg(sizeMB, capMB);
+  };
+
+  function buildGatewayRawDownloadUrl(rawUri, convId) {
+    let clean = String(rawUri || "").trim();
+    if (!clean) return "";
+    try {
+      if (clean.startsWith("file://")) {
+        clean = decodeURIComponent(clean.slice(7));
+      } else if (/^[a-z0-9+.-]+:\/\//i.test(clean) && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+        const u = new URL(clean);
+        clean = decodeURIComponent(u.pathname || "");
+      }
+    } catch (_) {}
+    clean = clean.split("#")[0].split("?")[0];
+    if (!clean) return "";
+    const params = new URLSearchParams();
+    params.set("uri", clean);
+    const cid = convId || getActiveCascadeId() || "";
+    if (cid) params.set("cascade_id", cid);
+    params.set("download", "1");
+    return `/api/v1/files/raw?${params.toString()}`;
+  }
+
+  window.__mgyTriggerDirectDownload = function(rawUri, convId, knownSizeBytes) {
+    const sizeBytes = Number(knownSizeBytes) || 0;
+    const maxDlMB = Number(fileLimitPrefs.maxDownloadMB) || 0;
+    const onRelay = isRelayOriginDesktop();
+    if (onRelay) {
+      if (maxDlMB > 0 && maxDlMB < RELAY_MAX_SINGLE_FILE_MB && sizeBytes > maxDlMB * 1048576) {
+        const sizeMB = Math.ceil(sizeBytes / 1048576);
+        showInAppToast("error", T.notifErrorTitle, T.downloadBlockedMsg(sizeMB, maxDlMB), "");
+        return true;
+      }
+      if (sizeBytes > RELAY_MAX_SINGLE_FILE_MB * 1048576) {
+        const sizeMB = Math.ceil(sizeBytes / 1048576);
+        showInAppToast("error", T.notifErrorTitle, T.relayDownloadBlockedMsg(sizeMB), "");
+        return true;
+      }
+    } else if (maxDlMB > 0 && sizeBytes > maxDlMB * 1048576) {
+      const sizeMB = Math.ceil(sizeBytes / 1048576);
+      showInAppToast("error", T.notifErrorTitle, T.downloadBlockedMsg(sizeMB, maxDlMB), "");
+      return true;
+    }
+    const dlUrl = buildGatewayRawDownloadUrl(rawUri, convId);
+    if (!dlUrl) return false;
+    const a = document.createElement("a");
+    a.href = dlUrl;
+    a.rel = "noopener";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1000);
+    return true;
+  };
+
+  window.__mgyRenderDirectDownloadBtn = function(ReactObj, rawUri, convId, sizeBytes) {
+    if (!ReactObj || typeof ReactObj.createElement !== "function" || !rawUri) return null;
+    if (isRelayOriginDesktop() && Number(sizeBytes) > RELAY_MAX_SINGLE_FILE_MB * 1048576) {
+      return null;
+    }
+    const sizeMB = sizeBytes > 0 ? Math.max(1, Math.ceil(Number(sizeBytes) / 1048576)) : 0;
+    return ReactObj.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          window.__mgyTriggerDirectDownload(rawUri, convId, sizeBytes);
+        },
+        style: {
+          marginTop: "14px",
+          height: "32px",
+          padding: "0 14px",
+          borderRadius: "var(--agy-radius-field, 18px)",
+          border: "1px solid var(--mgy-border, #e4e4e7)",
+          background: "var(--mgy-accent, #0f766e)",
+          color: "var(--primary-foreground, #ffffff)",
+          fontSize: "var(--mgy-fs-sm)",
+          fontWeight: 500,
+          cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "6px"
+        }
+      },
+      T.directDownloadBtn(sizeMB)
+    );
+  };
+
+  // ---- Feature 3: Unified AnGe-Gravity Control Center (Accounts, Tokens, AI, System) ----
+
+  const cockpitState = {
+    tab: "accounts", // "accounts" | "tokens" | "ai" | "ai_logs" | "system"
+    quotas: null,
+    autoSwitch: null,
+    tokenHistory: null,
+    gatewayVersion: "",
+    uiPrefs: null,
+    loadingQuotas: false,
+    loadingTokens: false,
+    switchingId: "",
+    confirmSwitchId: "",
+    savingAutoSwitch: false,
+    pendingPrefsPatches: 0,
+    syncPillTimer: null,
+    loadedTabs: Object.create(null),
+    maskEmail: (() => {
+      try { return localStorage.getItem("mgy_cockpit_mask_email") === "1"; } catch (_) { return false; }
+    })()
+  };
+
+  function getLiveCockpitModal() {
+    const el = document.getElementById("mgy-pt-modal");
+    return el && el.isConnected ? el : null;
+  }
+
+  function flashCockpitSyncPill(msg, isError) {
+    const modal = getLiveCockpitModal();
+    if (!modal) return;
+    const pill = modal.querySelector("[data-ck-sync-pill]");
+    if (!pill) return;
+    pill.textContent = msg || (IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步");
+    pill.classList.toggle("err", !!isError);
+    pill.classList.add("show");
+    if (cockpitState.syncPillTimer) clearTimeout(cockpitState.syncPillTimer);
+    cockpitState.syncPillTimer = setTimeout(() => {
+      cockpitState.syncPillTimer = null;
+      const livePill = document.querySelector("#mgy-pt-modal [data-ck-sync-pill]");
+      if (livePill) livePill.classList.remove("show");
+    }, isError ? 2600 : 1600);
+  }
+
+  window.__mgyFlashCenterSyncPill = flashCockpitSyncPill;
+
+  async function loadUIPreferences() {
+    try {
+      const res = await fetch("/gateway/ui-preferences", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (!d || typeof d !== "object") return;
+      if (cockpitState.pendingPrefsPatches > 0) return;
+      const prevMask = cockpitState.maskEmail;
+      cockpitState.uiPrefs = d;
+      if (typeof d.cockpitEmailMasked === "boolean" && Number(d.updatedAtMs) > 0) {
+        cockpitState.maskEmail = d.cockpitEmailMasked;
+        try { localStorage.setItem("mgy_cockpit_mask_email", d.cockpitEmailMasked ? "1" : "0"); } catch (_) {}
+      }
+      const modal = getLiveCockpitModal();
+      if (!modal) return;
+      updateCockpitChrome(modal);
+      if (cockpitState.tab === "accounts" && prevMask !== cockpitState.maskEmail) {
+        renderCockpitBody(modal, { resetScroll: false });
+      }
+    } catch (_) {}
+  }
+
+  async function patchUIPreferences(patch, opts) {
+    const silentRender = !!(opts && opts.silentRender);
+    const prevPrefs = cockpitState.uiPrefs ? Object.assign({}, cockpitState.uiPrefs) : null;
+    const prevMask = cockpitState.maskEmail;
+    cockpitState.uiPrefs = Object.assign({}, cockpitState.uiPrefs || {}, patch);
+    if (typeof patch.cockpitEmailMasked === "boolean") {
+      cockpitState.maskEmail = patch.cockpitEmailMasked;
+      try { localStorage.setItem("mgy_cockpit_mask_email", patch.cockpitEmailMasked ? "1" : "0"); } catch (_) {}
+    }
+    const modalNow = getLiveCockpitModal();
+    if (modalNow) {
+      updateCockpitChrome(modalNow);
+      if (!silentRender && cockpitState.tab === "accounts") {
+        renderCockpitBody(modalNow, { resetScroll: false });
+      }
+    }
+    cockpitState.pendingPrefsPatches++;
+    try {
+      const res = await fetch("/gateway/ui-preferences", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const updated = await res.json().catch(() => null);
+      if (cockpitState.pendingPrefsPatches <= 1 && updated && typeof updated === "object") {
+        cockpitState.uiPrefs = updated;
+      }
+      flashCockpitSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
+    } catch (_) {
+      if (cockpitState.pendingPrefsPatches <= 1) {
+        if (prevPrefs) cockpitState.uiPrefs = prevPrefs;
+        cockpitState.maskEmail = prevMask;
+        try { localStorage.setItem("mgy_cockpit_mask_email", prevMask ? "1" : "0"); } catch (__) {}
+        const liveModal = getLiveCockpitModal();
+        if (liveModal) {
+          updateCockpitChrome(liveModal);
+          if (cockpitState.tab === "accounts") {
+            renderCockpitBody(liveModal, { resetScroll: false });
+          }
+        }
+      }
+      const errMsg = IS_EN ? "Sync failed" : IS_TR ? "Eşitleme başarısız" : IS_JA ? "同期失敗" : IS_ZH_HANT ? "同步失敗" : "同步失败";
+      flashCockpitSyncPill(errMsg, true);
+    } finally {
+      cockpitState.pendingPrefsPatches = Math.max(0, cockpitState.pendingPrefsPatches - 1);
+    }
+  }
+
+  function renderFileLimitsCardHtml() {
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+    const secTitle = pick("文件预览与下载上限", "檔案預覽與下載上限", "File Preview & Download Limits", "ファイルプレビュー・ダウンロード上限", "Dosya Önizleme ve İndirme Sınırları");
+    const prevOpts = [10, 20, 32, 50, 64, 100, 200];
+    if (fileLimitPrefs.maxPreviewMB >= 5 && !prevOpts.includes(fileLimitPrefs.maxPreviewMB)) {
+      prevOpts.push(fileLimitPrefs.maxPreviewMB);
+      prevOpts.sort((a, b) => a - b);
+    }
+    const dlValues = [20, 32, 50, 64, 200, 500, 1024, 2048, 0];
+    if (fileLimitPrefs.maxDownloadMB > 0 && !dlValues.includes(fileLimitPrefs.maxDownloadMB)) {
+      dlValues.splice(dlValues.length - 1, 0, fileLimitPrefs.maxDownloadMB);
+      const nonZero = dlValues.filter((v) => v > 0).sort((a, b) => a - b);
+      dlValues.length = 0;
+      dlValues.push(...nonZero, 0);
+    }
+    const dlOpts = dlValues.map((v) => ({ v, l: formatFileLimitOption(v, true) }));
+    return `
+      <div class="mgy-sc-sec-title">${esc(secTitle)}</div>
+      <div class="mgy-sc-card">
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.filePreviewTitle)}</div>
+            <div class="mgy-sc-row-desc">${esc(T.filePreviewDesc)}</div>
+          </div>
+          <select class="mgy-sc-select" data-fl-sel="maxPreviewMB">
+            ${prevOpts.map((v) => `<option value="${v}"${fileLimitPrefs.maxPreviewMB === v ? " selected" : ""}>${esc(formatFileLimitOption(v, false))}</option>`).join("")}
+          </select>
+        </div>
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.fileDownloadTitle)}</div>
+            <div class="mgy-sc-row-desc">${esc(T.fileDownloadDesc)}</div>
+          </div>
+          <select class="mgy-sc-select" data-fl-sel="maxDownloadMB">
+            ${dlOpts.map((o) => `<option value="${o.v}"${fileLimitPrefs.maxDownloadMB === o.v ? " selected" : ""}>${esc(o.l)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindFileLimitEvents(container) {
+    if (!container) return;
+    container.querySelectorAll("[data-fl-sel]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const key = sel.getAttribute("data-fl-sel");
+        const patch = {};
+        patch[key] = Number(sel.value);
+        const ok = await pushFileLimitsToGateway(patch);
+        flashCockpitSyncPill(
+          ok
+            ? (IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步")
+            : (IS_EN ? "Sync failed" : IS_TR ? "Eşitleme başarısız" : IS_JA ? "同期失敗" : IS_ZH_HANT ? "同步失敗" : "同步失败"),
+          !ok
+        );
+      });
+    });
+  }
+
+  function calcWeeklyPaceBadge(weeklyBucket) {
+    if (!weeklyBucket || typeof weeklyBucket.remaining_percent !== "number" || !weeklyBucket.reset_time) return null;
+    const resetMs = Date.parse(weeklyBucket.reset_time);
+    if (!Number.isFinite(resetMs)) return null;
+    const remSec = Math.max(0, (resetMs - serverNow()) / 1000);
+    const weekSec = 7 * 86400;
+    if (remSec <= 0 || remSec > weekSec) return null;
+    const idealRemainingPct = (remSec / weekSec) * 100;
+    const diff = weeklyBucket.remaining_percent - idealRemainingPct;
+    const healthy = diff >= -8;
+    return {
+      healthy: healthy,
+      label: healthy ? T.paceOk : T.paceFast
+    };
+  }
+
+  function ensureTabDataLoaded(tab) {
+    if (tab === "accounts") {
+      if (!cockpitState.loadedTabs.accounts) {
+        cockpitState.loadedTabs.accounts = true;
+        loadCockpitQuotas(false);
+        loadAutoSwitchConfig();
+        if (!cockpitState.uiPrefs) loadUIPreferences();
+      }
+    } else if (tab === "tokens") {
+      if (!cockpitState.loadedTabs.tokens) {
+        cockpitState.loadedTabs.tokens = true;
+        loadTokenHistory(false);
+      }
+    } else if (tab === "system") {
+      if (!cockpitState.loadedTabs.system) {
+        cockpitState.loadedTabs.system = true;
+        pullFileLimitsFromGateway();
+      }
+    }
+    if (!cockpitState.loadedTabs._verChecked && !cockpitState.gatewayVersion) {
+      cockpitState.loadedTabs._verChecked = true;
+      loadGatewayVersion();
+    }
+  }
+
+  function ensureCornerRadiusVars() {
+    try {
+      const root = document.documentElement;
+      if (!root || !root.style) return;
+      if (root.style.getPropertyValue("--agy-radius-field")) return;
+      let raw = 18;
+      try {
+        const stored = localStorage.getItem("mgy_ui_prefs_v1");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && typeof parsed.globalCornerRadius === "number" && isFinite(parsed.globalCornerRadius)) {
+            raw = parsed.globalCornerRadius;
+          }
+        }
+      } catch (_) {}
+      const r = Math.max(0, Math.min(32, Math.round(Number(raw))));
+      const tiers = r === 0
+        ? { base: 0, field: 0, card: 0, panel: 0, shell: 0, micro: 0 }
+        : {
+            base: r,
+            field: r,
+            card: r + 1,
+            panel: r + 3,
+            shell: Math.min(42, (r + 3) + Math.min(9, Math.max(4, Math.round(r * 0.45)))),
+            micro: Math.min(8, Math.max(4, Math.round(r * 0.45)))
+          };
+      root.style.setProperty("--agy-radius-base", tiers.base + "px");
+      root.style.setProperty("--agy-radius-field", tiers.field + "px");
+      root.style.setProperty("--agy-radius-card", tiers.card + "px");
+      root.style.setProperty("--agy-radius-panel", tiers.panel + "px");
+      root.style.setProperty("--agy-radius-shell", tiers.shell + "px");
+      root.style.setProperty("--agy-radius-micro", tiers.micro + "px");
+    } catch (_) {}
+  }
+
+  let activeCustomSelect = null;
+
+  function closeCustomSelectPopover() {
+    if (!activeCustomSelect) {
+      const stale = document.getElementById("mgy-sc-select-popover");
+      if (stale) stale.remove();
+      return;
+    }
+    const st = activeCustomSelect;
+    activeCustomSelect = null;
+    if (st.popover && st.popover.isConnected) st.popover.remove();
+    if (st.trigger) {
+      st.trigger.classList.remove("is-open");
+      st.trigger.setAttribute("aria-expanded", "false");
+    }
+    if (st.cleanup) {
+      try { st.cleanup(); } catch (_) {}
+    }
+  }
+
+  function syncCustomSelectTrigger(sel, trigger) {
+    if (!sel || !trigger) return;
+    const opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    const lblEl = trigger.querySelector(".mgy-sc-select-label");
+    if (lblEl) lblEl.textContent = opt ? opt.textContent : "";
+    trigger.disabled = !!sel.disabled;
+  }
+
+  function setNativeSelectValue(sel, nextVal) {
+    if (!sel) return;
+    const desc = typeof HTMLSelectElement !== "undefined"
+      ? Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")
+      : null;
+    if (desc && typeof desc.set === "function") {
+      desc.set.call(sel, nextVal);
+    } else {
+      sel.value = nextVal;
+    }
+  }
+
+  function resolveSelectAnchor(sel, trigger) {
+    if (trigger && trigger !== sel) return trigger;
+    if (!sel) return trigger;
+    try {
+      const cs = getComputedStyle(sel);
+      if (parseFloat(cs.opacity) <= 0.05 && sel.parentElement) {
+        return sel.parentElement;
+      }
+    } catch (_) {}
+    return sel;
+  }
+
+  function openCustomSelectPopover(sel, trigger) {
+    if (!sel || !trigger || sel.disabled) return;
+    hideGlobalTooltip();
+    if (activeCustomSelect && activeCustomSelect.select === sel) {
+      closeCustomSelectPopover();
+      return;
+    }
+    closeCustomSelectPopover();
+    ensureStyles();
+    ensureCornerRadiusVars();
+
+    const anchorEl = resolveSelectAnchor(sel, trigger);
+    const pop = document.createElement("div");
+    pop.id = "mgy-sc-select-popover";
+    pop.setAttribute("role", "listbox");
+    pop.setAttribute("data-mgy-ai-ui", "1");
+
+    const opts = Array.from(sel.options || []);
+    opts.forEach((opt) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "mgy-sc-select-option" + (opt.value === sel.value ? " is-selected" : "");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", opt.value === sel.value ? "true" : "false");
+      item.disabled = !!opt.disabled;
+      const textSpan = document.createElement("span");
+      textSpan.textContent = opt.textContent || "";
+      textSpan.style.cssText = "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      item.appendChild(textSpan);
+      if (opt.value === sel.value) {
+        const chk = document.createElement("span");
+        chk.style.cssText = "display:inline-flex;align-items:center;flex:0 0 auto;color:var(--mgy-ink);";
+        chk.innerHTML = ICONS.check;
+        item.appendChild(chk);
+      }
+      item.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const changed = sel.value !== opt.value;
+        setNativeSelectValue(sel, opt.value);
+        if (trigger !== sel) syncCustomSelectTrigger(sel, trigger);
+        closeCustomSelectPopover();
+        if (changed) {
+          sel.dispatchEvent(new Event("input", { bubbles: true }));
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        try { (trigger || sel).focus({ preventScroll: true }); } catch (_) {}
+      });
+      pop.appendChild(item);
+    });
+
+    document.body.appendChild(pop);
+    const trRect = anchorEl.getBoundingClientRect();
+    const minW = Math.max(160, Math.round(trRect.width));
+    pop.style.minWidth = `${minW}px`;
+    const popRect = pop.getBoundingClientRect();
+    const gap = 8;
+    const pad = 8;
+    const spaceBelow = window.innerHeight - trRect.bottom - gap - pad;
+    const spaceAbove = trRect.top - gap - pad;
+    let topPos = trRect.bottom + gap;
+    if (popRect.height > spaceBelow && spaceAbove > spaceBelow) {
+      topPos = Math.max(pad, trRect.top - gap - popRect.height);
+    } else {
+      topPos = Math.min(window.innerHeight - popRect.height - pad, topPos);
+    }
+    let leftPos = trRect.left;
+    if (leftPos + popRect.width > window.innerWidth - pad) {
+      leftPos = Math.max(pad, trRect.right - popRect.width);
+    }
+    leftPos = Math.max(pad, Math.min(window.innerWidth - popRect.width - pad, leftPos));
+    pop.style.top = `${Math.round(topPos)}px`;
+    pop.style.left = `${Math.round(leftPos)}px`;
+
+    trigger.classList.add("is-open");
+    trigger.setAttribute("aria-expanded", "true");
+
+    const onDocPointerDown = (ev) => {
+      const target = ev.target;
+      if (target && (pop.contains(target) || trigger.contains(target) || anchorEl.contains(target))) return;
+      closeCustomSelectPopover();
+    };
+    const onScroll = (ev) => {
+      if (ev.target && pop.contains(ev.target)) return;
+      closeCustomSelectPopover();
+    };
+    const onKeyDown = (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeCustomSelectPopover();
+        try { trigger.focus({ preventScroll: true }); } catch (_) {}
+        return;
+      }
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        const items = Array.from(pop.querySelectorAll(".mgy-sc-select-option:not(:disabled)"));
+        if (!items.length) return;
+        const curIdx = items.indexOf(document.activeElement);
+        const dir = ev.key === "ArrowDown" ? 1 : -1;
+        const nextIdx = curIdx < 0 ? (dir > 0 ? 0 : items.length - 1) : (curIdx + dir + items.length) % items.length;
+        try { items[nextIdx].focus({ preventScroll: true }); } catch (_) {}
+      }
+    };
+    const onResize = () => closeCustomSelectPopover();
+
+    document.addEventListener("pointerdown", onDocPointerDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onResize, { passive: true });
+
+    activeCustomSelect = {
+      select: sel,
+      trigger: trigger,
+      popover: pop,
+      cleanup: () => {
+        document.removeEventListener("pointerdown", onDocPointerDown, true);
+        window.removeEventListener("scroll", onScroll, true);
+        document.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("resize", onResize);
+      }
+    };
+
+    const selectedBtn = pop.querySelector(".mgy-sc-select-option.is-selected");
+    if (selectedBtn && typeof selectedBtn.scrollIntoView === "function") {
+      try { selectedBtn.scrollIntoView({ block: "nearest" }); } catch (_) {}
+    }
+  }
+
+  function enhanceCustomSelects(root) {
+    if (!root || !root.querySelectorAll) return;
+    const selects = root.querySelectorAll("select.mgy-sc-select, select.mgy-ai-select, select#mgy-desktop-conversation-order");
+    selects.forEach((sel) => {
+      if (sel.dataset.mgyCustomSel === "1") {
+        const nextTrig = sel.nextElementSibling;
+        if (nextTrig && nextTrig.classList.contains("mgy-sc-select-trigger")) {
+          syncCustomSelectTrigger(sel, nextTrig);
+        }
+        return;
+      }
+      sel.dataset.mgyCustomSel = "1";
+      sel.classList.add("mgy-sc-select-native-hidden");
+      sel.tabIndex = -1;
+      sel.setAttribute("aria-hidden", "true");
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "mgy-sc-select-trigger";
+      trigger.setAttribute("aria-haspopup", "listbox");
+      trigger.setAttribute("aria-expanded", "false");
+      const inlineWidth = String(sel.style && sel.style.width || "").trim();
+      if (inlineWidth && inlineWidth !== "100%") {
+        const pxMatch = inlineWidth.match(/^(\d+(?:\.\d+)?)px$/i);
+        if (pxMatch) {
+          const scaledW = `calc(${pxMatch[1]}px * var(--app-font-scale, 1))`;
+          trigger.style.width = scaledW;
+          trigger.style.minWidth = scaledW;
+        } else {
+          trigger.style.width = inlineWidth;
+        }
+        trigger.style.maxWidth = "100%";
+      }
+      trigger.innerHTML = `<span class="mgy-sc-select-label"></span><span class="mgy-sc-select-chevron">${ICONS.chevronDownSm}</span>`;
+      syncCustomSelectTrigger(sel, trigger);
+
+      trigger.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openCustomSelectPopover(sel, trigger);
+      });
+      sel.addEventListener("change", () => {
+        syncCustomSelectTrigger(sel, trigger);
+      });
+
+      if (sel.parentNode) {
+        sel.parentNode.insertBefore(trigger, sel.nextSibling);
+      }
+    });
+  }
+
+  window.__mgyEnhanceCustomSelects = enhanceCustomSelects;
+
+  let nativeSelectInterceptorInstalled = false;
+  function isInterceptableNativeSelect(el) {
+    if (!el || el.tagName !== "SELECT") return false;
+    if (el.disabled || el.multiple || (Number(el.size) || 0) > 1) return false;
+    if (el.classList && el.classList.contains("mgy-sc-select-native-hidden")) return false;
+    return true;
+  }
+
+  function installGlobalNativeSelectInterceptor() {
+    if (nativeSelectInterceptorInstalled) return;
+    nativeSelectInterceptorInstalled = true;
+    const handlePointer = (ev) => {
+      if (ev.button && ev.button !== 0) return;
+      const target = ev.target;
+      if (!isInterceptableNativeSelect(target)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openCustomSelectPopover(target, target);
+    };
+    document.addEventListener("mousedown", handlePointer, true);
+    document.addEventListener("keydown", (ev) => {
+      const target = ev.target;
+      if (!isInterceptableNativeSelect(target)) return;
+      if (ev.key === "Enter" || ev.key === " " || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openCustomSelectPopover(target, target);
+      }
+    }, true);
+  }
+
+  let overlayScrollbarGuardInstalled = false;
+
+  function installOverlayScrollbarGuard() {
+    if (overlayScrollbarGuardInstalled) return;
+    overlayScrollbarGuardInstalled = true;
+    const recentTargets = [];
+    const sbTargetMap = new WeakMap();
+    let rafId = 0;
+    let pendingScrollAncestor = null;
+
+    const rememberTarget = (el) => {
+      if (!(el instanceof HTMLElement)) return;
+      if (el === document.documentElement || el === document.body) return;
+      if (el.hasAttribute("data-overlay-scrollbar-track")) return;
+      const idx = recentTargets.indexOf(el);
+      if (idx !== -1) recentTargets.splice(idx, 1);
+      recentTargets.unshift(el);
+      if (recentTargets.length > 24) recentTargets.length = 24;
+    };
+
+    const rememberScrollableFromPointer = (startEl) => {
+      let cur = startEl instanceof HTMLElement ? startEl : null;
+      let steps = 0;
+      while (cur && cur !== document.body && cur !== document.documentElement && steps < 12) {
+        steps++;
+        if (cur.scrollHeight > cur.clientHeight + 1 || cur.scrollWidth > cur.clientWidth + 1) {
+          const cs = window.getComputedStyle(cur);
+          const ovY = cs.overflowY;
+          const ovX = cs.overflowX;
+          if (ovY === "auto" || ovY === "scroll" || ovY === "overlay" || ovX === "auto" || ovX === "scroll" || ovX === "overlay") {
+            rememberTarget(cur);
+            break;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    };
+
+    const expectedScrollbarGeom = (el, isHoriz) => {
+      const r = el.getBoundingClientRect();
+      if (isHoriz) {
+        return {
+          top: r.top + el.clientTop + (el.clientHeight || r.height) - 14,
+          left: r.left + el.clientLeft + 2,
+          len: Math.max(0, el.clientWidth - 4),
+        };
+      }
+      return {
+        top: r.top + el.clientTop + 2,
+        left: r.left + el.clientLeft + (el.clientWidth || r.width) - 14,
+        len: Math.max(0, el.clientHeight - 4),
+      };
+    };
+
+    const matchTargetForScrollbar = (sb, isHoriz) => {
+      const cached = sbTargetMap.get(sb);
+      if (cached && cached.isConnected) return cached;
+      const sbTop = parseFloat(sb.style.top);
+      const sbLeft = parseFloat(sb.style.left);
+      const sbLen = parseFloat(isHoriz ? sb.style.width : sb.style.height);
+      if (!Number.isFinite(sbTop) || !Number.isFinite(sbLeft)) return null;
+      const tryList = (candidates) => {
+        let best = null;
+        let bestScore = Infinity;
+        for (const el of candidates) {
+          if (!el || !el.isConnected) continue;
+          const g = expectedScrollbarGeom(el, isHoriz);
+          const dTop = Math.abs(g.top - sbTop);
+          const dLeft = Math.abs(g.left - sbLeft);
+          const dLen = Number.isFinite(sbLen) ? Math.abs(g.len - sbLen) : 0;
+          if (dTop <= 4 && dLeft <= 4 && dLen <= 4) {
+            const score = dTop + dLeft + dLen;
+            if (score < bestScore) {
+              bestScore = score;
+              best = el;
+            }
+          }
+        }
+        return best;
+      };
+      let found = tryList(recentTargets);
+      if (!found && typeof document.elementsFromPoint === "function") {
+        const probeX = Math.max(1, Math.min(window.innerWidth - 2, isHoriz ? sbLeft + 12 : sbLeft - 6));
+        const probeY = Math.max(1, Math.min(window.innerHeight - 2, isHoriz ? sbTop - 6 : sbTop + 12));
+        const hitEls = document.elementsFromPoint(probeX, probeY);
+        const candidates = [];
+        for (const hit of hitEls) {
+          let cur = hit instanceof HTMLElement ? hit : null;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            if (candidates.indexOf(cur) === -1 && (cur.scrollHeight > cur.clientHeight + 1 || cur.scrollWidth > cur.clientWidth + 1)) {
+              candidates.push(cur);
+            }
+            cur = cur.parentElement;
+          }
+        }
+        found = tryList(candidates);
+      }
+      if (found) {
+        sbTargetMap.set(sb, found);
+        rememberTarget(found);
+      }
+      return found;
+    };
+
+    const computeVisibleClipRect = (el) => {
+      let top = 0;
+      let left = 0;
+      let bottom = window.innerHeight;
+      let right = window.innerWidth;
+      let cur = el.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const cs = window.getComputedStyle(cur);
+        const clipY = cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "hidden" || cs.overflowY === "clip";
+        const clipX = cs.overflowX === "auto" || cs.overflowX === "scroll" || cs.overflowX === "hidden" || cs.overflowX === "clip";
+        if (clipY || clipX) {
+          const r = cur.getBoundingClientRect();
+          if (clipY) {
+            const cTop = r.top + cur.clientTop;
+            const cBot = cTop + (cur.clientHeight || r.height);
+            if (cTop > top) top = cTop;
+            if (cBot < bottom) bottom = cBot;
+          }
+          if (clipX) {
+            const cLeft = r.left + cur.clientLeft;
+            const cRight = cLeft + (cur.clientWidth || r.width);
+            if (cLeft > left) left = cLeft;
+            if (cRight < right) right = cRight;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return { top, left, bottom, right };
+    };
+
+    const syncFloatingScrollbars = () => {
+      rafId = 0;
+      const scrolledAnc = pendingScrollAncestor;
+      pendingScrollAncestor = null;
+      if (!document.body) return;
+      const children = document.body.children;
+      for (let i = 0; i < children.length; i++) {
+        const sb = children[i];
+        if (!sb || sb.getAttribute("data-testid") !== "overlay-scrollbar") continue;
+        if (!sb.classList.contains("fixed")) continue;
+        const isHoriz = sb.getAttribute("data-orientation") === "horizontal";
+        const target = matchTargetForScrollbar(sb, isHoriz);
+        if (!target) continue;
+        const g = expectedScrollbarGeom(target, isHoriz);
+        if (scrolledAnc && scrolledAnc !== target && scrolledAnc.contains(target)) {
+          sb.style.top = `${g.top}px`;
+          sb.style.left = `${g.left}px`;
+          if (isHoriz) sb.style.width = `${g.len}px`;
+          else sb.style.height = `${g.len}px`;
+        }
+        const sbTop = Number.isFinite(parseFloat(sb.style.top)) ? parseFloat(sb.style.top) : g.top;
+        const sbLeft = Number.isFinite(parseFloat(sb.style.left)) ? parseFloat(sb.style.left) : g.left;
+        const sbW = isHoriz ? (Number.isFinite(parseFloat(sb.style.width)) ? parseFloat(sb.style.width) : g.len) : (sb.offsetWidth || 12);
+        const sbH = isHoriz ? (sb.offsetHeight || 12) : (Number.isFinite(parseFloat(sb.style.height)) ? parseFloat(sb.style.height) : g.len);
+        const clip = computeVisibleClipRect(target);
+        const cutTop = Math.max(0, clip.top - sbTop);
+        const cutBottom = Math.max(0, (sbTop + sbH) - clip.bottom);
+        const cutLeft = Math.max(0, clip.left - sbLeft);
+        const cutRight = Math.max(0, (sbLeft + sbW) - clip.right);
+        const visH = sbH - cutTop - cutBottom;
+        const visW = sbW - cutLeft - cutRight;
+        if (visH <= 4 || visW <= 4) {
+          sb.style.clipPath = "inset(100%)";
+          sb.style.pointerEvents = "none";
+        } else if (cutTop > 0.5 || cutRight > 0.5 || cutBottom > 0.5 || cutLeft > 0.5) {
+          sb.style.clipPath = `inset(${cutTop.toFixed(1)}px ${cutRight.toFixed(1)}px ${cutBottom.toFixed(1)}px ${cutLeft.toFixed(1)}px)`;
+        } else if (sb.style.clipPath) {
+          sb.style.clipPath = "";
+        }
+      }
+    };
+
+    const scheduleSync = (scrolledEl) => {
+      if (scrolledEl instanceof HTMLElement) pendingScrollAncestor = scrolledEl;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(syncFloatingScrollbars);
+    };
+
+    document.addEventListener("scroll", (ev) => {
+      const t = ev.target;
+      if (t instanceof HTMLElement) {
+        rememberTarget(t);
+        scheduleSync(t);
+      }
+    }, { capture: true, passive: true });
+
+    document.addEventListener("pointerover", (ev) => {
+      rememberScrollableFromPointer(ev.target);
+    }, { capture: true, passive: true });
+
+    if (typeof MutationObserver === "function" && document.body) {
+      const mo = new MutationObserver((muts) => {
+        for (const m of muts) {
+          for (const node of m.addedNodes) {
+            if (node instanceof HTMLElement && node.getAttribute("data-testid") === "overlay-scrollbar") {
+              scheduleSync(null);
+              return;
+            }
+          }
+        }
+      });
+      mo.observe(document.body, { childList: true });
+    }
+  }
+
+  function closeCockpitModal() {
+    cockpitState.confirmSwitchId = "";
+    closeCustomSelectPopover();
+    hideGlobalTooltip();
+    const bd = document.getElementById("mgy-pt-backdrop");
+    if (!bd || bd.classList.contains("is-closing")) return;
+    bd.classList.remove("is-open");
+    bd.classList.add("is-closing");
+    setTimeout(() => {
+      if (bd.isConnected && bd.classList.contains("is-closing")) {
+        bd.remove();
+      }
+    }, 165);
+  }
+
+  function syncCockpitNavIndicator(modal) {
+    if (!modal || !modal.isConnected) return;
+    const wrap = modal.querySelector(".mgy-sc-nav-wrap");
+    const ind = modal.querySelector(".mgy-sc-nav-indicator");
+    const activeBtn = modal.querySelector(".mgy-sc-nav-btn.active");
+    if (!wrap || !ind || !activeBtn) return;
+    const top = activeBtn.offsetTop;
+    const h = activeBtn.offsetHeight;
+    if (h > 0) {
+      ind.style.setProperty("--y", `${top}px`);
+      ind.style.height = `${h}px`;
+      ind.classList.add("is-ready");
+    }
+  }
+
+  function openCockpitModal(initialTab) {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    closeCustomSelectPopover();
+    hideGlobalTooltip();
+    if (initialTab) {
+      const aliasMap = { notif: "system", roaming: "system", sync: "system", quota: "accounts", history: "tokens", logs: "ai_logs" };
+      const resolved = aliasMap[initialTab] || initialTab;
+      const validTabs = new Set(["accounts", "tokens", "ai", "ai_logs", "system"]);
+      cockpitState.tab = validTabs.has(resolved) ? resolved : "accounts";
+    }
+    cockpitState.confirmSwitchId = "";
+    cockpitState.loadedTabs = Object.create(null);
+
+    let bd = document.getElementById("mgy-pt-backdrop");
+    if (bd) bd.remove();
+
+    bd = document.createElement("div");
+    bd.id = "mgy-pt-backdrop";
+    bd.setAttribute("data-mgy-ai-ui", "1");
+    bd.addEventListener("click", (ev) => {
+      if (ev.target === bd) {
+        closeCockpitModal();
+      }
+    });
+
+    const modal = document.createElement("div");
+    modal.id = "mgy-pt-modal";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    bd.appendChild(modal);
+    document.body.appendChild(bd);
+
+    ensureCockpitShell(modal);
+    updateCockpitChrome(modal);
+    renderCockpitBody(modal, { resetScroll: true, animate: true });
+    ensureTabDataLoaded(cockpitState.tab);
+    requestAnimationFrame(() => {
+      if (!bd.isConnected) return;
+      bd.classList.add("is-open");
+      syncCockpitNavIndicator(modal);
+    });
+  }
+
+  async function loadGatewayVersion() {
+    try {
+      const res = await fetch("/gateway/self/update", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.currentVersion) {
+        cockpitState.gatewayVersion = String(data.currentVersion).replace(/^v/i, "");
+        const modal = getLiveCockpitModal();
+        if (modal) updateCockpitChrome(modal);
+      }
+    } catch (_) {}
+  }
+
+  function renderBankedResetsRow(acc) {
+    const list = Array.isArray(acc && acc.banked_resets)
+      ? acc.banked_resets.filter((c) => c && Number(c.remaining_count || 0) > 0)
+      : [];
+    if (!list.length) return "";
+    return `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;border-top:1px dashed var(--mgy-border);">
+        ${list.map((c) => {
+          const title = c.display_label || "Banked Reset";
+          const cnt = Number(c.remaining_count || 0);
+          const exp = c.expire_time ? fmtCountdown(c.expire_time) : "";
+          const badgeColor = c.claimable ? "var(--mgy-green-text)" : "var(--mgy-ink-2)";
+          return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--agy-radius-field, 18px);font-size:var(--mgy-fs-xs);background:var(--mgy-surface-hover);color:${badgeColor};border:1px solid var(--mgy-border);">
+            <b>×${cnt}</b><span>${esc(title)}</span>${exp ? `<span style="color:var(--mgy-ink-3);">· ${esc(exp)}</span>` : ""}
+          </span>`;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function resolveDesktopBookEquiv(th) {
+    const s = th && th.summary;
+    if (!s) return "";
+    const tok = Number(s.last_7d_tokens || s.total_tokens || 0);
+    if (tok < 50000) return "";
+    const books = [
+      { tok: 1200000, zh: "《三体》全三册", zht: "《三體》全三冊", en: "The Three-Body Problem Trilogy", ja: "『三体』全三部作", tr: "Üç Cisim Problemi Üçlemesi" },
+      { tok: 1500000, zh: "《哈利·波特》全套", zht: "《哈利·波特》全套", en: "Complete Harry Potter Series", ja: "『ハリー・ポッター』全巻", tr: "Harry Potter Serisi" },
+      { tok: 750000, zh: "《红楼梦》", zht: "《紅樓夢》", en: "Dream of the Red Chamber", ja: "『紅楼夢』", tr: "Kızıl Köşkün Rüyası" },
+      { tok: 580000, zh: "《魔戒》三部曲", zht: "《魔戒》三部曲", en: "The Lord of the Rings", ja: "『指輪物語』三部作", tr: "Yüzüklerin Efendisi Üçlemesi" },
+      { tok: 180000, zh: "《沙丘》", zht: "《沙丘》", en: "Dune", ja: "『デューン』", tr: "Dune" }
+    ];
+    const picked = books.find((b) => tok >= b.tok * 0.4) || books[books.length - 1];
+    const count = (tok / picked.tok).toFixed(1);
+    const is7d = Number(s.last_7d_tokens || 0) >= 50000;
+    if (IS_EN) return `${is7d ? "Last 7d" : "Total"} usage ≈ ${count}× ${picked.en}`;
+    if (IS_TR) return `${is7d ? "Son 7 gün" : "Toplam"} kullanım ≈ ${count}× ${picked.tr}`;
+    if (IS_JA) return `${is7d ? "直近7日" : "累計"}の使用量は ${picked.ja} 約 ${count} 冊分に相当`;
+    if (IS_ZH_HANT) return `${is7d ? "近 7 日" : "累計"}用量約相當於 ${count} 部${picked.zht}`;
+    return `${is7d ? "近 7 日" : "累计"}用量约相当于 ${count} 部${picked.zh}`;
+  }
+
+  function getOtherAccountsCount() {
+    const q = cockpitState.quotas;
+    if (!q || q.cockpit_installed === false || !Array.isArray(q.accounts)) return 0;
+    const curId = q.current_account && q.current_account.id;
+    const curEmail = q.current_account && q.current_account.email;
+    return q.accounts.filter((a) => a && !a.is_current && a.id !== curId && (!curEmail || a.email !== curEmail)).length;
+  }
+
+  async function loadAutoSwitchConfig() {
+    try {
+      const res = await fetch("/api/v1/cockpit/auto-switch", { credentials: "same-origin" });
+      if (res.ok) {
+        cockpitState.autoSwitch = await res.json();
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "accounts") renderCockpitBody(modal, { resetScroll: false });
+      }
+    } catch (_) {}
+  }
+
+  function formatAutoSwitchState(st) {
+    const stateMap = {
+      disabled: IS_EN ? "Off" : (IS_TR ? "Kapalı" : (IS_JA ? "オフ" : (IS_ZH_HANT ? "已關閉" : "已关闭"))),
+      watching: IS_EN ? "Watching" : (IS_TR ? "İzleniyor" : (IS_JA ? "監視中" : (IS_ZH_HANT ? "監控中" : "监控中"))),
+      pending_debounce: IS_EN ? "Confirming..." : (IS_TR ? "Onaylanıyor..." : (IS_JA ? "確認中..." : (IS_ZH_HANT ? "等待確認中" : "等待确认中"))),
+      waiting_idle: IS_EN ? "Waiting Idle" : (IS_TR ? "Boşta Bekleniyor" : (IS_JA ? "完了待ち" : (IS_ZH_HANT ? "等待空閒" : "等待空闲"))),
+      cooldown: IS_EN ? "Cooldown" : (IS_TR ? "Bekleme Süresi" : (IS_JA ? "クールダウン" : (IS_ZH_HANT ? "冷卻中" : "冷却中"))),
+      no_candidates: IS_EN ? "No Backups" : (IS_TR ? "Yedek Yok" : (IS_JA ? "候補なし" : (IS_ZH_HANT ? "無可用備號" : "无可用备号"))),
+      switched: IS_EN ? "Switched" : (IS_TR ? "Değiştirildi" : (IS_JA ? "切替済み" : (IS_ZH_HANT ? "已切換" : "已切换"))),
+      error: IS_EN ? "Error" : (IS_TR ? "Hata" : (IS_JA ? "エラー" : (IS_ZH_HANT ? "異常" : "异常")))
+    };
+    return stateMap[st] || st || "";
+  }
+
+  async function saveAutoSwitchPatch(patch) {
+    const prev = cockpitState.autoSwitch ? JSON.parse(JSON.stringify(cockpitState.autoSwitch)) : null;
+    if (cockpitState.autoSwitch && cockpitState.autoSwitch.config) {
+      Object.assign(cockpitState.autoSwitch.config, patch);
+    }
+    cockpitState.savingAutoSwitch = true;
+    try {
+      const res = await fetch("/api/v1/cockpit/auto-switch", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      cockpitState.autoSwitch = await res.json();
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "accounts") {
+        const badge = modal.querySelector("[data-as-status-badge]");
+        const cfg = cockpitState.autoSwitch && cockpitState.autoSwitch.config;
+        const st = cockpitState.autoSwitch && cockpitState.autoSwitch.status;
+        if (badge && cfg) {
+          badge.textContent = formatAutoSwitchState(st && st.state);
+          badge.style.color = cfg.enabled ? "var(--mgy-green-text)" : "var(--mgy-ink-3)";
+        }
+      }
+      flashCockpitSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
+    } catch (_) {
+      if (prev) cockpitState.autoSwitch = prev;
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "accounts") renderCockpitBody(modal, { resetScroll: false });
+      flashCockpitSyncPill(IS_EN ? "Sync failed" : IS_TR ? "Eşitleme başarısız" : IS_JA ? "同期失敗" : IS_ZH_HANT ? "同步失敗" : "同步失败", true);
+    } finally {
+      cockpitState.savingAutoSwitch = false;
+    }
+  }
+
+  function renderAutoSwitchCardHtml(otherAccountCount) {
+    const as = cockpitState.autoSwitch;
+    if (!as || !as.config || as.cockpit_installed === false) return "";
+    if (cockpitState.quotas && cockpitState.quotas.cockpit_installed === false) return "";
+    if (!otherAccountCount || otherAccountCount <= 0) return "";
+    const cfg = as.config;
+    const st = as.status || {};
+    const secTitle = IS_EN ? "Automation" : (IS_TR ? "Otomasyon" : (IS_JA ? "自動化" : (IS_ZH_HANT ? "自動化規則" : "自动化规则")));
+    const title = IS_EN ? "Threshold Auto-Switch" : (IS_TR ? "Eşik Otomatik Değiştirme" : (IS_JA ? "しきい値自動アカウント切替" : (IS_ZH_HANT ? "低額度自動切號" : "低额度自动切号")));
+    const sub = IS_EN ? "Automatically switch to a backup account when remaining quota drops below threshold." : (IS_TR ? "Kalan kota eşiğin altına düştüğünde otomatik olarak yedek hesaba geçer." : (IS_JA ? "残枠がしきい値を下回ると自動で予備アカウントへ切り替えます。" : (IS_ZH_HANT ? "當目前帳號剩餘額度低於閾值時，自動切換至備用帳號。" : "当当前账号剩余额度低于阈值时，自动切换至备用账号。")));
+    const lblBucket = IS_EN ? "Watch Pool" : (IS_TR ? "İzlenen Havuz" : (IS_JA ? "監視対象プール" : (IS_ZH_HANT ? "監控額度池" : "监控额度池")));
+    const lblThresh = IS_EN ? "Switch Below" : (IS_TR ? "Eşik Altı" : (IS_JA ? "切替しきい値" : (IS_ZH_HANT ? "觸發閾值" : "触发阈值")));
+    const lblIdle = IS_EN ? "Wait until active tasks finish" : (IS_TR ? "Etkin görevlerin bitmesini bekle" : (IS_JA ? "実行中タスク完了後に切替" : (IS_ZH_HANT ? "等待進行中任務完成再切換" : "等待进行中任务完成后切换")));
+    const stText = formatAutoSwitchState(st.state);
+    const depStyle = cfg.enabled ? "" : "opacity:0.46;pointer-events:none;";
+    return `
+      <div class="mgy-sc-sec-title">${esc(secTitle)}</div>
+      <div class="mgy-sc-card">
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">
+              <span style="font-weight:600;">${esc(title)}</span>
+              ${stText ? `<span data-as-status-badge style="padding:2px 8px;border-radius:var(--agy-radius-field, 18px);font-size:var(--mgy-fs-xs);font-weight:600;background:var(--mgy-surface-hover);color:${cfg.enabled ? "var(--mgy-green-text)" : "var(--mgy-ink-3)"};">${esc(stText)}</span>` : ""}
+            </div>
+            <div class="mgy-sc-row-desc">${esc(sub)}</div>
+          </div>
+          <button type="button" role="switch" aria-checked="${cfg.enabled ? "true" : "false"}" class="mgy-switch" data-as-enabled="1"><span class="mgy-switch-thumb"></span></button>
+        </div>
+        <div data-as-dep="1" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-bottom:1px solid var(--border, var(--mgy-line));${depStyle}">
+          <label style="display:flex;flex-direction:column;gap:8px;font-size:var(--mgy-fs-sm);color:var(--mgy-ink-2);">
+            <span>${esc(lblBucket)}</span>
+            <select data-as-bucket="1" class="mgy-sc-select">
+              <option value="gemini_5h" ${cfg.target_bucket === "gemini_5h" ? "selected" : ""}>Gemini · 5h</option>
+              <option value="gemini_weekly" ${cfg.target_bucket === "gemini_weekly" ? "selected" : ""}>Gemini · Weekly</option>
+              <option value="claude_5h" ${cfg.target_bucket === "claude_5h" ? "selected" : ""}>Claude · 5h</option>
+              <option value="claude_weekly" ${cfg.target_bucket === "claude_weekly" ? "selected" : ""}>Claude · Weekly</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:8px;font-size:var(--mgy-fs-sm);color:var(--mgy-ink-2);">
+            <span>${esc(lblThresh)}</span>
+            <select data-as-thresh="1" class="mgy-sc-select">
+              ${[5, 10, 15, 20, 25, 30].map((v) => `<option value="${v}" ${Math.round(Number(cfg.threshold_percent || 10)) === v ? "selected" : ""}>≤ ${v}%</option>`).join("")}
+            </select>
+          </label>
+        </div>
+        <div class="mgy-sc-row" data-as-dep="1" style="${depStyle}">
+          <div class="mgy-sc-row-main"><div class="mgy-sc-row-title">${esc(lblIdle)}</div></div>
+          <button type="button" role="switch" aria-checked="${cfg.wait_until_idle !== false ? "true" : "false"}" class="mgy-switch" data-as-idle="1"><span class="mgy-switch-thumb"></span></button>
+        </div>
+      </div>
+    `;
+  }
+
+  window.__mgyOpenCockpitModal = openCockpitModal;
+  window.__mgyOpenSettingsCenter = openCockpitModal;
+  window.__mgyOpenNotifSettings = () => openCockpitModal("system");
+
+  async function loadCockpitQuotas(manual) {
+    if (cockpitState.loadingQuotas) return;
+    cockpitState.loadingQuotas = true;
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "accounts" && !cockpitState.quotas) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const url = manual ? "/api/v1/cockpit/refresh?mode=manual" : "/api/v1/cockpit/quotas";
+      const res = await fetch(url, {
+        method: manual ? "POST" : "GET",
+        credentials: "same-origin"
+      });
+      if (res.ok) {
+        cockpitState.quotas = await res.json();
+      }
+      if (manual && window.__mgyRefreshSidebarQuota) {
+        window.__mgyRefreshSidebarQuota();
+      }
+    } catch (_) {
+    } finally {
+      cockpitState.loadingQuotas = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "accounts") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function loadTokenHistory(force) {
+    if (cockpitState.loadingTokens) return;
+    cockpitState.loadingTokens = true;
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "tokens" && !cockpitState.tokenHistory) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const res = await fetch("/api/v1/cockpit/tokens/history" + (force ? "?force=true" : ""), {
+        credentials: "same-origin"
+      });
+      if (res.ok) {
+        cockpitState.tokenHistory = await res.json();
+      }
+    } catch (_) {
+    } finally {
+      cockpitState.loadingTokens = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "tokens") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  function renderAccountBucketRow(label, bk) {
+    if (!bk || typeof bk.remaining_percent !== "number") return "";
+    const pct = Math.max(0, Math.min(100, Math.round(bk.remaining_percent)));
+    const col = pct <= 15 ? "var(--mgy-red-text)" : (pct < 40 ? "var(--mgy-orange-text)" : "var(--primary, var(--mgy-accent))");
+    const cd = fmtCountdown(bk.reset_time) || bk.reset_friendly || "";
+    const tokHint = bk.est_total_tokens > 0
+      ? `${fmtTok(bk.est_remaining_tokens)} / ${fmtTok(bk.est_total_tokens)} tok`
+      : "";
+    return `
+      <div style="display:flex;align-items:center;gap:8px;font-size:var(--mgy-fs-sm);font-variant-numeric:tabular-nums;">
+        <span style="flex:0 0 4.8em;color:var(--mgy-ink-3);font-size:var(--mgy-fs-sm);white-space:nowrap;">${esc(label)}</span>
+        <div style="flex:1 1 auto;height:4px;border-radius:999px;background:color-mix(in srgb,var(--mgy-ink) 9%,transparent);overflow:hidden;">
+          <div style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 420ms cubic-bezier(0.22,1,0.36,1);"></div>
+        </div>
+        <span style="flex:0 0 3.2em;text-align:right;font-weight:580;font-size:var(--mgy-fs-sm);color:${pct <= 15 ? "var(--mgy-red)" : "var(--mgy-ink)"};">${pct}%</span>
+        ${tokHint ? `<span style="flex:0 0 auto;font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);">${esc(tokHint)}</span>` : ""}
+        ${cd ? `<span style="flex:0 0 5.2em;text-align:right;font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);opacity:0.8;white-space:nowrap;">${esc(cd)}</span>` : ""}
+      </div>
+    `;
+  }
+
+  function getCockpitNavMeta() {
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+    const hasMulti = getOtherAccountsCount() > 0;
+    return [
+      {
+        group: pick("额度与统计", "額度與統計", "Usage", "クォータ", "Kullanım"),
+        items: [
+          {
+            id: "accounts",
+            label: hasMulti
+              ? pick("账号额度与切号", "帳號額度與切號", "Accounts & Quotas", "アカウントと残量", "Hesaplar ve Kotalar")
+              : pick("账号额度", "帳號額度", "Account Quotas", "アカウント残量", "Hesap Kotaları"),
+            sub: hasMulti
+              ? pick("实时额度池、待领取重置卡与低额度自动切号", "即時額度池、待領取重置卡與低額度自動切號", "Live quota pools, banked resets & threshold auto-switch", "クォータ残量と自動アカウント切替", "Canlı kota havuzları ve otomatik hesap değiştirme")
+              : pick("实时额度池与待领取重置卡", "即時額度池與待領取重置卡", "Live quota pools & banked resets", "リアルタイム残量とリセットカード", "Canlı kota havuzları ve sıfırlama hakları"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>`
+          },
+          {
+            id: "tokens",
+            label: pick("Token 历史与价值", "Token 歷史與價值", "Token History", "トークン履歴", "Token Geçmişi"),
+            sub: pick("近 14 日趋势、经典名著体量换算与模型速率", "近 14 日趨勢、名著體量換算與模型速率", "14-day trend, book equivalents & model throughput", "14日トレンド・名著換算・モデル速度", "14 günlük eğilim, kitap eşdeğeri ve model hızı"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`
+          }
+        ]
+      },
+      {
+        group: pick("智能辅助", "智慧輔助", "Intelligence", "AI アシスト", "AI Yardım"),
+        items: [
+          {
+            id: "ai",
+            label: pick("智能辅助与翻译", "智慧輔助與翻譯", "AI Assist & Translate", "AI 補助と翻訳", "AI Yardım ve Çeviri"),
+            sub: pick("标题/步骤/大纲翻译、提示词建议、压缩补回记忆与推理通道", "標題/步驟/大綱翻譯、提示詞建議、壓縮補回記憶與推理通道", "Translation toggles, next-prompt, memory restore & custom engines", "翻訳・プロンプト提案・記憶補完・推論エンジン", "Çeviri anahtarları, öneri, bağlam geri yükleme ve özel motorlar"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>`
+          },
+          {
+            id: "ai_logs",
+            label: pick("翻译日志与诊断", "翻譯日誌與診斷", "Translation Logs", "翻訳ログと診断", "Çeviri Günlükleri"),
+            sub: pick("按模块筛选近期翻译请求、缓存命中与耗时", "按模組篩選近期翻譯請求、快取命中與耗時", "Filter recent translation calls, cache hits & latency", "モジュール別の翻訳ログとキャッシュ状況", "Son çeviri çağrılarını, önbellek isabetini ve gecikmeyi filtrele"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
+          }
+        ]
+      },
+      {
+        group: pick("系统与提醒", "系統與提醒", "System", "システム", "Sistem"),
+        items: [
+          {
+            id: "system",
+            label: pick("提醒与文件限制", "提醒與檔案限制", "Alerts & File Limits", "通知とファイル制限", "Uyarılar ve Dosya Sınırları"),
+            sub: pick("浏览器实时提醒、系统通知与文件在线预览/下载上限", "瀏覽器即時提醒、系統通知與檔案線上預覽/下載上限", "Browser real-time alerts, chime & gateway file size limits", "ブラウザ通知・サウンド・ファイルプレビュー／ダウンロード上限", "Canlı tarayıcı uyarıları, ses ve dosya boyut sınırları"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`
+          }
+        ]
+      }
+    ];
+  }
+
+  function ensureCockpitShell(modal) {
+    if (!modal || modal.dataset.shellBuilt === "1") return;
+    modal.dataset.shellBuilt = "1";
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+    const navMeta = getCockpitNavMeta();
+    const sidebarHtml = navMeta.map((grp) => `
+      <div class="mgy-sc-nav-group-lbl">${esc(grp.group)}</div>
+      ${grp.items.map((it) => `
+        <button data-ck-tab="${esc(it.id)}" type="button" class="mgy-sc-nav-btn">
+          ${it.icon}
+          <span>${esc(it.label)}</span>
+        </button>
+      `).join("")}
+    `).join("");
+
+    modal.innerHTML = `
+      <aside class="mgy-sc-sidebar">
+        <div class="mgy-sc-brand">
+          <span class="mgy-sc-brand-badge"><img class="mgy-sc-brand-logo" src="/icons/icon.svg?v=6" alt="AnGe-Gravity" /></span>
+          <div style="min-width:0;">
+            <div class="mgy-sc-brand-title">AnGe-Gravity</div>
+            <div class="mgy-sc-brand-sub">${esc(pick("统一设置中心", "統一設定中心", "Control Center", "統合設定センター", "Kontrol Merkezi"))}</div>
+          </div>
+        </div>
+        <div class="mgy-sc-nav-wrap">
+          <span class="mgy-sc-nav-indicator" aria-hidden="true"></span>
+          ${sidebarHtml}
+        </div>
+        <div class="mgy-sc-sidebar-foot">
+          <span data-ck-ver>Gateway</span>
+          <a href="/pwa" style="color:var(--mgy-ink-2);text-decoration:none;font-weight:500;">${esc(pick("打开 PWA ↗", "開啟 PWA ↗", "Open PWA ↗", "PWA を開く ↗", "PWA'yı Aç ↗"))}</a>
+        </div>
+      </aside>
+      <section class="mgy-sc-main">
+        <header class="mgy-sc-header">
+          <div style="min-width:0;">
+            <div data-ck-title class="mgy-sc-header-title"></div>
+            <div data-ck-sub class="mgy-sc-header-sub"></div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+            <span data-ck-sync-pill class="mgy-sc-sync-pill" role="status" aria-live="polite"></span>
+            <button data-ck-mask-btn type="button" class="mgy-sc-btn sm" style="display:none;"><span>${esc(T.maskEmail)}</span></button>
+            <button data-ck-refresh type="button" class="mgy-sc-btn sm" style="display:none;">${ICONS.refresh}<span data-ck-refresh-lbl>${esc(T.refresh)}</span></button>
+            <button data-ck-close type="button" class="mgy-sc-close-btn" aria-label="Close">${ICONS.close}</button>
+          </div>
+        </header>
+        <div data-ck-body class="mgy-sc-body"></div>
+      </section>
+    `;
+
+    modal.querySelector("[data-ck-close]").addEventListener("click", () => {
+      closeCockpitModal();
+    });
+    modal.querySelector("[data-ck-refresh]").addEventListener("click", () => {
+      if (cockpitState.tab === "accounts") loadCockpitQuotas(true);
+      else if (cockpitState.tab === "tokens") loadTokenHistory(true);
+    });
+    modal.querySelector("[data-ck-mask-btn]").addEventListener("click", () => {
+      patchUIPreferences({ cockpitEmailMasked: !cockpitState.maskEmail }, { silentRender: false });
+    });
+    modal.querySelectorAll("[data-ck-tab]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const nextTab = b.getAttribute("data-ck-tab") || "accounts";
+        if (nextTab === cockpitState.tab) return;
+        closeCustomSelectPopover();
+        hideGlobalTooltip();
+        cockpitState.tab = nextTab;
+        cockpitState.confirmSwitchId = "";
+        updateCockpitChrome(modal);
+        renderCockpitBody(modal, { resetScroll: true, animate: true });
+        ensureTabDataLoaded(nextTab);
+      });
+    });
+  }
+
+  function updateCockpitChrome(modal) {
+    if (!modal || !modal.isConnected) return;
+    const tab = (cockpitState.tab === "notif" || cockpitState.tab === "roaming") ? "system" : (cockpitState.tab || "accounts");
+    cockpitState.tab = tab;
+    const navMeta = getCockpitNavMeta();
+    const flatItems = navMeta.flatMap((g) => g.items);
+    const activeMeta = flatItems.find((it) => it.id === tab) || flatItems[0];
+    const busy = tab === "accounts" ? cockpitState.loadingQuotas : (tab === "tokens" ? cockpitState.loadingTokens : false);
+
+    modal.querySelectorAll("[data-ck-tab]").forEach((b) => {
+      const id = b.getAttribute("data-ck-tab");
+      b.classList.toggle("active", id === tab);
+      const itemMeta = flatItems.find((it) => it.id === id);
+      const lblSpan = b.querySelector("span");
+      if (itemMeta && lblSpan && lblSpan.textContent !== itemMeta.label) {
+        lblSpan.textContent = itemMeta.label;
+      }
+    });
+    syncCockpitNavIndicator(modal);
+    const verEl = modal.querySelector("[data-ck-ver]");
+    if (verEl && cockpitState.gatewayVersion) {
+      verEl.textContent = "v" + String(cockpitState.gatewayVersion).replace(/^v/i, "");
+    }
+    const titleEl = modal.querySelector("[data-ck-title]");
+    if (titleEl) titleEl.textContent = activeMeta.label;
+    const subEl = modal.querySelector("[data-ck-sub]");
+    if (subEl) subEl.textContent = activeMeta.sub;
+
+    const maskBtn = modal.querySelector("[data-ck-mask-btn]");
+    if (maskBtn) {
+      maskBtn.style.display = tab === "accounts" ? "inline-flex" : "none";
+      maskBtn.classList.toggle("active", !!cockpitState.maskEmail);
+    }
+    const refBtn = modal.querySelector("[data-ck-refresh]");
+    if (refBtn) {
+      refBtn.style.display = (tab === "accounts" || tab === "tokens") ? "inline-flex" : "none";
+      refBtn.disabled = !!busy;
+      const lbl = refBtn.querySelector("[data-ck-refresh-lbl]");
+      if (lbl) lbl.textContent = busy ? T.refreshing : T.refresh;
+    }
+  }
+
+  function renderLoadingSkeletonHtml(kind) {
+    if (kind === "tokens") {
+      return `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">
+          ${[0, 1, 2, 3].map(() => `<div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;"><div class="mgy-sc-skel" style="height:11px;width:54%;"></div><div class="mgy-sc-skel" style="height:22px;width:72%;"></div></div>`).join("")}
+        </div>
+        <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+          <div class="mgy-sc-skel" style="height:12px;width:36%;"></div>
+          <div class="mgy-sc-skel" style="height:108px;width:100%;"></div>
+        </div>
+      `;
+    }
+    return [0, 1].map(() => `
+      <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="mgy-sc-skel" style="height:16px;width:44%;"></div>
+          <div class="mgy-sc-skel" style="height:26px;width:78px;"></div>
+        </div>
+        <div class="mgy-sc-skel" style="height:10px;width:100%;"></div>
+        <div class="mgy-sc-skel" style="height:10px;width:86%;"></div>
+      </div>
+    `).join("");
+  }
+
+  function renderCockpitBody(modal, opts) {
+    if (!modal || !modal.isConnected) return;
+    ensureCockpitShell(modal);
+    const bodyEl = modal.querySelector("[data-ck-body]");
+    if (!bodyEl) return;
+
+    const resetScroll = !!(opts && opts.resetScroll);
+    const shouldAnimate = !!(opts && opts.animate);
+    const prevScroll = resetScroll ? 0 : bodyEl.scrollTop;
+    if (shouldAnimate) {
+      bodyEl.classList.remove("is-entering");
+      void bodyEl.offsetWidth;
+      bodyEl.classList.add("is-entering");
+    } else {
+      bodyEl.classList.remove("is-entering");
+    }
+    const tab = (cockpitState.tab === "notif" || cockpitState.tab === "roaming") ? "system" : (cockpitState.tab || "accounts");
+    const busy = tab === "accounts" ? cockpitState.loadingQuotas : (tab === "tokens" ? cockpitState.loadingTokens : false);
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+
+    let bodyHtml = "";
+    if (tab === "system") {
+      bodyHtml = buildNotificationControlsHtml(true) + renderFileLimitsCardHtml();
+    } else if (tab === "ai" || tab === "ai_logs") {
+      bodyHtml = `<div id="mgy-sc-ai-mount"></div>`;
+    } else if (tab === "accounts") {
+      const q = cockpitState.quotas;
+      const allAccs = [];
+      if (q && q.current_account) allAccs.push(q.current_account);
+      if (q && Array.isArray(q.accounts)) {
+        q.accounts.forEach((a) => {
+          if (!allAccs.some((x) => x.id === a.id || (x.email && x.email === a.email))) {
+            allAccs.push(a);
+          }
+        });
+      }
+      if (!allAccs.length) {
+        bodyHtml = busy
+          ? renderLoadingSkeletonHtml("accounts")
+          : `<div style="padding:36px;text-align:center;color:var(--mgy-ink-3);">—</div>`;
+      } else {
+        const confirmLbl = pick("确认切号", "確認切號", "Confirm", "確定", "Onayla");
+        const cancelLbl = pick("取消", "取消", "Cancel", "キャンセル", "İptal");
+        bodyHtml = allAccs.map((acc) => {
+          const isCur = !!acc.is_current;
+          const pace = calcWeeklyPaceBadge(acc.gemini_weekly);
+          const dispEmail = maskEmailAddr(acc.email || acc.name || acc.id, cockpitState.maskEmail);
+          const isConfirming = !isCur && acc.id && cockpitState.confirmSwitchId === acc.id;
+          return `
+            <div class="mgy-sc-card mgy-sc-card-pad">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
+                  <span style="font-size:var(--mgy-fs-base);font-weight:600;letter-spacing:-0.015em;color:var(--mgy-ink);">${esc(dispEmail)}</span>
+                  ${acc.subscription_tier ? `<span style="padding:2px 8px;border-radius:var(--agy-radius-field, 18px);font-size:var(--mgy-fs-xs);font-weight:500;background:var(--secondary, var(--mgy-surface-hover));color:var(--secondary-foreground, var(--mgy-ink-2));">${esc(acc.subscription_tier)}</span>` : ""}
+                  ${isCur ? `<span style="padding:2px 8px;border-radius:var(--agy-radius-field, 18px);font-size:var(--mgy-fs-xs);font-weight:500;background:var(--accent, var(--mgy-accent-soft));color:var(--primary, var(--mgy-accent));">${esc(T.currentBadge)}</span>` : ""}
+                  ${pace ? `<span style="padding:2px 8px;border-radius:var(--agy-radius-field, 18px);font-size:var(--mgy-fs-xs);font-weight:500;background:var(--secondary, var(--mgy-surface-hover));color:${pace.healthy ? "var(--secondary-foreground, var(--mgy-ink-2))" : "var(--mgy-orange)"};">${esc(pace.label)}</span>` : ""}
+                </div>
+                ${!isCur && acc.id ? (isConfirming ? `
+                  <div style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
+                    <button data-acc-confirm="${esc(acc.id)}" type="button" class="mgy-sc-btn danger sm" ${cockpitState.switchingId ? "disabled" : ""}>
+                      ${cockpitState.switchingId === acc.id ? esc(T.switching) : esc(confirmLbl)}
+                    </button>
+                    <button data-acc-cancel type="button" class="mgy-sc-btn sm" ${cockpitState.switchingId ? "disabled" : ""}>${esc(cancelLbl)}</button>
+                  </div>
+                ` : `
+                  <button data-acc-switch="${esc(acc.id)}" type="button" class="mgy-sc-btn sm" ${cockpitState.switchingId ? "disabled" : ""}>
+                    ${cockpitState.switchingId === acc.id ? esc(T.switching) : esc(T.switchBtn)}
+                  </button>
+                `) : ""}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div style="font-size:var(--mgy-fs-xs);font-weight:600;color:var(--mgy-ink-2);">Gemini</div>
+                ${renderAccountBucketRow(T.w5h, acc.gemini_5h)}
+                ${renderAccountBucketRow(T.wWeek, acc.gemini_weekly)}
+              </div>
+              ${(acc.claude_5h || acc.claude_weekly) ? `
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div style="font-size:var(--mgy-fs-xs);font-weight:600;color:var(--mgy-ink-2);">Claude / GPT</div>
+                  ${renderAccountBucketRow(T.w5h, acc.claude_5h)}
+                  ${renderAccountBucketRow(T.wWeek, acc.claude_weekly)}
+                </div>
+              ` : ""}
+              ${renderBankedResetsRow(acc)}
+            </div>
+          `;
+        }).join("") + renderAutoSwitchCardHtml(getOtherAccountsCount());
+      }
+    } else {
+      const th = cockpitState.tokenHistory;
+      if (!th || !th.summary) {
+        bodyHtml = busy
+          ? renderLoadingSkeletonHtml("tokens")
+          : `<div style="padding:36px;text-align:center;color:var(--mgy-ink-3);">—</div>`;
+      } else {
+        const s = th.summary;
+        const days = Array.isArray(th.daily_matrix) ? th.daily_matrix.slice(-14) : [];
+        const maxDay = Math.max(1, ...days.map((d) => Number(d.total || 0)));
+        const modelsObj = th.model_summary || {};
+        const modelRows = Array.isArray(modelsObj)
+          ? modelsObj
+          : Object.entries(modelsObj).map(([k, v]) => Object.assign({ model: k }, v));
+        modelRows.sort((a, b) => Number(b.total || b.total_tokens || 0) - Number(a.total || a.total_tokens || 0));
+        const maxMod = Math.max(1, ...modelRows.map((m) => Number(m.total || m.total_tokens || 0)));
+        const bk = resolveDesktopBookEquiv(th);
+
+        bodyHtml = `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;font-variant-numeric:tabular-nums;">
+            <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+              <div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-2);">${esc(T.kpiToday)}</div>
+              <div style="font-size:var(--mgy-fs-xl);font-weight:700;color:var(--mgy-ink);">${fmtTok(s.today_tokens)}</div>
+            </div>
+            <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+              <div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-2);">${esc(T.kpi7d)}</div>
+              <div style="font-size:var(--mgy-fs-xl);font-weight:700;color:var(--mgy-ink);">${fmtTok(s.last_7d_tokens)}</div>
+            </div>
+            <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+              <div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-2);">${esc(T.kpiMonth)}</div>
+              <div style="font-size:var(--mgy-fs-xl);font-weight:700;color:var(--mgy-ink);">${fmtTok(s.this_month_tokens)} <span style="font-size:var(--mgy-fs-xs);font-weight:400;color:var(--mgy-ink-3);">(${fmtNum(s.total_steps)})</span></div>
+            </div>
+            <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+              <div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-2);">${esc(T.kpiValue)}</div>
+              <div style="font-size:var(--mgy-fs-xl);font-weight:700;color:var(--mgy-green-text);">$${Number(s.estimated_cost_usd || 0).toFixed(2)} ${s.monthly_roi_multiple ? `<span style="font-size:var(--mgy-fs-xs);font-weight:500;">(${Number(s.monthly_roi_multiple).toFixed(1)}x)</span>` : ""}</div>
+            </div>
+          </div>
+          ${bk ? `<div class="mgy-sc-card mgy-sc-card-accent" style="color:var(--mgy-ink);">${esc(bk)}</div>` : ""}
+          ${days.length ? `
+            <div class="mgy-sc-card mgy-sc-card-pad">
+              <div style="font-weight:600;font-size:var(--mgy-fs-sm);color:var(--mgy-ink-2);">${esc(T.dailyChart)}</div>
+              <div class="mgy-sc-chart-scroll" style="overflow-x:auto;padding-bottom:2px;">
+                <div style="min-width:360px;height:118px;display:flex;align-items:flex-end;gap:8px;padding-top:8px;">
+                  ${days.map((d, idx) => {
+                    const hPct = Math.max(4, Math.round((Number(d.total || 0) / maxDay) * 100));
+                    const shortDate = String(d.date || "").slice(5);
+                    const tip = `${d.date}: ${fmtTok(d.total)} tok · $${Number(d.cost_usd || 0).toFixed(2)}`;
+                    return `
+                      <div data-mgy-tip="${esc(tip)}" style="flex:1 1 0;min-width:20px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;">
+                        <div style="width:100%;max-width:26px;height:${hPct}%;border-radius:var(--agy-radius-micro, 8px) var(--agy-radius-micro, 8px) 0 0;background:var(--mgy-accent);opacity:${idx === days.length - 1 ? "1" : "0.72"};"></div>
+                        <span style="font-size:var(--mgy-fs-2xs);color:var(--mgy-ink-3);white-space:nowrap;">${esc(shortDate)}</span>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              </div>
+            </div>
+          ` : ""}
+          ${modelRows.length ? `
+            <div class="mgy-sc-card mgy-sc-card-pad" style="gap:8px;">
+              <div style="font-weight:600;font-size:var(--mgy-fs-sm);color:var(--mgy-ink-2);">${esc(T.modelRank)}</div>
+              ${modelRows.slice(0, 10).map((m) => {
+                const tot = Number(m.total || m.total_tokens || 0);
+                const wPct = Math.max(2, Math.round((tot / maxMod) * 100));
+                const usd = m.cost_usd != null ? `$${Number(m.cost_usd).toFixed(2)}` : "";
+                const speed = m.median_tps > 0.1 ? `${Math.round(m.median_tps)} t/s` : "";
+                return `
+                  <div style="display:flex;flex-direction:column;gap:4px;font-size:var(--mgy-fs-sm);">
+                    <div style="display:flex;justify-content:space-between;gap:8px;">
+                      <span style="font-weight:500;color:var(--mgy-ink);">${esc(m.model || m.name || "Model")}</span>
+                      <span style="color:var(--mgy-ink-2);font-variant-numeric:tabular-nums;"><b style="color:var(--mgy-ink);">${fmtTok(tot)}</b>${usd ? ` · ${esc(usd)}` : ""}${speed ? ` · <span style="color:var(--mgy-green-text);font-weight:600;">${esc(speed)}</span>` : ""}</span>
+                    </div>
+                    <div style="height:5px;border-radius:999px;background:var(--mgy-surface-hover);overflow:hidden;">
+                      <div style="height:100%;width:${wPct}%;background:var(--mgy-accent);border-radius:999px;"></div>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : ""}
+        `;
+      }
+    }
+
+    bodyEl.innerHTML = bodyHtml;
+    bodyEl.scrollTop = prevScroll;
+
+    if (tab === "ai" || tab === "ai_logs") {
+      const mountEl = bodyEl.querySelector("#mgy-sc-ai-mount");
+      if (mountEl && typeof window.__mgyMountAIAssistTab === "function") {
+        window.__mgyMountAIAssistTab(mountEl, tab === "ai_logs" ? "logs" : "settings");
+      }
+    } else if (tab === "system") {
+      bindNotificationControlEvents(bodyEl, () => renderCockpitBody(modal, { resetScroll: false }));
+      bindFileLimitEvents(bodyEl);
+    } else if (tab === "accounts") {
+      bodyEl.querySelectorAll("[data-acc-switch]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const id = b.getAttribute("data-acc-switch");
+          if (!id) return;
+          cockpitState.confirmSwitchId = id;
+          renderCockpitBody(modal, { resetScroll: false });
+        });
+      });
+      bodyEl.querySelectorAll("[data-acc-cancel]").forEach((b) => {
+        b.addEventListener("click", () => {
+          cockpitState.confirmSwitchId = "";
+          renderCockpitBody(modal, { resetScroll: false });
+        });
+      });
+      bodyEl.querySelectorAll("[data-acc-confirm]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const id = b.getAttribute("data-acc-confirm");
+          if (!id) return;
+          cockpitState.switchingId = id;
+          cockpitState.confirmSwitchId = "";
+          renderCockpitBody(modal, { resetScroll: false });
+          try {
+            const res = await fetch("/api/v1/cockpit/switch", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ account_id: id })
+            });
+            if (res.ok) {
+              const payload = await res.json().catch(() => ({}));
+              await loadCockpitQuotas(false);
+              if (window.__mgyRefreshSidebarQuota) window.__mgyRefreshSidebarQuota();
+              flashCockpitSyncPill(IS_EN ? "Switched · Syncing…" : IS_TR ? "Değiştirildi · Eşitleniyor…" : IS_JA ? "切替済み・同期中…" : IS_ZH_HANT ? "已切換・同步中…" : "已切换 · 正在同步工作台…", false);
+              scheduleAccountSwitchSoftReload(payload && payload.account_epoch, payload && payload.email, "manual_switch");
+            } else {
+              flashCockpitSyncPill(IS_EN ? "Switch failed" : IS_TR ? "Değiştirme başarısız" : "切换失败", true);
+            }
+          } catch (_) {
+            flashCockpitSyncPill(IS_EN ? "Switch failed" : IS_TR ? "Değiştirme başarısız" : "切换失败", true);
+          } finally {
+            cockpitState.switchingId = "";
+            const liveModal = getLiveCockpitModal();
+            if (liveModal && cockpitState.tab === "accounts") renderCockpitBody(liveModal, { resetScroll: false });
+          }
+        });
+      });
+      const asEn = bodyEl.querySelector("[data-as-enabled]");
+      if (asEn) {
+        asEn.addEventListener("click", () => {
+          const nextVal = asEn.getAttribute("aria-checked") !== "true";
+          asEn.setAttribute("aria-checked", nextVal ? "true" : "false");
+          bodyEl.querySelectorAll('[data-as-dep="1"]').forEach((row) => {
+            row.style.opacity = nextVal ? "" : "0.46";
+            row.style.pointerEvents = nextVal ? "" : "none";
+          });
+          saveAutoSwitchPatch({ enabled: nextVal });
+        });
+      }
+      const asBk = bodyEl.querySelector("[data-as-bucket]");
+      if (asBk) {
+        asBk.addEventListener("change", () => saveAutoSwitchPatch({ target_bucket: asBk.value }));
+      }
+      const asTh = bodyEl.querySelector("[data-as-thresh]");
+      if (asTh) {
+        asTh.addEventListener("change", () => saveAutoSwitchPatch({ threshold_percent: Number(asTh.value) }));
+      }
+      const asId = bodyEl.querySelector("[data-as-idle]");
+      if (asId) {
+        asId.addEventListener("click", () => {
+          const nextVal = asId.getAttribute("aria-checked") !== "true";
+          asId.setAttribute("aria-checked", nextVal ? "true" : "false");
+          saveAutoSwitchPatch({ wait_until_idle: nextVal });
+        });
+      }
+    }
+    enhanceCustomSelects(bodyEl);
+  }
+
+  // ---- Real-Time Events WebSocket (/gateway/events) via Shared Singleton Bus ----
+  // Authoritative task alerts ("done" | "action" | "error") are emitted by the Go server's
+  // notifier.Watcher (which tracks background tasks, subagents, transitional messages, and dedup)
+  // rather than naive client-side status diffing.
+
+  let eventsBus = null;
+  let eventsUnsub = null;
+  let metaRefreshTimer = null;
+  let lastMetaPollAt = 0;
+
+  function ensureSharedEventsBus() {
+    if (typeof window.__MGY_GET_EVENTS_BUS__ === "function") {
+      return window.__MGY_GET_EVENTS_BUS__();
+    }
+    let busInstance = null;
+    window.__MGY_GET_EVENTS_BUS__ = function() {
+      if (busInstance) return busInstance;
+      const subscribers = new Set();
+      let ws = null;
+      let reconnectTimer = null;
+      let retryDelay = 2000;
+
+      function scheduleReconnect() {
+        if (reconnectTimer || document.hidden || subscribers.size === 0) return;
+        const delay = retryDelay;
+        retryDelay = Math.min(30000, Math.round(retryDelay * 1.8));
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!document.hidden && subscribers.size > 0) connect();
+        }, delay);
+      }
+
+      function connect() {
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        try {
+          const proto = location.protocol === "https:" ? "wss:" : "ws:";
+          const sock = new WebSocket(`${proto}//${location.host}/gateway/events?delta=1`);
+          ws = sock;
+          sock.onopen = () => {
+            retryDelay = 2000;
+          };
+          sock.onmessage = (ev) => {
+            let msg = null;
+            try { msg = JSON.parse(ev.data); } catch (_) { return; }
+            if (!msg || typeof msg !== "object") return;
+            subscribers.forEach((fn) => {
+              try { fn(msg); } catch (_) {}
+            });
+          };
+          sock.onclose = () => {
+            if (ws === sock) ws = null;
+            scheduleReconnect();
+          };
+          sock.onerror = () => {
+            try { sock.close(); } catch (_) {}
+          };
+        } catch (_) {
+          scheduleReconnect();
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && subscribers.size > 0 && (!ws || ws.readyState === WebSocket.CLOSED)) {
+          retryDelay = 2000;
+          connect();
+        }
+      });
+      window.addEventListener("online", () => {
+        if (!document.hidden && subscribers.size > 0 && (!ws || ws.readyState === WebSocket.CLOSED)) {
+          retryDelay = 2000;
+          connect();
+        }
+      });
+
+      busInstance = {
+        subscribe(fn) {
+          if (typeof fn !== "function") return () => {};
+          subscribers.add(fn);
+          if (!document.hidden) connect();
+          return () => {
+            subscribers.delete(fn);
+          };
+        },
+        isOpen() {
+          return Boolean(ws && ws.readyState === WebSocket.OPEN);
+        },
+        reconnect() {
+          retryDelay = 2000;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          if (ws && ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
+            ws = null;
+          }
+          connect();
+        }
+      };
+      return busInstance;
+    };
+    return window.__MGY_GET_EVENTS_BUS__();
+  }
+
+  function scheduleActiveMetaRefresh() {
+    if (metaRefreshTimer || !getActiveCascadeId()) return;
+    metaRefreshTimer = setTimeout(() => {
+      metaRefreshTimer = null;
+      if (getActiveCascadeId()) {
+        lastMetaPollAt = Date.now();
+        fetchActiveSessionMeta(false);
+      }
+    }, 600);
+  }
+
+  function stripPushEmojiPrefix(s) {
+    return String(s || "").replace(/^[^\w\u4e00-\u9fff\u3040-\u30ff\[【(（]+/u, "").trim();
+  }
+
+  let accountReloadScheduled = false;
+
+  function showAccountReloadToast(text) {
+    try {
+      let el = document.getElementById("mgy-account-reload-toast");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "mgy-account-reload-toast";
+        el.style.cssText = [
+          "position:fixed",
+          "top:16px",
+          "left:50%",
+          "transform:translateX(-50%)",
+          "z-index:2147483647",
+          "padding:8px 16px",
+          "border-radius:var(--agy-radius-field, 18px)",
+          "background:rgba(43,59,82,0.96)",
+          "color:#edf2f7",
+          "font-family:inherit",
+          "font-size:var(--mgy-fs-sm, calc(0.75rem * var(--app-font-scale, 1)))",
+          "font-weight:600",
+          "box-shadow:0 12px 32px rgba(4,10,22,0.62)",
+          "border:1px solid var(--mgy-line-strong, rgba(148,179,218,0.38))",
+          "backdrop-filter:blur(10px)",
+          "pointer-events:none",
+          "white-space:nowrap",
+        ].join(";");
+        document.body.appendChild(el);
+      }
+      el.textContent = text;
+    } catch (_) {}
+  }
+
+  function scheduleAccountSwitchSoftReload(epoch, email, reason) {
+    if (accountReloadScheduled) return;
+    const epochNum = Number(epoch || 0) || 0;
+    try {
+      const lastEpoch = Number(sessionStorage.getItem("mgy_last_reload_account_epoch") || "0") || 0;
+      const lastTs = Number(sessionStorage.getItem("mgy_last_reload_account_ts") || "0") || 0;
+      if (epochNum > 0 && epochNum <= lastEpoch) return;
+      if (Date.now() - lastTs < 4000) return;
+      if (epochNum > 0) sessionStorage.setItem("mgy_last_reload_account_epoch", String(epochNum));
+      sessionStorage.setItem("mgy_last_reload_account_ts", String(Date.now()));
+    } catch (_) {}
+    accountReloadScheduled = true;
+    const label = IS_EN
+      ? "Account switched — syncing workbench…"
+      : IS_TR
+        ? "Hesap değiştirildi — çalışma alanı eşitleniyor…"
+        : IS_JA
+          ? "アカウントを切り替えました。ワークベンチを同期中…"
+          : IS_ZH_HANT
+            ? "帳號已切換，正在同步工作台…"
+            : "账号已切换，正在同步工作台…";
+    showAccountReloadToast(label);
+    setTimeout(() => {
+      try {
+        window.location.reload();
+      } catch (_) {
+        accountReloadScheduled = false;
+      }
+    }, 450);
+  }
+
+  function connectEventsSocket() {
+    if (eventsUnsub) return;
+    eventsBus = ensureSharedEventsBus();
+    if (!eventsBus || typeof eventsBus.subscribe !== "function") return;
+    eventsUnsub = eventsBus.subscribe((msg) => {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "alert" && msg.alert && msg.alert.kind) {
+        dispatchConversationNotification(msg.alert.kind, msg.alert, msg.alert.cascadeId || "", false);
+        scheduleSidebarStatusRefresh();
+      } else if (msg.type === "summaries_delta" && msg.summariesDelta) {
+        if (applySidebarTrajectoriesDelta(msg.summariesDelta)) {
+          scheduleActiveMetaRefresh();
+        } else {
+          scheduleActiveMetaRefresh();
+          scheduleSidebarStatusRefresh();
+        }
+      } else if (msg.type === "hello" || msg.type === "changed") {
+        scheduleActiveMetaRefresh();
+        scheduleSidebarStatusRefresh();
+      } else if (msg.type === "account_switched") {
+        if (window.__mgyRefreshSidebarQuota) window.__mgyRefreshSidebarQuota();
+        scheduleAccountSwitchSoftReload(msg.account && msg.account.epoch, msg.account && msg.account.email, msg.account && msg.account.reason);
+      } else if (msg.type === "quota_changed") {
+        if (window.__mgyRefreshSidebarQuota) window.__mgyRefreshSidebarQuota();
+        if (getLiveCockpitModal()) loadCockpitQuotas(false);
+      } else if (msg.type === "drafts_changed") {
+        renderSidebarStatusUI();
+      } else if (msg.type === "ui_preferences_changed") {
+        loadUIPreferences();
+      }
+    });
+  }
+
+  // ---- Desktop Sidebar Status Filter Bar & Native Conversation Status / Draft Badges ----
+
+  const sidebarStatusState = {
+    filter: "all", // "all" | "running" | "waiting" | "drafts" | "done"
+    trajectories: new Map(), // cascadeId -> { cascadeId, title, workspace, statusKind, rawStatus, stepCount, updatedAtMs, pinned, archived }
+    inFlight: false,
+    lastFetchedAt: 0,
+    lastEtag: "",
+    refreshTimer: null,
+    lastBarSig: "",
+    lastViewSig: "",
+  };
+
+  function classifyTrajectoryStatus(item) {
+    if (!item || typeof item !== "object") return "done";
+    const st = String(item.status || "").toUpperCase();
+    const isRunning =
+      st === "CASCADE_RUN_STATUS_RUNNING" ||
+      st === "CASCADE_RUN_STATUS_TASK_RUNNING" ||
+      Boolean(item.hasRunningSubagents) ||
+      Number(item.swarmWorkingCount || 0) > 0;
+    if (isRunning) {
+      return "running";
+    }
+    const term = String(item.latestExecutorTerminationReason || "").toUpperCase();
+    if (
+      item.hasError ||
+      st === "CASCADE_RUN_STATUS_ERROR" ||
+      st === "CASCADE_RUN_STATUS_FAILED" ||
+      term === "EXECUTOR_TERMINATION_REASON_ERROR"
+    ) {
+      return "error";
+    }
+    if (item.needsInput || st.includes("WAITING")) {
+      return "waiting";
+    }
+    return "done";
+  }
+
+  function parseIsoOrProtoMs(val) {
+    if (!val) return 0;
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+    if (typeof val === "string") {
+      const ms = Date.parse(val);
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof val === "object" && val.seconds != null) {
+      return Number(val.seconds) * 1000 + Math.round(Number(val.nanos || 0) / 1e6);
+    }
+    return 0;
+  }
+
+  function fmtRelShort(ms) {
+    if (!ms || !Number.isFinite(ms)) return "";
+    const diff = Math.max(0, Date.now() - ms);
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return T.sbJustNow;
+    if (mins < 60) return T.sbMinsAgo(mins);
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return T.sbHoursAgo(hrs);
+    return T.sbDaysAgo(Math.floor(hrs / 24));
+  }
+
+  function extractWorkspaceLabel(item) {
+    if (!item || typeof item !== "object") return "";
+    if (item.workspaceName && String(item.workspaceName).trim()) {
+      return String(item.workspaceName).trim();
+    }
+    const wss = Array.isArray(item.workspaces) ? item.workspaces : [];
+    for (const w of wss) {
+      const uri = String(w?.workspaceFolderAbsoluteUri || w?.gitRootAbsoluteUri || "").trim();
+      if (uri) {
+        const clean = uri.replace(/^file:\/\//, "").replace(/\/+$/, "");
+        const base = clean.split("/").pop();
+        if (base) return decodeURIComponent(base);
+      }
+      if (w?.repository?.computedName) {
+        const parts = String(w.repository.computedName).split("/");
+        return parts[parts.length - 1] || String(w.repository.computedName);
+      }
+    }
+    return "";
+  }
+
+  function getActiveDraftsList() {
+    try {
+      if (window.__MGY_DESKTOP_DRAFTS__ && typeof window.__MGY_DESKTOP_DRAFTS__.getActiveDrafts === "function") {
+        const arr = window.__MGY_DESKTOP_DRAFTS__.getActiveDrafts();
+        if (Array.isArray(arr)) return arr;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function getDraftsByCascadeMap() {
+    const map = new Map();
+    const list = getActiveDraftsList();
+    for (const d of list) {
+      if (d && d.cascadeId) {
+        map.set(d.cascadeId, d);
+      }
+    }
+    return { list, byCascade: map };
+  }
+
+  function buildSidebarTrajectoryRecord(cid, item) {
+    if (!item || typeof item !== "object" || item.isSideQuestion === true) return null;
+    const ann = item.annotations && typeof item.annotations === "object" ? item.annotations : {};
+    if (ann.archived) return null;
+    const title = String(ann.title || item.summary || "").trim() || T.sbUntitled;
+    const statusKind = classifyTrajectoryStatus(item);
+    const updatedAtMs = parseIsoOrProtoMs(item.lastModifiedTime) || parseIsoOrProtoMs(item.createdTime);
+    return {
+      cascadeId: cid,
+      title,
+      workspace: extractWorkspaceLabel(item) || T.sbStandaloneWs,
+      statusKind,
+      rawStatus: String(item.status || ""),
+      stepCount: Number(item.stepCount || 0) || 0,
+      updatedAtMs,
+      pinned: Boolean(ann.pinned),
+    };
+  }
+
+  function applySidebarTrajectoriesDelta(delta) {
+    if (!delta || typeof delta !== "object" || sidebarStatusState.trajectories.size === 0) {
+      return false;
+    }
+    let mutated = false;
+    if (Array.isArray(delta.removed)) {
+      for (const cid of delta.removed) {
+        if (sidebarStatusState.trajectories.delete(cid)) mutated = true;
+      }
+    }
+    if (delta.upserted && typeof delta.upserted === "object") {
+      for (const [cid, item] of Object.entries(delta.upserted)) {
+        const rec = buildSidebarTrajectoryRecord(cid, item);
+        if (rec) {
+          sidebarStatusState.trajectories.set(cid, rec);
+        } else {
+          sidebarStatusState.trajectories.delete(cid);
+        }
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      sidebarStatusState.lastEtag = "";
+      sidebarStatusState.lastFetchedAt = Date.now();
+      renderSidebarStatusUI();
+    }
+    return true;
+  }
+
+  async function fetchSidebarTrajectories(force) {
+    if (sidebarStatusState.inFlight) return;
+    const now = Date.now();
+    if (!force && now - sidebarStatusState.lastFetchedAt < 2500) return;
+    sidebarStatusState.inFlight = true;
+    try {
+      const headers = {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+      };
+      if (sidebarStatusState.lastEtag) {
+        headers["If-None-Match"] = sidebarStatusState.lastEtag;
+      }
+      const res = await fetch("/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: "{}",
+      });
+      if (res.status === 304) {
+        sidebarStatusState.lastFetchedAt = Date.now();
+        return;
+      }
+      if (!res.ok) return;
+      const nextEtag = res.headers.get("ETag") || "";
+      if (nextEtag) sidebarStatusState.lastEtag = nextEtag;
+      const data = await res.json();
+      const sums = data && data.trajectorySummaries && typeof data.trajectorySummaries === "object"
+        ? data.trajectorySummaries
+        : null;
+      if (!sums) return;
+      const next = new Map();
+      for (const [cid, item] of Object.entries(sums)) {
+        const rec = buildSidebarTrajectoryRecord(cid, item);
+        if (rec) next.set(cid, rec);
+      }
+      sidebarStatusState.trajectories = next;
+      sidebarStatusState.lastFetchedAt = Date.now();
+      renderSidebarStatusUI();
+    } catch (_) {
+    } finally {
+      sidebarStatusState.inFlight = false;
+    }
+  }
+
+  function scheduleSidebarStatusRefresh() {
+    if (sidebarStatusState.refreshTimer) return;
+    sidebarStatusState.refreshTimer = setTimeout(() => {
+      sidebarStatusState.refreshTimer = null;
+      if (document.visibilityState === "visible") {
+        fetchSidebarTrajectories(true);
+      }
+    }, 550);
+  }
+
+  function computeSidebarStatusCounts() {
+    let running = 0;
+    let waiting = 0;
+    let done = 0;
+    for (const item of sidebarStatusState.trajectories.values()) {
+      if (item.statusKind === "running") running++;
+      else if (item.statusKind === "waiting") waiting++;
+      else done++;
+    }
+    const { list: draftsList } = getDraftsByCascadeMap();
+    return {
+      all: sidebarStatusState.trajectories.size,
+      running,
+      waiting,
+      drafts: draftsList.length,
+      done,
+    };
+  }
+
+  function setSidebarFilter() {
+    sidebarStatusState.filter = "all";
+    sidebarStatusState.lastBarSig = "";
+    sidebarStatusState.lastViewSig = "";
+    renderSidebarStatusUI();
+  }
+
+  function navigateToCascadeSPA(cid) {
+    if (!cid) return;
+    try {
+      if (location.pathname !== `/c/${cid}`) {
+        history.pushState(null, "", `/c/${cid}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }
+    } catch (_) {
+      location.href = `/c/${cid}`;
+    }
+    sidebarStatusState.lastViewSig = "";
+    setTimeout(renderSidebarStatusUI, 80);
+  }
+
+  function decorateNativeSidebarRows() {
+    const rows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+    if (!rows.length) return;
+    const { byCascade: draftsByCid } = getDraftsByCascadeMap();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const cid = row.getAttribute("data-cascade-id");
+      if (!cid) continue;
+      const info = sidebarStatusState.trajectories.get(cid);
+      const draft = draftsByCid.get(cid);
+      const kind = info ? info.statusKind : "";
+      const hasDraft = Boolean(draft);
+      const draftTip = hasDraft
+        ? T.sbDraftPreviewTip(
+            String(draft.text || "").slice(0, 120),
+            draft.attachmentCount || 0,
+            draft.deviceLabel || ""
+          )
+        : "";
+      const statusHost = row.querySelector(".agy-row-status");
+      if (!statusHost) continue;
+      // Avoid duplicating Antigravity's native red (!) SVG when the row is already read,
+      // while always surfacing our red (!) badge on unread errored rows where native UI only shows a blue dot.
+      const hasNativeStatusSvg = Boolean(statusHost.querySelector(":scope > svg, :scope > :not(.mgy-row-badges) svg"));
+      const showErrorBadge = kind === "error" && !hasNativeStatusSvg;
+      const sig = `${kind}|${showErrorBadge ? "1" : "0"}|${hasDraft ? "1" : "0"}|${draftTip.slice(0, 48)}`;
+      if (row.dataset.mgyBadgeSig === sig) continue;
+      row.dataset.mgyBadgeSig = sig;
+
+      let holder = statusHost.querySelector(":scope > .mgy-row-badges");
+      // Running state is already expressed natively by Antigravity's 4-dot animated indicator;
+      // only attach crisp restrained vector glyphs for unsent drafts, waiting approval, or unread error.
+      const wantAny = hasDraft || kind === "waiting" || showErrorBadge;
+      if (!wantAny) {
+        if (holder) holder.remove();
+        continue;
+      }
+      if (!holder) {
+        holder = document.createElement("span");
+        holder.className = "mgy-row-badges";
+        holder.setAttribute("data-mgy-ai-ui", "1");
+        statusHost.insertBefore(holder, statusHost.firstChild);
+      }
+      let html = "";
+      if (hasDraft) {
+        html += `<span class="mgy-ri mgy-ri-draft" data-mgy-tip="${esc(draftTip)}">${ICONS.sfDraft}</span>`;
+      }
+      if (kind === "waiting") {
+        html += `<span class="mgy-ri mgy-ri-waiting is-live" data-mgy-tip="${esc(T.sbBadgeWaiting)}">${ICONS.sfWaiting}</span>`;
+      } else if (showErrorBadge) {
+        html += `<span class="mgy-ri mgy-ri-error" data-mgy-tip="${esc(T.sbBadgeError)}">${ICONS.sfError}</span>`;
+      }
+      holder.innerHTML = html;
+    }
+  }
+
+  function renderSidebarFilteredPanel(panelEl) {
+    const filter = sidebarStatusState.filter;
+    if (filter === "all") {
+      panelEl.classList.remove("is-visible");
+      return;
+    }
+    const wasVisible = panelEl.classList.contains("is-visible");
+    if (!wasVisible) {
+      panelEl.classList.add("is-visible");
+    }
+    const activeCid = getActiveCascadeId();
+    const { list: draftsList, byCascade: draftsByCid } = getDraftsByCascadeMap();
+
+    if (filter === "drafts") {
+      const sig = "drafts|" + activeCid + "|" + draftsList.map((d) => `${d.scopeKey}:${d.updatedAtMs}:${(d.text || "").length}:${d.attachmentCount}`).join(",");
+      if (sig === sidebarStatusState.lastViewSig) return;
+      sidebarStatusState.lastViewSig = sig;
+
+      let html = `<div class="mgy-sf-subheader"><span>${esc(T.sbFilterDrafts)} · ${draftsList.length}</span><button type="button" class="mgy-sf-clear-btn" data-mgy-sf-clear="1">${esc(T.sbBackAll)}</button></div>`;
+      if (draftsList.length === 0) {
+        html += `<div class="mgy-sf-empty">${esc(T.sbEmptyDrafts)}</div>`;
+      } else {
+        for (const d of draftsList) {
+          const info = d.cascadeId ? sidebarStatusState.trajectories.get(d.cascadeId) : null;
+          const title = (info && info.title) || d.title || (d.cascadeId ? T.sbUntitled : T.sbNewDraftTag);
+          const ws = (info && info.workspace) || d.workspaceName || (d.cascadeId ? "" : T.sbNewDraftTag);
+          const isActive = Boolean(d.cascadeId && d.cascadeId === activeCid);
+          const metaParts = [];
+          if (ws) metaParts.push(ws);
+          if (d.attachmentCount > 0) metaParts.push(T.sbAttCount(d.attachmentCount));
+          if (d.deviceLabel) metaParts.push(d.deviceLabel);
+          if (d.updatedAtMs) metaParts.push(fmtRelShort(d.updatedAtMs));
+          const preview = String(d.text || "").trim();
+          html += `
+            <div class="mgy-sf-item${isActive ? " is-active" : ""}" data-mgy-sf-scope="${esc(d.scopeKey)}" data-mgy-sf-cid="${esc(d.cascadeId || "")}">
+              <div class="mgy-sf-item-top">
+                <span class="mgy-sf-item-title">${esc(title)}</span>
+                <span class="mgy-ri mgy-ri-draft" data-mgy-tip="${esc(d.cascadeId ? T.sbBadgeDraft : T.sbNewDraftTag)}">${ICONS.sfDraft}</span>
+                <button type="button" class="mgy-sf-del-btn" data-mgy-sf-del="${esc(d.scopeKey)}" data-mgy-tip="${esc(T.sbDeleteDraftTip)}" aria-label="${esc(T.sbDeleteDraftTip)}">${ICONS.closeSm}</button>
+              </div>
+              ${preview ? `<div class="mgy-sf-draft-preview">${esc(preview.slice(0, 180))}</div>` : ""}
+              <div class="mgy-sf-item-meta">${esc(metaParts.join(" · "))}</div>
+            </div>
+          `;
+        }
+      }
+      panelEl.innerHTML = html;
+      return;
+    }
+
+    const matched = [];
+    for (const item of sidebarStatusState.trajectories.values()) {
+      if (filter === "running" && item.statusKind === "running") matched.push(item);
+      else if (filter === "waiting" && item.statusKind === "waiting") matched.push(item);
+      else if (filter === "done" && (item.statusKind === "done" || item.statusKind === "error")) matched.push(item);
+    }
+    matched.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+    });
+
+    const sig = `${filter}|${activeCid}|${matched.length}|` + matched.slice(0, 40).map((m) => `${m.cascadeId}:${m.statusKind}:${m.stepCount}:${draftsByCid.has(m.cascadeId) ? 1 : 0}`).join(",");
+    if (sig === sidebarStatusState.lastViewSig) return;
+    sidebarStatusState.lastViewSig = sig;
+
+    const filterLabel = filter === "running" ? T.sbFilterRunning : filter === "waiting" ? T.sbFilterWaiting : T.sbFilterDone;
+    let html = `<div class="mgy-sf-subheader"><span>${esc(filterLabel)} · ${matched.length}</span><button type="button" class="mgy-sf-clear-btn" data-mgy-sf-clear="1">${esc(T.sbBackAll)}</button></div>`;
+    if (matched.length === 0) {
+      const emptyMsg = filter === "running" ? T.sbEmptyRunning : filter === "waiting" ? T.sbEmptyWaiting : T.sbEmptyDone;
+      html += `<div class="mgy-sf-empty">${esc(emptyMsg)}</div>`;
+    } else {
+      const groups = new Map();
+      for (const item of matched) {
+        const ws = item.workspace || T.sbStandaloneWs;
+        if (!groups.has(ws)) groups.set(ws, []);
+        groups.get(ws).push(item);
+      }
+      for (const [wsName, items] of groups.entries()) {
+        html += `<div class="mgy-sf-group-hdr"><span>${esc(wsName)}</span><span class="mgy-sf-group-cnt">${items.length}</span></div>`;
+        for (const item of items) {
+          const isActive = item.cascadeId === activeCid;
+          const draft = draftsByCid.get(item.cascadeId);
+          const statusGlyph = item.statusKind === "running"
+            ? `<span class="mgy-ri mgy-ri-running is-live" data-mgy-tip="${esc(T.sbBadgeRunning)}">${ICONS.sfRunning}</span>`
+            : item.statusKind === "waiting"
+              ? `<span class="mgy-ri mgy-ri-waiting is-live" data-mgy-tip="${esc(T.sbBadgeWaiting)}">${ICONS.sfWaiting}</span>`
+              : item.statusKind === "error"
+                ? `<span class="mgy-ri mgy-ri-error" data-mgy-tip="${esc(T.sbBadgeError)}">${ICONS.sfError}</span>`
+                : "";
+          const draftGlyph = draft ? `<span class="mgy-ri mgy-ri-draft" data-mgy-tip="${esc(T.sbBadgeDraft)}">${ICONS.sfDraft}</span>` : "";
+          const metaParts = [];
+          if (item.stepCount > 0) metaParts.push(T.sbStepsUnit(item.stepCount));
+          if (item.updatedAtMs) metaParts.push(fmtRelShort(item.updatedAtMs));
+          const draftPrev = draft && draft.text ? String(draft.text).trim().slice(0, 110) : "";
+          html += `
+            <div class="mgy-sf-item${isActive ? " is-active" : ""}" data-mgy-sf-cid="${esc(item.cascadeId)}">
+              <div class="mgy-sf-item-top">
+                <span class="mgy-sf-item-title">${esc(item.title)}</span>
+                ${draftGlyph}${statusGlyph}
+              </div>
+              ${draftPrev ? `<div class="mgy-sf-draft-preview">${esc(draftPrev)}</div>` : ""}
+              <div class="mgy-sf-item-meta">${esc(metaParts.join(" · "))}</div>
+            </div>
+          `;
+        }
+      }
+    }
+    panelEl.innerHTML = html;
+  }
+
+  function syncSidebarFilterThumb(bar) {
+    if (!bar || !bar.isConnected) return;
+    const track = bar.querySelector(".mgy-sf-track");
+    const thumb = bar.querySelector(".mgy-sf-thumb");
+    const activeBtn = bar.querySelector(".mgy-sf-btn.active");
+    if (!track || !thumb || !activeBtn) return;
+    const w = activeBtn.offsetWidth;
+    if (w <= 0) return;
+    thumb.style.setProperty("--x", `${activeBtn.offsetLeft}px`);
+    thumb.style.setProperty("--w", `${w}px`);
+    thumb.classList.add("is-ready");
+  }
+
+  function positionSidebarGlideTip(bar, btn) {
+    if (!bar || !btn) return;
+    const track = bar.querySelector(".mgy-sf-track");
+    const tip = bar.querySelector(".mgy-sf-glide-tip");
+    if (!track || !tip) return;
+    const label = btn.getAttribute("data-mgy-sf-tip") || "";
+    if (!label) return;
+    tip.textContent = label;
+    const maxX = Math.max(0, track.clientWidth - tip.offsetWidth);
+    const center = btn.offsetLeft + btn.offsetWidth / 2 - tip.offsetWidth / 2;
+    const clamped = Math.max(0, Math.min(maxX, Math.round(center)));
+    tip.style.setProperty("--tx", `${clamped}px`);
+    tip.classList.add("is-visible");
+  }
+
+  function renderSidebarStatusUI() {
+    sidebarStatusState.filter = "all";
+    const staleBar = document.getElementById("mgy-sidebar-status-bar");
+    if (staleBar && staleBar.parentNode) staleBar.parentNode.removeChild(staleBar);
+    const stalePanel = document.getElementById("mgy-sidebar-filtered-view");
+    if (stalePanel && stalePanel.parentNode) stalePanel.parentNode.removeChild(stalePanel);
+
+    const sidebarList = document.querySelector('[data-testid="conversation-list-sidebar"]');
+    if (sidebarList) {
+      sidebarList.style.display = "";
+    }
+    decorateNativeSidebarRows();
+  }
+
+  // ---- Custom Global-Radius Tooltip (Replaces Native OS/Browser Title Popups) ----
+
+  let globalTipTimer = null;
+  let globalTipTarget = null;
+  let globalTipVisible = false;
+  let globalTipInstalled = false;
+
+  function ensureGlobalTooltipEl() {
+    let el = document.getElementById("mgy-global-tooltip");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "mgy-global-tooltip";
+      el.setAttribute("role", "tooltip");
+      el.setAttribute("data-mgy-ai-ui", "1");
+      document.body.appendChild(el);
+    } else if (el.parentElement !== document.body) {
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function hideGlobalTooltip() {
+    if (globalTipTimer) {
+      clearTimeout(globalTipTimer);
+      globalTipTimer = null;
+    }
+    globalTipTarget = null;
+    globalTipVisible = false;
+    const el = document.getElementById("mgy-global-tooltip");
+    if (el) el.classList.remove("is-visible");
+  }
+
+  function positionGlobalTooltip(el, target) {
+    if (!el || !target || !target.isConnected) return;
+    const r = target.getBoundingClientRect();
+    if (!r || (r.width === 0 && r.height === 0)) {
+      hideGlobalTooltip();
+      return;
+    }
+    const tipRect = el.getBoundingClientRect();
+    const tipW = tipRect.width || el.offsetWidth || 0;
+    const tipH = tipRect.height || el.offsetHeight || 0;
+    const gap = 8;
+    const pad = 8;
+    let ty = r.top - tipH - gap;
+    if (ty < pad) {
+      ty = r.bottom + gap;
+    }
+    if (ty + tipH > window.innerHeight - pad) {
+      ty = Math.max(pad, window.innerHeight - tipH - pad);
+    }
+    let tx = r.left + r.width / 2 - tipW / 2;
+    tx = Math.max(pad, Math.min(window.innerWidth - tipW - pad, tx));
+    el.style.setProperty("--tx", `${Math.round(tx)}px`);
+    el.style.setProperty("--ty", `${Math.round(ty)}px`);
+  }
+
+  const NATIVE_TITLE_SKIP_TAGS = new Set(["IFRAME", "TITLE", "LINK", "STYLE", "SCRIPT", "META", "HEAD", "HTML", "BODY"]);
+
+  function normTipText(s) {
+    return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function absorbNativeTitle(el) {
+    if (!el || el.nodeType !== 1 || !el.hasAttribute || !el.hasAttribute("title")) return;
+    if (NATIVE_TITLE_SKIP_TAGS.has(el.tagName)) return;
+    const raw = normTipText(el.getAttribute("title"));
+    el.removeAttribute("title");
+    if (!raw) return;
+    if (el.hasAttribute("data-mgy-tip") || el.hasAttribute("data-tooltip-id") || el.getAttribute("data-mgy-no-tip") === "1") {
+      return;
+    }
+    el.setAttribute("data-mgy-tip", raw);
+  }
+
+  function absorbNativeTitleChain(node) {
+    let cur = node && node.nodeType === 1 ? node : (node && node.parentElement ? node.parentElement : null);
+    let steps = 0;
+    while (cur && steps < 12) {
+      if (cur.hasAttribute && cur.hasAttribute("title")) {
+        absorbNativeTitle(cur);
+      }
+      cur = cur.parentElement;
+      steps++;
+    }
+  }
+
+  function scrubNativeTitles(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    if (!scope || !scope.querySelectorAll) return;
+    const list = scope.querySelectorAll("[title]");
+    for (let i = 0; i < list.length; i++) {
+      absorbNativeTitle(list[i]);
+    }
+  }
+
+  function isElementVisuallyTruncated(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const checkOne = (node) => {
+      if (!node || node.nodeType !== 1) return false;
+      try {
+        const cs = getComputedStyle(node);
+        const clipX = cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis";
+        const clipY = cs.overflowY === "hidden" || cs.overflowY === "clip" || (cs.webkitLineClamp && cs.webkitLineClamp !== "none");
+        if (clipX && node.scrollWidth > node.clientWidth + 1.5) return true;
+        if (clipY && node.scrollHeight > node.clientHeight + 1.5) return true;
+      } catch (_) {}
+      return false;
+    };
+    if (checkOne(el)) return true;
+    const kids = el.querySelectorAll ? el.querySelectorAll(".truncate, .mgy-task-title, .mgy-ctx-path-text, span, div, p, a") : [];
+    for (let i = 0; i < kids.length && i < 12; i++) {
+      if (checkOne(kids[i])) return true;
+    }
+    return false;
+  }
+
+  function isRedundantTooltip(host, tipText) {
+    const tipNorm = normTipText(tipText);
+    if (!tipNorm || !host) return true;
+    const hostText = normTipText(host.innerText || host.textContent);
+    if (!hostText) return false;
+    if (hostText === tipNorm) {
+      return !isElementVisuallyTruncated(host);
+    }
+    const candidates = host.querySelectorAll ? host.querySelectorAll(".truncate, .mgy-task-title, .mgy-ctx-path-text, .mgy-ctx-loc-title, span, div, p, a, h1, h2, h3, h4, h5, h6") : [];
+    for (let i = 0; i < candidates.length && i < 16; i++) {
+      const c = candidates[i];
+      if (normTipText(c.innerText || c.textContent) === tipNorm) {
+        return !isElementVisuallyTruncated(c);
+      }
+    }
+    return false;
+  }
+
+  function showGlobalTooltip(target, immediate) {
+    if (!target || !target.isConnected) {
+      hideGlobalTooltip();
+      return;
+    }
+    const text = (target.getAttribute("data-mgy-tip") || "").trim();
+    if (!text || isRedundantTooltip(target, text)) {
+      hideGlobalTooltip();
+      return;
+    }
+    if (globalTipTimer) {
+      clearTimeout(globalTipTimer);
+      globalTipTimer = null;
+    }
+    globalTipTarget = target;
+    const present = () => {
+      if (globalTipTarget !== target || !target.isConnected) return;
+      const latestText = (target.getAttribute("data-mgy-tip") || "").trim();
+      if (!latestText || isRedundantTooltip(target, latestText)) {
+        hideGlobalTooltip();
+        return;
+      }
+      ensureStyles();
+      ensureCornerRadiusVars();
+      const el = ensureGlobalTooltipEl();
+      el.textContent = latestText;
+      positionGlobalTooltip(el, target);
+      globalTipVisible = true;
+      requestAnimationFrame(() => {
+        if (globalTipTarget !== target || !target.isConnected) return;
+        positionGlobalTooltip(el, target);
+        el.classList.add("is-visible");
+      });
+    };
+    if (immediate || globalTipVisible) {
+      present();
+    } else {
+      globalTipTimer = setTimeout(() => {
+        globalTipTimer = null;
+        present();
+      }, 110);
+    }
+  }
+
+  function findTipHost(node) {
+    if (!node) return null;
+    absorbNativeTitleChain(node);
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    if (!el || !el.closest) return null;
+    const host = el.closest("[data-mgy-tip]");
+    if (!host) return null;
+    const txt = (host.getAttribute("data-mgy-tip") || "").trim();
+    if (!txt || isRedundantTooltip(host, txt)) return null;
+    return host;
+  }
+
+  function installGlobalTooltip() {
+    if (globalTipInstalled) return;
+    globalTipInstalled = true;
+    scrubNativeTitles(document);
+    document.addEventListener("mouseover", (ev) => {
+      absorbNativeTitleChain(ev.target);
+    }, true);
+    document.addEventListener("pointerover", (ev) => {
+      absorbNativeTitleChain(ev.target);
+      if (ev.pointerType === "touch") return;
+      const host = findTipHost(ev.target);
+      if (!host) {
+        if (globalTipTarget) hideGlobalTooltip();
+        return;
+      }
+      if (host === globalTipTarget && globalTipVisible) return;
+      showGlobalTooltip(host, false);
+    }, true);
+    document.addEventListener("pointerout", (ev) => {
+      if (!globalTipTarget) return;
+      const related = ev.relatedTarget;
+      const nextHost = findTipHost(related);
+      if (nextHost && nextHost === globalTipTarget) return;
+      if (nextHost) {
+        showGlobalTooltip(nextHost, true);
+      } else {
+        hideGlobalTooltip();
+      }
+    }, true);
+    document.addEventListener("focusin", (ev) => {
+      const host = findTipHost(ev.target);
+      if (host && typeof host.matches === "function" && host.matches(":focus-visible")) {
+        showGlobalTooltip(host, false);
+      }
+    }, true);
+    document.addEventListener("focusout", () => {
+      hideGlobalTooltip();
+    }, true);
+    document.addEventListener("pointerdown", () => {
+      hideGlobalTooltip();
+    }, true);
+    window.addEventListener("scroll", () => {
+      if (globalTipVisible || globalTipTimer) hideGlobalTooltip();
+    }, true);
+    window.addEventListener("blur", () => {
+      hideGlobalTooltip();
+    });
+  }
+
+  window.__mgyHideGlobalTooltip = hideGlobalTooltip;
+
+  // ---- Mount Clean Monochrome Sidebar Quota Action ----
+
+  function mountSidebarButtons() {
+    const qHdr = document.querySelector("#mgy-desktop-quota-card > div:first-child");
+    const qRefresh = document.getElementById("mgy-desktop-quota-refresh");
+
+    if (qHdr && qRefresh && !document.getElementById("mgy-desktop-cockpit-btn")) {
+      const ckBtn = document.createElement("button");
+      ckBtn.id = "mgy-desktop-cockpit-btn";
+      ckBtn.type = "button";
+      ckBtn.setAttribute("data-mgy-tip", T.cockpitTitle);
+      ckBtn.setAttribute("aria-label", T.cockpitTitle);
+      ckBtn.innerHTML = ICONS.settings;
+      ckBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hideGlobalTooltip();
+        openCockpitModal("accounts");
+      });
+      qHdr.insertBefore(ckBtn, qRefresh);
+    }
+  }
+
+  // ---- Boot & Lifecycle ----
+
+  let lastPath = "";
+  let domSyncScheduled = false;
+  let lastTurnScanAt = 0;
+
+  function onDomActivity() {
+    if (domSyncScheduled) return;
+    domSyncScheduled = true;
+    requestAnimationFrame(() => {
+      domSyncScheduled = false;
+      mountSidebarButtons();
+      renderSidebarStatusUI();
+      scrubNativeTitles(document);
+      if (location.pathname !== lastPath) {
+        lastPath = location.pathname;
+        lastMetaPollAt = Date.now();
+        fetchActiveSessionMeta(true);
+        sidebarStatusState.lastViewSig = "";
+        renderSidebarStatusUI();
+      } else {
+        const now = Date.now();
+        if (now - lastTurnScanAt >= 160) {
+          lastTurnScanAt = now;
+          updateVisibleTurnFromDOM();
+        }
+        syncConversationWidgets();
+      }
+    });
+  }
+
+  function boot() {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    installGlobalTooltip();
+    installGlobalNativeSelectInterceptor();
+    installOverlayScrollbarGuard();
+    mountSidebarButtons();
+    renderSidebarStatusUI();
+    lastPath = location.pathname;
+    lastMetaPollAt = Date.now();
+    fetchActiveSessionMeta(true);
+    fetchSidebarTrajectories(true);
+    pullFileLimitsFromGateway();
+    connectEventsSocket();
+
+    window.addEventListener("mgy-drafts-changed", () => {
+      renderSidebarStatusUI();
+    });
+    window.addEventListener("storage", (ev) => {
+      if (ev && (ev.key === "inputDrafts" || ev.key === "pinnedProjectIds" || ev.key === "pinned_conversations_order")) {
+        renderSidebarStatusUI();
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        fetchSidebarTrajectories(false);
+      }
+    });
+
+    window.addEventListener("mgy-ai-prefs-updated", () => {
+      sessionState.etag = "";
+      sessionState.dismissedSugKey = "";
+      lastMetaPollAt = Date.now();
+      fetchActiveSessionMeta(true);
+    });
+
+    window.addEventListener("resize", () => {
+      if (sessionState.outlineOpen) renderOutlinePopover();
+      if (sessionState.ctxPopoverOpen) renderContextPopover();
+      const liveModal = getLiveCockpitModal();
+      if (liveModal) syncCockpitNavIndicator(liveModal);
+      renderSidebarStatusUI();
+    }, { passive: true });
+
+    document.addEventListener("click", (ev) => {
+      const t = ev.target;
+      if (sessionState.ctxPopoverOpen && t && !t.closest("#mgy-ctx-popover") && !t.closest("#mgy-composer-ctx-btn")) {
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+      }
+      if (sessionState.outlineOpen && t && !t.closest("#mgy-outline-popover") && !t.closest("#mgy-tb-outline")) {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+      }
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      hideGlobalTooltip();
+      if (activeCustomSelect) {
+        closeCustomSelectPopover();
+        return;
+      }
+      if (sessionState.ctxPopoverOpen) {
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+        return;
+      }
+      if (sessionState.outlineOpen) {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+        return;
+      }
+      if (cockpitState.confirmSwitchId) {
+        cockpitState.confirmSwitchId = "";
+        const liveModal = getLiveCockpitModal();
+        if (liveModal && cockpitState.tab === "accounts") renderCockpitBody(liveModal, { resetScroll: false });
+        return;
+      }
+      const bd = document.getElementById("mgy-pt-backdrop");
+      if (bd) {
+        closeCockpitModal();
+        return;
+      }
+      if (sidebarStatusState.filter !== "all") {
+        setSidebarFilter("all");
+      }
+    });
+
+    const unlockAudio = () => {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx && !audioCtx) audioCtx = new Ctx();
+        if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      } catch (_) {}
+      document.removeEventListener("pointerdown", unlockAudio);
+    };
+    document.addEventListener("pointerdown", unlockAudio, { passive: true });
+
+    const obs = new MutationObserver((mutations) => {
+      let sawExternal = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const t = mutations[i].target;
+        if (t && t.nodeType === 1 && t.closest && t.closest('[data-mgy-ai-ui="1"]')) continue;
+        sawExternal = true;
+        break;
+      }
+      if (!sawExternal) return;
+      // Mount the composer context skeleton & turn nav synchronously before browser paint so controls never jump
+      if (!document.getElementById("mgy-composer-ctx-btn") && getActiveCascadeId()) {
+        renderComposerContextButton();
+      }
+      if (!document.getElementById("mgy-titlebar-turn-group") && getActiveCascadeId() && sessionState.totalTurns > 0) {
+        renderTitlebarTurnNav();
+      }
+      onDomActivity();
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+
+    setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const wsHealthy = Boolean(eventsBus && eventsBus.isOpen());
+      if (!wsHealthy && Date.now() - sidebarStatusState.lastFetchedAt >= 8000) {
+        fetchSidebarTrajectories(false);
+      }
+      if (!getActiveCascadeId()) return;
+      const isIdle = !sessionState.status || sessionState.status.includes("IDLE");
+      if (wsHealthy && isIdle) return;
+      if (Date.now() - lastMetaPollAt >= 8000) {
+        lastMetaPollAt = Date.now();
+        fetchActiveSessionMeta(false);
+      }
+    }, 8000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

@@ -1,0 +1,1318 @@
+package com.antigravity.mobile.data.service
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.util.Log
+import com.antigravity.mobile.data.model.PairingInfo
+import com.antigravity.mobile.ui.util.loc
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+data class EndpointHealthStatus(
+    val urlString: String,
+    val isReachable: Boolean,
+    val latencyMs: Long,
+    val errorMessage: String? = null,
+    val platform: String? = null
+)
+
+enum class GatewayRouteKind {
+    LAN,
+    TAILSCALE,
+    CUSTOM,
+    E2EE_RELAY,
+    CLOUDFLARE_TUNNEL,
+    PUBLIC_DIRECT
+}
+
+data class GatewayRouteDescriptor(
+    val kind: GatewayRouteKind,
+    val relayNodeId: String?,
+    val hostDisplay: String,
+    val isHttps: Boolean,
+    val isE2eeActive: Boolean
+) {
+    val shortLabel: String
+        get() = when (kind) {
+            GatewayRouteKind.LAN -> "局域网直连".loc
+            GatewayRouteKind.TAILSCALE -> "Tailscale 专网".loc
+            GatewayRouteKind.CUSTOM -> "自定义节点".loc
+            GatewayRouteKind.E2EE_RELAY -> {
+                if (!relayNodeId.isNullOrBlank()) {
+                    if (isE2eeActive) "E2EE 中继 (%s)".loc(relayNodeId) else "云中继 (%s)".loc(relayNodeId)
+                } else {
+                    if (isE2eeActive) "E2EE 中继".loc else "云中继".loc
+                }
+            }
+            GatewayRouteKind.CLOUDFLARE_TUNNEL -> "Cloudflare 隧道".loc
+            GatewayRouteKind.PUBLIC_DIRECT -> if (isHttps) "公网 HTTPS".loc else "公网直连".loc
+        }
+
+    val securityLabel: String
+        get() = when {
+            isE2eeActive -> "E2EE 端到端加密".loc
+            kind == GatewayRouteKind.LAN -> if (isHttps) "局域网 TLS".loc else "局域网直连".loc
+            kind == GatewayRouteKind.TAILSCALE -> "WireGuard 专网加密".loc
+            isHttps -> "TLS 传输加密".loc
+            else -> "明文直连".loc
+        }
+}
+
+/**
+ * Typed IOException thrown when cleartext HTTP traffic targets a public host.
+ */
+class CleartextPublicHostException(val host: String) : java.io.IOException(
+    "公网地址 %s 不支持明文 HTTP，请开启 HTTPS / SSL 或改用局域网 / Tailscale".loc(host)
+)
+
+/**
+ * Strict cleartext enforcement interceptor compliant with Security Audit M-1.
+ * Ensures cleartext HTTP traffic is strictly limited to private LAN addresses
+ * (RFC 1918, loopback, .local, IPv6 ULA/link-local) and Tailscale virtual tunnel
+ * hosts (100.64.0.0/10, *.ts.net, fd7a:115c:a1e0::/48), matching iOS NetworkTransport.
+ * Public domain/IP HTTP traffic is rejected immediately.
+ */
+class LanCleartextSecurityInterceptor : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        val request = chain.request()
+        val url = request.url
+        if (!url.isHttps) {
+            val host = url.host
+            if (!ConnectionManager.isPrivateOrTailscaleHost(host)) {
+                throw CleartextPublicHostException(host)
+            }
+        }
+        return chain.proceed(request)
+    }
+}
+
+class ConnectionManager(private val context: Context) {
+    private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val httpConnectionPool = ConnectionPool()
+
+    // Short timeout for LAN probes so off-network Wi-Fi failover stays snappy;
+    // longer timeout for public HTTPS / cellular relay-pool discovery & cold TLS handshakes.
+    private val httpClient = OkHttpClient.Builder()
+        .connectionPool(httpConnectionPool)
+        .dns(CloudflareOptimizedDns)
+        .connectTimeout(1200, TimeUnit.MILLISECONDS)
+        .readTimeout(1200, TimeUnit.MILLISECONDS)
+        .writeTimeout(1200, TimeUnit.MILLISECONDS)
+        .addInterceptor(CloudflareEdgeFallbackInterceptor(httpConnectionPool))
+        .addInterceptor(LanCleartextSecurityInterceptor())
+        .build()
+
+    private val fastLanProbeClient = httpClient.newBuilder()
+        .connectTimeout(650, TimeUnit.MILLISECONDS)
+        .readTimeout(650, TimeUnit.MILLISECONDS)
+        .writeTimeout(650, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val vpnLanProbeClient = httpClient.newBuilder()
+        .connectTimeout(1000, TimeUnit.MILLISECONDS)
+        .readTimeout(1000, TimeUnit.MILLISECONDS)
+        .writeTimeout(1000, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val publicProbeClient = httpClient.newBuilder()
+        .connectTimeout(5500, TimeUnit.MILLISECONDS)
+        .readTimeout(5500, TimeUnit.MILLISECONDS)
+        .writeTimeout(5500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val probeLock = Any()
+    @Volatile private var inFlightProbe: CompletableDeferred<String?>? = null
+    private val lanProbeLock = Any()
+    @Volatile private var inFlightLanProbe: CompletableDeferred<Boolean>? = null
+    @Volatile private var lastFailedLanProbeAtMs: Long = 0L
+    @Volatile private var verifiedLanEndpointKey: String? = null
+    private val migrationLock = Any()
+    @Volatile private var lastFailedMigrationOrigin: String? = null
+    @Volatile private var lastFailedMigrationAtMs: Long = 0L
+
+    private val _endpointStatuses = MutableStateFlow<Map<String, EndpointHealthStatus>>(emptyMap())
+    val endpointStatuses: StateFlow<Map<String, EndpointHealthStatus>> = _endpointStatuses.asStateFlow()
+
+    private val _isProbing = MutableStateFlow(false)
+    val isProbing: StateFlow<Boolean> = _isProbing.asStateFlow()
+
+    private val _lastProbeTime = MutableStateFlow<Long?>(null)
+    val lastProbeTime: StateFlow<Long?> = _lastProbeTime.asStateFlow()
+
+    private var isMonitoring = false
+    private var lastWasCellular: Boolean? = null
+    private var lastWasWifi: Boolean? = null
+    private var lastHasVpn: Boolean? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val routeChangeListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
+    fun addOnRouteChangedListener(listener: (String) -> Unit) {
+        routeChangeListeners.add(listener)
+    }
+
+    fun removeOnRouteChangedListener(listener: (String) -> Unit) {
+        routeChangeListeners.remove(listener)
+    }
+
+    fun endpointStatus(urlString: String?): EndpointHealthStatus? {
+        val target = normalizedEndpointKey(urlString) ?: return null
+        val statuses = _endpointStatuses.value
+        val direct = urlString?.let { statuses[it] } ?: statuses[target]
+        if (direct != null) return direct
+        return statuses.entries.firstOrNull { normalizedEndpointKey(it.key) == target }?.value
+    }
+
+    fun isEndpointHealthy(urlString: String?): Boolean? {
+        return endpointStatus(urlString)?.isReachable
+    }
+
+    fun notifyRouteChanged(newUrl: String) {
+        val clean = newUrl.trim().trimEnd('/')
+        routeChangeListeners.forEach { it.invoke(clean) }
+    }
+
+    fun isVerifiedLanEndpoint(urlString: String?): Boolean {
+        val target = normalizedEndpointKey(urlString) ?: return false
+        val verified = verifiedLanEndpointKey ?: return false
+        return target == verified
+    }
+
+    fun clearVerifiedLanEndpoint() {
+        verifiedLanEndpointKey = null
+    }
+
+    /** Clears recent LAN probe failure cooldown when returning to foreground so walking back onto home Wi-Fi or toggling VPN re-checks LAN immediately. */
+    fun noteForegroundResume() {
+        lastFailedLanProbeAtMs = 0L
+    }
+
+    /** Resets cached endpoint health and detaches any in-flight probes when switching gateways. */
+    fun resetForGatewaySwitch() {
+        synchronized(probeLock) {
+            inFlightProbe?.complete(null)
+            inFlightProbe = null
+        }
+        synchronized(lanProbeLock) {
+            inFlightLanProbe?.complete(false)
+            inFlightLanProbe = null
+        }
+        synchronized(migrationLock) {
+            lastFailedMigrationOrigin = null
+            lastFailedMigrationAtMs = 0L
+        }
+        lastFailedLanProbeAtMs = 0L
+        clearVerifiedLanEndpoint()
+        _endpointStatuses.value = emptyMap()
+        _lastProbeTime.value = null
+        _isProbing.value = false
+    }
+
+    private fun failoverActiveLanRouteIfNeeded(prefs: PreferencesManager) {
+        if (!prefs.isPaired()) return
+        val active = prefs.gatewayBaseUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return
+        if (!isLanHost(extractHost(active))) return
+        val nonLanCustom = prefs.customServerUrl?.trim()?.trimEnd('/')?.takeIf {
+            it.isNotBlank() && !isLanHost(extractHost(it))
+        }
+        val nonLanSlot = prefs.lanServerUrl?.trim()?.trimEnd('/')?.takeIf {
+            it.isNotBlank() && !isLanHost(extractHost(it))
+        }
+        val nonLanCloud = prefs.primaryCloudUrl?.trim()?.trimEnd('/')?.takeIf {
+            it.isNotBlank() && !isLanHost(extractHost(it))
+        }
+        val fallback = nonLanCustom ?: nonLanSlot ?: nonLanCloud ?: return
+        if (!active.equals(fallback, ignoreCase = true)) {
+            prefs.gatewayBaseUrl = fallback
+            notifyRouteChanged(fallback)
+        }
+    }
+
+    fun startMonitoring(
+        prefs: PreferencesManager,
+        scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    ) {
+        if (isMonitoring) return
+        val cm = connectivityManager ?: return
+        isMonitoring = true
+        lastWasCellular = isCellular
+        lastWasWifi = isWifi
+        lastHasVpn = isVpnActive
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val cellular = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                val wifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                val vpn = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val now = System.currentTimeMillis()
+                val wasDirectWifi = (lastWasWifi == true) && (lastWasCellular != true)
+                val nowDirectWifi = wifi && !cellular
+                val vpnChanged = lastHasVpn != vpn
+                val transportChanged = (lastWasCellular != cellular) || (lastWasWifi != wifi) || vpnChanged
+                val probeStale = (now - (_lastProbeTime.value ?: 0L)) > 6000L
+                if (transportChanged) {
+                    lastWasCellular = cellular
+                    lastWasWifi = wifi
+                    lastHasVpn = vpn
+                    lastFailedLanProbeAtMs = 0L
+                    if (!nowDirectWifi && (wasDirectWifi || vpnChanged || !vpn)) {
+                        // Require fresh /healthz confirmation under the new non-Wi-Fi/VPN path
+                        // so stale Wi-Fi LAN reachability never stalls cellular proxy/Clash users.
+                        clearVerifiedLanEndpoint()
+                        failoverActiveLanRouteIfNeeded(prefs)
+                    }
+                }
+                if (hasInternet && (transportChanged || probeStale)) {
+                    Log.d("ConnectionManager", "Network capabilities update: cellular=$cellular, wifi=$wifi, vpn=$vpn, transportChanged=$transportChanged, probing...")
+                    scope.launch {
+                        probeEndpoints(prefs)
+                    }
+                }
+            }
+
+            override fun onAvailable(network: Network) {
+                val cellular = isCellular
+                val wifi = isWifi
+                val vpn = isVpnActive
+                val nowDirectWifi = wifi && !cellular
+                Log.d("ConnectionManager", "Network available: cellular=$cellular, wifi=$wifi, vpn=$vpn, probing...")
+                lastWasCellular = cellular
+                lastWasWifi = wifi
+                lastHasVpn = vpn
+                lastFailedLanProbeAtMs = 0L
+                if (!nowDirectWifi) {
+                    clearVerifiedLanEndpoint()
+                    if (!vpn) {
+                        failoverActiveLanRouteIfNeeded(prefs)
+                    }
+                }
+                scope.launch {
+                    probeEndpoints(prefs)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                Log.d("ConnectionManager", "Network lost, waiting for new interface...")
+                lastFailedLanProbeAtMs = 0L
+                clearVerifiedLanEndpoint()
+                scope.launch {
+                    delay(300)
+                    probeEndpoints(prefs)
+                }
+            }
+        }
+
+        networkCallback = callback
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            Log.d("ConnectionManager", "Default network callback registered successfully")
+        } catch (e: Exception) {
+            Log.w("ConnectionManager", "Failed to register default network callback: ${e.message}")
+        }
+
+        if (isConnectedToNetwork) {
+            scope.launch {
+                probeEndpoints(prefs)
+            }
+        }
+    }
+
+    fun stopMonitoring() {
+        if (!isMonitoring) return
+        networkCallback?.let {
+            try {
+                connectivityManager?.unregisterNetworkCallback(it)
+            } catch (_: Exception) {}
+        }
+        networkCallback = null
+        isMonitoring = false
+    }
+
+    val isCellular: Boolean
+        get() {
+            val net = connectivityManager?.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(net) ?: return false
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        }
+
+    val isWifi: Boolean
+        get() {
+            val net = connectivityManager?.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(net) ?: return false
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }
+
+    val isVpnActive: Boolean
+        get() {
+            val net = connectivityManager?.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(net) ?: return false
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+
+    /** True when on direct Wi-Fi / Ethernet without cellular transport (optimistic LAN probing allowed). */
+    val isDirectWifi: Boolean
+        get() = isWifi && !isCellular
+
+    /** True when LAN-only endpoints may be probed (direct Wi-Fi or active VPN tunnel such as Tailscale Subnet Router). */
+    val canProbeLan: Boolean
+        get() = isDirectWifi || isVpnActive
+
+    /** True on plain cellular without an active VPN tunnel, where RFC1918 LAN addresses must be skipped. */
+    val strictlyAvoidLan: Boolean
+        get() = !isDirectWifi && !isVpnActive
+
+    val isConnectedToNetwork: Boolean
+        get() {
+            val net = connectivityManager?.activeNetwork ?: return false
+            val caps = connectivityManager.getNetworkCapabilities(net) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+
+    fun describeEndpoint(
+        urlString: String,
+        cellular: Boolean = isCellular,
+        prefs: PreferencesManager? = null
+    ): String {
+        if (urlString.isBlank()) return if (cellular) "蜂窝网络".loc else "Wi-Fi"
+        val route = classifyRoute(
+            urlString = urlString,
+            lanUrl = prefs?.lanServerUrl,
+            customUrl = prefs?.customServerUrl,
+            isE2eeReady = prefs?.let { E2eeCrypto.isReady(it) } ?: false
+        )
+        if (route.kind == GatewayRouteKind.LAN) {
+            return if (cellular) "蜂窝网络 (VPN 局域网)".loc else "Wi-Fi 局域网直连".loc
+        }
+        return if (cellular) {
+            "蜂窝网络 (%s)".loc(route.shortLabel)
+        } else {
+            "Wi-Fi (%s)".loc(route.shortLabel)
+        }
+    }
+
+    suspend fun testSingleEndpoint(
+        urlString: String,
+        overrideClient: OkHttpClient? = null,
+        expectedGatewayId: String? = null
+    ): EndpointHealthStatus = withContext(Dispatchers.IO) {
+        val clean = urlString.trim().trimEnd('/')
+        if (clean.isBlank()) {
+            return@withContext EndpointHealthStatus(
+                urlString = urlString,
+                isReachable = false,
+                latencyMs = 0,
+                errorMessage = "无效地址".loc
+            )
+        }
+        val normalized = PreferencesManager.normalizeUrl(clean) ?: clean
+        val targetUrl = "$normalized/healthz"
+
+        val targetClient = overrideClient ?: if (isLanHost(extractHost(clean))) httpClient else publicProbeClient
+        val start = System.currentTimeMillis()
+        try {
+            val req = Request.Builder().url(targetUrl).build()
+            targetClient.newCall(req).execute().use { resp ->
+                val took = System.currentTimeMillis() - start
+                if (resp.isSuccessful) {
+                    E2eeCrypto.observeServerCapabilities(resp, resp.request.url.host)
+                    val body = resp.body?.string() ?: ""
+                    var platform: String? = null
+                    var gatewayId: String? = null
+                    try {
+                        val json = JSONObject(body)
+                        platform = json.optString("platform").takeIf { it.isNotBlank() }
+                            ?: json.optString("os").takeIf { it.isNotBlank() }
+                        gatewayId = json.optString("gateway_id").takeIf { it.isNotBlank() }
+                            ?: json.optString("e2ee_pub").takeIf { it.isNotBlank() }?.let {
+                                com.antigravity.mobile.data.model.GatewayProfileUtils.deriveGatewayId(it)
+                            }
+                    } catch (_: Exception) {}
+                    val expected = expectedGatewayId?.trim()?.takeIf { it.isNotEmpty() }
+                    if (expected != null && !gatewayId.isNullOrBlank() && gatewayId != expected) {
+                        return@use EndpointHealthStatus(
+                            urlString = urlString,
+                            isReachable = false,
+                            latencyMs = took,
+                            errorMessage = "网关身份不匹配".loc,
+                            platform = platform
+                        )
+                    }
+                    EndpointHealthStatus(
+                        urlString = urlString,
+                        isReachable = true,
+                        latencyMs = took,
+                        errorMessage = null,
+                        platform = platform
+                    )
+                } else {
+                    EndpointHealthStatus(
+                        urlString = urlString,
+                        isReachable = false,
+                        latencyMs = took,
+                        errorMessage = "HTTP ${resp.code}"
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            val took = System.currentTimeMillis() - start
+            EndpointHealthStatus(
+                urlString = urlString,
+                isReachable = false,
+                latencyMs = took,
+                errorMessage = e.message ?: "连接超时".loc
+            )
+        }
+    }
+
+    /**
+     * Discovers an active peer VPS relay node during initial pairing (before E2EE device keys
+     * are persisted) when the QR code's relay host returns HTTP 502/503 (`gateway_offline`)
+     * or fails transport.
+     */
+    suspend fun discoverPeerRelayForPairing(
+        failedUrl: String,
+        expectedGatewayId: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        RelayPoolResolver.discoverPeerRelayForPairing(
+            failedUrl = failedUrl,
+            httpClient = publicProbeClient,
+            probeEndpoint = { cand ->
+                testSingleEndpoint(cand, overrideClient = publicProbeClient, expectedGatewayId = expectedGatewayId)
+            }
+        )
+    }
+
+    /**
+     * Synchronous single-flight relay migration for OkHttp interceptors when an active cloud/relay
+     * endpoint fails with HTTP 502/503 (`gateway_offline`) or a network error.
+     * Deduplicates concurrent failures so only one thread queries `/api/relay/pool` and probes peers.
+     */
+    fun migrateUnreachableCloudBlocking(prefs: PreferencesManager, failedOrigin: String): String? {
+        val cleanFailed = failedOrigin.trim().trimEnd('/').lowercase()
+        if (cleanFailed.isEmpty() || !E2eeCrypto.isReady(prefs)) return null
+
+        synchronized(migrationLock) {
+            // Fast path: another thread already migrated away from cleanFailed.
+            val currentCloud = prefs.primaryCloudUrl?.trim()?.trimEnd('/')
+            if (!currentCloud.isNullOrBlank() &&
+                !currentCloud.equals(cleanFailed, ignoreCase = true) &&
+                !isLanHost(extractHost(currentCloud))
+            ) {
+                val curActive = prefs.gatewayBaseUrl?.trim()?.trimEnd('/')
+                if (curActive.isNullOrBlank() || curActive.equals(cleanFailed, ignoreCase = true)) {
+                    prefs.gatewayBaseUrl = currentCloud
+                }
+                return currentCloud
+            }
+
+            val now = System.currentTimeMillis()
+            if (lastFailedMigrationOrigin == cleanFailed && (now - lastFailedMigrationAtMs) < 10_000L) {
+                return null
+            }
+
+            val migratedUrl = try {
+                runBlocking(Dispatchers.IO) {
+                    RelayPoolResolver.resolveReachableCloudUrl(
+                        currentCloudUrl = cleanFailed,
+                        prefs = prefs,
+                        connectionManager = this@ConnectionManager,
+                        httpClient = publicProbeClient
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w("ConnectionManager", "Blocking relay migration failed for $cleanFailed: ${e.message}")
+                null
+            }
+
+            if (!migratedUrl.isNullOrBlank() && !migratedUrl.equals(cleanFailed, ignoreCase = true)) {
+                lastFailedMigrationOrigin = null
+                lastFailedMigrationAtMs = 0L
+                val cleanMigrated = migratedUrl.trim().trimEnd('/')
+                val oldBase = prefs.gatewayBaseUrl
+                prefs.primaryCloudUrl = cleanMigrated
+                if (extractHost(cleanMigrated).startsWith("r-")) {
+                    prefs.relayServerUrl = cleanMigrated
+                }
+                prefs.gatewayBaseUrl = cleanMigrated
+                Log.i("ConnectionManager", "Migrated cloud relay from $cleanFailed to $cleanMigrated")
+                if (!oldBase.equals(cleanMigrated, ignoreCase = true)) {
+                    notifyRouteChanged(cleanMigrated)
+                }
+                return cleanMigrated
+            }
+
+            lastFailedMigrationOrigin = cleanFailed
+            lastFailedMigrationAtMs = System.currentTimeMillis()
+            return null
+        }
+    }
+
+    /**
+     * Synchronous fast LAN fallback for OkHttp interceptors when a public cloud/tunnel endpoint
+     * returns HTTP 502/503/530 on direct Wi-Fi. Returns the reachable LAN base URL if elected, or null.
+     */
+    fun probeLanFastBlocking(prefs: PreferencesManager): String? {
+        if (!prefs.isPaired() || !isDirectWifi) return null
+        val lan = prefs.lanServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return null
+        if (!isLanHost(extractHost(lan))) return null
+        return try {
+            val switched = runBlocking(Dispatchers.IO) {
+                probeLanFastIfNeeded(prefs, force = true)
+            }
+            if (switched || isSameEndpoint(prefs.gatewayBaseUrl, lan)) lan else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Ultra-fast LAN-only pre-probe on direct Wi-Fi when the active gateway is not yet LAN.
+     * Intentionally skipped on cellular+VPN so ordinary proxy VPNs (Clash/v2rayNG) never stall foreground resume;
+     * cellular+VPN LAN promotion happens asynchronously via `probeEndpoints()`.
+     * Returns true if LAN answered HTTP 200 and `gatewayBaseUrl` switched to LAN.
+     */
+    suspend fun probeLanFastIfNeeded(prefs: PreferencesManager, force: Boolean = false): Boolean {
+        if (!prefs.isPaired()) return false
+        if (!isDirectWifi) return false
+        val lan = prefs.lanServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return false
+        if (isSameEndpoint(prefs.gatewayBaseUrl, lan)) return false
+        val now = System.currentTimeMillis()
+        if (!force && lastFailedLanProbeAtMs > 0L && (now - lastFailedLanProbeAtMs) < 30_000L) {
+            return false
+        }
+
+        val existing: CompletableDeferred<Boolean>?
+        val owned: CompletableDeferred<Boolean>?
+        synchronized(lanProbeLock) {
+            val current = inFlightLanProbe
+            if (current != null && !current.isCompleted) {
+                existing = current
+                owned = null
+            } else {
+                val created = CompletableDeferred<Boolean>()
+                inFlightLanProbe = created
+                existing = null
+                owned = created
+            }
+        }
+        if (existing != null) {
+            return existing.await()
+        }
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        val expectedGwId = GatewayProfileStore.sharedOrNull()?.activeProfile?.gatewayId
+        val deferred = owned!!
+        return try {
+            val status = testSingleEndpoint(
+                urlString = lan,
+                overrideClient = fastLanProbeClient,
+                expectedGatewayId = expectedGwId
+            )
+            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                deferred.complete(false)
+                return false
+            }
+            _endpointStatuses.value = _endpointStatuses.value + (status.urlString to status)
+            val switched = if (status.isReachable) {
+                lastFailedLanProbeAtMs = 0L
+                if (isLanHost(extractHost(lan))) {
+                    verifiedLanEndpointKey = normalizedEndpointKey(lan)
+                }
+                _lastProbeTime.value = System.currentTimeMillis()
+                status.platform?.takeIf { it.isNotBlank() }?.let { prefs.gatewayPlatform = it }
+                if (!prefs.deviceToken.isNullOrBlank() && !E2eeCrypto.isReady(prefs)) {
+                    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                        E2eeCrypto.silentUpgradeIfNeeded(lan, prefs, httpClient, connectionManager = this@ConnectionManager)
+                    }
+                }
+                val oldBase = prefs.gatewayBaseUrl
+                prefs.gatewayBaseUrl = lan
+                val changed = !isSameEndpoint(oldBase, lan)
+                if (changed) {
+                    notifyRouteChanged(lan)
+                }
+                changed
+            } else {
+                lastFailedLanProbeAtMs = System.currentTimeMillis()
+                if (isVerifiedLanEndpoint(lan)) {
+                    clearVerifiedLanEndpoint()
+                }
+                false
+            }
+            deferred.complete(switched)
+            switched
+        } catch (t: Throwable) {
+            deferred.complete(false)
+            false
+        } finally {
+            synchronized(lanProbeLock) {
+                if (inFlightLanProbe === deferred) {
+                    inFlightLanProbe = null
+                }
+            }
+        }
+    }
+
+    suspend fun probeEndpoints(prefs: PreferencesManager, forceLanProbe: Boolean = false): String? {
+        if (forceLanProbe) {
+            lastFailedLanProbeAtMs = 0L
+        }
+        val existing: CompletableDeferred<String?>?
+        val owned: CompletableDeferred<String?>?
+        synchronized(probeLock) {
+            val current = inFlightProbe
+            if (!forceLanProbe && current != null && !current.isCompleted) {
+                existing = current
+                owned = null
+            } else {
+                val created = CompletableDeferred<String?>()
+                inFlightProbe = created
+                existing = null
+                owned = created
+            }
+        }
+        if (existing != null) {
+            return existing.await()
+        }
+        val deferred = owned!!
+        return try {
+            val result = performProbeEndpoints(prefs, forceLanProbe = forceLanProbe)
+            deferred.complete(result)
+            result
+        } catch (t: Throwable) {
+            deferred.complete(prefs.gatewayBaseUrl)
+            throw t
+        } finally {
+            synchronized(probeLock) {
+                if (inFlightProbe === deferred) {
+                    inFlightProbe = null
+                }
+            }
+        }
+    }
+
+    private suspend fun performProbeEndpoints(
+        prefs: PreferencesManager,
+        forceLanProbe: Boolean = false
+    ): String? = withContext(Dispatchers.IO) {
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        val expectedGwId = GatewayProfileStore.sharedOrNull()?.activeProfile?.gatewayId
+        val isDirectWifiNow = isDirectWifi
+        val isVpnCellularNow = !isDirectWifiNow && isVpnActive
+        val nowMs = System.currentTimeMillis()
+        val lanInVpnCooldown = isVpnCellularNow &&
+            !forceLanProbe &&
+            lastFailedLanProbeAtMs > 0L &&
+            (nowMs - lastFailedLanProbeAtMs) < VPN_LAN_FAILURE_COOLDOWN_MS
+        val canProbeLanOnlyHost = isDirectWifiNow || (isVpnCellularNow && !lanInVpnCooldown)
+
+        // 三态智能路由候选集：
+        // - Wi-Fi 直连：乐观探活 LAN（命中立即短路）-> 自定义 -> 云端中继
+        // - 蜂窝 + VPN（如 Tailscale 子网路由 / WireGuard）：允许后台并发探活 LAN（1s 紧超时 + 60s 失败冷却 + gateway_id 校验）
+        // - 纯蜂窝（无 VPN）：跳过 RFC1918 LAN-only，但仍允许任意栏位里的 Tailscale (100.64/10) 或公网地址
+        val endpointsToTest = mutableListOf<String>()
+        val seenKeys = HashSet<String>()
+        fun addCandidateIfAllowed(raw: String?) {
+            val ep = raw?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return
+            val key = normalizedEndpointKey(ep) ?: return
+            val isLanOnly = isLanHost(extractHost(ep))
+            if (isLanOnly && !canProbeLanOnlyHost) return
+            if (seenKeys.add(key)) {
+                endpointsToTest.add(ep)
+            }
+        }
+
+        val lan = prefs.lanServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+        val custom = prefs.customServerUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+        val cloud = prefs.primaryCloudUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+
+        addCandidateIfAllowed(lan)
+        val cleanLan = lan?.takeIf { ep ->
+            val key = normalizedEndpointKey(ep)
+            key != null && seenKeys.contains(key)
+        }
+        addCandidateIfAllowed(custom)
+        addCandidateIfAllowed(cloud)
+        if (endpointsToTest.isEmpty() && !prefs.gatewayBaseUrl.isNullOrBlank()) {
+            addCandidateIfAllowed(prefs.gatewayBaseUrl)
+        }
+
+        if (endpointsToTest.isEmpty()) return@withContext null
+
+        _isProbing.value = true
+        try {
+            val distinctEndpoints = endpointsToTest.distinct()
+            val results = mutableListOf<EndpointHealthStatus>()
+            coroutineScope {
+                val channel = kotlinx.coroutines.channels.Channel<EndpointHealthStatus>(distinctEndpoints.size)
+                val jobs = distinctEndpoints.map { url ->
+                    val override = if (isVpnCellularNow && isLanHost(extractHost(url))) vpnLanProbeClient else null
+                    launch {
+                        channel.send(
+                            testSingleEndpoint(
+                                urlString = url,
+                                overrideClient = override,
+                                expectedGatewayId = expectedGwId
+                            )
+                        )
+                    }
+                }
+                var received = 0
+                while (received < distinctEndpoints.size) {
+                    val status = channel.receive()
+                    results.add(status)
+                    received++
+                    // LAN short-circuit: preferred LAN slot wins on Wi-Fi or verified VPN subnet route,
+                    // so elect immediately instead of waiting up to 5.5s for a slow cloud endpoint.
+                    if (cleanLan != null && status.isReachable && isSameEndpoint(status.urlString, cleanLan)) {
+                        jobs.forEach { it.cancel() }
+                        break
+                    }
+                }
+                channel.close()
+            }
+
+            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                return@withContext null
+            }
+
+            val lanOnlyResults = results.filter { isLanHost(extractHost(it.urlString)) }
+            if (lanOnlyResults.isNotEmpty()) {
+                val reachableLan = lanOnlyResults.firstOrNull { it.isReachable }
+                if (reachableLan != null) {
+                    lastFailedLanProbeAtMs = 0L
+                    verifiedLanEndpointKey = normalizedEndpointKey(reachableLan.urlString)
+                } else {
+                    lastFailedLanProbeAtMs = System.currentTimeMillis()
+                    clearVerifiedLanEndpoint()
+                }
+            }
+
+            val map = results.associateBy { it.urlString }
+            _endpointStatuses.value = _endpointStatuses.value + map
+            _lastProbeTime.value = System.currentTimeMillis()
+
+            val reachable = results.filter { it.isReachable }
+
+            // Extract and update gateway platform from reachable endpoints
+            reachable.firstOrNull { !it.platform.isNullOrBlank() }?.platform?.let { plat ->
+                prefs.gatewayPlatform = plat
+            }
+
+            // Silent legacy-to-E2EE key negotiation for pre-1.2.5 paired devices (zero user interaction)
+            if (!prefs.deviceToken.isNullOrBlank() && !E2eeCrypto.isReady(prefs) && reachable.isNotEmpty()) {
+                val reachableBase = reachable.first().urlString
+                val upgradeClient = if (isLanHost(extractHost(reachableBase))) httpClient else publicProbeClient
+                E2eeCrypto.silentUpgradeIfNeeded(reachableBase, prefs, upgradeClient, connectionManager = this@ConnectionManager)
+            }
+
+            // Stateless multi-VPS pool auto-discovery when all known endpoints are unreachable
+            val seedCloudUrl = prefs.primaryCloudUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() && !isPrivateOrTailscaleHost(extractHost(it)) }
+                ?: prefs.gatewayBaseUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() && !isPrivateOrTailscaleHost(extractHost(it)) }
+            if (reachable.isEmpty() && E2eeCrypto.isReady(prefs) && !seedCloudUrl.isNullOrBlank()) {
+                val migratedUrl = RelayPoolResolver.resolveReachableCloudUrl(
+                    currentCloudUrl = seedCloudUrl,
+                    prefs = prefs,
+                    connectionManager = this@ConnectionManager,
+                    httpClient = publicProbeClient
+                )
+                if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                    return@withContext null
+                }
+                if (!migratedUrl.isNullOrBlank()) {
+                    val cleanMigrated = migratedUrl.trim().trimEnd('/')
+                    val oldBase = prefs.gatewayBaseUrl
+                    prefs.primaryCloudUrl = cleanMigrated
+                    if (extractHost(cleanMigrated).startsWith("r-")) {
+                        prefs.relayServerUrl = cleanMigrated
+                    }
+                    prefs.gatewayBaseUrl = cleanMigrated
+                    _endpointStatuses.value = _endpointStatuses.value + (
+                        cleanMigrated to EndpointHealthStatus(
+                            urlString = cleanMigrated,
+                            isReachable = true,
+                            latencyMs = 0L
+                        )
+                    )
+                    if (!oldBase.equals(cleanMigrated, ignoreCase = true)) {
+                        notifyRouteChanged(cleanMigrated)
+                    }
+                    return@withContext cleanMigrated
+                }
+            }
+
+            // Self-heal: if primaryCloudUrl is missing, discover it from /api/v1/auth/endpoints on reachable gateway
+            if (prefs.primaryCloudUrl.isNullOrBlank() && reachable.isNotEmpty()) {
+                val token = prefs.deviceToken?.trim()?.takeIf { it.isNotBlank() }
+                for (ep in reachable) {
+                    if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                        return@withContext null
+                    }
+                    val cleanBase = ep.urlString.trim().trimEnd('/')
+                    val probeUrl = "$cleanBase/api/v1/auth/endpoints"
+                    val epClient = if (isLanHost(extractHost(cleanBase))) httpClient else publicProbeClient
+                    try {
+                        val reqBuilder = Request.Builder().url(probeUrl).get()
+                        if (token != null) {
+                            reqBuilder.header("Authorization", "Bearer $token")
+                        }
+                        epClient.newCall(reqBuilder.build()).execute().use { resp ->
+                            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                                return@withContext null
+                            }
+                            if (resp.isSuccessful) {
+                                applyAdvertisedCloudUrl(
+                                    rawHeader = resp.header("X-Antigravity-Cloud-URL"),
+                                    prefs = prefs,
+                                    connectionManager = this@ConnectionManager
+                                )
+                                if (prefs.primaryCloudUrl.isNullOrBlank()) {
+                                    val bodyStr = resp.body?.string().orEmpty()
+                                    val json = JSONObject(bodyStr)
+                                    val eps = json.optJSONArray("endpoints")
+                                    if (eps != null) {
+                                        for (i in 0 until eps.length()) {
+                                            val item = eps.optJSONObject(i) ?: continue
+                                            val type = item.optString("type").trim().lowercase()
+                                            val epUrl = item.optString("url").trim().trimEnd('/')
+                                            if ((type == "cloudflare" || type == "relay") &&
+                                                isValidAdvertisedCloudUrl(epUrl, prefs)
+                                            ) {
+                                                prefs.primaryCloudUrl = epUrl
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                    if (!prefs.primaryCloudUrl.isNullOrBlank()) {
+                        break
+                    }
+                }
+            }
+
+            val effectiveCloud = prefs.primaryCloudUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: cloud
+
+            // 智能路由选举：
+            // 顺序：局域网（Wi-Fi / VPN 已验证子网路由 / 或非 LAN-only 如 Tailscale） -> 自定义 -> 主域名兜底
+            var selected: String? = null
+
+            // 1. 局域网槽位（可达即胜出）
+            if (cleanLan != null) {
+                if (reachable.any { isSameEndpoint(it.urlString, cleanLan) }) {
+                    selected = cleanLan
+                }
+            }
+
+            // 2. 自定义（已配置且在线）
+            if (selected == null && custom != null) {
+                if (reachable.any { isSameEndpoint(it.urlString, custom) }) {
+                    selected = custom
+                }
+            }
+
+            // 3. 主域名（最终兜底）
+            if (selected == null && effectiveCloud != null) {
+                val cloudIsLan = isLanHost(extractHost(effectiveCloud))
+                if (!cloudIsLan || canProbeLanOnlyHost) {
+                    selected = reachable.firstOrNull { isSameEndpoint(it.urlString, effectiveCloud) }?.urlString ?: effectiveCloud
+                }
+            }
+
+            if (selected != null) {
+                if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) {
+                    return@withContext null
+                }
+                val oldBase = prefs.gatewayBaseUrl
+                prefs.gatewayBaseUrl = selected
+                if (!oldBase.equals(selected, ignoreCase = true)) {
+                    routeChangeListeners.forEach { it.invoke(selected) }
+                }
+                return@withContext selected
+            }
+            return@withContext prefs.gatewayBaseUrl
+        } finally {
+            _isProbing.value = false
+        }
+    }
+
+    suspend fun testGatewayStatus(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("网关地址为空".loc))
+
+        val normalized = PreferencesManager.normalizeUrl(clean) ?: clean
+        val statusUrl = "$normalized/gateway/status"
+
+        val start = System.currentTimeMillis()
+        val prefs = PreferencesManager(context)
+        try {
+            val req = Request.Builder().url(statusUrl).build()
+            httpClient.newCall(req).execute().use { resp ->
+                val took = System.currentTimeMillis() - start
+                if (resp.isSuccessful) {
+                    E2eeCrypto.observeServerCapabilities(resp, resp.request.url.host)
+                    val body = resp.body?.string() ?: ""
+                    var pidInfo = ""
+                    try {
+                        val json = JSONObject(body)
+                        val upstream = json.optJSONObject("upstream")
+                        val pid = upstream?.optInt("pid", 0) ?: 0
+                        if (pid > 0) pidInfo = " PID $pid ·"
+                        val platform = json.optString("platform").takeIf { it.isNotBlank() }
+                            ?: json.optString("os").takeIf { it.isNotBlank() }
+                        if (!platform.isNullOrBlank()) {
+                            prefs.gatewayPlatform = platform
+                        }
+                    } catch (_: Exception) {}
+
+                    val ifaceDesc = describeEndpoint(clean)
+                    Result.success("连接成功:%1\$s %2\$dms (%3\$s)".loc(pidInfo, took, ifaceDesc))
+                } else {
+                    // Fallback to /healthz
+                    val healthUrl = statusUrl.replace("/gateway/status", "/healthz")
+                    val healthReq = Request.Builder().url(healthUrl).build()
+                    httpClient.newCall(healthReq).execute().use { hResp ->
+                        val took2 = System.currentTimeMillis() - start
+                        if (hResp.isSuccessful) {
+                            E2eeCrypto.observeServerCapabilities(hResp, hResp.request.url.host)
+                            val hBody = hResp.body?.string() ?: ""
+                            try {
+                                val hJson = JSONObject(hBody)
+                                val platform = hJson.optString("platform").takeIf { it.isNotBlank() }
+                                    ?: hJson.optString("os").takeIf { it.isNotBlank() }
+                                if (!platform.isNullOrBlank()) {
+                                    prefs.gatewayPlatform = platform
+                                }
+                            } catch (_: Exception) {}
+                            val ifaceDesc = describeEndpoint(clean)
+                            Result.success("网关在线 (%1\$dms · %2\$s)".loc(took2, ifaceDesc))
+                        } else {
+                            Result.failure(RuntimeException("网关响应异常 (HTTP %d)".loc(resp.code)))
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val took = System.currentTimeMillis() - start
+            val desc = e.message ?: "连接失败".loc
+            if (desc.contains("SSL") || desc.contains("cert")) {
+                Result.failure(RuntimeException("SSL握手失败，网关默认使用 HTTP 协议".loc))
+            } else {
+                Result.failure(RuntimeException("$desc (${took}ms)"))
+            }
+        }
+    }
+
+    companion object {
+        private const val VPN_LAN_FAILURE_COOLDOWN_MS = 60_000L
+
+        fun normalizedEndpointKey(raw: String?): String? {
+            val trimmed = raw?.trim()?.trimEnd('/')?.lowercase() ?: return null
+            return trimmed.takeIf { it.isNotEmpty() }
+        }
+
+        fun extractRelayNodeId(host: String): String? {
+            val clean = extractHost(host)
+            if (clean.isEmpty()) return null
+            val parts = clean.split('.')
+            if (parts.size < 4 || !parts[0].startsWith("r-")) return null
+            val candidate = parts[1].lowercase()
+            val reserved = setOf("mgy", "relay", "ctl", "dispatcher", "www", "api")
+            if (candidate in reserved || candidate.length !in 2..8) return null
+            if (!candidate.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return null
+            return candidate
+        }
+
+        fun classifyRoute(
+            urlString: String,
+            lanUrl: String? = null,
+            customUrl: String? = null,
+            isE2eeReady: Boolean = false
+        ): GatewayRouteDescriptor {
+            val trimmed = urlString.trim().trimEnd('/')
+            val uri = try {
+                URI(if (!trimmed.contains("://")) "http://$trimmed" else trimmed)
+            } catch (_: Exception) {
+                null
+            }
+            val cleanHost = (uri?.host ?: extractHost(trimmed)).trim().trim('[', ']').lowercase()
+            val port = uri?.port ?: -1
+            val hostDisplay = when {
+                cleanHost.isEmpty() -> trimmed
+                port > 0 -> if (cleanHost.contains(':')) "[$cleanHost]:$port" else "$cleanHost:$port"
+                else -> cleanHost
+            }
+            val scheme = uri?.scheme?.lowercase().orEmpty()
+            val isHttps = scheme == "https" || scheme == "wss"
+            val targetKey = normalizedEndpointKey(trimmed)
+            val matchesLan = targetKey != null && targetKey == normalizedEndpointKey(lanUrl)
+            val matchesCustom = targetKey != null && targetKey == normalizedEndpointKey(customUrl)
+            val isRelay = E2eeCrypto.isRelayHost(cleanHost)
+            val isE2eeActive = isHttps && isE2eeReady && isRelay
+
+            val kind: GatewayRouteKind
+            val relayNodeId: String?
+            when {
+                matchesLan || isLanHost(cleanHost) -> {
+                    kind = GatewayRouteKind.LAN
+                    relayNodeId = null
+                }
+                isTailscaleHost(cleanHost) -> {
+                    kind = GatewayRouteKind.TAILSCALE
+                    relayNodeId = null
+                }
+                matchesCustom -> {
+                    kind = GatewayRouteKind.CUSTOM
+                    relayNodeId = null
+                }
+                isRelay -> {
+                    kind = GatewayRouteKind.E2EE_RELAY
+                    relayNodeId = extractRelayNodeId(cleanHost)
+                }
+                else -> {
+                    kind = GatewayRouteKind.PUBLIC_DIRECT
+                    relayNodeId = null
+                }
+            }
+
+            return GatewayRouteDescriptor(
+                kind = kind,
+                relayNodeId = relayNodeId,
+                hostDisplay = hostDisplay,
+                isHttps = isHttps,
+                isE2eeActive = isE2eeActive
+            )
+        }
+
+        fun extractHost(urlString: String): String {
+            return try {
+                val uri = URI(if (!urlString.contains("://")) "http://$urlString" else urlString)
+                uri.host ?: urlString
+            } catch (_: Exception) {
+                urlString
+            }.trim().trim('[', ']').lowercase()
+        }
+
+        private fun isValidIpv6Chars(value: String): Boolean =
+            value.isNotEmpty() && value.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
+
+        private fun isTailscaleIpv6(clean: String): Boolean {
+            val noZone = clean.substringBefore('%')
+            return noZone.startsWith("fd7a:115c:a1e0:") && isValidIpv6Chars(noZone)
+        }
+
+        private fun isPrivateLanIpv6(clean: String): Boolean {
+            val noZone = clean.substringBefore('%')
+            if (!noZone.contains(':') || isTailscaleIpv6(noZone) || !isValidIpv6Chars(noZone)) {
+                return false
+            }
+            val firstGroup = noZone.substringBefore(':')
+            if (firstGroup.isEmpty() || firstGroup.length > 4) return false
+            val firstHextet = firstGroup.toIntOrNull(16) ?: return false
+            // ULA fc00::/7 or Link-Local fe80::/10
+            return (firstHextet and 0xFE00) == 0xFC00 || (firstHextet and 0xFFC0) == 0xFE80
+        }
+
+        fun isLanHost(host: String): Boolean {
+            val clean = host.trim().trim('[', ']').lowercase()
+            if (clean == "127.0.0.1" || clean == "localhost" || clean == "::1" || clean.endsWith(".local")) {
+                return true
+            }
+            if (clean.startsWith("192.168.") || clean.startsWith("10.") || clean.startsWith("127.")) {
+                return true
+            }
+            if (clean.startsWith("172.")) {
+                val parts = clean.split(".")
+                if (parts.size >= 2) {
+                    val second = parts[1].toIntOrNull() ?: 0
+                    if (second in 16..31) return true
+                }
+            }
+            if (isPrivateLanIpv6(clean)) {
+                return true
+            }
+            return false
+        }
+
+        fun isRelayHost(host: String): Boolean = false
+
+        fun isTailscaleHost(host: String): Boolean {
+            val clean = host.trim().trim('[', ']').lowercase()
+            if (clean == "ts.net" || clean.endsWith(".ts.net")) return true
+            if (clean.startsWith("100.")) {
+                val parts = clean.split(".")
+                if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
+                    val second = parts[1].toIntOrNull() ?: -1
+                    if (second in 64..127) return true
+                }
+            }
+            if (isTailscaleIpv6(clean)) return true
+            return false
+        }
+
+        /**
+         * Returns true when [host] is a local/private LAN host or a Tailscale WireGuard tunnel host,
+         * matching iOS `NetworkTransport.isLocalOrPrivateHost`. Cleartext HTTP is permitted exclusively
+         * for these private addresses.
+         */
+        fun isPrivateOrTailscaleHost(host: String): Boolean = isLanHost(host) || isTailscaleHost(host)
+
+        fun isTrustedEndpoint(urlString: String, info: PairingInfo, usedBase: String): Boolean {
+            val trimmed = urlString.trim()
+            val isHttps = trimmed.startsWith("https://", ignoreCase = true)
+            val isHttp = trimmed.startsWith("http://", ignoreCase = true)
+            if (!isHttps && !isHttp) return false
+
+            val host = extractHost(trimmed)
+            if (host.isBlank()) return false
+            val clean = host.trim('[', ']').lowercase()
+            if (isHttp && !isPrivateOrTailscaleHost(clean)) {
+                return false
+            }
+
+            val allowed = mutableSetOf<String>()
+            allowed.add(info.host.trim('[', ']').lowercase())
+            info.lanHost?.takeIf { it.isNotBlank() }?.let { allowed.add(it.trim('[', ']').lowercase()) }
+            info.ddnsHost?.takeIf { it.isNotBlank() }?.let { allowed.add(it.trim('[', ']').lowercase()) }
+            info.relayHost?.takeIf { it.isNotBlank() }?.let { allowed.add(it.trim('[', ']').lowercase()) }
+
+            val usedHost = extractHost(usedBase).trim('[', ']').lowercase()
+            if (usedHost.isNotBlank()) allowed.add(usedHost)
+
+            if (allowed.contains(clean)) return true
+            if (isHttps && clean.endsWith(".antigravity.internal")) {
+                return true
+            }
+            val parts = clean.split(".")
+            if (isHttps && parts.size >= 3) {
+                val parentSuffix = "." + parts.drop(1).joinToString(".")
+                if (allowed.any { it.endsWith(parentSuffix) }) return true
+            }
+            return isPrivateOrTailscaleHost(clean)
+        }
+
+        fun isSameEndpoint(url1: String?, url2: String?): Boolean {
+            if (url1.isNullOrBlank() || url2.isNullOrBlank()) return false
+            return url1.trim().trimEnd('/') == url2.trim().trimEnd('/')
+        }
+
+        /**
+         * Validates an advertised public cloud/relay URL (from X-Antigravity-Cloud-URL or /api/v1/auth/endpoints),
+         * mirroring iOS NetworkTransport.isValidAdvertisedCloudURL to prevent untrusted origin hijacking.
+         */
+        fun isValidAdvertisedCloudUrl(
+            raw: String,
+            prefs: PreferencesManager?,
+            trustedByE2ee: Boolean = false
+        ): Boolean {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return false
+            val uri = try {
+                URI(trimmed)
+            } catch (_: Exception) {
+                return false
+            }
+            if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+            if (uri.userInfo != null) return false
+            val host = uri.host?.trim('[', ']')?.lowercase().orEmpty()
+            if (host.isEmpty() || isLanHost(host) || isTailscaleHost(host)) return false
+
+            if (trustedByE2ee || RelayPoolResolver.isPoolDomainHost(host)) {
+                return true
+            }
+
+            val configuredHosts = buildSet {
+                if (prefs != null) {
+                    listOfNotNull(
+                        prefs.gatewayBaseUrl,
+                        prefs.primaryCloudUrl,
+                        prefs.lanServerUrl,
+                        prefs.customServerUrl,
+                        prefs.relayServerUrl
+                    ).forEach { rawEp ->
+                        val h = extractHost(rawEp)
+                        if (h.isNotEmpty()) add(h)
+                    }
+                }
+            }
+            if (configuredHosts.contains(host)) {
+                return true
+            }
+            val parts = host.split(".")
+            if (parts.size >= 3) {
+                val parentSuffix = "." + parts.drop(1).joinToString(".")
+                if (configuredHosts.any { it.endsWith(parentSuffix) }) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Silently hot-updates primaryCloudUrl when a trusted paired gateway advertises a migrated cloud/relay URL.
+         * Also syncs gatewayBaseUrl when the device is currently using the previous cloud/relay endpoint
+         * (while never clobbering active LAN, Tailscale, or user-configured custom routes).
+         */
+        fun applyAdvertisedCloudUrl(
+            rawHeader: String?,
+            prefs: PreferencesManager,
+            trustedByE2ee: Boolean = false,
+            connectionManager: ConnectionManager? = null
+        ) {
+            val clean = rawHeader?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return
+            if (!isValidAdvertisedCloudUrl(clean, prefs, trustedByE2ee = trustedByE2ee)) return
+            val host = extractHost(clean)
+            if (host.startsWith("r-")) {
+                E2eeCrypto.markHostRequiresE2ee(host)
+                if (prefs.relayServerUrl?.trim()?.trimEnd('/') != clean) {
+                    prefs.relayServerUrl = clean
+                }
+            }
+            val current = prefs.primaryCloudUrl?.trim()?.trimEnd('/')
+            if (current != clean) {
+                prefs.primaryCloudUrl = clean
+            }
+            val active = prefs.gatewayBaseUrl?.trim()?.trimEnd('/')
+            if (!active.isNullOrBlank() && !active.equals(clean, ignoreCase = true)) {
+                val activeHost = extractHost(active)
+                val custom = prefs.customServerUrl?.trim()?.trimEnd('/')
+                val isUsingOldCloud = (!current.isNullOrBlank() && active.equals(current, ignoreCase = true)) ||
+                    (!isLanHost(activeHost) &&
+                        !isTailscaleHost(activeHost) &&
+                        !active.equals(custom, ignoreCase = true) &&
+                        (isRelayHost(activeHost) || RelayPoolResolver.isOfficialOrPoolHost(activeHost)))
+                if (isUsingOldCloud) {
+                    val newRequiresE2ee = isRelayHost(host)
+                    if (!newRequiresE2ee || E2eeCrypto.isReady(prefs)) {
+                        prefs.gatewayBaseUrl = clean
+                        connectionManager?.notifyRouteChanged(clean)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,193 @@
+// 子代理可见性。
+//
+// 父会话每次 invoke_subagent 在步骤流里产生一个 INVOKE_SUBAGENT 步骤，其 results[i].conversationId 指向子会话
+// （子会话本身就是普通会话）。运行状态不在父会话里，由网关从会话列表快照补全后随流下发（stream 的 subagents[]）。
+//
+//   - 消息流里：在调用位置为每个子代理显示一张卡片（状态图标 / 角色 / 类型），点击进入子会话（只读）
+//   - 底部浮层：只列仍在运行的子代理，可单独关停；结束或被关停后自动收起，不占位
+//   - 子会话：只读（隐藏输入栏，换成提示条），返回回到父会话
+// 关停走 POST /gateway/subagent/stop，网关只接受子代理会话，不会误停主会话。
+
+const SubagentManager = {
+  list: [], // 网关补全后的子代理（含 status / stepCount）
+  byId: new Map(),
+  parentId: "", // 非空说明当前会话本身是子代理
+  role: "",
+
+  // 用 stream / messages 响应里的 subagents、parentConversationId、subagentRole 同步状态
+  sync(data) {
+    const list = data && Array.isArray(data.subagents) ? data.subagents : [];
+    this.list = list;
+    this.byId = new Map(list.map((s) => [s.conversationId, s]));
+    this.parentId = (data && typeof data.parentConversationId === "string" ? data.parentConversationId : "").trim();
+    this.role = (data && data.subagentRole) || "";
+    this.renderFloating();
+    this.applyReadOnly(data && data.status === "CASCADE_RUN_STATUS_RUNNING");
+  },
+
+  reset() {
+    this.sync(null);
+  },
+
+  statusOf(conversationId) {
+    const s = this.byId.get(conversationId);
+    return s ? s.status || "" : "";
+  },
+
+  renderFloating() {
+    // Antigravity Web Parity: keep bottom chat stack free of bulky subagent cards;
+    // running subagents are surfaced via the compact header pill and active tasks detail sheet.
+    const card = document.getElementById("subagents-card");
+    if (card) {
+      card.classList.add("hidden");
+      card.replaceChildren();
+    }
+    window.ActiveTasksPage?.sync?.();
+  },
+
+  // 子代理会话只读：隐藏输入栏，显示提示条（运行中可关停）
+  applyReadOnly(isRunning) {
+    const view = document.getElementById("view-chat");
+    const bar = document.getElementById("subagent-bar");
+    const readOnly = !!this.parentId;
+    view?.classList.toggle("subagent-readonly", readOnly);
+    // 子会话没有列表标题时，导航栏显示它的角色
+    const titleEl = document.getElementById("chat-title-text");
+    if (readOnly && this.role && titleEl && (!titleEl.textContent || titleEl.textContent === "会话详情")) {
+      titleEl.textContent = this.role;
+    }
+    if (!bar) return;
+    bar.classList.toggle("hidden", !readOnly);
+    if (!readOnly) {
+      bar.replaceChildren();
+      return;
+    }
+    bar.innerHTML = `<div class="subagent-bar-text"><div class="subagent-bar-title">子代理会话 · 只读</div>${this.role ? `<div class="subagent-bar-role">${escapeHtml(this.role)}</div>` : ""}</div>
+      ${isRunning ? '<button type="button" class="subagent-bar-stop" data-act="stop-self" data-feature="subagents">关停</button>' : ""}`;
+  },
+
+  async stop(conversationId) {
+    if (!conversationId) return;
+    const ok = await window.AgyModal.confirm({
+      title: typeof t === "function" ? t("关停这个子代理？") : "关停这个子代理？",
+      message: typeof t === "function" ? t("它正在进行的工作会被中断，已完成的内容会保留。") : "它正在进行的工作会被中断，已完成的内容会保留。",
+      confirmLabel: typeof t === "function" ? t("确认关停") : "确认关停",
+      cancelLabel: typeof t === "function" ? t("保留运行") : "保留运行",
+      danger: true,
+    });
+    if (!ok) return;
+    triggerHaptic("medium");
+    // 乐观收起：立刻从运行列表里去掉，失败时按 conversationId 精准还原，避免覆盖并发推送
+    const prevItem = this.byId.get(conversationId) ? { ...this.byId.get(conversationId) } : null;
+    this.list = this.list.map((s) => (s.conversationId === conversationId ? { ...s, status: "done" } : s));
+    this.byId = new Map(this.list.map((s) => [s.conversationId, s]));
+    this.renderFloating();
+    try {
+      await postGatewayJson("/gateway/subagent/stop", { conversationId });
+    } catch (err) {
+      if (prevItem) {
+        const idx = this.list.findIndex((s) => s.conversationId === conversationId);
+        if (idx >= 0) {
+          this.list = this.list.map((s) => (s.conversationId === conversationId ? { ...prevItem } : s));
+          this.byId = new Map(this.list.map((s) => [s.conversationId, s]));
+        }
+      }
+      this.renderFloating();
+      showToast("关停子代理失败：" + (err.message || "请稍后重试"), 3200);
+    }
+  },
+
+  // 返回目标：子代理或搜索直达的 /btw 旁路会话回到父会话，其余回到列表
+  backHash() {
+    if (this.parentId) return `#c=${this.parentId}`;
+    const active = typeof activeCascadeId === "string" ? activeCascadeId : "";
+    const btwParent = active && window._sideQuestionBackParent && window._sideQuestionBackParent[active];
+    if (btwParent && btwParent !== active) return `#c=${btwParent}`;
+    return "#";
+  },
+};
+
+function subagentDisplayName(s) {
+  const role = (s.role || "").trim();
+  if (role) return role;
+  const type = (s.typeName || "").trim();
+  if (type) return type;
+  return String(s.conversationId || "").slice(0, 8);
+}
+
+function subagentStatusText(status) {
+  return status === "running" ? "运行中" : status === "gone" ? "已清理" : status === "done" ? "已结束" : "";
+}
+
+function subagentRequestedTier(s) {
+  const raw = (s && s.modelTier ? String(s.modelTier) : "").trim();
+  if (!raw) return "";
+  return raw.replace(/^MODEL_TIER_/i, "").replace(/_/g, " ").trim().toLowerCase();
+}
+
+function subagentModelBadge(s) {
+  const rt = (s && s.runtimeModel ? String(s.runtimeModel) : "").trim();
+  if (rt) {
+    const compact = typeof formatFullNameToCompact === "function" ? formatFullNameToCompact(rt) : rt;
+    return compact.replace("· Orchestrator", "· Orch") || rt;
+  }
+  const tier = subagentRequestedTier(s);
+  if (!tier) return "";
+  return tier.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+// 消息流里的内联卡片（由 chat.js generateItemHtml 调用）
+function buildSubagentCardHtml(sub) {
+  const status = SubagentManager.statusOf(sub.conversationId) || "";
+  const live = SubagentManager.byId.get(sub.conversationId) || {};
+  const merged = { ...sub, ...live, runtimeModel: live.runtimeModel || sub.runtimeModel };
+  const name = subagentDisplayName(merged);
+  const metaParts = [];
+  if (merged.typeName && merged.typeName !== name) metaParts.push(merged.typeName);
+  const modelBadge = subagentModelBadge(merged);
+  if (modelBadge) metaParts.push(modelBadge);
+  if (status && status !== "done") metaParts.push(subagentStatusText(status));
+  if (status === "running" && live.stepCount) metaParts.push(`${live.stepCount} 步`);
+  const icon =
+    status === "running"
+      ? '<div class="ios-spinner subagent-icon-spin"></div>'
+      : status === "gone"
+      ? '<span class="subagent-icon gone">?</span>'
+      : '<span class="subagent-icon done">✓</span>';
+  const clickable = status !== "gone";
+  return `<button type="button" class="subagent-card" data-id="${escapeHtml(sub.conversationId)}" ${clickable ? "" : "disabled"}>
+    ${icon}
+    <span class="subagent-main"><span class="subagent-name">${escapeHtml(name)}</span>${metaParts.length ? `<span class="subagent-meta">${escapeHtml(metaParts.join(" · "))}</span>` : ""}</span>
+    ${clickable ? '<svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 1 7 7 1 13"></polyline></svg>' : ""}
+  </button>`;
+}
+
+function initSubagents() {
+  document.getElementById("messages-stream")?.addEventListener("click", (e) => {
+    const card = e.target.closest(".subagent-card");
+    if (!card || card.disabled) return;
+    const id = card.getAttribute("data-id");
+    if (!id) return;
+    const live = SubagentManager.byId.get(id);
+    if (live && (live.status === "running" || (live.typeName || "").toLowerCase().includes("browser")) && window.Phase3?.openSubagentDetail) {
+      window.Phase3.openSubagentDetail(live);
+    } else {
+      navigateTo(`#c=${id}`);
+    }
+  });
+  document.getElementById("subagents-card")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-id");
+    if (btn.getAttribute("data-act") === "open" && id) {
+      const live = SubagentManager.byId.get(id) || { conversationId: id, status: "running" };
+      if (window.Phase3?.openSubagentDetail) window.Phase3.openSubagentDetail(live);
+      else navigateTo(`#c=${id}`);
+    } else if (btn.getAttribute("data-act") === "stop") {
+      SubagentManager.stop(id);
+    }
+  });
+  document.getElementById("subagent-bar")?.addEventListener("click", (e) => {
+    if (e.target.closest('[data-act="stop-self"]')) SubagentManager.stop(activeCascadeId);
+  });
+}
