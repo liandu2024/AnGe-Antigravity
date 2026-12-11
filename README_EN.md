@@ -27,22 +27,31 @@
 
 ![Unified Control Center](docs/screenshots/control-center.png)
 
-### Mobile Responsive Workbench & Gateway Admin Console
+### Mobile Unified Workbench
 
 <table>
   <tr>
-    <td align="center" width="38%">
-      <img src="docs/screenshots/mobile-workbench.png" alt="Mobile Responsive Workbench" width="280" />
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-home.png" alt="Mobile Home & Tasks" width="260" />
       <br />
-      <sub>Unified Mobile Workbench (compact <code>^ turn v</code> nav, roaming drafts, context ring)</sub>
+      <sub>Mobile Home & Task List (installable as <code>AnGe-Gravity</code> Home Screen app)</sub>
     </td>
-    <td align="center" width="62%">
-      <img src="docs/screenshots/admin-console.png" alt="Gateway Admin Console /admin" />
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-workbench.png" alt="Mobile Conversation Workbench" width="260" />
       <br />
-      <sub>Standalone <code>/admin</code> Gateway Console (LAN discovery, reverse-proxy URL hot-reload, QR pairing)</sub>
+      <sub>Mobile Conversation View (compact <code>^ turn v</code> nav, roaming drafts, context ring)</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-control-center.png" alt="Mobile Unified Control Center" width="260" />
+      <br />
+      <sub>Mobile Control Center (account quotas, token stats, AI translation, appearance)</sub>
     </td>
   </tr>
 </table>
+
+### Gateway Admin Console (`/admin`)
+
+![Gateway Admin Console /admin](docs/screenshots/admin-console.png)
 
 ---
 

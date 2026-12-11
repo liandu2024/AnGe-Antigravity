@@ -27,22 +27,31 @@
 
 ![统一设置中心](docs/screenshots/control-center.png)
 
-### 移动端自适应工作台与网关配置台
+### 移动端统一工作台（手机端自适应）
 
 <table>
   <tr>
-    <td align="center" width="38%">
-      <img src="docs/screenshots/mobile-workbench.png" alt="移动端自适应工作台" width="280" />
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-home.png" alt="移动端首页与任务列表" width="260" />
       <br />
-      <sub>移动端统一工作台（紧凑 <code>^ 轮次 v</code> 导航、跨端草稿箱、上下文仪表）</sub>
+      <sub>移动端首页与任务列表（支持一键添加到主屏幕 <code>AnGe-Gravity</code>）</sub>
     </td>
-    <td align="center" width="62%">
-      <img src="docs/screenshots/admin-console.png" alt="网关配置台 /admin" />
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-workbench.png" alt="移动端对话工作台" width="260" />
       <br />
-      <sub>独立 <code>/admin</code> 网关配置台（私网探测、反代地址热更新、扫码配对）</sub>
+      <sub>移动端对话工作台（紧凑 <code>^ 轮次 v</code> 导航、跨端草稿箱、上下文仪表）</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/mobile-control-center.png" alt="移动端统一设置中心" width="260" />
+      <br />
+      <sub>移动端统一设置中心（额度监控、Token 统计、AI 辅助、外观与提醒）</sub>
     </td>
   </tr>
 </table>
+
+### 网关配置台（`/admin`）
+
+![网关配置台 /admin](docs/screenshots/admin-console.png)
 
 ---
 
