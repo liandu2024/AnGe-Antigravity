@@ -666,3 +666,202 @@ function makeSandbox(opts = {}) {
 	}
 }
 
+func TestDesktopDraftsMobileFilePickerFocusRecoveryInNode(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+
+class MockStorage {
+  constructor() { this._m = new Map(); }
+  getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }
+  setItem(k, v) { this._m.set(k, String(v)); }
+  removeItem(k) { this._m.delete(k); }
+}
+
+const docListeners = new Map();
+const winListeners = new Map();
+const timers = [];
+
+let canceledAnims = 0;
+let sheetStuck = true;
+let openDialogExists = false;
+const rootAttrs = new Map([["data-base-ui-inert", ""], ["aria-hidden", "true"]]);
+const mockRoot = {
+  hasAttribute: (k) => rootAttrs.has(k),
+  getAttribute: (k) => rootAttrs.has(k) ? rootAttrs.get(k) : null,
+  removeAttribute: (k) => rootAttrs.delete(k),
+};
+const stuckSheet = {
+  getAnimations: () => sheetStuck ? [{ cancel() { canceledAnims++; } }] : [],
+  closest: () => null,
+};
+
+let blurCount = 0;
+let focusCount = 0;
+const mockComposer = {
+  nodeType: 1,
+  contains(node) { return node === mockComposer || node === mockEditor; },
+  querySelector(sel) { return (sel.includes("contenteditable") || sel.includes("data-lexical-editor")) ? mockEditor : null; },
+  closest() { return null; },
+};
+const mockEditor = {
+  nodeType: 1,
+  tagName: "DIV",
+  isContentEditable: true,
+  isConnected: true,
+  textContent: "",
+  innerText: "",
+  contains(node) { return node === mockEditor; },
+  closest(sel) {
+    if (sel.includes("surface-composer")) return mockComposer;
+    return null;
+  },
+  blur() {
+    blurCount++;
+    if (sandbox.document.activeElement === mockEditor) sandbox.document.activeElement = mockBody;
+  },
+  focus() {
+    focusCount++;
+    sandbox.document.activeElement = mockEditor;
+  },
+};
+const mockBody = { tagName: "BODY", appendChild() {}, removeChild() {}, contains() { return false; }, closest() { return null; } };
+
+const sandbox = {
+  console,
+  Date,
+  setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; },
+  clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; },
+  setInterval: () => 0,
+  clearInterval: () => {},
+  URLSearchParams, TextEncoder, TextDecoder, Headers,
+  Uint8Array, Uint32Array, DataView, ArrayBuffer,
+  Storage: MockStorage,
+  StorageEvent: class {},
+  WebSocket: class { close() {} },
+  navigator: { maxTouchPoints: 5, userAgent: "iPhone" },
+  matchMedia: (q) => ({ matches: q.includes("pointer: coarse") }),
+  location: { pathname: "/c/test-mobile-upload", search: "", protocol: "http:", host: "127.0.0.1:58900" },
+  history: { pushState: () => {}, replaceState: () => {} },
+  document: {
+    readyState: "complete",
+    hidden: false,
+    visibilityState: "visible",
+    head: { appendChild: () => {} },
+    body: mockBody,
+    documentElement: null,
+    activeElement: mockBody,
+    getElementById: (id) => (id === "root" ? mockRoot : null),
+    querySelector: (sel) => {
+      if (sel.includes("data-lexical-editor") || sel.includes("contenteditable")) return mockEditor;
+      if (sel.includes("chat-composer") || sel.includes("agent-input-box") || sel.includes("surface-composer")) return mockComposer;
+      if (sel.includes("not([data-closed])")) return openDialogExists ? {} : null;
+      if (sel.includes("data-ending-style")) return sheetStuck ? stuckSheet : null;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel.includes("data-ending-style")) return sheetStuck ? [stuckSheet] : [];
+      return [];
+    },
+    addEventListener: (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    },
+    createElement: () => ({
+      setAttribute: () => {}, addEventListener: () => {}, style: {}, dataset: {},
+      classList: { add(){}, remove(){}, toggle(){} },
+    }),
+  },
+  MutationObserver: class { observe() {} },
+  requestAnimationFrame: (fn) => fn(),
+  localStorage: new MockStorage(),
+  sessionStorage: new MockStorage(),
+  crypto: { randomUUID: () => "11111111-2222-3333-4444-555555555555" },
+  fetch: async () => ({ ok: true, status: 200, json: async () => ({ drafts: [] }) }),
+  addEventListener: (ev, fn) => {
+    if (!winListeners.has(ev)) winListeners.set(ev, []);
+    winListeners.get(ev).push(fn);
+  },
+};
+sandbox.window = sandbox;
+vm.runInNewContext(src, sandbox);
+
+const api = sandbox.window.__MGY_DESKTOP_DRAFTS__;
+assert.strictEqual(typeof api.unstickClosedMobileSheets, "function");
+
+// 1. Open dialog guard: if a real open dialog exists, inert on #root must NOT be stripped.
+openDialogExists = true;
+api.unstickClosedMobileSheets(true);
+assert.strictEqual(canceledAnims, 1, "must cancel animation on stuck closed sheet");
+assert.strictEqual(rootAttrs.has("data-base-ui-inert"), true, "must preserve #root inert while an open dialog exists");
+
+// 2. No open dialog + stuck closed sheet => cancels animation AND clears #root inert/aria-hidden fallback.
+openDialogExists = false;
+api.unstickClosedMobileSheets(true);
+assert.strictEqual(canceledAnims, 2);
+assert.strictEqual(rootAttrs.has("data-base-ui-inert"), false, "must clear stuck data-base-ui-inert when no open dialog exists");
+assert.strictEqual(rootAttrs.has("aria-hidden"), false, "must clear stuck aria-hidden when no open dialog exists");
+
+// 3. Simulate mobile file-picker click + return with Base UI non-gesture zombie focus on editor.
+api.onMobileFilePickerClicked();
+sandbox.document.activeElement = mockEditor; // Base UI finalFocus programmatically focused editor
+api.onMobileFilePickerReturned("change");
+for (const t of timers.slice()) {
+  if (!t.cleared) t.fn();
+}
+assert.ok(blurCount >= 1, "post-return timer must blur non-gesture zombie focus on editor");
+assert.strictEqual(sandbox.document.activeElement, mockBody, "editor must be blurred so next tap fires fresh native focus");
+
+// 4. Simulate user tapping editor while still zombie-focused (before timers fired):
+//    pointerdown records zombie state -> trusted click runs blur + focus cycle!
+blurCount = 0;
+focusCount = 0;
+api.onMobileFilePickerClicked();
+api.onMobileFilePickerReturned("change");
+sandbox.document.activeElement = mockEditor; // zombie focused before tap
+for (const fn of (docListeners.get("pointerdown") || [])) {
+  fn({ target: mockEditor, isTrusted: true, preventDefault(){}, stopPropagation(){}, stopImmediatePropagation(){} });
+}
+for (const fn of (docListeners.get("click") || [])) {
+  fn({ target: mockEditor, isTrusted: true, preventDefault(){}, stopPropagation(){}, stopImmediatePropagation(){} });
+}
+assert.strictEqual(blurCount, 1, "trusted click on zombie-focused editor must blur first");
+assert.strictEqual(focusCount, 1, "trusted click on zombie-focused editor must immediately refocus inside gesture");
+assert.strictEqual(sandbox.document.activeElement, mockEditor);
+
+// 5. Simulate healthy tap (editor was NOT focused before pointerdown, native tap focuses it before click):
+//    must NOT needlessly blur+refocus and cause caret flicker!
+blurCount = 0;
+focusCount = 0;
+api.onMobileFilePickerClicked();
+api.onMobileFilePickerReturned("change");
+sandbox.document.activeElement = mockBody; // clean unfocused state before tap
+for (const fn of (docListeners.get("pointerdown") || [])) {
+  fn({ target: mockEditor, isTrusted: true, preventDefault(){}, stopPropagation(){}, stopImmediatePropagation(){} });
+}
+sandbox.document.activeElement = mockEditor; // browser focused editor natively during tap
+for (const fn of (docListeners.get("click") || [])) {
+  fn({ target: mockEditor, isTrusted: true, preventDefault(){}, stopPropagation(){}, stopImmediatePropagation(){} });
+}
+assert.strictEqual(blurCount, 0, "healthy fresh tap must NOT trigger redundant blur");
+assert.strictEqual(focusCount, 0, "healthy fresh tap must NOT trigger redundant focus");
+
+process.stdout.write("OK");
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("mobile file-picker focus recovery test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected node output: %q", string(out))
+	}
+}
+

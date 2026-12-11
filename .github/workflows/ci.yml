@@ -31,18 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # The PWA scripts are plain <script defer> files with no build step, so a syntax error
-      # anywhere silently disables the whole file in the browser. Node is preinstalled on ubuntu-latest.
+      # Embedded web & desktop overlay scripts have no build step, so a syntax error
+      # anywhere silently disables the file in the browser. Node is preinstalled on ubuntu-latest.
       - name: Syntax check web scripts
         run: |
           set -e
-          for f in web/js/*.js web/sw.js; do
+          for f in web/js/*.js web/sw.js web/admin.js internal/proxy/*.js; do
             echo "node --check $f"
             node --check "$f"
           done
-
-      - name: Test web markdown renderer
-        run: node --test web/media_render_test.mjs
 
   android:
     runs-on: ubuntu-latest

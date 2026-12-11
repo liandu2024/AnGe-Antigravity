@@ -732,3 +732,64 @@ func TestConnectRPC_PayloadDriftResilienceContract(t *testing.T) {
 		t.Errorf("isInternal model must be excluded from picker")
 	}
 }
+
+func TestHandleSendUserCascadeMessage_NormalizesProceedArtifactComments(t *testing.T) {
+	var (
+		mu           sync.Mutex
+		capturedBody map[string]interface{}
+	)
+	p := newContractMockProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/SendUserCascadeMessage") {
+			var body map[string]interface{}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			capturedBody = body
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	// Legacy client sending protobuf-es oneof `{scope: {case: "fullFile", value: {}}}` + numeric approvalStatus + bare path
+	legacyPayload := `{
+		"cascadeId": "cid-proceed-1",
+		"items": [],
+		"artifactComments": [{
+			"artifactUri": "/Users/demo/brain/egm_lite_checklist.md",
+			"scope": {"case": "fullFile", "value": {}},
+			"approvalStatus": 1,
+			"comment": ""
+		}]
+	}`
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+		strings.NewReader(legacyPayload),
+	)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	comments, ok := capturedBody["artifactComments"].([]interface{})
+	if !ok || len(comments) != 1 {
+		t.Fatalf("expected 1 artifactComment, got %#v", capturedBody["artifactComments"])
+	}
+	ac, _ := comments[0].(map[string]interface{})
+	if _, hasScope := ac["scope"]; hasScope {
+		t.Fatalf("legacy protobuf-es wrapper field 'scope' must be stripped, got %#v", ac)
+	}
+	if _, hasFullFile := ac["fullFile"].(map[string]interface{}); !hasFullFile {
+		t.Fatalf("expected canonical ProtoJSON fullFile:{}, got %#v", ac)
+	}
+	if ac["approvalStatus"] != "ARTIFACT_APPROVAL_STATUS_APPROVED" {
+		t.Fatalf("expected ARTIFACT_APPROVAL_STATUS_APPROVED, got %#v", ac["approvalStatus"])
+	}
+	if uri, _ := ac["artifactUri"].(string); !strings.HasPrefix(uri, "file://") {
+		t.Fatalf("expected file:// URI prefix, got %q", uri)
+	}
+}

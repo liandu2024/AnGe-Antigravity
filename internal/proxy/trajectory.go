@@ -99,6 +99,8 @@ func isArtifactApproval(status interface{}) bool {
 type CascadeMessagesMetaResponse struct {
 	CascadeID               string            `json:"cascadeId"`
 	Status                  string            `json:"status"`
+	HasRunningTasks         bool              `json:"hasRunningTasks,omitempty"`
+	HasRunningSubagents     bool              `json:"hasRunningSubagents,omitempty"`
 	Title                   string            `json:"title,omitempty"`
 	TurnOutline             []TurnOutlineItem `json:"turnOutline,omitempty"`
 	ContextMeter            *ContextMeterItem `json:"contextMeter,omitempty"`
@@ -190,6 +192,10 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	hasNonDaemonTasks := HasActiveNonDaemonTasks(details.RunningTasks)
+	if !details.HasError && (details.HasRunningSubagents || hasNonDaemonTasks || hasActiveInProgressStep(details.Steps)) {
+		details.Status = "CASCADE_RUN_STATUS_RUNNING"
+	}
 	if !isMetaOnly {
 		details.AllMessages = p.enrichSubagentMessages(details.AllMessages)
 		registerTrajectorySubagentLinks(cascadeID, details.ParentConversation, details.Subagents, details.AllMessages)
@@ -237,6 +243,8 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 		respBytes, err := json.Marshal(CascadeMessagesMetaResponse{
 			CascadeID:               cascadeID,
 			Status:                  details.Status,
+			HasRunningTasks:         hasNonDaemonTasks,
+			HasRunningSubagents:     details.HasRunningSubagents,
 			Title:                   details.Title,
 			TurnOutline:             details.TurnOutline,
 			ContextMeter:            sanitizeContextMeterForClient(details.ContextMeter),

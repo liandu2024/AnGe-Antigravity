@@ -2,12 +2,12 @@
   "id": "/",
   "name": "AnGe-Gravity",
   "short_name": "AnGe-Gravity",
-  "description": "AnGe-Gravity AI Agent workbench and mobile client",
+  "description": "AnGe-Gravity AI Agent Workbench",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fafafa",
-  "theme_color": "#fafafa",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "lang": "en",
   "categories": ["utilities", "productivity", "developer"],
   "icons": [
@@ -37,10 +37,10 @@
   ],
   "shortcuts": [
     {
-      "name": "New Task",
+      "name": "New Conversation",
       "short_name": "New",
-      "description": "Create and start a new AI task",
-      "url": "/?action=new",
+      "description": "Open AnGe-Gravity and start a new conversation",
+      "url": "/",
       "icons": [{ "src": "/icons/icon-192.png?v=6", "sizes": "192x192" }]
     }
   ],
@@ -50,14 +50,14 @@
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "AnGe-Gravity Mobile Console"
+      "label": "AnGe-Gravity Mobile Workbench"
     },
     {
       "src": "/icons/icon-512.png?v=6",
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "AnGe-Gravity Desktop Console"
+      "label": "AnGe-Gravity Desktop Workbench"
     }
   ]
 }

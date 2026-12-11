@@ -72,7 +72,17 @@
     logMetaTr: (tr, req, cacheHits) => `${tr}/${req} translated` + (cacheHits ? ` (${cacheHits} cached)` : ""),
     hookReady: "Hook Ready",
     hookPending: "Hook Inactive",
-    peekTip: "Double-click to toggle original / translated"
+    peekTip: "Double-click to toggle original / translated",
+    artBtnTranslate: "Translate",
+    artBtnTranslating: "Translating...",
+    artBtnOriginal: "Original",
+    artBtnTipTranslate: "Translate document",
+    artBtnTipOriginal: "Show original document",
+    artBtnTipCancel: "Cancel translation",
+    artNoTranslatable: "No foreign text to translate",
+    artEngineUnavail: "Configure a translation engine in Settings first",
+    artTranslateFailed: "Translation failed, please retry",
+    artPartialTimeout: "Some sections timed out; showing completed translations"
   } : IS_TR ? {
     btnLabel: "AI Çeviri",
     modalTitle: "AI Yardım ve Çeviri Günlükleri",
@@ -136,7 +146,17 @@
     logMetaTr: (tr, req, cacheHits) => `${tr}/${req} çevrildi` + (cacheHits ? ` (${cacheHits} önbellek)` : ""),
     hookReady: "Kanca Hazır",
     hookPending: "Kanca Etkin Değil",
-    peekTip: "Özgün / çeviri arasında geçiş yapmak için çift tıklayın"
+    peekTip: "Özgün / çeviri arasında geçiş yapmak için çift tıklayın",
+    artBtnTranslate: "Çevir",
+    artBtnTranslating: "Çevriliyor...",
+    artBtnOriginal: "Özgün",
+    artBtnTipTranslate: "Belgeyi çevir",
+    artBtnTipOriginal: "Özgün belgeyi göster",
+    artBtnTipCancel: "Çeviriyi iptal et",
+    artNoTranslatable: "Çevrilecek yabancı metin yok",
+    artEngineUnavail: "Önce ayarlardan çeviri motoru yapılandırın",
+    artTranslateFailed: "Çeviri başarısız, tekrar deneyin",
+    artPartialTimeout: "Bazı bölümler zaman aşımına uğradı; tamamlananlar gösteriliyor"
   } : IS_JA ? {
     btnLabel: "AI 翻訳",
     modalTitle: "AI アシスト・翻訳ログ",
@@ -200,7 +220,17 @@
     logMetaTr: (tr, req, cacheHits) => `訳 ${tr}/${req}` + (cacheHits ? ` (キャッシュ ${cacheHits})` : ""),
     hookReady: "フック有効",
     hookPending: "フック未登録",
-    peekTip: "ダブルクリックで原文・訳文を切替"
+    peekTip: "ダブルクリックで原文・訳文を切替",
+    artBtnTranslate: "翻訳",
+    artBtnTranslating: "翻訳中…",
+    artBtnOriginal: "原文",
+    artBtnTipTranslate: "ドキュメントを翻訳",
+    artBtnTipOriginal: "原文を表示",
+    artBtnTipCancel: "翻訳を中止",
+    artNoTranslatable: "翻訳対象のテキストはありません",
+    artEngineUnavail: "先に設定で翻訳エンジンを構成してください",
+    artTranslateFailed: "翻訳に失敗しました。再試行してください",
+    artPartialTimeout: "一部の段落がタイムアウトしました。完了分を表示しています"
   } : IS_ZH_HANT ? {
     btnLabel: "AI 翻譯",
     modalTitle: "AI 輔助與翻譯日誌",
@@ -264,7 +294,17 @@
     logMetaTr: (tr, req, cacheHits) => `譯 ${tr}/${req}` + (cacheHits ? ` (快取 ${cacheHits})` : ""),
     hookReady: "Hook 已就緒",
     hookPending: "Hook 未註冊",
-    peekTip: "雙擊切換原文 / 譯文"
+    peekTip: "雙擊切換原文 / 譯文",
+    artBtnTranslate: "翻譯",
+    artBtnTranslating: "翻譯中…",
+    artBtnOriginal: "原文",
+    artBtnTipTranslate: "翻譯目前文件",
+    artBtnTipOriginal: "切回原文",
+    artBtnTipCancel: "取消翻譯",
+    artNoTranslatable: "目前文件無需翻譯",
+    artEngineUnavail: "請先在設定中心配置翻譯引擎",
+    artTranslateFailed: "翻譯失敗，請重試",
+    artPartialTimeout: "部分段落翻譯逾時，已顯示已完成部分"
   } : {
     btnLabel: "AI 翻译",
     modalTitle: "AI 辅助与翻译日志",
@@ -328,7 +368,17 @@
     logMetaTr: (tr, req, cacheHits) => `译 ${tr}/${req}` + (cacheHits ? ` (缓存 ${cacheHits})` : ""),
     hookReady: "Hook 已就绪",
     hookPending: "Hook 未注册",
-    peekTip: "双击切换原文 / 译文"
+    peekTip: "双击切换原文 / 译文",
+    artBtnTranslate: "翻译",
+    artBtnTranslating: "翻译中…",
+    artBtnOriginal: "原文",
+    artBtnTipTranslate: "翻译当前文档",
+    artBtnTipOriginal: "切回原文",
+    artBtnTipCancel: "取消翻译",
+    artNoTranslatable: "当前文档无需翻译",
+    artEngineUnavail: "请先在设置中心配置翻译引擎",
+    artTranslateFailed: "翻译失败，请重试",
+    artPartialTimeout: "部分段落翻译超时，已显示已完成部分"
   };
 
   const state = {
@@ -491,12 +541,14 @@
       .trim();
   }
 
+  const RE_PROSE_LABEL_WORD = /^(?:[A-Z][a-z]{2,}(?:-[a-z]{2,})*[:;!?]?|[A-Z]{3,12}:)$/;
+
   function needsTranslation(raw, targetLang) {
     const t = String(raw || "").trim();
     if (!t || t.length < 4 || t.length > 2400) return false;
     if (isEnglishTarget(targetLang)) return false;
     if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) return false;
-    if (!t.includes(" ") && (t.startsWith("/") || t.includes("/Users/") || t.includes("C:\\") || /[._/:\\]/.test(t))) return false;
+    if (!t.includes(" ") && !RE_PROSE_LABEL_WORD.test(t) && (t.startsWith("/") || t.includes("/Users/") || t.includes("C:\\") || /[._/:\\-]/.test(t))) return false;
     if (looksLikeShellCommand(t)) return false;
 
     const prose = stripNonProseTokens(t);
@@ -705,7 +757,10 @@
       applyStatusPayload(data);
       state.loaded = true;
       updateFooterButtonDot();
-      restoreDisabledTranslations(prevLang !== effectiveTargetLang());
+      const langChanged = prevLang !== effectiveTargetLang();
+      restoreDisabledTranslations(langChanged);
+      if (langChanged) resetAllArtifactViewTranslations();
+      mountArtifactViewTranslateButtons();
       syncTranslationObserver();
       if (isDomTranslationActive()) {
         scheduleDomScan();
@@ -772,7 +827,7 @@
     newConvoKickTimers.push(setTimeout(() => maybeKickTitleSync(true), 14000));
   }
 
-  async function callTranslateAPI(sourceModule, kind, items, force) {
+  async function callTranslateAPI(sourceModule, kind, items, force, signal) {
     const lang = effectiveTargetLang();
     if (!items || !items.length) return {};
     const payload = {
@@ -783,12 +838,14 @@
       force: !!force,
       items: items.map((it) => ({ id: it.id, kind: kind, text: it.text }))
     };
-    const res = await fetch("/gateway/ai-assist/translate", {
+    const fetchOpts = {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
-    });
+    };
+    if (signal) fetchOpts.signal = signal;
+    const res = await fetch("/gateway/ai-assist/translate", fetchOpts);
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     return (data && data.translations) ? data.translations : {};
@@ -817,12 +874,6 @@
     state.translatedTextNodes.add(node);
     if (node.nodeValue !== finalVal) {
       node.nodeValue = finalVal;
-    }
-    if (parent) {
-      parent.removeAttribute("title");
-      if (!hadTitle && !parent.getAttribute("data-mgy-tip") && orig && orig !== tr) {
-        parent.setAttribute("data-mgy-tip", orig);
-      }
     }
   }
 
@@ -875,10 +926,6 @@
 
     while (blk.firstChild) blk.removeChild(blk.firstChild);
     blk.appendChild(frag);
-    blk.removeAttribute("title");
-    if (!hadTitle && origPlainText && origPlainText !== (blk.textContent || "").trim()) {
-      blk.setAttribute("data-mgy-tip", origPlainText);
-    }
     state.blockOrigMap.set(blk, {
       origNodes: entry.origNodes,
       origSerialized: entry.origSerialized,
@@ -1328,11 +1375,8 @@
       trBody = document.createElement("div");
       trBody.setAttribute("data-mgy-thought-body", "1");
       trBody.setAttribute("data-mgy-ai-ui", "1");
-      trBody.setAttribute("data-mgy-tip", L.peekTip);
       trBody.style.cssText = "display:none;font-family:inherit;font-size:var(--text-compact, calc(0.8125rem * var(--app-font-scale, 1)));line-height:1.65;white-space:pre-wrap;word-break:break-word;cursor:text;";
-      sourceRoot.removeAttribute("title");
-      if (!sourceRoot.getAttribute("data-mgy-tip")) sourceRoot.setAttribute("data-mgy-tip", L.peekTip);
-      // Silent double-click peek to toggle original/translated without cluttering UI with buttons
+      // Silent double-click peek to toggle original/translated without cluttering UI with hover popups
       const togglePeek = (ev) => {
         const curLang = effectiveTargetLang();
         const curParas = extractThoughtParagraphs(sourceRoot);
@@ -1709,6 +1753,1235 @@
     }
   }
 
+  // ---- Artifact Document View Manual Translate / Original Toggle ([data-testid="artifact-view"]) ----
+
+  const ART_INLINE_FMT_TAGS = new Set(["STRONG", "EM", "B", "I", "MARK", "DEL", "S"]);
+  const ART_BLOCK_CHILD_TAGS = new Set([
+    "P", "DIV", "UL", "OL", "LI", "PRE", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR",
+    "H1", "H2", "H3", "H4", "H5", "H6", "HR", "SECTION", "ARTICLE", "FORM"
+  ]);
+  function isArtifactNestedBlockChild(el) {
+    if (!el || el.nodeType !== 1 || !ART_BLOCK_CHILD_TAGS.has(el.tagName)) return false;
+    if (el.tagName === "DIV") {
+      if (el.classList && (el.classList.contains("inline-flex") || el.classList.contains("inline-block") || el.classList.contains("inline"))) {
+        return false;
+      }
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        try {
+          const disp = window.getComputedStyle(el).display || "";
+          if (disp.startsWith("inline")) return false;
+        } catch (_) {}
+      }
+    }
+    return true;
+  }
+  const ART_PROTECTED_SEL = 'pre, code, kbd, samp, var, svg, button, textarea, input, select, script, style, .katex, .katex-display, .mermaid, .monaco-editor, [data-mgy-ai-ui="1"], [contenteditable="true"]';
+  const ART_CHUNK_MAX_ITEMS = 4;
+  const ART_CHUNK_MAX_CHARS = 2400;
+  const ART_CHUNK_CONCURRENCY = 2;
+  const ART_REQ_TIMEOUT_MS = 28000;
+  const ART_MAX_CONSECUTIVE_FAILURES = 3;
+  const ART_TRANSLATE_ICON_SVG = `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>`;
+
+  const artifactViewStates = new WeakMap();
+  const activeArtifactViews = new Set();
+
+  function ensureArtifactTranslateStyles() {
+    if (document.getElementById("mgy-desktop-art-tr-css")) return;
+    const st = document.createElement("style");
+    st.id = "mgy-desktop-art-tr-css";
+    st.textContent = `
+      @keyframes mgyArtTrSpin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .mgy-art-tr-btn {
+        position: relative;
+        z-index: 2;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: calc(26px * var(--app-font-scale, 1));
+        padding: 0 9px;
+        margin-right: 0;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted-foreground, var(--mgy-ink-2, #71717a));
+        font-family: inherit;
+        font-size: var(--text-xs, calc(0.75rem * var(--app-font-scale, 1)));
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        flex: 0 0 auto;
+        cursor: pointer;
+        user-select: none;
+        touch-action: manipulation;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
+        transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.34, 1.32, 0.64, 1);
+      }
+      .mgy-art-tr-btn > * {
+        pointer-events: none;
+      }
+      .mgy-art-tr-ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 auto;
+      }
+      .mgy-art-tr-btn:hover:not(:disabled):not(.is-disabled) {
+        background: var(--secondary, rgba(148, 163, 184, 0.14));
+        color: var(--foreground, inherit);
+      }
+      .mgy-art-tr-btn:active:not(:disabled):not(.is-disabled) {
+        transform: scale(0.96);
+      }
+      .mgy-art-tr-btn:disabled,
+      .mgy-art-tr-btn.is-disabled {
+        opacity: 0.42;
+        color: var(--muted-foreground, var(--mgy-ink-3, #a1a1aa));
+        background: transparent;
+        border-color: transparent;
+        cursor: not-allowed;
+        transform: none;
+      }
+      .mgy-art-tr-btn.is-active {
+        color: var(--primary, var(--mgy-accent, #0f766e));
+        border-color: color-mix(in srgb, var(--primary, var(--mgy-accent, #0f766e)) 34%, transparent);
+        background: color-mix(in srgb, var(--primary, var(--mgy-accent, #0f766e)) 10%, transparent);
+      }
+      .mgy-art-tr-btn.is-loading {
+        color: var(--foreground, inherit);
+        background: var(--secondary, rgba(148, 163, 184, 0.14));
+      }
+      .mgy-art-tr-spin {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        border: 1.6px solid currentColor;
+        border-top-color: transparent;
+        display: inline-block;
+        flex: 0 0 auto;
+        animation: mgyArtTrSpin 680ms linear infinite;
+      }
+      .mgy-art-tr-fallback-bar {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--border, rgba(148, 163, 184, 0.18));
+        flex: 0 0 auto;
+      }
+      .mgy-art-tr-toast {
+        position: fixed;
+        z-index: 99985;
+        padding: 6px 11px;
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--popover, var(--mgy-surface, #1e293b));
+        color: var(--popover-foreground, var(--mgy-ink, #edf2f7));
+        border: 1px solid var(--border, rgba(148, 179, 218, 0.28));
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+        font-family: inherit;
+        font-size: var(--text-xs, calc(0.75rem * var(--app-font-scale, 1)));
+        line-height: 1.35;
+        pointer-events: none;
+        white-space: nowrap;
+        opacity: 0;
+        transform: translateY(-4px);
+        transition: opacity 150ms ease, transform 150ms ease;
+      }
+      .mgy-art-tr-toast.is-open {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mgy-art-tr-spin { animation: none !important; }
+        .mgy-art-tr-btn, .mgy-art-tr-toast { transition: none !important; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function isInsideProtectedArtifactTag(node) {
+    const el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+    if (!el) return true;
+    if (el.isContentEditable) return true;
+    if (typeof el.closest === "function" && el.closest(ART_PROTECTED_SEL)) return true;
+    return false;
+  }
+
+  function getArtifactViewContentRoot(viewEl) {
+    if (!viewEl || !viewEl.isConnected) return null;
+    if (viewEl.querySelector(".monaco-editor")) return null;
+    return viewEl.querySelector("[data-markdown-root]") || viewEl.querySelector("[data-print-root]") || null;
+  }
+
+  function computeArtifactContentSignature(contentRoot) {
+    if (!contentRoot || !contentRoot.isConnected) return "";
+    const txt = (contentRoot.textContent || "").trim();
+    const len = txt.length;
+    const head = txt.slice(0, 140);
+    const tail = len > 140 ? txt.slice(-140) : "";
+    return len + "|" + (contentRoot.children ? contentRoot.children.length : 0) + "|" + head + "|" + tail;
+  }
+
+  function getOrCreateArtifactViewState(viewEl) {
+    let st = artifactViewStates.get(viewEl);
+    if (!st) {
+      st = {
+        mode: "idle", // "idle" | "translating" | "translated"
+        hasTranslatable: true,
+        checkedSig: "",
+        checkedLang: "",
+        checkedRoot: null,
+        autoHandledKey: "",
+        opSeq: 0,
+        contentRoot: null,
+        docSentinel: null,
+        translatedSig: "",
+        translatedBlocks: [],
+        translatedTexts: [],
+        btn: null,
+        fallbackBar: null,
+        headerHost: null,
+        mountMode: "",
+        abortCtrl: null,
+        progressDone: 0,
+        progressTotal: 0
+      };
+      artifactViewStates.set(viewEl, st);
+    }
+    activeArtifactViews.add(viewEl);
+    return st;
+  }
+
+  function isArtifactDocAlive(viewEl, contentRoot, docSentinel) {
+    if (!viewEl || !viewEl.isConnected || !contentRoot || !contentRoot.isConnected) return false;
+    if (docSentinel && (!docSentinel.isConnected || !contentRoot.contains(docSentinel))) return false;
+    return true;
+  }
+
+  function showArtifactTranslateToast(btn, msg) {
+    if (!msg) return;
+    ensureArtifactTranslateStyles();
+    let toast = document.getElementById("mgy-art-tr-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "mgy-art-tr-toast";
+      toast.className = "mgy-art-tr-toast";
+      toast.setAttribute("data-mgy-ai-ui", "1");
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.appendChild(toast);
+    }
+    if (toast._hideTimer) { clearTimeout(toast._hideTimer); toast._hideTimer = null; }
+    toast.textContent = msg;
+    const rect = btn && btn.isConnected && btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
+    if (rect && rect.width > 0) {
+      const top = Math.min((window.innerHeight || 900) - 44, Math.max(12, Math.round(rect.bottom + 8)));
+      const right = Math.max(12, Math.round((window.innerWidth || 1200) - rect.right));
+      toast.style.top = top + "px";
+      toast.style.right = right + "px";
+      toast.style.left = "auto";
+    } else {
+      toast.style.top = "56px";
+      toast.style.right = "20px";
+      toast.style.left = "auto";
+    }
+    toast.classList.add("is-open");
+    toast._hideTimer = setTimeout(() => {
+      toast._hideTimer = null;
+      toast.classList.remove("is-open");
+    }, 2400);
+  }
+
+  function ensureArtifactTranslateButtonChildren(btn) {
+    if (!btn) return null;
+    if (btn._mgyArtParts && btn._mgyArtParts.ico && btn._mgyArtParts.spin && btn._mgyArtParts.lbl && btn.contains(btn._mgyArtParts.lbl)) {
+      return btn._mgyArtParts;
+    }
+    const ico = document.createElement("span");
+    ico.className = "mgy-art-tr-ico";
+    ico.setAttribute("aria-hidden", "true");
+    ico.innerHTML = ART_TRANSLATE_ICON_SVG;
+    const spin = document.createElement("span");
+    spin.className = "mgy-art-tr-spin";
+    spin.setAttribute("aria-hidden", "true");
+    spin.style.display = "none";
+    const lbl = document.createElement("span");
+    lbl.className = "mgy-art-tr-lbl";
+    while (btn.firstChild) btn.removeChild(btn.firstChild);
+    btn.appendChild(ico);
+    btn.appendChild(spin);
+    btn.appendChild(lbl);
+    btn._mgyArtParts = { ico: ico, spin: spin, lbl: lbl };
+    return btn._mgyArtParts;
+  }
+
+  function updateArtifactTranslateButtonUI(st) {
+    const btn = st && st.btn;
+    if (!btn || !btn.isConnected) return;
+    const hideForEn = isEnglishTarget(effectiveTargetLang());
+    const wantDisp = hideForEn ? "none" : "inline-flex";
+    if (btn.style.display !== wantDisp) btn.style.display = wantDisp;
+    if (st.fallbackBar && st.fallbackBar.isConnected) {
+      const fbDisp = hideForEn ? "none" : "flex";
+      if (st.fallbackBar.style.display !== fbDisp) st.fallbackBar.style.display = fbDisp;
+    }
+    const isLoading = st.mode === "translating";
+    const isTranslated = st.mode === "translated";
+    const isDisabled = !isLoading && !isTranslated && st.hasTranslatable === false;
+    btn.disabled = isDisabled;
+    if (isDisabled) {
+      if (btn.getAttribute("aria-disabled") !== "true") btn.setAttribute("aria-disabled", "true");
+    } else if (btn.hasAttribute("aria-disabled")) {
+      btn.removeAttribute("aria-disabled");
+    }
+    btn.classList.toggle("is-disabled", isDisabled);
+    btn.classList.toggle("is-loading", isLoading);
+    btn.classList.toggle("is-active", isTranslated);
+    const wantPressed = isTranslated ? "true" : "false";
+    if (btn.getAttribute("aria-pressed") !== wantPressed) btn.setAttribute("aria-pressed", wantPressed);
+    if (btn.hasAttribute("title")) btn.removeAttribute("title");
+
+    const parts = ensureArtifactTranslateButtonChildren(btn);
+    if (!parts) return;
+    let tipText = L.artBtnTipTranslate;
+    let labelText = L.artBtnTranslate;
+    if (isLoading) {
+      tipText = L.artBtnTipCancel;
+      labelText = st.progressTotal > 1
+        ? (L.artBtnTranslating + " " + Math.min(st.progressDone, st.progressTotal) + "/" + st.progressTotal)
+        : L.artBtnTranslating;
+    } else if (isTranslated) {
+      tipText = L.artBtnTipOriginal;
+      labelText = L.artBtnOriginal;
+    } else if (isDisabled) {
+      tipText = L.artNoTranslatable;
+      labelText = L.artBtnTranslate;
+    }
+    if (btn.getAttribute("data-mgy-tip") !== tipText) btn.setAttribute("data-mgy-tip", tipText);
+    if (btn.getAttribute("aria-label") !== tipText) btn.setAttribute("aria-label", tipText);
+    const icoDisp = isLoading ? "none" : "inline-flex";
+    const spinDisp = isLoading ? "inline-block" : "none";
+    if (parts.ico.style.display !== icoDisp) parts.ico.style.display = icoDisp;
+    if (parts.spin.style.display !== spinDisp) parts.spin.style.display = spinDisp;
+    if (parts.lbl.textContent !== labelText) parts.lbl.textContent = labelText;
+  }
+
+  function restoreArtifactViewTranslation(viewEl, opts) {
+    const st = artifactViewStates.get(viewEl);
+    if (!st) return;
+    const clearAutoGuard = Boolean(opts && opts.clearAutoGuard);
+    const hadActiveOrTranslated = st.mode === "translating" || st.mode === "translated" || st.translatedBlocks.length > 0 || st.translatedTexts.length > 0;
+    st.opSeq++;
+    if (st.abortCtrl) {
+      try { st.abortCtrl.abort(); } catch (_) {}
+      st.abortCtrl = null;
+    }
+    st.progressDone = 0;
+    st.progressTotal = 0;
+    // 1. Restore placeholder-rehydrated blocks first so original inline child nodes reconnect
+    for (let i = st.translatedBlocks.length - 1; i >= 0; i--) {
+      const rec = st.translatedBlocks[i];
+      const blk = rec && rec.blk;
+      if (!blk || !blk.isConnected) continue;
+      if (blk.getAttribute("data-mgy-art-tr") !== "1") continue;
+      const anchor = rec.tailAnchor && rec.tailAnchor.parentNode === blk ? rec.tailAnchor : null;
+      if (rec.tailAnchor && !anchor) {
+        // Trailing nested block child was removed/replaced by React; skip destructive rewrite
+        blk.removeAttribute("data-mgy-art-tr");
+        continue;
+      }
+      const frag = document.createDocumentFragment();
+      for (let j = 0; j < rec.origNodes.length; j++) {
+        frag.appendChild(rec.origNodes[j]);
+      }
+      while (blk.firstChild && blk.firstChild !== anchor) {
+        blk.removeChild(blk.firstChild);
+      }
+      blk.insertBefore(frag, anchor);
+      blk.removeAttribute("data-mgy-art-tr");
+      if (!rec.hadTitle && blk.getAttribute("data-mgy-tip") === rec.origPlainText) {
+        blk.removeAttribute("data-mgy-tip");
+      }
+    }
+    // 2. Restore all leaf text nodes (including inside re-attached <strong>/<em> elements)
+    for (let i = st.translatedTexts.length - 1; i >= 0; i--) {
+      const rec = st.translatedTexts[i];
+      const node = rec && rec.node;
+      if (!node || !node.isConnected) continue;
+      if (node.nodeValue === rec.appliedValue) {
+        node.nodeValue = rec.origRaw;
+      }
+      const parent = node.parentElement;
+      if (parent && !rec.hadTitle && parent.getAttribute("data-mgy-tip") === rec.orig) {
+        parent.removeAttribute("data-mgy-tip");
+      }
+    }
+    st.translatedBlocks = [];
+    st.translatedTexts = [];
+    st.translatedSig = "";
+    st.docSentinel = null;
+    st.mode = "idle";
+    if (clearAutoGuard) {
+      st.autoHandledKey = "";
+      st.checkedSig = "";
+      st.checkedLang = "";
+      st.checkedRoot = null;
+      st.hasTranslatable = true;
+    } else if (hadActiveOrTranslated && st.contentRoot && st.contentRoot.isConnected) {
+      const lang = effectiveTargetLang();
+      const restoredSig = computeArtifactContentSignature(st.contentRoot);
+      st.autoHandledKey = lang + "|" + restoredSig;
+      st.checkedSig = restoredSig;
+      st.checkedLang = lang;
+      st.checkedRoot = st.contentRoot;
+      st.hasTranslatable = true;
+    }
+    updateArtifactTranslateButtonUI(st);
+  }
+
+  function resetAllArtifactViewTranslations() {
+    for (const viewEl of Array.from(activeArtifactViews)) {
+      if (!viewEl || !viewEl.isConnected) {
+        activeArtifactViews.delete(viewEl);
+        continue;
+      }
+      restoreArtifactViewTranslation(viewEl, { clearAutoGuard: true });
+    }
+  }
+
+  function applyArtifactTextTask(st, task, tr) {
+    const node = task && task.node;
+    if (!node || !node.isConnected || !tr) return false;
+    const raw = node.nodeValue || "";
+    if (raw.trim() !== task.orig) return false;
+    const leading = raw.match(/^\s*/)[0] || "";
+    const trailing = raw.match(/\s*$/)[0] || "";
+    const finalVal = leading + tr + trailing;
+    const parent = node.parentElement;
+    const hadTitle = !!(parent && (parent.hasAttribute("data-mgy-tip") || parent.hasAttribute("title")));
+    node.nodeValue = finalVal;
+    st.translatedTexts.push({
+      node: node,
+      orig: task.orig,
+      origRaw: raw,
+      appliedValue: finalVal,
+      hadTitle: hadTitle
+    });
+    return true;
+  }
+
+  function applyArtifactBlockTask(st, task, tr) {
+    const blk = task && task.blk;
+    if (!blk || !blk.isConnected || !tr) return false;
+    if (blk.getAttribute("data-mgy-art-tr") === "1") return false;
+    const anchor = task.tailAnchor;
+    if (anchor && anchor.parentNode !== blk) return false;
+    for (let i = 0; i < task.origNodes.length; i++) {
+      if (task.origNodes[i].parentNode !== blk) return false;
+    }
+    const expectedCount = task.inlineNodes.length;
+    const seen = new Set();
+    let totalMatches = 0;
+    let m;
+    RE_PLACEHOLDER_TOKEN.lastIndex = 0;
+    while ((m = RE_PLACEHOLDER_TOKEN.exec(tr)) !== null) {
+      const idx = Number(m[1]);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= expectedCount || seen.has(idx)) return false;
+      seen.add(idx);
+      totalMatches++;
+    }
+    if (totalMatches !== expectedCount) return false;
+
+    const hadTitle = blk.hasAttribute("data-mgy-tip") || blk.hasAttribute("title");
+    const origPlainText = task.origNodes.map((n) => n.textContent || "").join("").trim();
+    const frag = document.createDocumentFragment();
+    if (task.leading) frag.appendChild(document.createTextNode(task.leading));
+    const parts = tr.split(RE_PLACEHOLDER_SPLIT);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      const pm = /^\[\[MGY_(\d+)\]\]$/.exec(part);
+      if (pm) {
+        const inlineNode = task.inlineNodes[Number(pm[1])];
+        if (inlineNode) frag.appendChild(inlineNode);
+      } else {
+        frag.appendChild(document.createTextNode(part));
+      }
+    }
+    if (task.trailing) frag.appendChild(document.createTextNode(task.trailing));
+
+    while (blk.firstChild && blk.firstChild !== anchor) {
+      blk.removeChild(blk.firstChild);
+    }
+    blk.insertBefore(frag, anchor || null);
+    blk.setAttribute("data-mgy-art-tr", "1");
+    st.translatedBlocks.push({
+      blk: blk,
+      origNodes: task.origNodes,
+      tailAnchor: anchor || null,
+      hadTitle: hadTitle,
+      origPlainText: origPlainText
+    });
+    return true;
+  }
+
+  const RE_TR_PROSE_WORDS = /\b(?:ve|bir|için|ile|olarak|değil|veya|dosya|görev|değişiklik|yapılandırma|hata|kontrol|çalışma)\b/gi;
+
+  function stripDocLangNoise(raw) {
+    return stripNonProseTokens(raw)
+      .replace(/\b[A-Z][a-z]+[A-Z]\w*\b/g, " ")
+      .replace(/\b[A-Z]{2,}(?:-[A-Za-z0-9]+)*\b/g, " ")
+      .trim();
+  }
+
+  function isArtifactDocAlreadyTargetLang(contentRoot, targetLang) {
+    if (!contentRoot || !contentRoot.isConnected) return false;
+    if (isEnglishTarget(targetLang)) return true;
+
+    let han = 0, kana = 0, hangul = 0, latin = 0, trSpecial = 0, trWords = 0;
+    const textNodes = collectLeafTextNodes(contentRoot);
+    for (let idx = 0; idx < textNodes.length; idx++) {
+      const node = textNodes[idx];
+      if (!node || !node.isConnected || isInsideProtectedArtifactTag(node)) continue;
+      const p = node.parentElement;
+      if (p && (p.classList.contains("sr-only") || p.getAttribute("aria-hidden") === "true")) continue;
+      const prose = stripDocLangNoise(node.nodeValue || "");
+      if (!prose) continue;
+      for (let i = 0; i < prose.length; i++) {
+        const c = prose.charCodeAt(i);
+        if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)) han++;
+        else if (c >= 0x3040 && c <= 0x30ff) kana++;
+        else if ((c >= 0xac00 && c <= 0xd7af) || (c >= 0x1100 && c <= 0x11ff)) hangul++;
+        else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) latin++;
+        else if (c >= 0x00c0 && c <= 0x024f) {
+          latin++;
+          if (c === 0x00e7 || c === 0x00c7 || c === 0x011f || c === 0x011e || c === 0x0131 || c === 0x0130 || c === 0x00f6 || c === 0x00d6 || c === 0x015f || c === 0x015e || c === 0x00fc || c === 0x00dc) {
+            trSpecial++;
+          }
+        }
+      }
+      if (trWords < 2) {
+        const m = prose.match(RE_TR_PROSE_WORDS);
+        if (m) trWords += m.length;
+      }
+    }
+
+    const base = String(targetLang || "").toLowerCase().split("-")[0];
+    if (base === "zh") {
+      if ((kana >= 6 && kana * 5 >= han) || (kana >= 4 && han < 20)) return false;
+      if (han >= 2 && latin < 4 && kana < 2 && hangul < 2) return true;
+      return han >= 6 && han * 3 >= (latin + hangul * 2);
+    }
+    if (base === "ja") {
+      if (kana >= 2 && latin < 4 && hangul < 2) return true;
+      return kana >= 6 && (kana + han) * 3 >= (latin + hangul * 2);
+    }
+    if (base === "ko") {
+      if (hangul >= 2 && latin < 4 && han < 2 && kana < 2) return true;
+      return hangul >= 6 && hangul * 2 >= (latin + han + kana);
+    }
+    if (base === "tr") {
+      return han < 6 && kana < 4 && hangul < 4 && latin >= 16 && (trSpecial >= 2 || trWords >= 2);
+    }
+    return false;
+  }
+
+  function collectArtifactViewUnits(contentRoot, lang) {
+    const blockTasks = [];
+    const textTasks = [];
+    const orderedTasks = [];
+    const seenTextNodes = new Set();
+
+    const addTextNode = (tn) => {
+      if (!tn || tn.nodeType !== 3 || !tn.isConnected || seenTextNodes.has(tn)) return;
+      if (isInsideProtectedArtifactTag(tn)) return;
+      const p = tn.parentElement;
+      if (p && (p.classList.contains("sr-only") || p.getAttribute("aria-hidden") === "true")) return;
+      const raw = tn.nodeValue || "";
+      const orig = raw.trim();
+      if (!orig || !needsTranslation(orig, lang)) return;
+      seenTextNodes.add(tn);
+      const tTask = { node: tn, orig: orig };
+      textTasks.push(tTask);
+      orderedTasks.push({ kind: "text", task: tTask, text: orig });
+    };
+
+    const blocks = contentRoot.querySelectorAll("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, .task-checked-content");
+    blocks.forEach((blk) => {
+      if (!blk || !blk.isConnected || isInsideProtectedArtifactTag(blk)) return;
+      if (blk.classList && (blk.classList.contains("sr-only") || blk.getAttribute("aria-hidden") === "true")) return;
+      if (blk.tagName === "LI" && blk.querySelector(":scope > p, :scope > .task-checked-content")) return;
+      if (blk.tagName === "BLOCKQUOTE" && blk.querySelector(":scope > p, :scope > ul, :scope > ol")) return;
+      if (blk.classList && blk.classList.contains("task-checked-content") && blk.querySelector(":scope > p")) return;
+
+      // Collect contiguous leading inline nodes up to the first nested block child (e.g. <li><strong>Option A:</strong> text <ul>...</ul></li>)
+      const prefixNodes = [];
+      let tailAnchor = null;
+      for (let i = 0; i < blk.childNodes.length; i++) {
+        const ch = blk.childNodes[i];
+        if (isArtifactNestedBlockChild(ch)) {
+          tailAnchor = ch;
+          break;
+        }
+        prefixNodes.push(ch);
+      }
+      if (!prefixNodes.length) return;
+
+      const inlineNodes = [];
+      let serialized = "";
+      let directText = "";
+      for (let i = 0; i < prefixNodes.length; i++) {
+        const ch = prefixNodes[i];
+        if (ch.nodeType === 3) {
+          const v = ch.nodeValue || "";
+          serialized += v;
+          directText += v;
+        } else if (ch.nodeType === 1) {
+          if (ch.getAttribute && ch.getAttribute("data-mgy-ai-ui") === "1") return;
+          serialized += "[[MGY_" + inlineNodes.length + "]]";
+          inlineNodes.push(ch);
+        }
+      }
+
+      // Queue leaf texts inside inline formatting nodes (<strong>, <em>, etc.) so bold headings like "Behavior:" / "Option A:" translate right alongside their block
+      for (let i = 0; i < inlineNodes.length; i++) {
+        const inEl = inlineNodes[i];
+        if (ART_INLINE_FMT_TAGS.has(inEl.tagName)) {
+          collectLeafTextNodes(inEl).forEach((tn) => addTextNode(tn));
+        }
+      }
+
+      if (inlineNodes.length === 0) {
+        prefixNodes.forEach((ch) => {
+          if (ch.nodeType === 3) addTextNode(ch);
+        });
+        return;
+      }
+
+      const leading = serialized.match(/^\s*/)[0] || "";
+      const trailing = serialized.match(/\s*$/)[0] || "";
+      const serializedTrimmed = serialized.trim();
+      if (!directText.trim() || !needsTranslation(serializedTrimmed, lang)) {
+        prefixNodes.forEach((ch) => {
+          if (ch.nodeType === 3) addTextNode(ch);
+          else if (ch.nodeType === 1 && !isInsideProtectedArtifactTag(ch)) {
+            collectLeafTextNodes(ch).forEach((tn) => addTextNode(tn));
+          }
+        });
+        return;
+      }
+
+      const bTask = {
+        blk: blk,
+        origNodes: prefixNodes,
+        tailAnchor: tailAnchor,
+        inlineNodes: inlineNodes,
+        origSerialized: serializedTrimmed,
+        leading: leading,
+        trailing: trailing
+      };
+      blockTasks.push(bTask);
+      orderedTasks.push({ kind: "block", task: bTask, text: serializedTrimmed });
+    });
+
+    return { blockTasks: blockTasks, textTasks: textTasks, orderedTasks: orderedTasks };
+  }
+
+  async function toggleArtifactViewTranslate(viewEl, opts) {
+    if (!viewEl || !viewEl.isConnected) return;
+    const isAuto = Boolean(opts && opts.auto);
+    const st = getOrCreateArtifactViewState(viewEl);
+    if (st.mode === "translating" || st.mode === "translated") {
+      if (isAuto) return;
+      restoreArtifactViewTranslation(viewEl);
+      return;
+    }
+
+    if (!state.loaded) {
+      const prefSeq = ++st.opSeq;
+      st.mode = "translating";
+      st.progressDone = 0;
+      st.progressTotal = 0;
+      updateArtifactTranslateButtonUI(st);
+      await loadPrefs();
+      if (st.opSeq !== prefSeq || !viewEl.isConnected) return;
+      st.mode = "idle";
+      updateArtifactTranslateButtonUI(st);
+    }
+    const lang = effectiveTargetLang();
+    if (isEnglishTarget(lang)) {
+      updateArtifactTranslateButtonUI(st);
+      return;
+    }
+    const contentRoot = getArtifactViewContentRoot(viewEl);
+    if (!contentRoot) return;
+
+    const curSig = computeArtifactContentSignature(contentRoot);
+    st.checkedSig = curSig;
+    st.checkedLang = lang;
+    st.checkedRoot = contentRoot;
+    if (isArtifactDocAlreadyTargetLang(contentRoot, lang)) {
+      st.hasTranslatable = false;
+      updateArtifactTranslateButtonUI(st);
+      if (!isAuto) showArtifactTranslateToast(st.btn, L.artNoTranslatable);
+      return;
+    }
+
+    const { blockTasks, textTasks, orderedTasks } = collectArtifactViewUnits(contentRoot, lang);
+    if (!blockTasks.length && !textTasks.length) {
+      st.hasTranslatable = false;
+      updateArtifactTranslateButtonUI(st);
+      if (!isAuto) showArtifactTranslateToast(st.btn, L.artNoTranslatable);
+      return;
+    }
+    st.hasTranslatable = true;
+    st.autoHandledKey = lang + "|" + curSig;
+
+    const mySeq = ++st.opSeq;
+    const docSentinel = contentRoot.firstElementChild || contentRoot.firstChild || null;
+    st.contentRoot = contentRoot;
+    st.docSentinel = docSentinel;
+    st.translatedBlocks = [];
+    st.translatedTexts = [];
+
+    // Group tasks by unique source string in top-to-bottom DOM order so the visible top translates first
+    const blocksByText = new Map();
+    const textsByText = new Map();
+    const uncachedList = [];
+    const seenUncached = new Set();
+    let appliedCount = 0;
+
+    for (let i = 0; i < orderedTasks.length; i++) {
+      const entry = orderedTasks[i];
+      const ck = getCacheKey("artifact", lang, entry.text);
+      if (state.cache.has(ck)) {
+        const ok = entry.kind === "block"
+          ? applyArtifactBlockTask(st, entry.task, state.cache.get(ck))
+          : applyArtifactTextTask(st, entry.task, state.cache.get(ck));
+        if (ok) appliedCount++;
+      } else {
+        const bucketMap = entry.kind === "block" ? blocksByText : textsByText;
+        let arr = bucketMap.get(entry.text);
+        if (!arr) { arr = []; bucketMap.set(entry.text, arr); }
+        arr.push(entry.task);
+        if (!seenUncached.has(entry.text)) {
+          seenUncached.add(entry.text);
+          uncachedList.push({ text: entry.text, ck: ck });
+        }
+      }
+    }
+
+    if (uncachedList.length === 0) {
+      if (appliedCount > 0) {
+        st.mode = "translated";
+        st.translatedSig = computeArtifactContentSignature(contentRoot);
+        updateArtifactTranslateButtonUI(st);
+      } else {
+        st.hasTranslatable = false;
+        updateArtifactTranslateButtonUI(st);
+        if (!isAuto) showArtifactTranslateToast(st.btn, L.artNoTranslatable);
+      }
+      return;
+    }
+
+    if (state.status && state.status.available === false) {
+      if (appliedCount > 0) {
+        st.mode = "translated";
+        st.translatedSig = computeArtifactContentSignature(contentRoot);
+        updateArtifactTranslateButtonUI(st);
+      } else if (!isAuto) {
+        showArtifactTranslateToast(st.btn, L.artEngineUnavail);
+      }
+      return;
+    }
+
+    // Split uncached unique items into 1-to-1 backend sub-chunks (<= 4 items, <= 2400 chars)
+    const buildChunks = (list) => {
+      const out = [];
+      let cur = [];
+      let chars = 0;
+      for (let i = 0; i < list.length; i++) {
+        const u = list[i];
+        if (cur.length > 0 && (cur.length >= ART_CHUNK_MAX_ITEMS || chars + u.text.length > ART_CHUNK_MAX_CHARS)) {
+          out.push(cur);
+          cur = [];
+          chars = 0;
+        }
+        cur.push(u);
+        chars += u.text.length;
+      }
+      if (cur.length > 0) out.push(cur);
+      return out;
+    };
+
+    const chunks = buildChunks(uncachedList);
+    const resolvedTexts = new Set();
+
+    const runAbort = typeof AbortController === "function" ? new AbortController() : null;
+    st.abortCtrl = runAbort;
+    st.mode = "translating";
+    st.progressDone = 0;
+    st.progressTotal = chunks.length;
+    updateArtifactTranslateButtonUI(st);
+
+    let consecutiveFailures = 0;
+    let abortedByFailures = false;
+
+    const executeChunkPass = async (passChunks) => {
+      let nextChunkIdx = 0;
+      const runWorker = async () => {
+        while (true) {
+          if (abortedByFailures || st.opSeq !== mySeq || !isArtifactDocAlive(viewEl, contentRoot, docSentinel)) return;
+          const cIdx = nextChunkIdx++;
+          if (cIdx >= passChunks.length) return;
+          const chunk = passChunks[cIdx];
+          const reqItems = chunk.map((u, idx) => ({ id: "a" + idx, text: u.text }));
+          const reqAbort = typeof AbortController === "function" ? new AbortController() : null;
+          let timeoutId = null;
+          let onParentAbort = null;
+          if (reqAbort) {
+            if (runAbort && runAbort.signal) {
+              if (runAbort.signal.aborted) { reqAbort.abort(); }
+              else {
+                onParentAbort = () => { try { reqAbort.abort(); } catch (_) {} };
+                runAbort.signal.addEventListener("abort", onParentAbort, { once: true });
+              }
+            }
+            timeoutId = setTimeout(() => { try { reqAbort.abort(); } catch (_) {} }, ART_REQ_TIMEOUT_MS);
+          }
+          let chunkApplied = 0;
+          try {
+            const translations = await callTranslateAPI("desktop.artifact_view", "artifact", reqItems, true, reqAbort ? reqAbort.signal : undefined);
+            if (st.opSeq !== mySeq || !isArtifactDocAlive(viewEl, contentRoot, docSentinel)) return;
+            for (let idx = 0; idx < chunk.length; idx++) {
+              const u = chunk[idx];
+              const tr = translations && translations["a" + idx];
+              const cleanTr = tr ? String(tr).trim() : "";
+              if (!cleanTr) continue;
+              resolvedTexts.add(u.text);
+              setCache(u.ck, cleanTr);
+              const bList = blocksByText.get(u.text);
+              if (bList) {
+                for (let k = 0; k < bList.length; k++) {
+                  if (applyArtifactBlockTask(st, bList[k], cleanTr)) { appliedCount++; chunkApplied++; }
+                }
+              }
+              const tList = textsByText.get(u.text);
+              if (tList) {
+                for (let k = 0; k < tList.length; k++) {
+                  if (applyArtifactTextTask(st, tList[k], cleanTr)) { appliedCount++; chunkApplied++; }
+                }
+              }
+            }
+          } catch (_) {
+            // Network failure / timeout / abort handled via chunkApplied === 0
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+            if (onParentAbort && runAbort && runAbort.signal) {
+              runAbort.signal.removeEventListener("abort", onParentAbort);
+            }
+          }
+          if (st.opSeq !== mySeq || !isArtifactDocAlive(viewEl, contentRoot, docSentinel)) return;
+          st.progressDone++;
+          if (chunkApplied > 0) {
+            consecutiveFailures = 0;
+          } else {
+            consecutiveFailures++;
+            if (consecutiveFailures >= ART_MAX_CONSECUTIVE_FAILURES) {
+              abortedByFailures = true;
+              if (runAbort) { try { runAbort.abort(); } catch (_) {} }
+            }
+          }
+          updateArtifactTranslateButtonUI(st);
+        }
+      };
+
+      const workerCount = Math.min(ART_CHUNK_CONCURRENCY, passChunks.length);
+      const workers = [];
+      for (let w = 0; w < workerCount; w++) workers.push(runWorker());
+      await Promise.all(workers);
+    };
+
+    await executeChunkPass(chunks);
+
+    // Automatic single retry pass for items dropped by transient proxy timeouts/EOFs once upstream proved healthy
+    if (!abortedByFailures && appliedCount > 0 && st.opSeq === mySeq && isArtifactDocAlive(viewEl, contentRoot, docSentinel)) {
+      const missingItems = uncachedList.filter((u) => !resolvedTexts.has(u.text));
+      if (missingItems.length > 0) {
+        const retryChunks = buildChunks(missingItems);
+        st.progressTotal += retryChunks.length;
+        consecutiveFailures = 0;
+        updateArtifactTranslateButtonUI(st);
+        await executeChunkPass(retryChunks);
+      }
+    }
+
+    if (st.abortCtrl === runAbort) st.abortCtrl = null;
+    if (st.opSeq !== mySeq || !isArtifactDocAlive(viewEl, contentRoot, docSentinel)) return;
+    st.progressDone = 0;
+    st.progressTotal = 0;
+    const remainingMissing = uncachedList.filter((u) => !resolvedTexts.has(u.text)).length;
+    if (appliedCount > 0) {
+      st.mode = "translated";
+      st.translatedSig = computeArtifactContentSignature(contentRoot);
+      updateArtifactTranslateButtonUI(st);
+      if (abortedByFailures || remainingMissing > 0) {
+        showArtifactTranslateToast(st.btn, L.artPartialTimeout);
+      }
+    } else {
+      st.mode = "idle";
+      st.docSentinel = null;
+      updateArtifactTranslateButtonUI(st);
+      // uncachedList was non-empty, so 0 applied items means upstream failed/returned empty
+      if (!isAuto) showArtifactTranslateToast(st.btn, L.artTranslateFailed);
+    }
+  }
+
+  function findArtifactViewHeaderMount(viewEl, contentRoot) {
+    if (!viewEl || !contentRoot) return null;
+    const printRoot = viewEl.querySelector("[data-print-root]");
+
+    // 1. Standalone Editor mode: upstream renders [data-testid="artifact-editor-header"] directly inside viewEl
+    const edHeader = viewEl.querySelector('[data-testid="artifact-editor-header"]');
+    if (edHeader && !contentRoot.contains(edHeader)) {
+      const innerRow = edHeader.firstElementChild;
+      if (innerRow && innerRow.children && innerRow.children.length >= 2) {
+        const rightGroup = innerRow.children[innerRow.children.length - 1];
+        if (rightGroup && !rightGroup.closest('[data-mgy-ai-ui="1"]')) {
+          return { mode: "header", host: innerRow, beforeNode: rightGroup };
+        }
+      }
+    }
+
+    // 2. Manager Side Panel mode (`vae` -> sibling `sae` header bar above the flex-1 body wrapper containing viewEl;
+    //    real upstream wrapper chain xod->zod->q1->t1->qae->rae->vae is 10-14 levels deep, so walk up to 24 levels before [data-side-panel-body])
+    let cur = viewEl;
+    for (let depth = 0; depth < 24 && cur && cur.parentElement; depth++) {
+      if (cur.hasAttribute && cur.hasAttribute("data-side-panel-body")) break;
+      if (cur === document.body) break;
+      let prev = cur.previousElementSibling;
+      while (prev) {
+        if (!prev.contains(viewEl) && !(prev.getAttribute && prev.getAttribute("data-mgy-ai-ui") === "1")) {
+          const sidebarToggle = prev.querySelector ? prev.querySelector('[data-testid="sidebar-toggle"]') : null;
+          const ariaLbl = prev.getAttribute ? (prev.getAttribute("aria-label") || "") : "";
+          const isPaneHeader = !!(
+            sidebarToggle ||
+            (prev.classList && prev.classList.contains("browser-hole-opaque")) ||
+            /\bheader$/i.test(ariaLbl.trim())
+          );
+          if (isPaneHeader) {
+            let rightGroup = null;
+            if (sidebarToggle) {
+              let anc = sidebarToggle;
+              while (anc && anc.parentElement && anc.parentElement !== prev) anc = anc.parentElement;
+              if (anc && anc.parentElement === prev) rightGroup = anc;
+            }
+            if (!rightGroup && prev.children && prev.children.length >= 2) {
+              for (let i = prev.children.length - 1; i >= 0; i--) {
+                const ch = prev.children[i];
+                if (ch.closest && ch.closest('[data-mgy-ai-ui="1"]')) continue;
+                if (ch.querySelector && ch.querySelector("button")) {
+                  rightGroup = ch;
+                  break;
+                }
+              }
+            }
+            if (rightGroup) {
+              return { mode: "header", host: prev, beforeNode: rightGroup };
+            }
+          }
+        }
+        prev = prev.previousElementSibling;
+      }
+      cur = cur.parentElement;
+    }
+
+    // 3. Generic inside-viewEl top-band right-cluster header detection
+    const allBtns = Array.from(viewEl.querySelectorAll("button")).filter((b) => {
+      if (!b || !b.isConnected) return false;
+      if (b.closest('[data-mgy-ai-ui="1"]')) return false;
+      if (contentRoot.contains(b)) return false;
+      if (printRoot && printRoot.contains(b)) return false;
+      const rect = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+      if (rect && rect.width === 0 && rect.height === 0) return false;
+      return true;
+    });
+
+    // Anchor header detection to the non-scrolling viewEl top band (never the scrolling contentRoot.top)
+    const viewRect = viewEl.getBoundingClientRect ? viewEl.getBoundingClientRect() : null;
+    let headerBtns = allBtns;
+    if (viewRect && viewRect.height > 0) {
+      headerBtns = allBtns.filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top >= viewRect.top - 4 && r.bottom <= viewRect.top + 88;
+      });
+    }
+
+    if (headerBtns.length > 0) {
+      let rightmost = headerBtns[0];
+      let maxRight = -Infinity;
+      for (let i = 0; i < headerBtns.length; i++) {
+        const r = headerBtns[i].getBoundingClientRect ? headerBtns[i].getBoundingClientRect().right : i;
+        if (r >= maxRight) {
+          maxRight = r;
+          rightmost = headerBtns[i];
+        }
+      }
+      const host = rightmost.parentElement;
+      if (host && host !== viewEl) {
+        const rightHalfCutoff = (viewRect && viewRect.width > 0) ? (viewRect.left + viewRect.width * 0.45) : -Infinity;
+        const rightClusterBtns = headerBtns.filter((b) => {
+          if (!Number.isFinite(rightHalfCutoff) || !b.getBoundingClientRect) return true;
+          return b.getBoundingClientRect().left >= rightHalfCutoff;
+        });
+        const matchSet = rightClusterBtns.length > 0 ? rightClusterBtns : [rightmost];
+        let clusterHost = host;
+        if (host.parentElement && host.parentElement !== viewEl) {
+          const nonUiHostChildren = Array.from(host.children).filter((c) => !c.closest('[data-mgy-ai-ui="1"]'));
+          // Only escalate through a thin single-button wrapper when parent holds multiple right-side cluster buttons
+          if (nonUiHostChildren.length === 1 && nonUiHostChildren[0] === rightmost) {
+            const parentClusterHits = matchSet.filter((b) => host.parentElement.contains(b));
+            if (parentClusterHits.length >= 2) {
+              clusterHost = host.parentElement;
+            }
+          }
+        }
+        // Insert right before the first direct child of clusterHost that belongs to the right-side action cluster
+        let firstActionChild = null;
+        for (let i = 0; i < clusterHost.children.length; i++) {
+          const ch = clusterHost.children[i];
+          if (ch.closest('[data-mgy-ai-ui="1"]')) continue;
+          if (matchSet.some((hb) => ch === hb || ch.contains(hb))) {
+            firstActionChild = ch;
+            break;
+          }
+        }
+        return { mode: "header", host: clusterHost, beforeNode: firstActionChild };
+      }
+    }
+
+    const fallbackAnchor = printRoot || contentRoot;
+    if (fallbackAnchor && fallbackAnchor.parentElement) {
+      return { mode: "fallback", host: fallbackAnchor.parentElement, beforeNode: fallbackAnchor };
+    }
+    return null;
+  }
+
+  function syncArtifactViewTranslatableAndAutoTranslate(viewEl, st, contentRoot) {
+    if (!viewEl || !st || !contentRoot || !contentRoot.isConnected) return;
+    const lang = effectiveTargetLang();
+    if (isEnglishTarget(lang)) {
+      st.hasTranslatable = false;
+      st.checkedSig = "";
+      st.checkedLang = lang;
+      st.checkedRoot = contentRoot;
+      updateArtifactTranslateButtonUI(st);
+      return;
+    }
+    if (st.mode === "translating" || st.mode === "translated") {
+      updateArtifactTranslateButtonUI(st);
+      return;
+    }
+    const curSig = computeArtifactContentSignature(contentRoot);
+    if (st.checkedSig !== curSig || st.checkedLang !== lang || st.checkedRoot !== contentRoot) {
+      st.checkedSig = curSig;
+      st.checkedLang = lang;
+      st.checkedRoot = contentRoot;
+      if (isArtifactDocAlreadyTargetLang(contentRoot, lang)) {
+        st.hasTranslatable = false;
+      } else {
+        const units = collectArtifactViewUnits(contentRoot, lang);
+        st.hasTranslatable = (units.blockTasks.length > 0 || units.textTasks.length > 0);
+      }
+    }
+    updateArtifactTranslateButtonUI(st);
+
+    const docKey = lang + "|" + curSig;
+    if (
+      st.mode === "idle" &&
+      st.hasTranslatable &&
+      st.autoHandledKey !== docKey &&
+      state.loaded &&
+      (!state.status || state.status.available !== false)
+    ) {
+      st.autoHandledKey = docKey;
+      toggleArtifactViewTranslate(viewEl, { auto: true });
+    }
+  }
+
+  function mountArtifactViewTranslateButtons() {
+    // Prune detached artifact views and clean up any sibling header buttons they owned
+    for (const v of Array.from(activeArtifactViews)) {
+      if (!v || !v.isConnected) {
+        const oldSt = artifactViewStates.get(v);
+        if (oldSt) {
+          oldSt.opSeq++;
+          if (oldSt.abortCtrl) { try { oldSt.abortCtrl.abort(); } catch (_) {} oldSt.abortCtrl = null; }
+          if (oldSt.btn && oldSt.btn.isConnected) oldSt.btn.remove();
+          if (oldSt.fallbackBar && oldSt.fallbackBar.isConnected) oldSt.fallbackBar.remove();
+          oldSt.btn = null;
+          oldSt.fallbackBar = null;
+          oldSt.headerHost = null;
+          oldSt.mountMode = "";
+        }
+        activeArtifactViews.delete(v);
+      }
+    }
+
+    const views = document.querySelectorAll('[data-testid="artifact-view"]');
+    if (!views.length) return;
+    ensureArtifactTranslateStyles();
+
+    views.forEach((viewEl) => {
+      const contentRoot = getArtifactViewContentRoot(viewEl);
+      if (!contentRoot) {
+        // Reused [data-testid="artifact-view"] switched to .monaco-editor or empty view: clean up state & button
+        const existingSt = artifactViewStates.get(viewEl);
+        if (existingSt) {
+          existingSt.opSeq++;
+          if (existingSt.abortCtrl) { try { existingSt.abortCtrl.abort(); } catch (_) {} existingSt.abortCtrl = null; }
+          existingSt.mode = "idle";
+          existingSt.hasTranslatable = true;
+          existingSt.checkedSig = "";
+          existingSt.checkedLang = "";
+          existingSt.checkedRoot = null;
+          existingSt.autoHandledKey = "";
+          existingSt.progressDone = 0;
+          existingSt.progressTotal = 0;
+          existingSt.contentRoot = null;
+          existingSt.docSentinel = null;
+          existingSt.translatedBlocks = [];
+          existingSt.translatedTexts = [];
+          existingSt.translatedSig = "";
+          existingSt.mountMode = "";
+          if (existingSt.btn && existingSt.btn.isConnected) existingSt.btn.remove();
+          if (existingSt.fallbackBar && existingSt.fallbackBar.isConnected) existingSt.fallbackBar.remove();
+          existingSt.btn = null;
+          existingSt.fallbackBar = null;
+          existingSt.headerHost = null;
+        } else {
+          const orphanBtn = viewEl.querySelector('[data-mgy-art-tr-btn="1"]');
+          if (orphanBtn) orphanBtn.remove();
+          const orphanBar = viewEl.querySelector(".mgy-art-tr-fallback-bar");
+          if (orphanBar) orphanBar.remove();
+        }
+        return;
+      }
+      const st = getOrCreateArtifactViewState(viewEl);
+
+      // Detect tab switch / in-place document refresh inside a reused [data-testid="artifact-view"]
+      if (st.mode === "translated") {
+        const curSig = computeArtifactContentSignature(contentRoot);
+        if (st.contentRoot !== contentRoot || !isArtifactDocAlive(viewEl, contentRoot, st.docSentinel) || (st.translatedSig && curSig !== st.translatedSig)) {
+          st.opSeq++;
+          st.translatedBlocks = [];
+          st.translatedTexts = [];
+          st.translatedSig = "";
+          st.docSentinel = null;
+          st.checkedSig = "";
+          st.checkedLang = "";
+          st.checkedRoot = null;
+          st.autoHandledKey = "";
+          st.mode = "idle";
+        }
+      } else if (st.mode === "translating" && st.contentRoot) {
+        if (st.contentRoot !== contentRoot || !isArtifactDocAlive(viewEl, contentRoot, st.docSentinel)) {
+          st.opSeq++;
+          if (st.abortCtrl) { try { st.abortCtrl.abort(); } catch (_) {} st.abortCtrl = null; }
+          st.progressDone = 0;
+          st.progressTotal = 0;
+          st.translatedBlocks = [];
+          st.translatedTexts = [];
+          st.translatedSig = "";
+          st.docSentinel = null;
+          st.checkedSig = "";
+          st.checkedLang = "";
+          st.checkedRoot = null;
+          st.autoHandledKey = "";
+          st.mode = "idle";
+        }
+      }
+      st.contentRoot = contentRoot;
+
+      let btn = st.btn && st.btn.isConnected && (viewEl.contains(st.btn) || (st.headerHost && st.headerHost.contains(st.btn)))
+        ? st.btn
+        : viewEl.querySelector('[data-mgy-art-tr-btn="1"]');
+
+      // Keep an already-mounted native header button in place without re-probing across scroll states
+      if (btn && st.mountMode === "header" && btn.parentElement && btn.parentElement !== viewEl && !btn.closest(".mgy-art-tr-fallback-bar")) {
+        st.btn = btn;
+        syncArtifactViewTranslatableAndAutoTranslate(viewEl, st, contentRoot);
+        return;
+      }
+
+      const mount = findArtifactViewHeaderMount(viewEl, contentRoot);
+      if (!mount || !mount.host) return;
+
+      // Clean up any stale button left in a persistent sibling pane header after artifact-view remounted
+      if (!btn && mount.mode === "header" && mount.host.children) {
+        for (let i = mount.host.children.length - 1; i >= 0; i--) {
+          const ch = mount.host.children[i];
+          if (ch.getAttribute && ch.getAttribute("data-mgy-art-tr-btn") === "1") {
+            ch.remove();
+          }
+        }
+      }
+
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mgy-art-tr-btn";
+        btn.setAttribute("data-mgy-art-tr-btn", "1");
+        btn.setAttribute("data-mgy-ai-ui", "1");
+        ensureArtifactTranslateButtonChildren(btn);
+        btn.addEventListener("pointerdown", (ev) => {
+          ev.stopPropagation();
+        });
+        btn.addEventListener("mousedown", (ev) => {
+          ev.stopPropagation();
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (btn.disabled) return;
+          toggleArtifactViewTranslate(viewEl);
+        });
+      }
+      st.btn = btn;
+      st.mountMode = mount.mode;
+      st.headerHost = mount.mode === "header" ? mount.host : null;
+
+      if (mount.mode === "header") {
+        if (btn.parentElement !== mount.host) {
+          mount.host.insertBefore(btn, mount.beforeNode || null);
+          if (st.fallbackBar && st.fallbackBar.isConnected) {
+            st.fallbackBar.remove();
+            st.fallbackBar = null;
+          }
+        }
+      } else {
+        if (!st.fallbackBar || !st.fallbackBar.isConnected || !viewEl.contains(st.fallbackBar)) {
+          const bar = document.createElement("div");
+          bar.className = "mgy-art-tr-fallback-bar";
+          bar.setAttribute("data-mgy-ai-ui", "1");
+          bar.appendChild(btn);
+          mount.host.insertBefore(bar, mount.beforeNode || null);
+          st.fallbackBar = bar;
+        } else if (btn.parentElement !== st.fallbackBar) {
+          st.fallbackBar.appendChild(btn);
+        }
+      }
+
+      syncArtifactViewTranslatableAndAutoTranslate(viewEl, st, contentRoot);
+    });
+  }
+
   // ---- Desktop Sidebar Footer Widgets (Quota Card + Dedicated AI Translate Row) & Modal UI ----
 
   const QUOTA_COLLAPSE_KEY = "mgy_desktop_quota_collapsed";
@@ -1718,7 +2991,7 @@
     error: "",
     lastFetchedAt: 0,
     collapsed: (() => {
-      try { return localStorage.getItem(QUOTA_COLLAPSE_KEY) === "1"; } catch (_) { return false; }
+      try { return localStorage.getItem(QUOTA_COLLAPSE_KEY) !== "0"; } catch (_) { return true; }
     })()
   };
 
@@ -1941,9 +3214,13 @@
         user-select: none;
         box-sizing: border-box;
       }
-      /* Reuse Antigravity's native single divider above the sidebar footer without duplicating a second border-top */
+      /* Reuse Antigravity's native single 1px divider above the sidebar footer without duplicating a second border-top */
       .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras) {
-        background-color: rgba(24, 24, 27, 0.10) !important;
+        height: 1px !important;
+        min-height: 1px !important;
+        max-height: 1px !important;
+        border: none !important;
+        background-color: var(--card-edge, var(--border, #e4e4e7)) !important;
       }
       body.dark .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras),
       body.dark-theme .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras),
@@ -1952,7 +3229,7 @@
       html.dark-theme .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras),
       html.theme-dark .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras),
       [data-theme="dark"] .bg-sidebar .h-px:has(+ * #mgy-desktop-sidebar-extras) {
-        background-color: rgba(255, 255, 255, 0.09) !important;
+        background-color: var(--card-edge, rgba(148, 179, 218, 0.28)) !important;
       }
       body.dark #mgy-desktop-sidebar-extras,
       body.dark-theme #mgy-desktop-sidebar-extras,
@@ -2185,21 +3462,25 @@
         justify-content: space-between;
       }
       .mgy-dock-qrow {
-        display: flex;
+        display: grid;
+        grid-template-columns: 3.3em minmax(48px, 1fr) 2.8em 4.1em;
         align-items: center;
-        gap: 8px;
+        column-gap: 8px;
+        width: 100%;
         font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
         line-height: 1.3;
+        font-variant-numeric: tabular-nums;
       }
       .mgy-dock-qwin {
-        flex: 0 0 3.3em;
+        min-width: 0;
         color: var(--mgy-dock-ink-3);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .mgy-dock-qtrack {
-        flex: 1 1 auto;
+        width: 100%;
+        min-width: 0;
         height: 3.5px;
         border-radius: 999px;
         background: var(--mgy-dock-track);
@@ -2211,22 +3492,26 @@
         transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease;
       }
       .mgy-dock-qval {
-        flex: 0 0 auto;
-        min-width: 2.9em;
+        min-width: 0;
         text-align: right;
         font-variant-numeric: tabular-nums;
         font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
         font-weight: 600;
         color: var(--mgy-dock-ink-2);
+        white-space: nowrap;
       }
       .mgy-dock-qval.is-low {
         color: var(--mgy-dock-red);
       }
       .mgy-dock-qcd {
-        flex: 0 0 auto;
+        min-width: 0;
+        text-align: right;
         font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
         color: var(--mgy-dock-ink-3);
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       /* Native-weight Settings Center Row — matches Antigravity footer buttons seamlessly */
       #mgy-desktop-ai-btn {
@@ -2427,12 +3712,10 @@
         row.appendChild(track);
         row.appendChild(val);
 
-        if (cd) {
-          const cdEl = document.createElement("span");
-          cdEl.className = "mgy-dock-qcd";
-          cdEl.textContent = cd;
-          row.appendChild(cdEl);
-        }
+        const cdEl = document.createElement("span");
+        cdEl.className = "mgy-dock-qcd";
+        cdEl.textContent = cd;
+        row.appendChild(cdEl);
 
         grpWrap.appendChild(row);
       });
@@ -3478,6 +4761,8 @@
     const langChanged = prevLang !== effectiveTargetLang();
     // T2-012: Immediately restore original DOM text/blocks/thoughts when any toggle turns OFF or language changes
     restoreDisabledTranslations(langChanged);
+    if (langChanged) resetAllArtifactViewTranslations();
+    mountArtifactViewTranslateButtons();
     // OPT-07: Connect or disconnect root MutationObserver dynamically according to active toggles
     syncTranslationObserver();
     if (isDomTranslationActive()) {
@@ -4119,7 +5404,36 @@
     loadPrefs();
     const mountedInitially = mountFooterButton();
     mountNewFolderEnhancements();
+    mountArtifactViewTranslateButtons();
     checkCascadeNavigationForTitleSync();
+
+    let sidePanelObs = null;
+    let sidePanelObsRoot = null;
+    let sidePanelDebounceTimer = null;
+    const ensureSidePanelArtifactObserver = () => {
+      const panelRoot = document.querySelector("[data-side-panel-body]") || document.querySelector('[data-testid="aux-pane-split"]');
+      if (!panelRoot) return;
+      if (sidePanelObs && sidePanelObsRoot === panelRoot && panelRoot.isConnected) return;
+      if (sidePanelObs) { sidePanelObs.disconnect(); sidePanelObs = null; sidePanelObsRoot = null; }
+      sidePanelObsRoot = panelRoot;
+      sidePanelObs = new MutationObserver((mutations) => {
+        let sawExternal = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const t = mutations[i].target;
+          if (t && t.nodeType === 1 && t.closest && t.closest('[data-mgy-ai-ui="1"], [data-mgy-art-tr="1"]')) continue;
+          sawExternal = true;
+          break;
+        }
+        if (!sawExternal) return;
+        if (sidePanelDebounceTimer) clearTimeout(sidePanelDebounceTimer);
+        sidePanelDebounceTimer = setTimeout(() => {
+          sidePanelDebounceTimer = null;
+          mountArtifactViewTranslateButtons();
+        }, 120);
+      });
+      sidePanelObs.observe(panelRoot, { childList: true, subtree: true });
+    };
+    ensureSidePanelArtifactObserver();
 
     let uiMountRaf = false;
     const scheduleUiMountCheck = () => {
@@ -4131,6 +5445,8 @@
           mountFooterButton();
         }
         mountNewFolderEnhancements();
+        ensureSidePanelArtifactObserver();
+        mountArtifactViewTranslateButtons();
         checkCascadeNavigationForTitleSync();
       });
     };
@@ -4171,8 +5487,9 @@
         if (t && t.nodeType === 3) {
           const rec = state.textOrigMap.get(t);
           if (rec && t.nodeValue === rec.tr) continue;
+          if (t.parentElement && t.parentElement.closest && t.parentElement.closest('[data-testid="artifact-view"]')) continue;
         }
-        if (t && t.nodeType === 1 && t.closest && t.closest('[data-mgy-ai-ui="1"]')) {
+        if (t && t.nodeType === 1 && t.closest && t.closest('[data-mgy-ai-ui="1"], [data-mgy-art-tr="1"]')) {
           continue;
         }
         sawExternal = true;
@@ -4202,9 +5519,11 @@
     };
     syncTranslationObserver();
 
-    // Lightweight user-driven triggers for New Folder modal & sidebar re-mount when translation observer is OFF
+    // Lightweight user-driven triggers for New Folder modal, Artifact View button & sidebar re-mount when translation observer is OFF
     let clickMountTimer = null;
-    document.addEventListener("click", () => {
+    let clickLateTimer = null;
+    document.addEventListener("click", (ev) => {
+      if (ev && ev.target && ev.target.closest && ev.target.closest('[data-mgy-art-tr-btn="1"]')) return;
       scheduleUiMountCheck();
       if (clickMountTimer) clearTimeout(clickMountTimer);
       clickMountTimer = setTimeout(() => {
@@ -4214,6 +5533,12 @@
           ensureBootMountObserver();
         }
       }, 150);
+      if (clickLateTimer) clearTimeout(clickLateTimer);
+      clickLateTimer = setTimeout(() => {
+        clickLateTimer = null;
+        ensureSidePanelArtifactObserver();
+        mountArtifactViewTranslateButtons();
+      }, 600);
     }, { capture: true, passive: true });
     window.addEventListener("popstate", () => {
       scheduleUiMountCheck();

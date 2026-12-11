@@ -252,6 +252,25 @@ func ClearDesktopStaticCache() {
 }
 
 var reDesktopSidebarStickyHeader = regexp.MustCompile(`if\([A-Za-z_$][\w$]*\)([A-Za-z_$][\w$]*=\{position:"sticky",top:` + "`" + `\$\{[A-Za-z_$][\w$]*\}px` + "`" + `,zIndex:[A-Za-z_$][\w$]*,width:"100%"\};else\{)`)
+var reDesktopMobileHomeComposer = regexp.MustCompile(`showBottomToolbar:!0,aboveContent:([A-Za-z_$][\w$]*)\.createElement\(([A-Za-z_$][\w$]*),null\)`)
+var reDesktopBaseUIAnimCatch = regexp.MustCompile(`Promise\.all\(([A-Za-z_$][\w$]*)\.getAnimations\(\)\.map\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.finished\)\)\.then\(\(\)=>\{([A-Za-z_$][\w$]*)\?\.aborted\|\|([A-Za-z_$][\w$]*)\.flushSync\(([A-Za-z_$][\w$]*)\)\}\)\.catch\(\(\)=>\{var ([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\.getAnimations\(\);![A-Za-z_$][\w$]*\?\.aborted&&[A-Za-z_$][\w$]*\.length>0&&[A-Za-z_$][\w$]*\.some\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.pending\|\|[A-Za-z_$][\w$]*\.playState!=="finished"\)&&([A-Za-z_$][\w$]*)\(\)\}\)`)
+
+// patchDesktopBaseUIAnimationAbort fixes an upstream Base UI unmount deadlock on mobile:
+// when a modal BottomSheet (such as the composer "+" context drawer) starts its 500ms CSS
+// exit transition right as the native OS photo/file picker suspends the WebView, the Web
+// Animations API rejects `animation.finished` with AbortError and leaves `getAnimations()`
+// empty. Upstream's `.catch()` only retries when animations are still running, so
+// `flushSync(forceUnmount)` is never called — leaving the closed off-screen dialog mounted
+// with modal FloatingFocusManager stealing focus away from `[data-lexical-editor="true"]`.
+func patchDesktopBaseUIAnimationAbort(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	return reDesktopBaseUIAnimCatch.ReplaceAll(
+		raw,
+		[]byte(`Promise.all($1.getAnimations().map($2=>$2.finished)).then(()=>{$3?.aborted||$4.flushSync($5)}).catch(()=>{var $6=$1.getAnimations();$3?.aborted||($6.length>0&&$6.some($7=>$7.pending||$7.playState!=="finished")?$8():$4.flushSync($5))})`),
+	)
+}
 
 // patchDesktopSidebarSectionScroll disables sticky pinning on virtualized sidebar section headers
 // (e.g. "项目" / "运行中") so the top section header scrolls together with the list items.
@@ -262,8 +281,21 @@ func patchDesktopSidebarSectionScroll(raw []byte) []byte {
 	return reDesktopSidebarStickyHeader.ReplaceAll(raw, []byte(`if(!1)$1`))
 }
 
+// patchDesktopMobileHomeComposer promotes the git/worktree selector from the bottom of the
+// mobile home composer card into the top host/workspace bar (toolbarPlacement:"top"), matching
+// desktop home so host, workspace, and branch sit on a single row above the input box.
+func patchDesktopMobileHomeComposer(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	return reDesktopMobileHomeComposer.ReplaceAll(
+		raw,
+		[]byte(`showBottomToolbar:!0,toolbarPlacement:"top",renderToolbarLeading:__mgyV=>$1.createElement($2,{menuSide:"top",afterProjectContent:__mgyV})`),
+	)
+}
+
 func buildMainJSVariant(rawUpstream []byte, lang string) *desktopStaticCacheItem {
-	localized := localizeMainJSCheckedForLang(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang)), lang)
+	localized := localizeMainJSCheckedForLang(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang)))), lang)
 	h := sha256.Sum256(localized)
 	etag := fmt.Sprintf(`W/"%x-%s"`, h[:8], lang)
 
@@ -598,6 +630,21 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func desktopManifestHrefForLang(lang string) string {
+	switch i18n.NormalizeLang(lang) {
+	case i18n.LangZh:
+		return "/manifest.json"
+	case i18n.LangZhHant:
+		return "/manifest-zh-hant.json"
+	case i18n.LangJa:
+		return "/manifest-ja.json"
+	case i18n.LangTr:
+		return "/manifest-tr.json"
+	default:
+		return "/manifest-en.json"
+	}
+}
+
 func desktopConnectingSplashHTML(lang string) []byte {
 	htmlLang := "en"
 	title := "Starting AnGe-Gravity..."
@@ -629,9 +676,14 @@ func desktopConnectingSplashHTML(lang string) []byte {
 <html lang="%s">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
   <meta name="application-name" content="AnGe-Gravity" />
   <title>%s</title>
+  <link rel="manifest" href="%s?v=7" />
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=6" />
@@ -655,7 +707,7 @@ func desktopConnectingSplashHTML(lang string) []byte {
   <p class="sub">%s</p>
   <script>setTimeout(() => location.reload(), 2000);</script>
 </body>
-</html>`, htmlLang, title, heading, sub))
+</html>`, htmlLang, title, desktopManifestHrefForLang(lang), heading, sub))
 }
 
 func desktopTextInterceptorJS(lang string) string {
@@ -1682,9 +1734,9 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 			// Upstream (e.g. headless agy CLI or IDE build without embedded Workbench HTML)
-			// does not serve Desktop Web at /; redirect cleanly to PWA instead of caching 404.
+			// does not serve the Workbench UI at /; return 503 without caching 404.
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-			http.Redirect(w, r, "/?view=pwa", http.StatusFound)
+			http.Error(w, "Upstream workbench UI unavailable (HTTP "+strconv.Itoa(resp.StatusCode)+")", http.StatusServiceUnavailable)
 			return
 		}
 		http.Error(w, fmt.Sprintf("Upstream desktop index returned HTTP %d", resp.StatusCode), http.StatusBadGateway)
@@ -1719,20 +1771,16 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Set <html lang="..."> matching resolved Desktop Web Console language
 	htmlLang := "en"
-	manifestHref := "/manifest-en.json"
+	manifestHref := desktopManifestHrefForLang(lang)
 	switch lang {
 	case i18n.LangZh:
 		htmlLang = "zh-CN"
-		manifestHref = "/manifest.json"
 	case i18n.LangZhHant:
 		htmlLang = "zh-Hant"
-		manifestHref = "/manifest-zh-hant.json"
 	case i18n.LangJa:
 		htmlLang = "ja"
-		manifestHref = "/manifest-ja.json"
 	case i18n.LangTr:
 		htmlLang = "tr"
-		manifestHref = "/manifest-tr.json"
 	}
 	htmlStr = strings.Replace(htmlStr, `<html lang="en">`, fmt.Sprintf(`<html lang="%s">`, htmlLang), 1)
 
@@ -1760,12 +1808,13 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=6" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=6" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
-    <link rel="manifest" href="` + manifestHref + `?v=6" />
+    <link rel="manifest" href="` + manifestHref + `?v=7" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
     <meta name="application-name" content="AnGe-Gravity" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
     <style id="mgy-system-fonts-css">:root,body{--agy-font-sans:"Google Sans Flex","Google Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;--agy-font-mono:"Google Sans Code","SF Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;--font-sans:var(--agy-font-sans);--font-mono:var(--agy-font-mono);--font-family:var(--agy-font-sans);}body{font-family:var(--agy-font-sans);}</style>
     <script src="/js/e2ee.js?v=3"></script>
@@ -1785,17 +1834,48 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
           if (tok) {
             document.cookie = "csrfToken=" + encodeURIComponent(tok) + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
           }
-          if ("serviceWorker" in navigator && location.protocol === "https:" && location.hostname.toLowerCase().startsWith("r-")) {
+          if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("/sw.js").then(() => {
               if (window.__MGY_E2EE__ && window.__MGY_E2EE__.syncSW) window.__MGY_E2EE__.syncSW();
             }).catch(() => {});
           }
         } catch (_) {}
       })();
-      // Seamless iPadOS tablet detection: if masquerading as Mac desktop UA with touch points, redirect to PWA
-      if (navigator.maxTouchPoints > 1 && !/Windows|Linux/.test(navigator.userAgent) && !location.search.includes("view=")) {
-        location.replace("/?view=pwa");
-      }
+      // Normalize legacy /desktop or /pwa entry paths to / before TanStack Router boots.
+      (() => {
+        if (location.pathname === "/desktop" || location.pathname === "/desktop/" || location.pathname === "/pwa" || location.pathname === "/pwa/") {
+          try {
+            history.replaceState(history.state, "", "/" + (location.search || "") + (location.hash || ""));
+          } catch (_) {}
+        }
+      })();
+      // iOS 26/27 Standalone Web App crispness mitigation (WebKit Bug #317153 / #301994):
+      // stamp data-ios-standalone="1" before first paint and nudge compositor once on load
+      // so the Liquid Glass status-bar feather layer never washes out or blurs the top header.
+      (() => {
+        try {
+          const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+          const isStandalone = window.navigator.standalone === true ||
+            Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+          if (isIOS && isStandalone) {
+            document.documentElement.setAttribute("data-ios-standalone", "1");
+            const nudge = () => {
+              try {
+                if (!document.body) return;
+                const fixer = document.createElement("div");
+                fixer.setAttribute("aria-hidden", "true");
+                fixer.style.cssText = "position:fixed;inset:0;background:rgba(255,255,255,0.004);pointer-events:none;z-index:2147483647;";
+                document.body.appendChild(fixer);
+                void fixer.offsetWidth;
+                setTimeout(() => { try { fixer.remove(); } catch (_) {} }, 260);
+              } catch (_) {}
+            };
+            if (document.readyState === "complete") nudge();
+            else window.addEventListener("load", nudge, { once: true });
+          }
+        } catch (_) {}
+      })();
       // Proactively prevent trapping on /onboarding?login=true
       if (location.pathname === "/onboarding") {
         const q = new URLSearchParams(location.search);
@@ -1909,15 +1989,15 @@ body {
   --font-mono: var(--agy-font-mono);
   --font-family: var(--agy-font-sans);
 
-  /* Crisp desktop type scale (stepped down 1 notch overall while respecting --app-font-scale) */
-  --text-xs: calc(0.7333rem * var(--app-font-scale, 1)) !important;
-  --text-sm: calc(0.8rem * var(--app-font-scale, 1)) !important;
-  --text-compact: calc(0.8667rem * var(--app-font-scale, 1)) !important;
-  --text-base: calc(0.8667rem * var(--app-font-scale, 1)) !important;
-  --text-lg: calc(1rem * var(--app-font-scale, 1)) !important;
+  /* Align root & UI typography 1:1 with native Antigravity Web (16px root, 14px default --text-base,
+     preserving --app-font-scale and narrow coarse-pointer --app-mobile-font-offset). */
 }
-html {
-  font-size: 15px !important;
+/* Step down rendered Markdown headings (h3/h2/h1) by 1 notch without shrinking global UI chrome */
+[data-markdown-root],
+[data-markdown-scope] {
+  --text-lg: calc(0.9375rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));
+  --text-xl: calc(1rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));
+  --text-2xl: calc(1.125rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));
 }
 /* Light Theme — strictly scoped so dark mode <html> never inherits light --foreground into Tailwind v4 --color-foreground */
 html:has(> body.theme-light),
@@ -1938,14 +2018,14 @@ body.theme-light {
   --foreground: #18181b !important;
   --card-foreground: #18181b !important;
   --popover-foreground: #18181b !important;
-  --secondary-foreground: #52525b !important;
-  --muted-foreground: #71717a !important;
-  --placeholder: #8e8e96 !important;
+  --secondary-foreground: #3f3f46 !important;
+  --muted-foreground: #5c5c66 !important;
+  --placeholder: #71717a !important;
   --color-foreground: #18181b !important;
   --color-card-foreground: #18181b !important;
   --color-popover-foreground: #18181b !important;
-  --color-secondary-foreground: #52525b !important;
-  --color-muted-foreground: #71717a !important;
+  --color-secondary-foreground: #3f3f46 !important;
+  --color-muted-foreground: #5c5c66 !important;
   --border: #e4e4e7 !important;
   --card-border: #d4d4d8 !important;
   --input: #d4d4d8 !important;
@@ -1993,14 +2073,14 @@ body.dark-theme,
   --foreground: #edf2f7 !important;
   --card-foreground: #edf2f7 !important;
   --popover-foreground: #edf2f7 !important;
-  --secondary-foreground: #c5d1e0 !important;
-  --muted-foreground: #94a3b8 !important;
-  --placeholder: #7f92ab !important;
+  --secondary-foreground: #cbd5e1 !important;
+  --muted-foreground: #a8b8cc !important;
+  --placeholder: #94a3b8 !important;
   --color-foreground: #edf2f7 !important;
   --color-card-foreground: #edf2f7 !important;
   --color-popover-foreground: #edf2f7 !important;
-  --color-secondary-foreground: #c5d1e0 !important;
-  --color-muted-foreground: #94a3b8 !important;
+  --color-secondary-foreground: #cbd5e1 !important;
+  --color-muted-foreground: #a8b8cc !important;
   --border: rgba(148, 179, 218, 0.22) !important;
   --color-border: rgba(148, 179, 218, 0.22) !important;
   --card-border: rgba(148, 179, 218, 0.32) !important;
@@ -2107,6 +2187,11 @@ body.theme-dark .bg-sidebar [data-testid="new-conversation-button"]:hover,
 }
 
 /* Unify sidebar running dots & quota progress bars to single calibrated Deep Teal accent */
+[data-mgy-mobile-home-sidebar="1"] .bg-blue-500,
+[data-mgy-mobile-home-sidebar="1"] .bg-blue-600,
+[data-mgy-mobile-home-sidebar="1"] .bg-sky-500,
+[data-mgy-mobile-home-sidebar="1"] [class*="bg-blue-"],
+[data-mgy-mobile-home-sidebar="1"] [class*="bg-sky-"],
 .bg-sidebar .bg-blue-500,
 .bg-sidebar .bg-blue-600,
 .bg-sidebar .bg-sky-500,
@@ -2153,6 +2238,27 @@ body.theme-dark .bg-sidebar [data-testid="new-conversation-button"]:hover,
 }
 .surface-composer > .surface-composer-card:first-child {
   border-radius: max(0px, calc(var(--agy-radius-panel, 21px) - 1px)) !important;
+}
+.surface-composer.agy-floating-composer-pill > .surface-composer-card {
+  padding: 8px !important;
+}
+/* Strip outer 4px/5px double-bezel ring on native & custom floating composers (keep crisp single border + soft shadow) */
+body[data-agy-theme] .agy-floating-composer-pill.surface-composer,
+body[data-agy-theme] .agy-floating-composer-expanded .surface-composer {
+  box-shadow: 0 12px 32px -10px rgb(10 10 12 / 0.16), 0 4px 12px -2px rgb(10 10 12 / 0.08) !important;
+}
+body[data-agy-theme].dark .agy-floating-composer-pill.surface-composer,
+body[data-agy-theme].dark .agy-floating-composer-expanded .surface-composer,
+html.dark body[data-agy-theme] .agy-floating-composer-pill.surface-composer,
+html.dark body[data-agy-theme] .agy-floating-composer-expanded .surface-composer {
+  box-shadow: 0 18px 44px -10px rgb(0 0 0 / 0.56), 0 4px 12px -2px rgb(0 0 0 / 0.34) !important;
+}
+/* Hide native aux-pane floating composer when a file / artifact side-panel tab is maximized (keeps code & docs unobstructed on PC & mobile) */
+[data-testid="aux-pane-floating-composer-host"],
+[data-testid="aux-pane-floating-composer"],
+.agy-floating-composer-host {
+  display: none !important;
+  pointer-events: none !important;
 }
 /* Uniform 8px inset rhythm across top bar, attachment bar, editor, and footer controls */
 .surface-composer:not(.agy-floating-composer-pill) > .surface-composer-card [data-lexical-editor="true"] {
@@ -2273,8 +2379,7 @@ body.theme-dark .bg-sidebar [data-testid="new-conversation-button"]:hover,
   padding-right: 8px !important;
 }
 .inline-pill {
-  padding-left: 8px !important;
-  padding-right: 8px !important;
+  padding: 4px 8px 4px 4px !important;
   gap: 4px !important;
 }
 body [data-markdown-root] :not(pre) > code {
@@ -2496,13 +2601,19 @@ body [data-markdown-root] pre > .md-code-surface {
 [data-radix-popper-content-wrapper] > [role="listbox"] {
   padding: 8px !important;
 }
-/* Unified 8px inset/item spacing & 16px section rhythm across Native System Settings modal */
-.settings-modal-container .bg-sidebar > .overflow-y-auto {
-  padding: 0 0 8px 0 !important;
+/* Unified inset/item spacing & 16px top safe-area / section rhythm across Native System Settings modal */
+.settings-modal-container .bg-sidebar > .overflow-y-auto,
+[data-testid="settings-sidebar"] > .overflow-y-auto {
+  padding: 16px 0 12px 0 !important;
   gap: 8px !important;
 }
-.settings-modal-container .bg-sidebar .sticky.top-0.bg-sidebar {
-  padding: 8px !important;
+.settings-modal-container .bg-sidebar > .overflow-y-auto:has(> .sticky.top-0 input),
+[data-testid="settings-sidebar"] > .overflow-y-auto:has(> .sticky.top-0 input) {
+  padding-top: 0 !important;
+}
+.settings-modal-container .bg-sidebar .sticky.top-0.bg-sidebar,
+[data-testid="settings-sidebar"] .sticky.top-0.bg-sidebar {
+  padding: 16px 8px 8px !important;
 }
 .settings-modal-container .bg-sidebar .px-4 {
   padding-left: 16px !important;
@@ -2531,7 +2642,7 @@ body [data-markdown-root] pre > .md-code-surface {
   padding: 8px 0 !important;
 }
 .settings-modal-container .max-w-2xl {
-  padding: 8px !important;
+  padding: 16px 16px 24px !important;
   gap: 16px !important;
 }
 .settings-modal-container .max-w-2xl > .mb-2 {
@@ -2625,7 +2736,7 @@ body [data-markdown-root] pre > .md-code-surface {
   gap: 8px !important;
 }
 /* Unified 8px inset & vertical rhythm for Auxiliary Side Panel (Overview / New Tab View) */
-.agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-strip] {
+.agy-inset-shell .agy-sheet[data-sheet-inset]:not([data-side-panel-maximized]) [data-side-panel-strip] {
   padding-left: 8px !important;
   box-sizing: border-box !important;
 }
@@ -2703,6 +2814,13 @@ body.theme-dark .surface-composer,
   --card-gap: 8px !important;
   --card-radius: var(--agy-radius-shell, var(--agy-radius-panel, 20px)) !important;
   --card-edge: var(--border, #e4e4e7) !important;
+  --sash-line-top: 44px !important;
+}
+[data-split-panes] .agy-inset-shell {
+  --sash-line-top: 44px !important;
+}
+.agy-inset-shell[data-headerless] {
+  --sash-line-top: 0px !important;
 }
 /* Sidebar expanded: 7px sidebar right-pad + 1px sash + 0px card-gap-left = exact 8px between sidebar content and main card, keeping sidebar scrollbar flush to the main card left border without overlapping icons */
 .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body],
@@ -2735,12 +2853,37 @@ body.theme-dark .surface-composer,
   margin: 0 var(--card-gap-right) var(--card-gap) var(--card-gap-left) !important;
 }
 .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body]::after,
-.agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-body]::after {
+.agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-body]::after,
+.agy-inset-shell .agy-sheet[data-sheet-inset] [data-hoisted-slot-rim="side"] {
   box-shadow: inset 0 0 0 1px var(--card-edge) !important;
 }
 .agy-inset-shell .agy-sheet[data-sheet-inset]:is([data-side-panel-docked], [data-side-panel-maximized]) [data-main-content-body]::after,
 .agy-inset-shell .agy-sheet[data-sheet-inset]:has([data-testid="aux-pane-split"][data-mgy-split-open="1"]) [data-main-content-body]::after {
   right: -1px !important;
+}
+/* Crisp 1px split-pane dividers & flush 44px-aligned hover/drag highlight (zero 1.5px glow or top overhang) */
+.agy-inset-shell .agy-sheet[data-sheet-inset] > [data-split-root] > [data-split-sash],
+.agy-inset-shell .agy-sheet[data-sheet-inset] [data-testid="aux-pane-split"] > [data-split-sash] {
+  width: 0 !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+.agy-inset-shell .agy-sheet[data-sheet-inset] > [data-split-root] > [data-split-sash] [data-sash-handle]::before,
+.agy-inset-shell .agy-sheet[data-sheet-inset] [data-testid="aux-pane-split"] > [data-split-sash] [data-sash-handle]::before {
+  top: var(--sash-line-top, 44px) !important;
+  bottom: var(--card-gap, 8px) !important;
+  left: calc(50% - 0.5px) !important;
+  width: 1px !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  clip-path: none !important;
+}
+.agy-inset-shell :is(
+  .agy-sheet[data-sheet-inset] [data-main-content-body],
+  [data-split-panes] .agy-sheet[data-sheet-inset] [data-tiling-pane][data-edge-left],
+  .agy-sheet[data-side-panel-maximized] [data-side-panel-body]
+)::before {
+  box-shadow: inset 1px 0 0 var(--sash-line) !important;
 }
 .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header] {
   padding-left: 0px !important;
@@ -2750,7 +2893,7 @@ body.theme-dark .surface-composer,
   padding-left: var(--card-gap) !important;
 }
 .agy-inset-shell .agy-sheet[data-sheet-inset][data-side-panel-maximized] [data-side-panel-strip] {
-  padding-left: var(--card-gap) !important;
+  padding-left: max(var(--card-gap, 8px), calc(var(--static-cluster-width, 150px) - var(--sidebar-width, 0px) + var(--card-gap, 8px))) !important;
   box-sizing: border-box !important;
 }
 /* Uniform 44px top bar (28px controls + 8px top + 8px bottom) across left/right chrome & headers */
@@ -2794,6 +2937,29 @@ body.theme-dark .surface-composer,
 }
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) [data-testid="sidebar-navigation-items"] {
   gap: 8px !important;
+}
+/* Place Automations & Plugins side-by-side in one equal-width 2-column row across both PC sidebar and mobile home */
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+  align-items: stretch !important;
+}
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > * {
+  grid-column: 1 / -1 !important;
+}
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > :is([data-testid="automations-button"], [data-testid="plugins-button"], a[href$="/customizations"]) {
+  grid-column: span 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  justify-content: flex-start !important;
+  gap: 6px !important;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > [data-testid="automations-button"] [data-testid="automations-shortcut"] {
+  display: none !important;
 }
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) > .mt-3.h-px.shrink-0:has(+ #mgy-desktop-tasks-host) {
   margin-top: 16px !important;
@@ -2847,6 +3013,12 @@ body.theme-dark .surface-composer,
   height: 8px !important;
 }
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) > .mx-2.h-px.shrink-0 {
+  height: 1px !important;
+  min-height: 1px !important;
+  max-height: 1px !important;
+  border: none !important;
+  box-shadow: none !important;
+  background-color: var(--card-edge, var(--border, #e4e4e7)) !important;
   margin-left: 8px !important;
   margin-right: 7px !important;
 }
@@ -2988,6 +3160,121 @@ body.dark .agy-user-bubble {
 .agy-inset-shell .bg-background.rounded-2xl {
   border-color: var(--border) !important;
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+}
+/* Media Lightbox Header & Zoom Controls: uniform 8px spacing, 32px desktop button alignment with global corner radius, and solid opaque hover/active fill */
+[data-testid="media-modal-header"] > div {
+  gap: 8px !important;
+}
+[data-testid="media-modal-header"] button {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: var(--agy-radius-field, 18px) !important;
+  background-color: var(--card, #ffffff) !important;
+  border-color: var(--border, #e4e4e7) !important;
+  color: var(--foreground, #18181b) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+[data-testid="media-modal-header"] button svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+[data-testid="media-modal-zoom-controls"] {
+  padding: 2px !important;
+  gap: 2px !important;
+  border-radius: var(--agy-radius-field, 18px) !important;
+}
+[data-testid="media-modal-zoom-controls"] button,
+[data-testid="media-modal-zoom-controls"] button.rounded-full:not([role="radio"]) {
+  height: 28px !important;
+  border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 2px)) !important;
+}
+[data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-out"],
+[data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-in"] {
+  width: 28px !important;
+}
+[data-testid="media-modal-zoom-controls"] button svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+[data-testid="media-modal-header"] button:hover:not(:disabled),
+button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled) {
+  background-color: #f4f4f5 !important;
+  border-color: var(--card-border, #d4d4d8) !important;
+  color: var(--foreground, #18181b) !important;
+}
+[data-testid="media-modal-header"] button:active:not(:disabled),
+button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled) {
+  background-color: #e4e4e7 !important;
+}
+html:has(> body.theme-dark) [data-testid="media-modal-header"] button:hover:not(:disabled),
+html[style*="color-scheme: dark"] [data-testid="media-modal-header"] button:hover:not(:disabled),
+html.dark [data-testid="media-modal-header"] button:hover:not(:disabled),
+body.theme-dark [data-testid="media-modal-header"] button:hover:not(:disabled),
+body.dark [data-testid="media-modal-header"] button:hover:not(:disabled),
+html:has(> body.theme-dark) button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled),
+html[style*="color-scheme: dark"] button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled),
+html.dark button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled),
+body.theme-dark button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled),
+body.dark button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled) {
+  background-color: #334560 !important;
+  border-color: rgba(148, 179, 218, 0.42) !important;
+  color: #edf2f7 !important;
+}
+html:has(> body.theme-dark) [data-testid="media-modal-header"] button:active:not(:disabled),
+html[style*="color-scheme: dark"] [data-testid="media-modal-header"] button:active:not(:disabled),
+html.dark [data-testid="media-modal-header"] button:active:not(:disabled),
+body.theme-dark [data-testid="media-modal-header"] button:active:not(:disabled),
+body.dark [data-testid="media-modal-header"] button:active:not(:disabled),
+html:has(> body.theme-dark) button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled),
+html[style*="color-scheme: dark"] button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled),
+html.dark button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled),
+body.theme-dark button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled),
+body.dark button.bg-card[class*="hover:bg-secondary"]:active:not(:disabled) {
+  background-color: #3c5170 !important;
+}
+/* Mobile & iOS 26/27 Standalone top title bar crispness (WebKit Bug #317153 / #301994):
+   Keep header strictly opaque with foreground contrast and clear the Liquid Glass status-bar feather zone. */
+[data-testid="mobile-title-bar"] {
+  background-color: var(--background, #ffffff) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  -webkit-font-smoothing: antialiased;
+}
+[data-testid="mobile-title-bar"] [data-testid="breadcrumb-segment"] {
+  color: var(--foreground, #18181b) !important;
+  font-weight: 500 !important;
+  opacity: 1 !important;
+}
+[data-testid="mobile-title-bar"] button:not(:disabled) {
+  color: var(--foreground, #18181b) !important;
+  opacity: 1 !important;
+}
+html[data-ios-standalone="1"] [data-testid="mobile-layout"] [data-main-content-header] {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 20 !important;
+  background-color: var(--background, #ffffff) !important;
+}
+html[data-ios-standalone="1"] [data-testid="mobile-title-bar"] {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 20 !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
+  height: calc(48px + env(safe-area-inset-top, 0px) + 12px) !important;
+}
+html[data-ios-standalone="1"] [data-testid="mobile-title-bar"][data-mobile-titlebar-nested="true"] {
+  height: calc(60px + env(safe-area-inset-top, 0px) + 12px) !important;
+}
+/* Portrait phone composer declutter (uses max-width:560px so iOS virtual keyboard height resize never reverts portrait rules) */
+@media (max-width: 560px) {
+  [data-testid="mobile-layout"] #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"],
+  [data-testid="mobile-layout"] .surface-composer [data-testid="branch-pill-trigger"],
+  [data-testid="mobile-layout"] .surface-composer [data-testid="jj-worktree-selector-trigger"],
+  .surface-composer #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"],
+  .surface-composer [data-testid="branch-pill-trigger"],
+  .surface-composer [data-testid="jj-worktree-selector-trigger"] {
+    display: none !important;
+  }
 }
 </style>`
 	if reDesktopFavicon.MatchString(htmlStr) {

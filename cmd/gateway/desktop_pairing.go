@@ -692,6 +692,21 @@ func desktopPairingHTMLTagAttrs(htmlLang, themeMode string, cornerRadius int) st
 	return fmt.Sprintf(`lang="%s"%s style="%s"`, htmlLang, themeAttr, pairingRadiusInlineStyle(cornerRadius))
 }
 
+func desktopManifestHrefForLang(lang string) string {
+	switch i18n.NormalizeLang(lang) {
+	case i18n.LangZh:
+		return "/manifest.json"
+	case i18n.LangZhHant:
+		return "/manifest-zh-hant.json"
+	case i18n.LangJa:
+		return "/manifest-ja.json"
+	case i18n.LangTr:
+		return "/manifest-tr.json"
+	default:
+		return "/manifest-en.json"
+	}
+}
+
 func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 	c := desktopPairingCopyFor(st.effectiveLang)
 	curLang := i18n.NormalizeLang(st.effectiveLang)
@@ -706,12 +721,15 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 <html %s>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="meta-theme-color" content="#fafafa">
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
 <meta name="application-name" content="AnGe-Gravity" />
 <title>%s</title>
+<link rel="manifest" href="%s?v=7" />
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
 <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
@@ -771,7 +789,7 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok) throw new Error(d.error || (%q + r.status + ")"));
         try { localStorage.setItem("agy_device_id", d.device_id || ""); } catch (_) {}
-        location.replace("/");
+        location.replace(location.pathname === "/desktop" ? "/desktop" : "/");
       });
     }).catch(function (ex) {
       err.textContent = ex.message || %q;
@@ -784,6 +802,7 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 </html>`,
 		desktopPairingHTMLTagAttrs(c.htmlLang, st.themeMode, st.cornerRadius),
 		c.pageTitle,
+		desktopManifestHrefForLang(curLang),
 		desktopPairingBootHeadScript(st.themeMode),
 		desktopPairingSharedCSS(),
 		desktopPairingLangDropdownHTML(selPref, c),
@@ -866,12 +885,15 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 <html %s>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" id="meta-theme-color" content="#fafafa">
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
 <meta name="application-name" content="AnGe-Gravity" />
 <title>%s</title>
+<link rel="manifest" href="%s?v=7" />
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
 <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
@@ -1047,6 +1069,7 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 </html>`,
 		desktopPairingHTMLTagAttrs(c.htmlLang, st.themeMode, st.cornerRadius),
 		c.pageTitle,
+		desktopManifestHrefForLang(curLang),
 		desktopPairingBootHeadScript(st.themeMode),
 		desktopPairingSharedCSS(),
 		desktopPairingLangDropdownHTML(selPref, c),

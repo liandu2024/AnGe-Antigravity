@@ -216,8 +216,17 @@ func TestFormatPairingQRCode(t *testing.T) {
 	if !strings.Contains(trOut, "https://agy.example.com") || !strings.Contains(trOut, "🔗 Eşleştirme URI:") {
 		t.Errorf("expected Turkish Access URL & Pairing URI in output, got: %s", trOut)
 	}
-	if !IsWhitelistedPath("/manifest-tr.json") {
-		t.Errorf("expected /manifest-tr.json to be whitelisted")
+	for _, p := range []string{
+		"/manifest-tr.json",
+		"/manifest-desktop.json",
+		"/manifest-desktop-en.json",
+		"/manifest-desktop-ja.json",
+		"/manifest-desktop-zh-hant.json",
+		"/manifest-desktop-tr.json",
+	} {
+		if !IsWhitelistedPath(p) {
+			t.Errorf("expected %s to be whitelisted", p)
+		}
 	}
 }
 

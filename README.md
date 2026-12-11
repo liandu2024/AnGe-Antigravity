@@ -1,7 +1,7 @@
 # AnGe-Antigravity (`agy`)
 
 <p align="center">
-  <strong>专为私网与反向代理打造的 Antigravity 统一远程网关与 Web / PWA 工作台</strong>
+  <strong>专为私网与反向代理打造的 Antigravity 统一远程网关与增强工作台（AnGe-Gravity）</strong>
 </p>
 
 <p align="center">
@@ -13,9 +13,42 @@
 
 ---
 
+## 界面预览
+
+### 桌面端统一工作台
+
+![桌面端统一工作台](docs/screenshots/desktop-workbench.png)
+
+### 主对话全屏模式与单行悬浮输入胶囊
+
+![主对话全屏模式](docs/screenshots/desktop-fullscreen.png)
+
+### 统一设置中心（额度监控 · Token 统计 · 智能翻译 · 外观圆角）
+
+![统一设置中心](docs/screenshots/control-center.png)
+
+### 移动端自适应工作台与网关配置台
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/screenshots/mobile-workbench.png" alt="移动端自适应工作台" width="280" />
+      <br />
+      <sub>移动端统一工作台（紧凑 <code>^ 轮次 v</code> 导航、跨端草稿箱、上下文仪表）</sub>
+    </td>
+    <td align="center" width="62%">
+      <img src="docs/screenshots/admin-console.png" alt="网关配置台 /admin" />
+      <br />
+      <sub>独立 <code>/admin</code> 网关配置台（私网探测、反代地址热更新、扫码配对）</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 项目简介
 
-**AnGe-Antigravity** 是基于 Go 单二进制与内嵌现代 Web/PWA 构建的 **Antigravity 远程伴侣与工作台增强网关**。
+**AnGe-Antigravity** 是基于 Go 单二进制构建的 **Antigravity 远程伴侣与统一工作台增强网关**。PC、手机与平板浏览器全部统一接入同一套增强工作台，添加到桌面或主屏幕的应用名称统一为 **`AnGe-Gravity`**。
 
 本项目**彻底移除第三方公网穿透、云端中继与外部推送默认外联**，专注于**纯私网（局域网 / Tailscale / WireGuard / ZeroTier）**与**自建反向代理（Nginx / Caddy / Traefik / Lucky）**部署，确保全部对话、代码文件与访问凭据仅流转于您自己的主机与设备之间。
 
@@ -23,6 +56,12 @@
 
 ## 核心特性
 
+- **统一工作台体验（全端一套界面）**：
+  - PC、平板、手机统一接入增强版 Antigravity 工作台，不再维护割裂的旧版独立 PWA；
+  - 支持添加到主屏幕 / 桌面应用安装（统一命名 `AnGe-Gravity`），支持离线检测与 E2EE Service Worker 媒体桥接；
+  - **主对话全屏沉浸模式**：标题栏一键全屏/恢复，底部收起为四周 `8px` 均匀内边距的单行悬浮输入胶囊（运行态实时展示 `[动态图标] 工作中... | 输入任意内容`），点击展开并动态适配底部滚动安全边距；代码/文件全屏自动隐藏原生悬浮框避免遮挡；
+  - **产物文档（Artifact）智能翻译**：打开非目标语言产物自动翻译，整篇已是目标语言时翻译按钮自动置灰禁用且不误触发；
+  - **效率增强套件**：统一控制中心（多账号额度、Token 价值统计、AI 辅助、全局圆角与主题）、轮次大纲与虚线圆角跳转高亮、移动端紧凑 `^ 当前/总计 v` 轮次导航、跨端草稿箱同步、私网直连无限制文件预览与流式下载。
 - **零第三方公网中继**：默认不连接任何外部调度器、隧道或推送中继；无后台下载 `cloudflared`，离线私网可开箱运行。
 - **开箱即用的私网支持**：
   - 原生支持 RFC 1918 局域网（`10/8`、`172.16/12`、`192.168/16`）、**Tailscale CGNAT (`100.64.0.0/10`)**、`*.ts.net`、`.local` 及 IPv6 ULA；
@@ -34,9 +73,6 @@
   - 自动兼容高位端口反代、HTTPS Cookie `Secure` / HSTS、WebSocket 与长连接流式响应；
   - `/admin` 配置台首次初始化严格限制为本机/私网直连（或携带 `MULTIGRAVITY_ADMIN_TOKEN`），杜绝反代暴露期间被抢注；
   - 可选开启 `MGY_FORCE_E2EE=1`，在 HTTPS 之上为自建反代/CDN 叠加应用层 AES-256-GCM 端到端加密。
-- **桌面端工作台增强 + 自适应 Web / PWA**：
-  - 同一套网关同时提供 PC 桌面端增强工作台与手机/平板自适应 Web/PWA；
-  - 支持实时会话流、任务与项目树、并行子代理/Swarm 视图、额度监控、附件预览、语音与移动端手势交互。
 
 ---
 
@@ -50,7 +86,7 @@
 git clone https://github.com/liandu2024/AnGe-Antigravity.git
 cd AnGe-Antigravity
 
-# 编译单二进制（自动内嵌 web 前端资源）
+# 编译单二进制（自动内嵌前端增强资源）
 make build
 
 # 安装到 ~/.local/bin/agy
@@ -179,6 +215,7 @@ http:
 | `agy list` / `agy clear all` | 查看或吊销已配对设备 |
 | `agy hub` / `agy node` | 启动或管理多机私网聚合集群 |
 | `agy service install \| status \| restart` | 安装与管理开机后台服务 |
+| `agy update` | 检查并在线更新网关版本 |
 | `agy cockpit` | 配置本地额度监控 |
 | `agy help` | 查看完整参数说明 |
 
@@ -202,11 +239,12 @@ http:
 ## 开发与测试
 
 ```bash
-# 运行全部 Go 单元测试
-go test ./cmd/... ./internal/...
+# 运行全部 Go 单元测试与静态检查
+go vet ./...
+go test ./...
 
-# 运行 Web 前端单元测试与规范门禁
-node --test web/media_render_test.mjs
+# 校验内嵌前端与桌面增强脚本语法
+for f in web/js/*.js web/sw.js web/admin.js internal/proxy/*.js; do node --check "$f"; done
 ```
 
 ---

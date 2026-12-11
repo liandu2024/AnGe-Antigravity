@@ -235,8 +235,8 @@ func TestThreeModeUpstreamHTTPContractMatrix(t *testing.T) {
 			wantUpdateAvail:   false,
 			wantLatestVersion: "",
 			wantLaunchTarget:  "cli",
-			wantIndexStatus:   http.StatusFound,
-			wantIndexRedirect: "/?view=pwa",
+			wantIndexStatus:   http.StatusServiceUnavailable,
+			wantIndexRedirect: "",
 		},
 	}
 
@@ -388,9 +388,9 @@ func TestThreeModeUpstreamHTTPContractMatrix(t *testing.T) {
 			if idxRec.Code != tc.wantIndexStatus {
 				t.Fatalf("HandleDesktopIndex status = %d, want %d (body=%s)", idxRec.Code, tc.wantIndexStatus, idxRec.Body.String())
 			}
-			if tc.wantIndexStatus == http.StatusFound {
-				if loc := idxRec.Header().Get("Location"); loc != tc.wantIndexRedirect {
-					t.Fatalf("HandleDesktopIndex redirect Location = %q, want %q", loc, tc.wantIndexRedirect)
+			if tc.wantIndexStatus == http.StatusServiceUnavailable {
+				if cc := idxRec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+					t.Fatalf("HandleDesktopIndex 503 Cache-Control = %q, want no-store", cc)
 				}
 				// Verify 404 did NOT poison desktopIndexCacheHTML: if upstream later serves 200, index loads cleanly.
 				setBehavior(mockModeBehavior{
@@ -403,7 +403,7 @@ func TestThreeModeUpstreamHTTPContractMatrix(t *testing.T) {
 				idxRec2 := httptest.NewRecorder()
 				p.HandleDesktopIndex(idxRec2, httptest.NewRequest(http.MethodGet, "/", nil))
 				if idxRec2.Code != http.StatusOK || !strings.Contains(idxRec2.Body.String(), "<title>AnGe-Gravity</title>") {
-					t.Fatalf("expected uncached recovery after 404 redirect, got %d", idxRec2.Code)
+					t.Fatalf("expected uncached recovery after 404 -> 503, got %d", idxRec2.Code)
 				}
 			} else {
 				html := idxRec.Body.String()

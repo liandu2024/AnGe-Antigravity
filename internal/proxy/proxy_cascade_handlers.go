@@ -503,6 +503,8 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 
 		// Normalize `@` contextItems into native TextOrScopeItem items[]
 		contextItemsApplied := appendNormalizedContextItems(rawMap)
+		// Normalize artifactComments (e.g. Proceed approval) into canonical ProtoJSON wire format
+		artifactCommentsNormalized := normalizeArtifactComments(rawMap)
 
 		// Short-window idempotency check: prevent duplicate triggers within 15 seconds
 		// PERF: use streaming hasher to avoid full string copy for sha256
@@ -614,7 +616,7 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 		_, hasCfgRaw := rawMap["cascadeConfigRaw"]
 		_, hasCascadeCfg := rawMap["cascadeConfig"]
 		_, hasText := rawMap["text"]
-		needsModification := targetModel != "" || hasModel || hasCfgRaw || hasCascadeCfg || hasText || attachmentsApplied || slashApplied || clientIDApplied || tagApplied || imagesDropped || contextItemsApplied
+		needsModification := targetModel != "" || hasModel || hasCfgRaw || hasCascadeCfg || hasText || attachmentsApplied || slashApplied || clientIDApplied || tagApplied || imagesDropped || contextItemsApplied || artifactCommentsNormalized
 
 		if !needsModification {
 			// No changes required — forward original bytes as-is.

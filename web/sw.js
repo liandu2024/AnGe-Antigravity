@@ -1,42 +1,11 @@
-const CACHE_NAME = "antigravity-mobile-v194";
+const CACHE_NAME = "ange-gravity-v1";
 const ASSETS = [
-  "/",
-  "/index.html",
-  "/js/vendor/katex/katex.min.css?v=1",
-  "/js/vendor/katex/katex.min.js?v=1",
-  "/js/vendor/katex/mhchem.min.js?v=1",
-  "/style.css?v=106",
-  "/antigravity-parity.css?v=71",
-  "/js/i18n.js?v=39",
-  "/js/ui_primitives.js?v=10",
-  "/js/e2ee.js?v=8",
-  "/js/error_diagnostics.js?v=8",
-  "/js/core.js?v=57",
-  "/js/nav.js?v=83",
-  "/js/wechat_archive.js?v=3",
-  "/js/chat.js?v=74",
-  "/js/actions.js?v=57",
-  "/js/media.js?v=55",
-  "/js/cockpit.js?v=59",
-  "/js/scan.js?v=4",
-  "/js/msgmenu.js?v=8",
-  "/js/slash.js?v=9",
-  "/js/workflows.js?v=9",
-  "/js/changes.js?v=6",
-  "/js/git.js?v=13",
-  "/js/models.js?v=15",
-  "/js/subagents.js?v=9",
-  "/js/swarm.js?v=18",
-  "/js/egg.js?v=4",
-  "/js/phase3.js?v=38",
-  "/js/v233.js?v=23",
-  "/js/phase4.js?v=12",
-  "/js/antigravity_shell.js?v=32",
-  "/js/init.js?v=83",
-  "/manifest.json?v=6",
-  "/manifest-zh-hant.json?v=6",
-  "/manifest-en.json?v=6",
-  "/manifest-ja.json?v=6",
+  "/js/e2ee.js?v=3",
+  "/manifest.json?v=7",
+  "/manifest-zh-hant.json?v=7",
+  "/manifest-en.json?v=7",
+  "/manifest-ja.json?v=7",
+  "/manifest-tr.json?v=7",
   "/favicon.ico?v=6",
   "/icons/favicon-32.png?v=6",
   "/icons/apple-touch-icon.png?v=6",
@@ -321,8 +290,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first with offline fallback for navigation requests
-  if (event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
+  // Network-first for navigation requests (never serve stale cached workbench HTML)
+  if (event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/desktop" || url.pathname === "/pwa") {
     let navReq = event.request;
     try {
       // Constructing a Request from a navigate-mode Request throws TypeError in Safari/WebKit;
@@ -335,34 +304,22 @@ self.addEventListener("fetch", (event) => {
       });
     } catch (_) {}
     event.respondWith(
-      fetch(navReq)
-        .then(async (networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
-            const contentType = (networkResponse.headers.get("Content-Type") || "").toLowerCase();
-            if ((url.pathname === "/" || url.pathname === "/index.html") && contentType.includes("text/html")) {
-              const cache = await caches.open(CACHE_NAME);
-              await cache.put("/index.html", networkResponse.clone());
-            }
-          }
-          return networkResponse;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = await cache.match("/index.html", { ignoreSearch: true });
-          if (cached) return cached;
-          const navLang = String((self.navigator && self.navigator.language) || "").toLowerCase().replace(/_/g, "-");
-          const offlineMsg = (navLang.startsWith("zh-hant") || navLang.startsWith("zh-tw") || navLang.startsWith("zh-hk") || navLang.startsWith("zh-mo"))
-            ? "離線模式：無法連線至閘道"
-            : (navLang.startsWith("zh")
-                ? "离线模式：无法连接到网关"
-                : (navLang.startsWith("ja")
-                    ? "オフラインモード：ゲートウェイに接続できません"
-                    : "Offline: unable to connect to gateway"));
-          return new Response(offlineMsg, {
-            status: 503,
-            headers: { "Content-Type": "text/html; charset=utf-8" }
-          });
-        })
+      fetch(navReq).catch(() => {
+        const navLang = String((self.navigator && self.navigator.language) || "").toLowerCase().replace(/_/g, "-");
+        const offlineMsg = (navLang.startsWith("zh-hant") || navLang.startsWith("zh-tw") || navLang.startsWith("zh-hk") || navLang.startsWith("zh-mo"))
+          ? "離線模式：無法連線至閘道"
+          : (navLang.startsWith("zh")
+              ? "离线模式：无法连接到网关"
+              : (navLang.startsWith("ja")
+                  ? "オフラインモード：ゲートウェイに接続できません"
+                  : (navLang.startsWith("tr")
+                      ? "Çevrimdışı: ağ geçidine bağlanılamıyor"
+                      : "Offline: unable to connect to gateway")));
+        return new Response(offlineMsg, {
+          status: 503,
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        });
+      })
     );
     return;
   }

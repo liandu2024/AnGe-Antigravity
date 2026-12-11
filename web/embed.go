@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed index.html style.css antigravity-parity.css js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json sw.js icons mermaid.min.js favicon.ico admin.html admin.css admin.js
+//go:embed js/e2ee.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js
 var staticFiles embed.FS
 
 var gzipPool = sync.Pool{
@@ -332,33 +332,40 @@ func serveAsset(w http.ResponseWriter, r *http.Request, a *staticAsset) {
 	http.ServeContent(w, r, a.name, time.Time{}, bytes.NewReader(body))
 }
 
-// Handler returns an http.Handler that serves embedded web assets with content-hash ETags
-// (so revalidation costs a 304), pre-compressed gzip, proper cache headers, and robust SPA fallback.
+// legacyManifestAlias maps former /manifest-desktop*.json paths to the unified AnGe-Gravity
+// manifests so previously installed Home Screen apps seamlessly refresh their app name.
+func resolveManifestAlias(path string) string {
+	switch path {
+	case "manifest-desktop.json":
+		return "manifest.json"
+	case "manifest-desktop-zh-hant.json":
+		return "manifest-zh-hant.json"
+	case "manifest-desktop-en.json":
+		return "manifest-en.json"
+	case "manifest-desktop-ja.json":
+		return "manifest-ja.json"
+	case "manifest-desktop-tr.json":
+		return "manifest-tr.json"
+	default:
+		return path
+	}
+}
+
+// Handler returns an http.Handler that serves embedded web assets (E2EE shim, manifests,
+// service worker, icons, favicon, and admin console assets) with content-hash ETags,
+// pre-compressed gzip, and proper cache headers.
 func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/")
+		path := resolveManifestAlias(strings.TrimPrefix(r.URL.Path, "/"))
 		if path == "" {
-			path = "index.html"
+			http.NotFound(w, r)
+			return
 		}
 
 		if a, ok := loadAsset(path); ok {
 			setCacheHeaders(w, r, path)
 			serveAsset(w, r, a)
 			return
-		}
-
-		// Known static file extensions that should 404 when not found
-		ext := strings.ToLower(filepath.Ext(path))
-		isStaticAsset := ext == ".js" || ext == ".css" || ext == ".png" || ext == ".svg" ||
-			ext == ".ico" || ext == ".json" || ext == ".woff" || ext == ".woff2" || ext == ".map"
-
-		if !isStaticAsset {
-			// SPA route fallback to index.html
-			if a, ok := loadAsset("index.html"); ok {
-				setCacheHeaders(w, r, "index.html")
-				serveAsset(w, r, a)
-				return
-			}
 		}
 
 		http.NotFound(w, r)
@@ -389,8 +396,8 @@ func GzipHandler(next http.Handler) http.Handler {
 }
 
 func setCacheHeaders(w http.ResponseWriter, r *http.Request, path string) {
-	// Service worker, HTML shell and web app manifests must always revalidate
-	if path == "sw.js" || path == "index.html" || path == "admin.html" || path == "" ||
+	// Service worker, admin shell and web app manifests must always revalidate
+	if path == "sw.js" || path == "admin.html" || path == "" ||
 		(strings.HasPrefix(path, "manifest") && strings.HasSuffix(path, ".json")) {
 		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		return
@@ -402,8 +409,8 @@ func setCacheHeaders(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 
-	// Large immutable assets like mermaid.min.js or icons can be cached for a week
-	if path == "mermaid.min.js" || strings.HasPrefix(path, "icons/") {
+	// Immutable icon assets can be cached for a week
+	if strings.HasPrefix(path, "icons/") {
 		w.Header().Set("Cache-Control", "public, max-age=604800") // 7 days
 		return
 	}

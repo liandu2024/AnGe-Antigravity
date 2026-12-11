@@ -420,6 +420,9 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
         var STYLE_ID = "mgy-desktop-tasks-css";
         var RADIUS_STYLE_ID = "mgy-global-radius-style";
         var NATIVE_ATTR = "data-mgy-native-projects-node";
+        var MOBILE_SIDEBAR_ATTR = "data-mgy-mobile-home-sidebar";
+        var MOBILE_BRAND_ID = "mgy-mobile-brand-header";
+        var MOBILE_ORIG_LOGO_ATTR = "data-mgy-mobile-orig-logo";
         var AUX_SPLIT_OPEN_ATTR = "data-mgy-split-open";
 
         var BRAND_WORDMARK_EXACT_RE = /^(Google\s+Antigravity|Antigravity|Multigravity|multigravity|MULTIGRAVITY)(\s*\((?:SSH|WSL):[^)]*\))?$/;
@@ -673,6 +676,11 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "[class*='rounded-[6px]']:not(.rounded-full):not([class*='rounded-full']):not([role='switch']),",
             "[data-testid='step-plan-chip']:not(.rounded-full),",
             "[data-testid='settings-sidebar'] button[data-testid^='settings-nav-item-']:not(.rounded-full),",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='sidebar-navigation-items'] a:not(.rounded-full),",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='sidebar-navigation-items'] button:not(.rounded-full),",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar']:not(.rounded-full),",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'] > a:not(.rounded-full),",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header']:not(.rounded-full),",
             ".bg-sidebar [data-testid='sidebar-navigation-items'] a:not(.rounded-full),",
             ".bg-sidebar [data-testid='sidebar-navigation-items'] button:not(.rounded-full),",
             ".bg-sidebar [data-testid='conversation-row-sidebar']:not(.rounded-full),",
@@ -686,6 +694,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "#mgy-desktop-quota-refresh,",
             "#mgy-desktop-cockpit-btn,",
             "#mgy-composer-ctx-btn,",
+            "#mgy-main-fullscreen-btn,",
             ".mgy-tb-btn,",
             "#mgy-global-tooltip,",
             "[role='tooltip'],",
@@ -766,6 +775,8 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  border-radius: min(2px, var(--agy-radius-micro, 2px)) !important;",
             "}",
             "[role='switch'] > span,",
+            "[data-testid='media-modal-zoom-controls'] button,",
+            "[data-testid='media-modal-zoom-controls'] button.rounded-full,",
             "#mgy-pt-modal .mgy-switch-thumb,",
             "#mgy-ai-modal .mgy-ai-switch-thumb {",
             "  border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 2px)) !important;",
@@ -1039,6 +1050,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
 
         var state = {
           activeTab: loadSavedTab(),
+          hasSavedTab: hasSavedTabPref(),
           itemsMap: Object.create(null),
           optimisticReadAt: Object.create(null),
           locallyClickedCompletedAt: loadClickedCompletedMap(),
@@ -1214,6 +1226,15 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           }
         }
 
+        function hasSavedTabPref() {
+          try {
+            var v = localStorage.getItem(TAB_STORAGE_KEY);
+            return v === "tasks" || v === "completed" || v === "projects";
+          } catch (_) {
+            return false;
+          }
+        }
+
         function loadSavedTab() {
           try {
             var v = localStorage.getItem(TAB_STORAGE_KEY);
@@ -1223,6 +1244,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
         }
 
         function saveTab(tab) {
+          state.hasSavedTab = true;
           try {
             localStorage.setItem(TAB_STORAGE_KEY, tab);
           } catch (_) {}
@@ -1669,12 +1691,57 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  --mgy-t-blue: #2DD4BF;",
             "  --mgy-t-amber: #FBBF24;",
             "}",
+            "[" + MOBILE_ORIG_LOGO_ATTR + "='1'] { display: none !important; }",
+            "#" + MOBILE_BRAND_ID + " {",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  gap: 7px;",
+            "  padding-left: 8px;",
+            "  padding-right: 4px;",
+            "  min-width: 0;",
+            "  flex: 0 1 auto;",
+            "  user-select: none;",
+            "  -webkit-user-select: none;",
+            "}",
+            "#" + MOBILE_BRAND_ID + " .mgy-mobile-brand-logo {",
+            "  width: 20px;",
+            "  height: 20px;",
+            "  flex: 0 0 auto;",
+            "  display: block;",
+            "  object-fit: contain;",
+            "}",
+            "#" + MOBILE_BRAND_ID + " .mgy-mobile-brand-title {",
+            "  font-family: inherit;",
+            "  font-size: var(--text-lg, calc(1rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem)));",
+            "  line-height: 1.2;",
+            "  font-weight: var(--font-weight-semibold, 600);",
+            "  letter-spacing: -0.015em;",
+            "  color: var(--foreground, #18181B);",
+            "  white-space: nowrap;",
+            "  overflow: hidden;",
+            "  text-overflow: ellipsis;",
+            "}",
+            "html.dark #" + MOBILE_BRAND_ID + " .mgy-mobile-brand-title, body.dark #" + MOBILE_BRAND_ID + " .mgy-mobile-brand-title, [data-theme='dark'] #" + MOBILE_BRAND_ID + " .mgy-mobile-brand-title {",
+            "  color: var(--foreground, #EDF2F7);",
+            "}",
             ".bg-sidebar[data-mgy-sidebar-tab='tasks'] [" + NATIVE_ATTR + "='1'],",
-            ".bg-sidebar[data-mgy-sidebar-tab='completed'] [" + NATIVE_ATTR + "='1'] { display: none !important; }",
-            ".bg-sidebar[data-mgy-sidebar-tab='projects'] #" + PANEL_ID + " { display: none !important; }",
+            ".bg-sidebar[data-mgy-sidebar-tab='completed'] [" + NATIVE_ATTR + "='1'],",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='tasks'] [" + NATIVE_ATTR + "='1'],",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='completed'] [" + NATIVE_ATTR + "='1'] { display: none !important; }",
+            ".bg-sidebar[data-mgy-sidebar-tab='projects'] #" + PANEL_ID + ",",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='projects'] #" + PANEL_ID + " { display: none !important; }",
             ".bg-sidebar[data-mgy-sidebar-tab='tasks'] #" + HOST_ID + ",",
-            ".bg-sidebar[data-mgy-sidebar-tab='completed'] #" + HOST_ID + " { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }",
-            ".bg-sidebar[data-mgy-sidebar-tab='projects'] #" + HOST_ID + " { display: block; flex: 0 0 auto; }",
+            ".bg-sidebar[data-mgy-sidebar-tab='completed'] #" + HOST_ID + ",",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='tasks'] #" + HOST_ID + ",",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='completed'] #" + HOST_ID + " { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }",
+            ".bg-sidebar[data-mgy-sidebar-tab='projects'] #" + HOST_ID + ",",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='projects'] #" + HOST_ID + " { display: block; flex: 0 0 auto; }",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='tasks'],",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='completed'] { overflow-y: hidden !important; padding-bottom: 0 !important; }",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] #" + HOST_ID + " .mgy-tabs-bar { padding-top: 6px; margin: 0 12px; }",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='projects'] #" + HOST_ID + " .mgy-tabs-bar { margin-bottom: 6px; }",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] #" + PANEL_ID + " { padding: 14px 12px 10px; -webkit-overflow-scrolling: touch; }",
+            "#" + HOST_ID + " .mgy-tab-btn, #" + PANEL_ID + " .mgy-task-row { touch-action: manipulation; }",
             "#" + HOST_ID + " .mgy-tabs-bar {",
             "  display: flex;",
             "  align-items: center;",
@@ -1695,8 +1762,8 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  margin: 0 0 -1px 0;",
             "  padding: 0 0 8px;",
             "  font-family: inherit;",
-            "  font-size: calc(0.8125rem * var(--app-font-scale, 1));",
-            "  line-height: calc(1.125rem * var(--app-font-scale, 1));",
+            "  font-size: var(--text-compact, calc(0.875rem * var(--app-font-scale, 1) - 0.0625rem + var(--app-mobile-font-offset, 0rem)));",
+            "  line-height: var(--text-compact--line-height, calc(1.25 / 0.875));",
             "  font-weight: var(--font-weight-normal, 400);",
             "  color: var(--mgy-t-muted);",
             "  cursor: pointer;",
@@ -2217,6 +2284,13 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  --mgy-a-accent-bg: #EDF2F7;",
             "  --mgy-a-accent-fg: #0F172A;",
             "}",
+            "#mgy-ange-settings-panel.is-embedded {",
+            "  max-width: none;",
+            "  margin: 0;",
+            "  padding: 0;",
+            "}",
+            "#mgy-ange-settings-panel.is-embedded .mgy-ange-header { display: none; }",
+            "#mgy-ange-settings-panel.is-embedded .mgy-ange-section:last-child { margin-bottom: 0; }",
             "#mgy-ange-settings-panel .mgy-ange-header { margin-bottom: 16px; }",
             "#mgy-ange-settings-panel .mgy-ange-title {",
             "  margin: 0 0 8px 0;",
@@ -2333,7 +2407,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "}",
             "#mgy-ange-dismiss-popover {",
             "  position: fixed;",
-            "  z-index: 8250;",
+            "  z-index: 100010;",
             "  box-sizing: border-box;",
             "  font-family: inherit;",
             "  background: var(--card, #FFFFFF);",
@@ -2589,18 +2663,23 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  user-select: none;",
             "}",
             "/* Projects tab full-width aligned indented rows + running task blue dot + animated folder indicator */",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-sidebar-row-id].pl-5,",
             ".bg-sidebar [data-sidebar-row-id].pl-5 {",
             "  padding-left: 0 !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-sidebar-row-id].pl-5 [data-testid='conversation-row-sidebar'],",
             ".bg-sidebar [data-sidebar-row-id].pl-5 [data-testid='conversation-row-sidebar'] {",
             "  padding-left: 30px !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\]),",
             ".bg-sidebar [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\]) {",
             "  padding-left: 26px !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1'],",
             ".bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1'] {",
             "  position: relative;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
             ".bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before {",
             "  content: '';",
             "  position: absolute;",
@@ -2614,6 +2693,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  pointer-events: none;",
             "  z-index: 2;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             ".bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after {",
             "  content: '';",
             "  position: absolute;",
@@ -2629,10 +2709,19 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  z-index: 1;",
             "  animation: mgy-blue-dot-ripple 1.8s ease-out infinite;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\])::before,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\])::after,",
             ".bg-sidebar [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\])::before,",
             ".bg-sidebar [data-sidebar-row-id]:not(.pl-5) [data-testid='conversation-row-sidebar'][data-mgy-running='1']:not(.pl-\\[30px\\])::after {",
             "  left: 11px;",
             "}",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
             "html.dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
             "body.dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
             "html.theme-dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before,",
@@ -2642,6 +2731,13 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             ".bg-sidebar[data-mgy-theme='dark'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before {",
             "  background: var(--primary, #2DD4BF);",
             "}",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             "html.dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             "body.dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             "html.theme-dark .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
@@ -2651,22 +2747,28 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             ".bg-sidebar[data-mgy-theme='dark'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after {",
             "  background: rgba(45, 212, 191, 0.55);",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'],",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] .truncate {",
             "  color: var(--primary, #0F766E) !important;",
             "  font-weight: var(--font-weight-normal, 400) !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate > .text-muted-foreground,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] .truncate > .text-muted-foreground {",
             "  color: var(--muted-foreground) !important;",
             "  font-weight: 400 !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon'],",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon'] {",
             "  position: relative;",
             "  overflow: visible !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon'] > span,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon'] > span {",
             "  z-index: 1;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after {",
             "  content: '';",
             "  position: absolute;",
@@ -2678,18 +2780,28 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  z-index: 0;",
             "  animation: mgy-folder-ripple 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] svg {",
             "  color: var(--primary, #0F766E) !important;",
             "  animation: mgy-folder-blue-pulse 2.2s ease-in-out infinite;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'] svg path,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'] svg path {",
             "  d: path('M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46 0 27.81 5.62T413-758.92L471.92-700H787.69Q818-700 839-679t21 51.31v375.38Q860-222 839-201t-51.31 21H172.31Z') !important;",
             "  fill: currentColor !important;",
             "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'][aria-expanded='true'] svg path,",
             ".bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'][aria-expanded='true'] svg path {",
             "  d: path('M170-180q-29.15 0-49.58-20.42T100-250V-707.69q0-29.15 21.58-50.73T172.31-780H362q14.46 0 27.81 5.62T413-758.92L471.92-700H826.54q12.77 0 21.38 8.62T856.54-670t-8.62 21.38T826.54-640H447.38l-80-80H172.31q-5.39 0-8.85 3.46T160-707.69V-240q0-5.39 2.12-4.04t5.58 3.27l77.85-259.92q7.23-23.31 26.62-37.46t43.08-14.15H829.69q36.77 0 58.35 29.23t11.35 63.77L830.46-229.69q-6.85 22.54-25.65 36.11T763.08-180H170Z') !important;",
             "  fill: currentColor !important;",
             "}",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             "html.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             "body.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             "html.theme-dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
@@ -2700,6 +2812,20 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  border-color: rgba(45, 212, 191, 0.36);",
             "  background: rgba(45, 212, 191, 0.10);",
             "}",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] button[data-testid='project-header'][data-mgy-has-running='1'],",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate,",
             "html.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'],",
             "body.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'],",
             "html.theme-dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'],",
@@ -2716,6 +2842,13 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             ".bg-sidebar[data-mgy-theme='dark'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate {",
             "  color: var(--primary, #2DD4BF) !important;",
             "}",
+            "html.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "body.dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "html.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "body.theme-dark [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "html[style*='color-scheme: dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "[data-theme='dark'] [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-theme='dark'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
             "html.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
             "body.dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
             "html.theme-dark .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
@@ -2756,10 +2889,15 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "@media (prefers-reduced-motion: reduce) {",
             "  #" + PANEL_ID + " .mgy-dot-running,",
             "  #" + PANEL_ID + " .mgy-dot-running::after,",
+            "  [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
+            "  [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "  [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] svg,",
             "  .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             "  .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             "  .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] svg { animation: none !important; }",
             "  #" + PANEL_ID + " .mgy-dot-running::after,",
+            "  [" + MOBILE_SIDEBAR_ATTR + "='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
+            "  [" + MOBILE_SIDEBAR_ATTR + "='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after,",
             "  .bg-sidebar button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after,",
             "  .bg-sidebar [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after { opacity: 0; }",
             "}"
@@ -2880,43 +3018,154 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
 
         function findSidebar() {
           var list = document.querySelectorAll(".bg-sidebar");
-          if (!list || list.length === 0) return null;
-          if (list.length === 1) return list[0];
-          var topLevel = [];
-          for (var i = 0; i < list.length; i++) {
-            var el = list[i];
-            var p = el.parentElement;
-            var nested = false;
-            while (p) {
-              if (p.classList && p.classList.contains("bg-sidebar")) {
-                nested = true;
-                break;
+          if (list && list.length > 0) {
+            if (list.length === 1) return list[0];
+            var topLevel = [];
+            for (var i = 0; i < list.length; i++) {
+              var el = list[i];
+              var p = el.parentElement;
+              var nested = false;
+              while (p) {
+                if (p.classList && p.classList.contains("bg-sidebar")) {
+                  nested = true;
+                  break;
+                }
+                p = p.parentElement;
               }
-              p = p.parentElement;
+              if (!nested) topLevel.push(el);
             }
-            if (!nested) topLevel.push(el);
+            var pool = topLevel.length > 0 ? topLevel : list;
+            for (var j = 0; j < pool.length; j++) {
+              var cand = pool[j];
+              if (
+                cand.querySelector('[data-testid="sidebar-navigation-items"]') ||
+                cand.querySelector('[data-testid="conversation-list-sidebar"]') ||
+                cand.querySelector('[data-sidebar-scroll-container="true"]')
+              ) {
+                return cand;
+              }
+            }
+            for (var k = 0; k < pool.length; k++) {
+              var cand2 = pool[k];
+              if (
+                findFirstMatchingElement(cand2, NEW_CONV_RE, NAV_BTN_SELECTOR, true) ||
+                findFirstMatchingElement(cand2, EXT_RE, NAV_BTN_SELECTOR, true)
+              ) {
+                return cand2;
+              }
+            }
+            return pool[0] || null;
           }
-          var pool = topLevel.length > 0 ? topLevel : list;
-          for (var j = 0; j < pool.length; j++) {
-            var cand = pool[j];
+          // Mobile viewport /desktop/ home ([data-testid="mobile-layout"] -> Q7d scroll container)
+          var mobileLayout = document.querySelector('[data-testid="mobile-layout"]');
+          if (mobileLayout) {
+            var mobileScroll = mobileLayout.querySelector('[data-sidebar-scroll-container="true"]');
             if (
-              cand.querySelector('[data-testid="sidebar-navigation-items"]') ||
-              cand.querySelector('[data-testid="conversation-list-sidebar"]') ||
-              cand.querySelector('[data-sidebar-scroll-container="true"]')
+              mobileScroll &&
+              (mobileScroll.querySelector('[data-testid="conversation-list-sidebar"]') ||
+               mobileScroll.querySelector('[data-testid="sidebar-navigation-items"]'))
             ) {
-              return cand;
+              if (mobileScroll.getAttribute(MOBILE_SIDEBAR_ATTR) !== "1") {
+                mobileScroll.setAttribute(MOBILE_SIDEBAR_ATTR, "1");
+              }
+              return mobileScroll;
             }
           }
-          for (var k = 0; k < pool.length; k++) {
-            var cand2 = pool[k];
-            if (
-              findFirstMatchingElement(cand2, NEW_CONV_RE, NAV_BTN_SELECTOR, true) ||
-              findFirstMatchingElement(cand2, EXT_RE, NAV_BTN_SELECTOR, true)
-            ) {
-              return cand2;
+          return null;
+        }
+
+        function isMobileHomeTitleBar(titleBar) {
+          if (!titleBar || typeof titleBar.querySelector !== "function") return false;
+          if (titleBar.querySelector('[data-testid="mobile-back-to-home"], [data-testid="titlebar-custom-back-button"], [data-testid="mobile-plugin-view-title"]')) {
+            return false;
+          }
+          return Boolean(titleBar.querySelector('[data-testid="mobile-search-conversations"], [data-testid="mobile-open-settings"]'));
+        }
+
+        function syncMobileTitleBarBrand() {
+          var titleBar = document.querySelector('[data-testid="mobile-title-bar"]');
+          if (!titleBar) return false;
+          var existingBrand = document.getElementById(MOBILE_BRAND_ID);
+          if (!isMobileHomeTitleBar(titleBar)) {
+            if (existingBrand && existingBrand.parentNode) {
+              existingBrand.parentNode.removeChild(existingBrand);
+            }
+            var hiddenLogos = titleBar.querySelectorAll('[' + MOBILE_ORIG_LOGO_ATTR + '="1"]');
+            for (var h = 0; h < hiddenLogos.length; h++) {
+              hiddenLogos[h].removeAttribute(MOBILE_ORIG_LOGO_ATTR);
+            }
+            return false;
+          }
+          var leftSlot = titleBar.firstElementChild;
+          if (!leftSlot) return false;
+          var origLogo = null;
+          var slotKids = leftSlot.children || [];
+          for (var i = 0; i < slotKids.length; i++) {
+            var ch = slotKids[i];
+            if (!ch || ch.id === MOBILE_BRAND_ID) continue;
+            var tag = String(ch.tagName || "").toUpperCase();
+            var isSvgWrap = tag === "SVG" || (
+              ch.querySelector &&
+              Boolean(ch.querySelector('svg[viewBox="0 0 96 96"], svg')) &&
+              !ch.querySelector("button, a, input") &&
+              !(ch.textContent || "").trim()
+            );
+            if (isSvgWrap || (tag === "SPAN" && BRAND_WORDMARK_EXACT_RE.test((ch.textContent || "").trim()))) {
+              origLogo = ch;
+              break;
             }
           }
-          return pool[0] || null;
+          if (origLogo && origLogo.getAttribute(MOBILE_ORIG_LOGO_ATTR) !== "1") {
+            origLogo.setAttribute(MOBILE_ORIG_LOGO_ATTR, "1");
+          }
+          if (!existingBrand) {
+            existingBrand = document.createElement("span");
+            existingBrand.id = MOBILE_BRAND_ID;
+            var logoImg = document.createElement("img");
+            logoImg.className = "mgy-mobile-brand-logo";
+            logoImg.src = "/icons/icon.svg?v=6";
+            logoImg.alt = BRAND_NAME;
+            logoImg.width = 20;
+            logoImg.height = 20;
+            var titleSpan = document.createElement("span");
+            titleSpan.className = "mgy-mobile-brand-title";
+            titleSpan.textContent = BRAND_NAME;
+            existingBrand.appendChild(logoImg);
+            existingBrand.appendChild(titleSpan);
+          }
+          if (existingBrand.parentElement !== leftSlot) {
+            leftSlot.insertBefore(existingBrand, origLogo || leftSlot.firstChild || null);
+          }
+          return true;
+        }
+
+        function hasUnsyncedMobileTitleBar() {
+          var titleBar = document.querySelector('[data-testid="mobile-title-bar"]');
+          if (!titleBar) return false;
+          var existingBrand = document.getElementById(MOBILE_BRAND_ID);
+          var onHome = isMobileHomeTitleBar(titleBar);
+          if (onHome) {
+            if (!existingBrand || !titleBar.contains(existingBrand)) return true;
+            var leftSlot = titleBar.firstElementChild;
+            if (leftSlot && leftSlot.children) {
+              for (var i = 0; i < leftSlot.children.length; i++) {
+                var ch = leftSlot.children[i];
+                if (!ch || ch.id === MOBILE_BRAND_ID) continue;
+                var tag = String(ch.tagName || "").toUpperCase();
+                var isSvgWrap = tag === "SVG" || (
+                  ch.querySelector &&
+                  Boolean(ch.querySelector('svg[viewBox="0 0 96 96"], svg')) &&
+                  !ch.querySelector("button, a, input") &&
+                  !(ch.textContent || "").trim()
+                );
+                if (isSvgWrap && ch.getAttribute(MOBILE_ORIG_LOGO_ATTR) !== "1") {
+                  return true;
+                }
+              }
+            }
+            return false;
+          }
+          return Boolean(existingBrand && titleBar.contains(existingBrand));
         }
 
         function findTopBrandContainers(sidebar) {
@@ -3663,11 +3912,16 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
 
         function mountOrSyncSidebar() {
           syncDocumentTitle();
+          ensureStyles();
+          syncMobileTitleBarBrand();
           var sidebar = findSidebar();
           syncTopBarBrandWordmark(sidebar);
           if (!sidebar) return false;
 
-          ensureStyles();
+          var isMobileHomeSidebar = sidebar.getAttribute(MOBILE_SIDEBAR_ATTR) === "1";
+          if (isMobileHomeSidebar && !state.hasSavedTab && state.activeTab === "projects") {
+            state.activeTab = "tasks";
+          }
           syncBrandWordmark(sidebar);
 
           var settingsEl = findSettingsElement(sidebar);
@@ -3675,10 +3929,17 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           var upperAnchor =
             extEl ||
             findFirstMatchingElement(sidebar, AUTOMATIONS_RE, NAV_BTN_SELECTOR, true) ||
-            findFirstMatchingElement(sidebar, NEW_CONV_RE, NAV_BTN_SELECTOR, true);
+            findFirstMatchingElement(sidebar, NEW_CONV_RE, NAV_BTN_SELECTOR, true) ||
+            sidebar.querySelector('[data-testid="sidebar-navigation-items"]');
           var scrollContainer =
             sidebar.querySelector('[data-testid="conversation-list-sidebar"]') ||
-            sidebar.querySelector('[data-sidebar-scroll-container="true"]');
+            (isMobileHomeSidebar ? null : sidebar.querySelector('[data-sidebar-scroll-container="true"]'));
+          if (!scrollContainer && isMobileHomeSidebar && upperAnchor) {
+            var mobileNavBranch = directChildOf(sidebar, upperAnchor);
+            if (mobileNavBranch && mobileNavBranch.nextElementSibling && mobileNavBranch.nextElementSibling.id !== HOST_ID) {
+              scrollContainer = mobileNavBranch.nextElementSibling;
+            }
+          }
           var projectsLabelEl = findProjectsLabelElement(sidebar);
           var host = document.getElementById(HOST_ID);
 
@@ -3932,6 +4193,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             renderTasksPanel(true);
           }
           syncDocumentTitle();
+          scheduleMountSync();
           closeMoveSubmenu();
           closeContextPopover();
           mountOrSyncContextBar();
@@ -5890,14 +6152,72 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           });
         }
 
+        var tasksDismissShield = null;
+        var tasksShieldSeq = 0;
+        var tasksShieldInstalled = false;
+
+        function ensureTasksDismissShieldInstalled() {
+          if (tasksShieldInstalled || typeof document.addEventListener !== "function") return;
+          tasksShieldInstalled = true;
+          var swallowEnd = function(ev) {
+            if (!tasksDismissShield) return;
+            if (Date.now() > tasksDismissShield.until) {
+              tasksDismissShield = null;
+              return;
+            }
+            if (tasksDismissShield.seq !== tasksShieldSeq) return;
+            tasksDismissShield.ended = true;
+            tasksDismissShield.until = Date.now() + 420;
+            if (ev && ev.cancelable !== false && typeof ev.preventDefault === "function") ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+            if (ev && typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          };
+          document.addEventListener("mousedown", function(ev) {
+            if (!tasksDismissShield || Date.now() > tasksDismissShield.until || tasksDismissShield.seq !== tasksShieldSeq) return;
+            if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+            if (ev && typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          }, true);
+          document.addEventListener("pointerup", swallowEnd, true);
+          document.addEventListener("mouseup", swallowEnd, true);
+          document.addEventListener("touchend", swallowEnd, { capture: true, passive: false });
+          document.addEventListener("click", function(ev) {
+            if (!tasksDismissShield) return;
+            if (Date.now() > tasksDismissShield.until) {
+              tasksDismissShield = null;
+              return;
+            }
+            if (tasksDismissShield.seq !== tasksShieldSeq) return;
+            if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+            if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+            if (ev && typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+            tasksDismissShield = null;
+          }, true);
+        }
+
+        function armTasksDismissShield(ev) {
+          ensureTasksDismissShieldInstalled();
+          tasksShieldSeq += 1;
+          tasksDismissShield = { seq: tasksShieldSeq, ended: false, until: Date.now() + 420 };
+          if (ev) {
+            if (typeof ev.preventDefault === "function") ev.preventDefault();
+            if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+            if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+          }
+        }
+
         function installContextBarListeners() {
+          ensureTasksDismissShieldInstalled();
           document.addEventListener("pointerdown", function(e) {
+            if (tasksDismissShield && (tasksDismissShield.ended || Date.now() > tasksDismissShield.until)) {
+              tasksDismissShield = null;
+            }
             if (!ctxState.popoverEl) return;
             var t = e && e.target;
             var insidePop = t && t.closest && t.closest("#" + CTX_POPOVER_ID);
-            var insideTrigger = t && t.closest && t.closest('[data-mgy-ctx-trigger="1"]');
-            if (!insidePop && !insideTrigger) {
+            if (!insidePop) {
               closeContextPopover();
+              armTasksDismissShield(e);
             }
           }, true);
 
@@ -6204,6 +6524,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
         }
 
         function installAngeDismissListeners() {
+          ensureTasksDismissShieldInstalled();
           document.addEventListener("pointerdown", function(e) {
             if (!angeSettingsState.dismissPopoverEl) return;
             var t = e && e.target;
@@ -6211,6 +6532,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             var insideTrig = t && t.closest && t.closest('[data-testid="mgy-ange-dismiss-trigger"]');
             if (!insidePop && !insideTrig) {
               closeAngeDismissPopover(false);
+              armTasksDismissShield(e);
             }
           }, true);
           document.addEventListener("keydown", function(e) {
@@ -6493,7 +6815,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           var panel = angeSettingsState.panelEl;
           if (!panel) return;
 
-          var isDark = detectDarkTheme(angeSettingsState.sidebarEl || findSidebar());
+          var isDark = detectDarkTheme(angeSettingsState.contentRootEl || angeSettingsState.sidebarEl || findSidebar() || panel);
           var themeTarget = isDark ? "dark" : "light";
           if (panel.getAttribute("data-mgy-theme") !== themeTarget) {
             panel.setAttribute("data-mgy-theme", themeTarget);
@@ -6978,13 +7300,62 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           }, true);
         }
 
+        function unmountAngeSettingsTab() {
+          if (uiPrefsState.pendingPatch) flushSaveUIPrefs();
+          closeAngeDismissPopover(false);
+          if (angeSettingsState.panelEl) {
+            safeRemoveNode(angeSettingsState.panelEl);
+          }
+          var leftover = document.getElementById(ANGE_PANEL_ID);
+          if (leftover) safeRemoveNode(leftover);
+          angeSettingsState.active = false;
+          angeSettingsState.contentRootEl = null;
+          angeSettingsState.panelEl = null;
+          angeSettingsState.dismissTriggerEl = null;
+          angeSettingsState.dismissLabelEl = null;
+          angeSettingsState.dismissPopoverEl = null;
+          angeSettingsState.presetBtns = [];
+          angeSettingsState.decBtnEl = null;
+          angeSettingsState.incBtnEl = null;
+          angeSettingsState.radiusInputEl = null;
+          angeSettingsState.resetBtnEl = null;
+          angeSettingsState.summaryEl = null;
+        }
+
+        function mountAngeSettingsTab(container) {
+          if (!container) return;
+          ensureStyles();
+          closeAngeDismissPopover(false);
+          if (angeSettingsState.panelEl) {
+            safeRemoveNode(angeSettingsState.panelEl);
+            angeSettingsState.panelEl = null;
+          }
+          var leftover = document.getElementById(ANGE_PANEL_ID);
+          if (leftover) safeRemoveNode(leftover);
+
+          var panel = createAngeSettingsPanel();
+          panel.classList.add("is-embedded");
+          angeSettingsState.active = true;
+          angeSettingsState.contentRootEl = container;
+          container.appendChild(panel);
+          syncAngeSettingsPanelUI();
+          fetchUIPrefsFromServer(false);
+        }
+
+        try {
+          window.__mgyMountAngeSettingsTab = mountAngeSettingsTab;
+          window.__mgyUnmountAngeSettingsTab = unmountAngeSettingsTab;
+        } catch (_) {}
+
         function mountOrSyncSettingsModal() {
           var settingsSidebar = document.querySelector('[data-testid="settings-sidebar"]');
           if (!settingsSidebar) {
-            if (angeSettingsState.active || angeSettingsState.panelEl) {
-              deactivateAngeSettingsPanel();
-            }
             angeSettingsState.sidebarEl = null;
+            if (angeSettingsState.active && angeSettingsState.panelEl && !isNodeConnected(angeSettingsState.panelEl)) {
+              unmountAngeSettingsTab();
+            } else if (angeSettingsState.active && angeSettingsState.panelEl) {
+              syncAngeSettingsPanelUI();
+            }
             return false;
           }
 
@@ -6995,33 +7366,20 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             settingsSidebar.setAttribute("data-mgy-theme", themeTarget);
           }
 
+          // 保留原生设置侧栏汉化兜底；AnGe-Gravity 专属设置已全部收敛至统一设置中心，不再向原生侧栏注入入口
           localizeSettingsSidebar(settingsSidebar);
-          bindSettingsSidebarEvents(settingsSidebar);
 
-          var anchor = findBrowserNavAnchor(settingsSidebar);
-          if (anchor && anchor.parent) {
-            var existingBtn = settingsSidebar.querySelector('[data-testid="' + ANGE_NAV_TESTID + '"]');
-            var existingWrap = existingBtn
-              ? (existingBtn.getAttribute(ANGE_NAV_WRAP_ATTR) === "1"
-                ? existingBtn
-                : (existingBtn.parentElement && existingBtn.parentElement.getAttribute(ANGE_NAV_WRAP_ATTR) === "1" ? existingBtn.parentElement : existingBtn))
-              : null;
-            if (!existingWrap) {
-              var navNode = createAngeNavElement(anchor);
-              anchor.parent.insertBefore(navNode, anchor.row.nextSibling);
-            } else {
-              angeSettingsState.navBtnEl = existingBtn;
-              angeSettingsState.navWrapEl = existingWrap;
-              syncAngeNavAlignment(anchor, existingWrap, existingBtn);
-              if (existingWrap.parentElement !== anchor.parent || anchor.row.nextElementSibling !== existingWrap) {
-                anchor.parent.insertBefore(existingWrap, anchor.row.nextSibling);
-              }
-            }
+          var legacyBtn = settingsSidebar.querySelector('[data-testid="' + ANGE_NAV_TESTID + '"]');
+          if (legacyBtn) {
+            var legacyWrap = legacyBtn.getAttribute(ANGE_NAV_WRAP_ATTR) === "1"
+              ? legacyBtn
+              : (legacyBtn.parentElement && legacyBtn.parentElement.getAttribute(ANGE_NAV_WRAP_ATTR) === "1" ? legacyBtn.parentElement : legacyBtn);
+            safeRemoveNode(legacyWrap);
           }
 
-          if (angeSettingsState.active) {
-            if (angeSettingsState.panelEl && !isNodeConnected(angeSettingsState.panelEl)) {
-              activateAngeSettingsPanel(settingsSidebar);
+          if (angeSettingsState.active && angeSettingsState.panelEl) {
+            if (!isNodeConnected(angeSettingsState.panelEl)) {
+              unmountAngeSettingsTab();
             } else {
               syncAngeSettingsPanelUI();
             }
@@ -7154,6 +7512,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
                 var mt = mm.target;
                 var inOwnUi = Boolean(mt && mt.nodeType === 1 && mt.closest && (
                   mt.closest("#" + HOST_ID) ||
+                  mt.closest("#" + MOBILE_BRAND_ID) ||
                   mt.closest("#" + MOVE_SUBMENU_ID) ||
                   mt.closest("#" + CTX_BAR_ID) ||
                   mt.closest("#" + CTX_POPOVER_ID) ||
@@ -7221,6 +7580,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
                   }
                   if (t.closest && (
                     t.closest("#" + HOST_ID) ||
+                    t.closest("#" + MOBILE_BRAND_ID) ||
                     t.closest("#" + MOVE_SUBMENU_ID) ||
                     t.closest("#" + CTX_BAR_ID) ||
                     t.closest("#" + CTX_POPOVER_ID) ||
@@ -7245,7 +7605,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
                     break;
                   }
                 }
-                if (!needSync && sawChildList && hasUnsyncedTopBrandWordmark(sidebar)) {
+                if (!needSync && sawChildList && (hasUnsyncedTopBrandWordmark(sidebar) || hasUnsyncedMobileTitleBar())) {
                   needSync = true;
                 }
               }

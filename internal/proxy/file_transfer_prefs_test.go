@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 
 	p := &Proxy{}
 
-	// 1. Default limits: MaxPreviewMB=20, MaxDownloadMB=0 (unlimited on LAN; Relay hard-capped at 64 MiB)
+	// 1. Default limits: MaxPreviewMB=0 (unlimited), MaxDownloadMB=0 (unlimited on direct LAN/reverse proxy; Relay hard-capped at 64 MiB)
 	getRec := httptest.NewRequest(http.MethodGet, "/gateway/file-limits", nil)
 	w1 := httptest.NewRecorder()
 	p.HandleFileLimits(w1, getRec)
@@ -34,7 +35,7 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 	if err := json.Unmarshal(w1.Body.Bytes(), &prefs); err != nil {
 		t.Fatal(err)
 	}
-	if prefs.MaxPreviewMB != 20 || prefs.MaxDownloadMB != 0 {
+	if prefs.MaxPreviewMB != 0 || prefs.MaxDownloadMB != 0 {
 		t.Fatalf("unexpected default prefs: %+v", prefs)
 	}
 
@@ -80,6 +81,21 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 	} {
 		if !strings.Contains(patched, want) {
 			t.Fatalf("expected %q in patched 2.37.0 bundle, got:\n%s", want, patched)
+		}
+	}
+
+	// 3b. Verify patchDesktopFileLimits also matches Antigravity's newer String(...) concat + newline error_blocked_msg format
+	// and injects zero-RAM direct media streaming fast-path (__mgyResolveDirectMediaUrl).
+	concatSnippet := "if(g&&g.size>k)return{type:\"error\",error:\"File exceeds the \"+String(k/1048576)+\"MB display limit (\"+String(Math.ceil(g.size/\n1048576))+\"MB), so it can't be opened or downloaded here.\"};"
+	patchedConcat := string(patchDesktopFileLimits([]byte(concatSnippet)))
+	for _, want := range []string{
+		"window.__mgyPreviewBlockedMsg(g.size,k)",
+		"mgyDownloadUri:a.toString()",
+		"mgyFileSize:g.size",
+		"window.__mgyResolveDirectMediaUrl(a,c?.conversationId,g)",
+	} {
+		if !strings.Contains(patchedConcat, want) {
+			t.Fatalf("expected %q in patched String(...) concat error_blocked_msg, got:\n%s", want, patchedConcat)
 		}
 	}
 
@@ -202,3 +218,151 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+func TestDesktopMediaPreviewLimitTiersInNode(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH")
+	}
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_power_tools.js", "utf8");
+
+function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
+  const isRelay = !!opts.isRelay;
+  const hostname = opts.hostname || (isRelay ? "r-demo.example.com" : "127.0.0.1");
+  const protocol = opts.protocol || (isRelay ? "https:" : "http:");
+  const headOk = opts.headOk !== false;
+  const store = new Map();
+  if (maxPreviewMB != null) store.set("mgy_max_preview_mb", String(maxPreviewMB));
+  if (maxDownloadMB != null) store.set("mgy_max_download_mb", String(maxDownloadMB));
+  const headUrls = [];
+  const sandbox = {
+    console, Date, Math, Number, String, Boolean, Array, Object, Map, Set, RegExp, Error, URL, URLSearchParams,
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    Element: class { setAttribute() {} },
+    HTMLElement: class {},
+    HTMLIFrameElement: class {},
+    Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
+    location: {
+      protocol,
+      hostname,
+      host: hostname,
+      pathname: "/c/test",
+      search: "",
+    },
+    navigator: { userAgent: "Mozilla/5.0" },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+    document: {
+      readyState: "complete",
+      visibilityState: "visible",
+      head: { appendChild() {} },
+      body: { appendChild() {}, classList: { contains: () => false } },
+      documentElement: { lang: "zh-CN", setAttribute() {}, style: { setProperty() {} } },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} } }),
+    },
+    fetch: async (url, init) => {
+      if (init && init.method === "HEAD") {
+        headUrls.push(url);
+        return { ok: headOk, status: headOk ? 200 : 403 };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    },
+    addEventListener() {},
+  };
+  sandbox.window = sandbox;
+  vm.runInNewContext(src, sandbox);
+  return {
+    win: sandbox.window,
+    headUrls,
+    normalBytes: sandbox.window.__mgyPreviewLimitBytes(false),
+    mediaBytes: sandbox.window.__mgyPreviewLimitBytes(true),
+  };
+}
+
+(async () => {
+  // 1. Default (0 = unlimited preview, 0 = unlimited download) on localhost / LAN / public-IP reverse proxy:
+  const dLocal = runWith(null, null, {});
+  assert.strictEqual(dLocal.normalBytes, Number.MAX_SAFE_INTEGER);
+  assert.strictEqual(dLocal.mediaBytes, Number.MAX_SAFE_INTEGER);
+
+  const dPublicReverseProxy = runWith(0, 0, { protocol: "https:", hostname: "203.0.113.42" });
+  assert.strictEqual(dPublicReverseProxy.normalBytes, Number.MAX_SAFE_INTEGER);
+  assert.strictEqual(dPublicReverseProxy.mediaBytes, Number.MAX_SAFE_INTEGER);
+
+  const dCustomDomainProxy = runWith(0, 0, { protocol: "https:", hostname: "agy.example.com" });
+  assert.strictEqual(dCustomDomainProxy.normalBytes, Number.MAX_SAFE_INTEGER);
+  assert.strictEqual(dCustomDomainProxy.mediaBytes, Number.MAX_SAFE_INTEGER);
+
+  // 2. Default (0/0) on E2EE Relay: still hard-capped at 64 MiB
+  const dRelay = runWith(0, 0, { isRelay: true });
+  assert.strictEqual(dRelay.normalBytes / 1048576, 64);
+  assert.strictEqual(dRelay.mediaBytes / 1048576, 64);
+
+  // 3. Explicit 20MB cap on LAN: general=20MB, media(.mp4)=200MB; on Relay: media=64MB
+  const explicit20 = runWith(20, 0, {});
+  assert.strictEqual(explicit20.normalBytes / 1048576, 20);
+  assert.strictEqual(explicit20.mediaBytes / 1048576, 200);
+  const explicit20Relay = runWith(20, 0, { isRelay: true });
+  assert.strictEqual(explicit20Relay.normalBytes / 1048576, 20);
+  assert.strictEqual(explicit20Relay.mediaBytes / 1048576, 64);
+
+  // 4. Explicit tighter cap below 20MB (10MB): both honor 10MB
+  const tight10 = runWith(10, 0, {});
+  assert.strictEqual(tight10.normalBytes / 1048576, 10);
+  assert.strictEqual(tight10.mediaBytes / 1048576, 10);
+
+  // 5. Explicit maxDownloadMB=50 clamps unlimited preview to 50MB
+  const clamp50 = runWith(0, 50, {});
+  assert.strictEqual(clamp50.normalBytes / 1048576, 50);
+  assert.strictEqual(clamp50.mediaBytes / 1048576, 50);
+
+  // 6. Zero-RAM direct media streaming resolver (__mgyResolveDirectMediaUrl)
+  const localUri = { scheme: "file", authority: "", path: "/tmp/seg01.mp4", toString: () => "file:///tmp/seg01.mp4" };
+  const streamUrl = await dPublicReverseProxy.win.__mgyResolveDirectMediaUrl(localUri, "conv-1", { size: 500 * 1048576, mtime: 12345 });
+  assert.ok(streamUrl && streamUrl.startsWith("/api/v1/files/raw?"), "mp4 on public-IP reverse proxy must resolve to /api/v1/files/raw stream");
+  assert.ok(streamUrl.includes("uri=%2Ftmp%2Fseg01.mp4") && streamUrl.includes("cascade_id=conv-1") && streamUrl.includes("v=12345"));
+
+  // HEAD 403 -> cleanly falls back to null (so upstream readFile handles it)
+  const denied = runWith(0, 0, { headOk: false });
+  assert.strictEqual(await denied.win.__mgyResolveDirectMediaUrl(localUri, "conv-1", { size: 30 * 1048576 }), null);
+
+  // Remote SSH/VM URI -> null (must not hit local disk)
+  const remoteUri = { scheme: "vscode-remote", authority: "ssh-remote+box", path: "/tmp/seg01.mp4", toString: () => "vscode-remote://ssh-remote+box/tmp/seg01.mp4" };
+  assert.strictEqual(await dLocal.win.__mgyResolveDirectMediaUrl(remoteUri, "conv-1", { size: 30 * 1048576 }), null);
+
+  // E2EE Relay -> null
+  assert.strictEqual(await dRelay.win.__mgyResolveDirectMediaUrl(localUri, "conv-1", { size: 30 * 1048576 }), null);
+
+  // Text file -> null (uses normal editor readFile)
+  const txtUri = { scheme: "file", authority: "", path: "/tmp/notes.md", toString: () => "file:///tmp/notes.md" };
+  assert.strictEqual(await dLocal.win.__mgyResolveDirectMediaUrl(txtUri, "conv-1", { size: 1000 }), null);
+
+  // Large archive (.zip) -> direct URL (avoids buffering gigabytes into JS RAM just to show unsupported-preview + download)
+  const zipUri = { scheme: "file", authority: "", path: "/tmp/release.zip", toString: () => "file:///tmp/release.zip" };
+  const zipUrl = await dLocal.win.__mgyResolveDirectMediaUrl(zipUri, "conv-1", { size: 900 * 1048576, mtime: 99 });
+  assert.ok(zipUrl && zipUrl.includes("release.zip"), "archive binary should resolve via zero-RAM direct URL");
+
+  process.stdout.write("OK");
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("TestDesktopMediaPreviewLimitTiersInNode failed: err=%v out=%s", err, string(out))
+	}
+}

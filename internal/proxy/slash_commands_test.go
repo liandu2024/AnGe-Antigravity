@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -76,6 +77,7 @@ func newSlashTestProxy(t *testing.T, slashCalls *int32, sent *map[string]interfa
 	}))
 	t.Cleanup(srv.Close)
 	p := NewProxy(inspector.NewInspector(5 * time.Second))
+	p.disableSlashWarm = true // these tests count GetSlashCommands round trips; the connect-time warm-up would skew them
 	p.updateUpstream(inspector.InstanceInfo{PID: 1, Port: srv.Listener.Addr().(*net.TCPAddr).Port, CSRFToken: "t", IsHealthy: true})
 	return p
 }
@@ -463,5 +465,39 @@ func TestSyntheticSlashCommandsEnumAndExpansion(t *testing.T) {
 	}
 	if sent["sentinel"] != true {
 		t.Errorf("rejected /btw must never reach language_server, got: %v", sent)
+	}
+}
+
+func TestSlashCommandsStaleServedImmediatelyAndSingleFlight(t *testing.T) {
+	p := &Proxy{}
+	p.slashCache.mu.Lock()
+	p.slashCache.options, p.slashCache.infoByName = buildSlashCommandTables(nil)
+	p.slashCache.fetchedAt = time.Now().Add(-2 * slashCommandsTTL) // stale
+	p.slashCache.mu.Unlock()
+
+	start := time.Now()
+	_, info, err := p.slashCommandsSnapshot(context.Background(), false)
+	if err != nil || info == nil {
+		t.Fatalf("stale cache must be served without error, got info=%v err=%v", info, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("stale cache must be served immediately, took %v", d)
+	}
+
+	// A second caller must not start a duplicate fetch while one is in flight.
+	ch := make(chan struct{})
+	p.slashCache.mu.Lock()
+	p.slashCache.refreshing = ch
+	p.slashCache.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- p.refreshSlashCommands(context.Background()) }()
+	select {
+	case <-done:
+		t.Fatal("refresh must wait for the in-flight fetch")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(ch)
+	if err := <-done; err != nil {
+		t.Fatalf("waiter returned error: %v", err)
 	}
 }

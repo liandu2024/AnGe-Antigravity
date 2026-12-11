@@ -153,9 +153,16 @@ func subagentIdentity(raw *upstreamTrajectoryResp) (parentID, role string) {
 	m := raw.Trajectory.Metadata
 	parentID = strings.TrimSpace(m.ParentConversationID)
 	if m.SubagentSpec != nil {
-		role = m.SubagentSpec.Role
+		role = strings.TrimSpace(m.SubagentSpec.Role)
 		if role == "" {
-			role = m.SubagentSpec.TypeName
+			role = strings.TrimSpace(m.SubagentSpec.TypeName)
+		}
+	}
+	if role == "" && parentID != "" {
+		if raw.Trajectory.Annotations != nil && strings.TrimSpace(raw.Trajectory.Annotations.Title) != "" {
+			role = strings.TrimSpace(raw.Trajectory.Annotations.Title)
+		} else if s := strings.TrimSpace(raw.Trajectory.Summary); s != "" {
+			role = s
 		}
 	}
 	return parentID, role

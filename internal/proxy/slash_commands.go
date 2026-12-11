@@ -69,6 +69,7 @@ type slashCommandCache struct {
 	infoByName       map[string]json.RawMessage // authoritative SlashCommandInfo per command name (hidden ones included)
 	systemInfoByName map[string]json.RawMessage // visible upstream system commands (lowercased key) eligible for plain-text leading /cmd upgrade
 	syntheticNames   map[string]bool            // gateway-synthesized menu entries absent from upstream GetSlashCommands
+	refreshing       chan struct{}              // non-nil while a GetSlashCommands fetch is in flight
 }
 
 func (c *slashCommandCache) fresh() bool {
@@ -231,31 +232,92 @@ func (p *Proxy) slashCommandsSnapshotFull(ctx context.Context, force bool) ([]Sl
 }
 
 func (p *Proxy) slashCommandsSnapshotAll(ctx context.Context, force bool) ([]SlashCommandOption, map[string]json.RawMessage, map[string]json.RawMessage, map[string]bool, error) {
-	p.slashCache.mu.Lock()
-	defer p.slashCache.mu.Unlock()
-	if !force && p.slashCache.fresh() {
-		return p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames, nil
+	c := &p.slashCache
+	c.mu.Lock()
+	have := c.infoByName != nil
+	if !force && have {
+		if !c.fresh() {
+			// stale-while-revalidate: answer from the old table immediately, refresh in the background
+			go func() {
+				bg, cancel := context.WithTimeout(context.Background(), slashCommandsTimeout)
+				defer cancel()
+				_ = p.refreshSlashCommands(bg)
+			}()
+		}
+		options, infoByName, systemInfoByName, syntheticNames := c.options, c.infoByName, c.systemInfoByName, c.syntheticNames
+		c.mu.Unlock()
+		return options, infoByName, systemInfoByName, syntheticNames, nil
 	}
+	c.mu.Unlock()
+
+	// Cold cache (or forced refresh): the caller has to wait for upstream, but concurrent callers share one fetch.
+	refreshErr := p.refreshSlashCommands(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.infoByName != nil {
+		if refreshErr != nil {
+			slog.Warn("[Slash] refresh failed, serving cached commands", "err", refreshErr)
+		}
+		return c.options, c.infoByName, c.systemInfoByName, c.syntheticNames, nil
+	}
+	if refreshErr == nil {
+		refreshErr = fmt.Errorf("slash commands unavailable")
+	}
+	return nil, nil, nil, nil, refreshErr
+}
+
+// refreshSlashCommands fetches GetSlashCommands once at a time (no lock held while waiting for upstream)
+// and stores the rebuilt tables. Callers arriving during an in-flight fetch simply wait for it.
+func (p *Proxy) refreshSlashCommands(ctx context.Context) error {
+	c := &p.slashCache
+	c.mu.Lock()
+	if ch := c.refreshing; ch != nil {
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ch := make(chan struct{})
+	c.refreshing = ch
+	c.mu.Unlock()
+
+	err := p.fetchAndStoreSlashCommands(ctx)
+
+	c.mu.Lock()
+	c.refreshing = nil
+	c.mu.Unlock()
+	close(ch)
+	return err
+}
+
+func (p *Proxy) fetchAndStoreSlashCommands(ctx context.Context) error {
 	port, token := p.ActiveUpstream()
 	if port == 0 {
-		if p.slashCache.infoByName != nil {
-			return p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames, nil // 上游暂时不可用：继续用旧缓存
-		}
-		return nil, nil, nil, nil, fmt.Errorf("no active Antigravity upstream")
+		return fmt.Errorf("no active Antigravity upstream")
 	}
 	ctx, cancel := context.WithTimeout(ctx, slashCommandsTimeout)
 	defer cancel()
 	raw, err := p.fetchSlashCommands(ctx, port, token)
 	if err != nil {
-		if p.slashCache.infoByName != nil {
-			slog.Warn("[Slash] refresh failed, serving cached commands", "err", err)
-			return p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames, nil
-		}
-		return nil, nil, nil, nil, err
+		return err
 	}
-	p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames = buildSlashCommandTablesFull(raw)
+	options, infoByName, systemInfoByName, syntheticNames := buildSlashCommandTablesFull(raw)
+	p.slashCache.mu.Lock()
+	p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames = options, infoByName, systemInfoByName, syntheticNames
 	p.slashCache.fetchedAt = time.Now()
-	return p.slashCache.options, p.slashCache.infoByName, p.slashCache.systemInfoByName, p.slashCache.syntheticNames, nil
+	p.slashCache.mu.Unlock()
+	return nil
+}
+
+// warmSlashCommands primes the "/" menu cache when an upstream connects, so the first "/" on the phone is instant.
+func (p *Proxy) warmSlashCommands(ctx context.Context) {
+	if p.mediumClient == nil || p.disableSlashWarm {
+		return
+	}
+	_ = p.refreshSlashCommands(ctx)
 }
 
 func localizeSlashCommandsForLang(options []SlashCommandOption, lang string) []SlashCommandOption {

@@ -28,8 +28,13 @@ var desktopFileLimitPatches = []desktopFileLimitPatch{
 	},
 	{
 		name: "error_blocked_msg",
-		re:   regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)&&[a-zA-Z0-9_$]+\.size>([a-zA-Z0-9_$]+)\)return\{type:"error",error:` + "`File exceeds the \\$\\{[a-zA-Z0-9_$]+/1048576\\}MB display limit \\(\\$\\{Math\\.ceil\\([a-zA-Z0-9_$]+\\.size/1048576\\)\\}MB\\), so it can't be opened or downloaded here\\.`" + `\};`),
-		repl: "if(${1}&&${1}.size>${2})return{type:\"error\",error:window.__mgyPreviewBlockedMsg?window.__mgyPreviewBlockedMsg(${1}.size,${2}):`File exceeds the $${Math.round(${2}/1048576)}MB preview limit ($${Math.ceil(${1}.size/1048576)}MB). Inline preview is disabled; use Direct Download below.`,mgyDownloadUri:a.toString(),mgyFileSize:${1}.size,mgyConvId:c?.conversationId};",
+		re: regexp.MustCompile(
+			`if\(([a-zA-Z0-9_$]+)&&[a-zA-Z0-9_$]+\.size>([a-zA-Z0-9_$]+)\)return\{type:"error",error:(?:` +
+				"`File exceeds the \\$\\{[a-zA-Z0-9_$]+/\\s*1048576\\}MB display limit \\(\\$\\{Math\\.ceil\\([a-zA-Z0-9_$]+\\.size/\\s*1048576\\)\\}MB\\), so it can't be opened or downloaded here\\.`" +
+				`|"File exceeds the "\+String\([a-zA-Z0-9_$]+/\s*1048576\)\+"MB display limit \("\+String\(Math\.ceil\([a-zA-Z0-9_$]+\.size/\s*1048576\)\)\+"MB\), so it can't be opened or downloaded here\."` +
+				`)\};`,
+		),
+		repl: "if(${1}&&${1}.size>${2})return{type:\"error\",error:window.__mgyPreviewBlockedMsg?window.__mgyPreviewBlockedMsg(${1}.size,${2}):`File exceeds the $${Math.round(${2}/1048576)}MB preview limit ($${Math.ceil(${1}.size/1048576)}MB). Inline preview is disabled; use Direct Download below.`,mgyDownloadUri:a.toString(),mgyFileSize:${1}.size,mgyConvId:c?.conversationId};var _mgyDirectUrl=window.__mgyResolveDirectMediaUrl?await window.__mgyResolveDirectMediaUrl(a,c?.conversationId,${1}):null;if(_mgyDirectUrl)return ${1}?.mtime?{type:\"exists\",data:{kind:\"binary\",blobUrl:_mgyDirectUrl},version:{mtime:${1}.mtime,size:${1}.size}}:{type:\"exists\",data:{kind:\"binary\",blobUrl:_mgyDirectUrl}};",
 	},
 	{
 		name: "srb_cap",

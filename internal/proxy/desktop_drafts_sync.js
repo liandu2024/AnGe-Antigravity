@@ -830,14 +830,18 @@
     return (
       document.getElementById("antigravity.agentSidePanelInputBox") ||
       document.querySelector('[data-testid="agent-input-box"]') ||
-      document.querySelector('[data-testid="chat-composer"]')
+      document.querySelector('[data-testid="chat-composer"]') ||
+      document.querySelector('.surface-composer')
     );
   }
 
   function findComposerEditable() {
     const comp = findComposerContainer();
-    if (!comp) return null;
-    return comp.querySelector('[contenteditable="true"], textarea');
+    if (comp) {
+      const inner = comp.querySelector('[contenteditable="true"], textarea');
+      if (inner) return inner;
+    }
+    return document.querySelector('[data-lexical-editor="true"]');
   }
 
   function isEditableElement(el) {
@@ -4075,12 +4079,161 @@
     setTimeout(run, 30);
   }
 
+  // ---- Mobile File-Picker Post-Return & Zombie-Focus Recovery ----
+  // On mobile WebViews (iOS Safari / PWA / Android Chrome), selecting an image via the "+"
+  // Base UI BottomSheet opens the OS photo picker mid-exit-transition, which can either:
+  //   1. leave a closed off-screen `[data-testid="bottom-sheet"][data-closed][data-ending-style]`
+  //      stalled in DOM with modal focus-trapping / inert `#root`, or
+  //   2. trigger Base UI `finalFocus` programmatically outside a user gesture, putting
+  //      `[data-lexical-editor="true"]` into iOS/mobile "zombie focus" where tapping the
+  //      already-focused contenteditable refuses to open the software keyboard until blurred first.
+  let mobileFilePickerClickedAt = 0;
+  let mobileFilePickerReturnedAt = 0;
+  let mobileFilePickerRecoveryUntil = 0;
+  let mobileFilePickerUserInteracted = false;
+  let mobilePickerWasFocusedBeforeTap = false;
+  let mobileFilePickerTimers = [];
+
+  function isMobileTouchDevice() {
+    try {
+      if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) {
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof navigator !== "undefined" && Number(navigator.maxTouchPoints || 0) > 0) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function clearMobileFilePickerTimers() {
+    while (mobileFilePickerTimers.length > 0) {
+      clearTimeout(mobileFilePickerTimers.pop());
+    }
+  }
+
+  function isComposerFileInput(el) {
+    if (!el || el.tagName !== "INPUT" || el.type !== "file") return false;
+    return isInsideComposer(el) || !el.closest('#mgy-pt-backdrop, [role="dialog"]');
+  }
+
+  function unstickClosedMobileSheets(forceInertFallback) {
+    let unstuck = 0;
+    try {
+      const stuckSheets = document.querySelectorAll(
+        '[data-testid="bottom-sheet"][data-closed][data-ending-style], [data-base-ui-portal] [role="dialog"][data-closed][data-ending-style]'
+      );
+      for (let i = 0; i < stuckSheets.length; i++) {
+        const sheet = stuckSheets[i];
+        if (typeof sheet.getAnimations === "function") {
+          const anims = sheet.getAnimations();
+          for (let j = 0; j < anims.length; j++) {
+            try { anims[j].cancel(); unstuck++; } catch (_) {}
+          }
+        }
+        // Also cancel animations on parent portal/backdrop if any remain pending
+        const portal = sheet.closest ? sheet.closest("[data-base-ui-portal]") : null;
+        if (portal && typeof portal.querySelectorAll === "function") {
+          const closedNodes = portal.querySelectorAll("[data-closed][data-ending-style]");
+          for (let j = 0; j < closedNodes.length; j++) {
+            if (typeof closedNodes[j].getAnimations === "function") {
+              const anims = closedNodes[j].getAnimations();
+              for (let k = 0; k < anims.length; k++) {
+                try { anims[k].cancel(); unstuck++; } catch (_) {}
+              }
+            }
+          }
+        }
+      }
+      if (forceInertFallback) {
+        const openDialog = document.querySelector('[role="dialog"]:not([data-closed]), [role="alertdialog"]:not([data-closed])');
+        const stillStuck = document.querySelector('[data-testid="bottom-sheet"][data-closed][data-ending-style], [data-base-ui-portal] [role="dialog"][data-closed][data-ending-style]');
+        if (!openDialog && stillStuck) {
+          const rootEl = document.getElementById("root");
+          if (rootEl) {
+            if (rootEl.hasAttribute("data-base-ui-inert")) { rootEl.removeAttribute("data-base-ui-inert"); unstuck++; }
+            if (rootEl.getAttribute("aria-hidden") === "true") { rootEl.removeAttribute("aria-hidden"); unstuck++; }
+            if (rootEl.hasAttribute("inert")) { rootEl.removeAttribute("inert"); unstuck++; }
+          }
+        }
+      }
+    } catch (_) {}
+    return unstuck;
+  }
+
+  function clearZombieComposerFocusAfterPicker() {
+    if (mobileFilePickerUserInteracted) return false;
+    const ed = findComposerEditable();
+    if (!ed) return false;
+    const active = document.activeElement;
+    if (active && (active === ed || ed.contains(active))) {
+      try { ed.blur(); return true; } catch (_) {}
+    }
+    return false;
+  }
+
+  function onMobileFilePickerClicked() {
+    if (!isMobileTouchDevice()) return;
+    const now = Date.now();
+    mobileFilePickerClickedAt = now;
+    mobileFilePickerReturnedAt = 0;
+    mobileFilePickerRecoveryUntil = now + 60000;
+    mobileFilePickerUserInteracted = false;
+    clearMobileFilePickerTimers();
+  }
+
+  function onMobileFilePickerReturned(reason) {
+    if (!isMobileTouchDevice()) return;
+    const now = Date.now();
+    const recentlyClicked = mobileFilePickerClickedAt > 0 && (now - mobileFilePickerClickedAt) < 120000;
+    if (!recentlyClicked && reason !== "change" && reason !== "cancel") return;
+    mobileFilePickerReturnedAt = now;
+    mobileFilePickerRecoveryUntil = now + 8000;
+    mobileFilePickerUserInteracted = false;
+    clearMobileFilePickerTimers();
+
+    // Wait past the 500ms normal BottomSheet exit transition (from original click) before
+    // force-canceling stalled animations so healthy transitions never snap prematurely.
+    const elapsedSinceClick = mobileFilePickerClickedAt > 0 ? (now - mobileFilePickerClickedAt) : 650;
+    const unstickDelay = elapsedSinceClick >= 600 ? 60 : Math.max(80, 620 - elapsedSinceClick);
+
+    mobileFilePickerTimers.push(setTimeout(() => {
+      if (Date.now() > mobileFilePickerRecoveryUntil) return;
+      clearZombieComposerFocusAfterPicker();
+    }, 90));
+
+    mobileFilePickerTimers.push(setTimeout(() => {
+      if (Date.now() > mobileFilePickerRecoveryUntil) return;
+      unstickClosedMobileSheets(false);
+      clearZombieComposerFocusAfterPicker();
+    }, unstickDelay));
+
+    mobileFilePickerTimers.push(setTimeout(() => {
+      if (Date.now() > mobileFilePickerRecoveryUntil) return;
+      unstickClosedMobileSheets(true);
+      clearZombieComposerFocusAfterPicker();
+    }, unstickDelay + 180));
+  }
+
+  function markMobileFilePickerInputResolved() {
+    if (mobileFilePickerRecoveryUntil > 0 || mobileFilePickerClickedAt > 0) {
+      mobileFilePickerUserInteracted = true;
+      mobilePickerWasFocusedBeforeTap = false;
+      mobileFilePickerRecoveryUntil = 0;
+      mobileFilePickerClickedAt = 0;
+      clearMobileFilePickerTimers();
+    }
+  }
+
   function installDocumentListeners() {
     let composing = false;
     document.addEventListener("compositionstart", (ev) => {
       if (isInsideComposer(ev.target)) {
         composing = true;
         markRealUserInput();
+        markMobileFilePickerInputResolved();
       }
     }, true);
     document.addEventListener("compositionend", (ev) => {
@@ -4093,18 +4246,21 @@
     document.addEventListener("beforeinput", (ev) => {
       if (isInsideComposer(ev.target) && ev.isTrusted !== false) {
         markRealUserInput();
+        markMobileFilePickerInputResolved();
       }
     }, true);
     document.addEventListener("keydown", (ev) => {
       if (!isInsideComposer(ev.target)) return;
       if (ev.key && (ev.key.length === 1 || ev.key === "Backspace" || ev.key === "Delete" || ev.key === "Enter")) {
         markRealUserInput();
+        markMobileFilePickerInputResolved();
       }
     }, true);
     // Bubble-phase input listener fires AFTER Lexical/DOM updates, avoiding capture-phase 1-char lag!
     document.addEventListener("input", (ev) => {
       if (composing || !isInsideComposer(ev.target)) return;
       markRealUserInput();
+      markMobileFilePickerInputResolved();
       onLiveComposerEdited();
     }, false);
 
@@ -4161,11 +4317,29 @@
       }
     }, true);
 
+    document.addEventListener("click", (ev) => {
+      const t = ev.target;
+      if (isComposerFileInput(t)) {
+        onMobileFilePickerClicked();
+      }
+    }, true);
+
+    document.addEventListener("cancel", (ev) => {
+      const t = ev.target;
+      if (isComposerFileInput(t)) {
+        onMobileFilePickerReturned("cancel");
+      }
+    }, true);
+
     document.addEventListener("change", (ev) => {
       const t = ev.target;
-      if (!t || t.tagName !== "INPUT" || t.type !== "file" || !t.files || t.files.length === 0) return;
+      if (!t || t.tagName !== "INPUT" || t.type !== "file") return;
+      if (isComposerFileInput(t)) {
+        onMobileFilePickerReturned("change");
+      }
+      if (!t.files || t.files.length === 0) return;
       // Only capture composer file inputs (ignore unrelated settings or modal file pickers)
-      if (isInsideComposer(t) || !t.closest('#mgy-pt-backdrop, [role="dialog"]')) {
+      if (isComposerFileInput(t)) {
         if (findComposerContainer()) {
           handleComposerFilesCaptured(t.files);
         }
@@ -4197,6 +4371,7 @@
       if (document.visibilityState === "hidden") {
         flushAllDirtyScopes(true);
       } else if (document.visibilityState === "visible") {
+        onMobileFilePickerReturned("visibility");
         if (eventsBus && !eventsBus.isOpen()) {
           eventsBus.reconnect();
         } else if (!eventsBus) {
@@ -4215,6 +4390,7 @@
     });
 
     window.addEventListener("focus", () => {
+      onMobileFilePickerReturned("focus");
       pullDraftsFromGateway({ initial: false });
     });
 
@@ -4227,13 +4403,77 @@
       if (inboxPopoverOpen) renderInboxBadgeAndPopover();
     }, { passive: true });
 
-    document.addEventListener("click", (ev) => {
+    let draftsDismissShieldUntil = 0;
+    document.addEventListener("pointerdown", (ev) => {
+      if (draftsDismissShieldUntil && Date.now() > draftsDismissShieldUntil) {
+        draftsDismissShieldUntil = 0;
+      }
       const t = ev.target;
-      if (inboxPopoverOpen && t && !t.closest("#mgy-drafts-popover") && !t.closest("#mgy-drafts-inbox-btn")) {
+      if (inboxPopoverOpen && t && !t.closest("#mgy-drafts-popover")) {
         inboxPopoverOpen = false;
         renderInboxBadgeAndPopover();
+        draftsDismissShieldUntil = Date.now() + 420;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        return;
       }
-    });
+      const targetEl = t && t.nodeType === 3 ? t.parentElement : t;
+      if (mobileFilePickerRecoveryUntil > 0 && Date.now() <= mobileFilePickerRecoveryUntil && targetEl && isInsideComposer(targetEl)) {
+        unstickClosedMobileSheets(true);
+        const ed = findComposerEditable();
+        const active = document.activeElement;
+        mobilePickerWasFocusedBeforeTap = !!(ed && active && (active === ed || ed.contains(active)));
+      }
+    }, true);
+
+    document.addEventListener("click", (ev) => {
+      if (draftsDismissShieldUntil && Date.now() <= draftsDismissShieldUntil) {
+        draftsDismissShieldUntil = 0;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      const t = ev.target;
+      const targetEl = t && t.nodeType === 3 ? t.parentElement : t;
+      if (inboxPopoverOpen && targetEl && !targetEl.closest("#mgy-drafts-popover")) {
+        inboxPopoverOpen = false;
+        renderInboxBadgeAndPopover();
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      // Inside a trusted tap on the composer right after a mobile photo/file picker returns,
+      // recover from iOS/Android zombie focus (ed was ALREADY focused programmatically before
+      // this tap, with soft keyboard closed) via a synchronous blur + focus cycle.
+      if (
+        mobileFilePickerRecoveryUntil > 0 &&
+        Date.now() <= mobileFilePickerRecoveryUntil &&
+        !mobileFilePickerUserInteracted &&
+        ev.isTrusted !== false &&
+        targetEl &&
+        isInsideComposer(targetEl) &&
+        !(targetEl.closest && targetEl.closest('button, a, [role="button"], [data-testid="input-attachment"], input, select'))
+      ) {
+        const wasZombie = mobilePickerWasFocusedBeforeTap;
+        mobilePickerWasFocusedBeforeTap = false;
+        mobileFilePickerUserInteracted = true;
+        unstickClosedMobileSheets(true);
+        const ed = findComposerEditable();
+        if (ed) {
+          const active = document.activeElement;
+          const isNowFocused = active === ed || (active && ed.contains(active));
+          if (wasZombie && isNowFocused) {
+            try { ed.blur(); } catch (_) {}
+            try { ed.focus({ preventScroll: true }); } catch (_) { try { ed.focus(); } catch (__) {} }
+          } else if (!isNowFocused) {
+            try { ed.focus({ preventScroll: true }); } catch (_) { try { ed.focus(); } catch (__) {} }
+          }
+        }
+      }
+    }, true);
 
     document.addEventListener("keydown", (ev) => {
       if (ev.key !== "Escape") return;
@@ -4374,6 +4614,9 @@
       getActiveDrafts: getActiveDraftsSnapshot,
       resumeDraft: resumeRemoteDraftIntoComposer,
       deleteDraft: deleteRemoteDraft,
+      unstickClosedMobileSheets,
+      onMobileFilePickerClicked,
+      onMobileFilePickerReturned,
     };
   } catch (_) {}
 

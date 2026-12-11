@@ -2,12 +2,12 @@
   "id": "/",
   "name": "AnGe-Gravity",
   "short_name": "AnGe-Gravity",
-  "description": "AnGe-Gravity AI Agent 工作台与移动客户端",
+  "description": "AnGe-Gravity AI Agent 工作台",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fafafa",
-  "theme_color": "#fafafa",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "lang": "zh-CN",
   "categories": ["utilities", "productivity", "developer"],
   "icons": [
@@ -37,10 +37,10 @@
   ],
   "shortcuts": [
     {
-      "name": "新建任务",
+      "name": "新建会话",
       "short_name": "新建",
-      "description": "创建并启动新的 AI 任务",
-      "url": "/?action=new",
+      "description": "打开 AnGe-Gravity 并新建会话",
+      "url": "/",
       "icons": [{ "src": "/icons/icon-192.png?v=6", "sizes": "192x192" }]
     }
   ],
@@ -50,14 +50,14 @@
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "AnGe-Gravity 移动控制台"
+      "label": "AnGe-Gravity 移动工作台"
     },
     {
       "src": "/icons/icon-512.png?v=6",
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "AnGe-Gravity 桌面控制台"
+      "label": "AnGe-Gravity 桌面工作台"
     }
   ]
 }

@@ -148,11 +148,11 @@ func TestDesktopTasksTabScriptI18NAndSyntaxSafety(t *testing.T) {
 			"padding-left: 30px !important;",
 			"mgy-blue-dot-ripple",
 			"mgy-folder-blue-pulse",
-			"settings-nav-item-ange-gravity",
+			"__mgyMountAngeSettingsTab",
+			"__mgyUnmountAngeSettingsTab",
 			"mgy-ange-settings-panel",
 			"mgy-ange-dismiss-trigger",
 			"mgy-ange-dismiss-popover",
-			"data-mgy-hidden-by-ange",
 		} {
 			if !strings.Contains(js, mustHave) {
 				t.Errorf("desktopTasksTabJS(%q) missing expected token %q", tc.lang, mustHave)
@@ -238,15 +238,16 @@ func TestHandleDesktopIndexInjectsBrandAndTasksTab(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		queryLang string
-		wantLang  string
-		wantTab1  string
-		wantTab2  string
+		queryLang    string
+		wantLang     string
+		wantManifest string
+		wantTab1     string
+		wantTab2     string
 	}{
-		{"zh", `lang="zh-CN"`, `"tabTasks":"任务"`, `"tabProjects":"项目"`},
-		{"zh-Hant", `lang="zh-Hant"`, `"tabTasks":"任務"`, `"tabProjects":"專案"`},
-		{"en", `lang="en"`, `"tabTasks":"Tasks"`, `"tabProjects":"Projects"`},
-		{"ja", `lang="ja"`, `"tabTasks":"タスク"`, `"tabProjects":"プロジェクト"`},
+		{"zh", `lang="zh-CN"`, `/manifest.json?v=7`, `"tabTasks":"任务"`, `"tabProjects":"项目"`},
+		{"zh-Hant", `lang="zh-Hant"`, `/manifest-zh-hant.json?v=7`, `"tabTasks":"任務"`, `"tabProjects":"專案"`},
+		{"en", `lang="en"`, `/manifest-en.json?v=7`, `"tabTasks":"Tasks"`, `"tabProjects":"Projects"`},
+		{"ja", `lang="ja"`, `/manifest-ja.json?v=7`, `"tabTasks":"タスク"`, `"tabProjects":"プロジェクト"`},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/?lang="+tc.queryLang, nil)
 		rr := httptest.NewRecorder()
@@ -261,6 +262,48 @@ func TestHandleDesktopIndexInjectsBrandAndTasksTab(t *testing.T) {
 		}
 		if !strings.Contains(body, `<meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />`) {
 			t.Errorf("[%s] expected apple-mobile-web-app-title=AnGe-Gravity", tc.queryLang)
+		}
+		if !strings.Contains(body, `<meta name="application-name" content="AnGe-Gravity" />`) {
+			t.Errorf("[%s] expected application-name=AnGe-Gravity", tc.queryLang)
+		}
+		if strings.Contains(body, `AnGe-Gravity Native`) {
+			t.Errorf("[%s] must not contain legacy AnGe-Gravity Native branding", tc.queryLang)
+		}
+		if !strings.Contains(body, `<link rel="manifest" href="`+tc.wantManifest+`" />`) {
+			t.Errorf("[%s] expected unified manifest link %s", tc.queryLang, tc.wantManifest)
+		}
+		if !strings.Contains(body, `<meta name="apple-mobile-web-app-status-bar-style" content="default" />`) {
+			t.Errorf("[%s] expected default iOS status bar style", tc.queryLang)
+		}
+		if !strings.Contains(body, `location.pathname === "/desktop" || location.pathname === "/desktop/" || location.pathname === "/pwa" || location.pathname === "/pwa/"`) {
+			t.Errorf("[%s] expected legacy /desktop & /pwa entry normalization", tc.queryLang)
+		}
+		if strings.Contains(body, `location.replace("/?view=pwa")`) {
+			t.Errorf("[%s] must not redirect iPadOS to removed PWA", tc.queryLang)
+		}
+		if !strings.Contains(body, `document.documentElement.setAttribute("data-ios-standalone", "1")`) {
+			t.Errorf("[%s] expected iOS standalone crispness attribute bootstrap", tc.queryLang)
+		}
+		if !strings.Contains(body, `html[data-ios-standalone="1"] [data-testid="mobile-title-bar"]`) ||
+			!strings.Contains(body, `padding-top: calc(env(safe-area-inset-top, 0px) + 12px) !important;`) ||
+			!strings.Contains(body, `[data-testid="mobile-title-bar"] [data-testid="breadcrumb-segment"]`) {
+			t.Errorf("[%s] expected iOS standalone top bar crispness & Liquid Glass feather-zone clearance CSS", tc.queryLang)
+		}
+		if !strings.Contains(body, `[data-testid="mobile-layout"] #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"]`) ||
+			!strings.Contains(body, `[data-testid="mobile-layout"] .surface-composer [data-testid="branch-pill-trigger"]`) {
+			t.Errorf("[%s] expected portrait phone git branch trigger hiding CSS", tc.queryLang)
+		}
+		if strings.Contains(body, `font-size: 15px !important;`) {
+			t.Errorf("[%s] desktop HTML must not force root html font-size: 15px !important (must align with native 16px root)", tc.queryLang)
+		}
+		if strings.Contains(body, `--text-base: calc(0.8667rem`) {
+			t.Errorf("[%s] desktop HTML must not shrink global --text-base or strip --app-mobile-font-offset", tc.queryLang)
+		}
+		if !strings.Contains(body, `[data-markdown-root],`) ||
+			!strings.Contains(body, `--text-lg: calc(0.9375rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));`) ||
+			!strings.Contains(body, `--text-xl: calc(1rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));`) ||
+			!strings.Contains(body, `--text-2xl: calc(1.125rem * var(--app-font-scale, 1) + var(--app-mobile-font-offset, 0rem));`) {
+			t.Errorf("[%s] expected markdown-scoped 1-notch heading scale preserving --app-mobile-font-offset", tc.queryLang)
 		}
 		if strings.Contains(body, "<title>Multigravity</title>") || strings.Contains(body, `content="Multigravity"`) {
 			t.Errorf("[%s] found legacy Multigravity title metadata", tc.queryLang)
@@ -2561,34 +2604,23 @@ assert.ok(radiusStyle.textContent.includes("[data-testid='step-plan-chip']"), "m
   assert.strictEqual(navBtnMap.Browser.getAttribute("data-testid"), "settings-nav-item-Browser", "data-testid must remain unchanged");
   assert.strictEqual(projectsGroupHead.textContent, "项目", "Projects section title must localize");
 
-  // 4. Verify AnGe-Gravity nav item sits directly after Browser row and strictly before Projects
+  // 4. Native settings sidebar no longer injects a duplicate AnGe-Gravity nav item (moved into Unified Control Center)
   const angeBtn = settingsSidebar.querySelector('[data-testid="settings-nav-item-ange-gravity"]');
-  assert.ok(angeBtn, "settings-nav-item-ange-gravity must be inserted");
-  assert.strictEqual(angeBtn.textContent, "AnGe-Gravity");
-  const angeWrap = angeBtn.parentElement;
-  assert.strictEqual(angeWrap.className, browserRowWrap.className, "AnGe-Gravity nav wrapper must mirror native mx-2 alignment classes");
-  assert.ok(angeBtn.className.includes("px-2") && angeBtn.className.includes("py-1"), "AnGe-Gravity nav button must mirror native px-2 py-1 padding");
-  assert.ok(!angeBtn.className.includes("bg-sidebar-secondary"), "inactive AnGe-Gravity nav button must strip active background class");
-  const idxBrowser = navList.children.indexOf(browserRowWrap);
-  const idxAnge = navList.children.indexOf(angeWrap);
-  const idxProjHead = navList.children.indexOf(projectsGroupHead);
-  assert.strictEqual(idxAnge, idxBrowser + 1, "AnGe-Gravity must sit immediately below Browser");
-  assert.ok(idxAnge < idxProjHead, "AnGe-Gravity must sit strictly above Projects heading");
+  assert.strictEqual(angeBtn, null, "settings-nav-item-ange-gravity must not be injected into native settings sidebar");
 
-  // 5. Click AnGe-Gravity -> mounts custom panel, hides native content non-destructively, preserves closeBtn & native button className
-  const origBrowserClass = navBtnMap.Browser.className;
-  angeBtn.click();
+  // 5. Mount AnGe-Gravity settings inside Unified Control Center container via __mgyMountAngeSettingsTab
+  assert.strictEqual(typeof window.__mgyMountAngeSettingsTab, "function", "__mgyMountAngeSettingsTab must be exposed");
+  assert.strictEqual(typeof window.__mgyUnmountAngeSettingsTab, "function", "__mgyUnmountAngeSettingsTab must be exposed");
+  const controlCenterMount = new FakeNode(1, "div");
+  controlCenterMount.id = "mgy-sc-ange-mount";
+  body.appendChild(controlCenterMount);
+  window.__mgyMountAngeSettingsTab(controlCenterMount);
   await new Promise(r => setTimeout(r, 20));
-  assert.strictEqual(settingsSidebar.getAttribute("data-mgy-ange-active"), "1");
-  assert.strictEqual(angeBtn.classList.contains("is-active"), true);
-  assert.strictEqual(navBtnMap.Browser.className, origBrowserClass, "must not mutate React native button className");
-  assert.strictEqual(nativeBrowserContent.getAttribute("data-mgy-hidden-by-ange"), "1");
-  assert.strictEqual(nativeBrowserContent.style.display, "none", "native settings content must be hidden, not destroyed");
-  assert.strictEqual(nativeBrowserContent.parentElement, rightPane, "native React subtree must stay attached");
-  assert.strictEqual(closeBtn.getAttribute("data-mgy-hidden-by-ange"), null, "modal Close button must never be hidden");
+  assert.strictEqual(nativeBrowserContent.style.display, "block", "native settings content must remain untouched");
 
   const panel = document.getElementById("mgy-ange-settings-panel");
-  assert.ok(panel && panel.parentElement === rightPane, "#mgy-ange-settings-panel must mount in rightPane");
+  assert.ok(panel && panel.parentElement === controlCenterMount, "#mgy-ange-settings-panel must mount in Unified Control Center container");
+  assert.strictEqual(panel.classList.contains("is-embedded"), true, "mounted panel must carry is-embedded class");
   const summary = panel.querySelector('[data-testid="mgy-ange-radius-summary"]');
   const resetBtn = panel.querySelector('[data-testid="mgy-ange-radius-reset"]');
   assert.strictEqual(summary.textContent, "控件 18px · 卡片 19px · 面板 21px");
@@ -2705,21 +2737,19 @@ assert.ok(radiusStyle.textContent.includes("[data-testid='step-plan-chip']"), "m
   assert.strictEqual(localStorage.getItem("sendMessageShortcut"), "enter", "WS sync must update native localStorage sendMessageShortcut");
   assert.ok(dispatchedStorageEvents.some(e => e.key === "sendMessageShortcut" && e.newValue === "enter"), "WS sync must notify native storage listeners");
 
-  // 8. Click a native nav item (General) -> unmounts AnGe-Gravity panel and completely restores native content
-  navBtnMap.General.click();
+  // 8. Unmount via __mgyUnmountAngeSettingsTab -> removes panel and closes popover cleanly
+  window.__mgyUnmountAngeSettingsTab();
   await new Promise(r => setTimeout(r, 20));
-  assert.strictEqual(document.getElementById("mgy-ange-settings-panel"), null, "AnGe-Gravity panel must unmount on native nav click");
-  assert.strictEqual(settingsSidebar.getAttribute("data-mgy-ange-active"), null);
-  assert.strictEqual(nativeBrowserContent.getAttribute("data-mgy-hidden-by-ange"), null);
-  assert.strictEqual(nativeBrowserContent.style.display, "block", "native content original display must be restored");
+  assert.strictEqual(document.getElementById("mgy-ange-settings-panel"), null, "AnGe-Gravity panel must unmount cleanly");
+  assert.strictEqual(document.getElementById("mgy-ange-dismiss-popover"), null, "unmount must close dismiss popover");
 
-  // 9. Re-open AnGe-Gravity and close modal -> cleanly resets internal state
-  angeBtn.click();
+  // 9. Re-mount and remove container -> sync cleans up internal state
+  window.__mgyMountAngeSettingsTab(controlCenterMount);
   assert.ok(document.getElementById("mgy-ange-settings-panel"));
-  dialog.remove();
-  observers.forEach(o => o.trigger([{ type: "childList", target: body, addedNodes: [], removedNodes: [dialog] }]));
+  controlCenterMount.remove();
+  observers.forEach(o => o.trigger([{ type: "childList", target: body, addedNodes: [], removedNodes: [controlCenterMount] }]));
   await new Promise(r => setTimeout(r, 20));
-  assert.strictEqual(document.getElementById("mgy-ange-settings-panel"), null, "closing dialog must clean up panel");
+  assert.strictEqual(document.getElementById("mgy-ange-settings-panel"), null, "removing control center container must clean up panel");
 
   console.log("NODE_ANGE_SETTINGS_OK");
   process.exit(0);
@@ -3946,6 +3976,352 @@ console.log("NODE_NON_IDLE_SIGNALS_OK");
 		t.Fatalf("node non-idle signals test failed: %v\n%s", err, string(out))
 	}
 	if !bytes.Contains(out, []byte("NODE_NON_IDLE_SIGNALS_OK")) {
+		t.Fatalf("unexpected output: %s", string(out))
+	}
+}
+
+func TestDesktopTasksTabMobileHomeBrandAndLayoutInNode(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node binary not available in PATH")
+	}
+	js := desktopTasksTabJS("zh")
+
+	harness := `
+const assert = require("assert");
+function matchSingle(el, sel) {
+  sel = sel.trim();
+  if (!sel || !el || el.nodeType !== 1) return false;
+  if (sel.startsWith("#")) return el.id === sel.slice(1);
+  if (sel.startsWith(".")) return el.classList.contains(sel.slice(1));
+  const attrEq = /^([a-zA-Z0-9_-]*)\[([a-zA-Z0-9_-]+)=["']([^"']*)["']\]$/.exec(sel);
+  if (attrEq) {
+    if (attrEq[1] && el.tagName !== attrEq[1].toUpperCase()) return false;
+    return el.getAttribute(attrEq[2]) === attrEq[3];
+  }
+  const attrOnly = /^([a-zA-Z0-9_-]*)\[([a-zA-Z0-9_-]+)\]$/.exec(sel);
+  if (attrOnly) {
+    if (attrOnly[1] && el.tagName !== attrOnly[1].toUpperCase()) return false;
+    return el.getAttribute(attrOnly[2]) !== null;
+  }
+  return el.tagName === sel.toUpperCase();
+}
+function matchSelector(el, selector) {
+  return selector.split(",").some((part) => {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return false;
+    if (!matchSingle(el, tokens[tokens.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      let found = false;
+      while (cur) {
+        if (matchSingle(cur, tokens[i])) { found = true; cur = cur.parentElement; break; }
+        cur = cur.parentElement;
+      }
+      if (!found) return false;
+    }
+    return true;
+  });
+}
+class FakeEl {
+  constructor(tag) {
+    this.nodeType = 1;
+    this.tagName = String(tag || "div").toUpperCase();
+    this.children = [];
+    this.parentElement = null;
+    this.attrs = Object.create(null);
+    this.style = {};
+    this._text = "";
+    this.listeners = Object.create(null);
+    this.classList = {
+      _set: new Set(),
+      add(...cs) { cs.forEach(c => this._set.add(c)); },
+      remove(...cs) { cs.forEach(c => this._set.delete(c)); },
+      toggle(c, f) { if (f === undefined) { if (this._set.has(c)) { this._set.delete(c); return false; } this._set.add(c); return true; } if (f) this._set.add(c); else this._set.delete(c); return !!f; },
+      contains(c) { return this._set.has(c); }
+    };
+  }
+  get parentNode() { return this.parentElement; }
+  get firstChild() { return this.children[0] || null; }
+  get firstElementChild() { return this.children[0] || null; }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const i = this.parentElement.children.indexOf(this);
+    return i >= 0 && i + 1 < this.parentElement.children.length ? this.parentElement.children[i + 1] : null;
+  }
+  get className() { return Array.from(this.classList._set).join(" "); }
+  set className(v) { this.classList._set = new Set(String(v || "").split(/\s+/).filter(Boolean)); }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === "id") this.id = String(v); if (k === "class") this.className = v; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  contains(node) {
+    let cur = node;
+    while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+    return false;
+  }
+  appendChild(ch) {
+    if (!ch) return ch;
+    if (ch.parentElement) ch.parentElement.removeChild(ch);
+    ch.parentElement = this;
+    this.children.push(ch);
+    return ch;
+  }
+  removeChild(ch) {
+    const i = this.children.indexOf(ch);
+    if (i >= 0) { this.children.splice(i, 1); ch.parentElement = null; }
+    return ch;
+  }
+  insertBefore(ch, ref) {
+    if (!ch) return ch;
+    if (ch.parentElement) ch.parentElement.removeChild(ch);
+    ch.parentElement = this;
+    const idx = this.children.indexOf(ref);
+    if (idx >= 0) this.children.splice(idx, 0, ch);
+    else this.children.push(ch);
+    return ch;
+  }
+  remove() { if (this.parentElement) this.parentElement.removeChild(this); }
+  addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+  removeEventListener() {}
+  click() { (this.listeners.click || []).forEach(fn => fn({ target: this, preventDefault() {}, stopPropagation() {} })); }
+  get textContent() { return this._text || this.children.map(c => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v || ""); this.children = []; }
+  get innerHTML() { return this._html || ""; }
+  set innerHTML(v) { this._html = String(v || ""); if (v === "") this.children = []; }
+  closest(sel) {
+    let cur = this;
+    while (cur) { if (matchSelector(cur, sel)) return cur; cur = cur.parentElement; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => {
+      for (const ch of n.children) {
+        if (matchSelector(ch, sel)) out.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  getBoundingClientRect() { return { top: 0, left: 0, width: 390, height: 844, right: 390, bottom: 844 }; }
+}
+
+const docEl = new FakeEl("html");
+const head = new FakeEl("head");
+const body = new FakeEl("body");
+docEl.appendChild(head);
+docEl.appendChild(body);
+
+// Build exact upstream Mobile Layout (ece -> i0d title bar with S3a wrapper + Q7d mobile home)
+const mobileLayout = new FakeEl("div");
+mobileLayout.setAttribute("data-testid", "mobile-layout");
+const titleBar = new FakeEl("div");
+titleBar.setAttribute("data-testid", "mobile-title-bar");
+const leftSlot = new FakeEl("div");
+const s3aWrap = new FakeEl("div");
+s3aWrap.className = "w-full h-full relative !h-[18px] !w-[18px] shrink-0 mx-2";
+const s3aSvg = new FakeEl("svg");
+s3aSvg.setAttribute("viewBox", "0 0 96 96");
+s3aWrap.appendChild(s3aSvg);
+leftSlot.appendChild(s3aWrap);
+const rightSlot = new FakeEl("div");
+const searchBtn = new FakeEl("button");
+searchBtn.setAttribute("data-testid", "mobile-search-conversations");
+const settingsBtn = new FakeEl("button");
+settingsBtn.setAttribute("data-testid", "mobile-open-settings");
+rightSlot.appendChild(searchBtn);
+rightSlot.appendChild(settingsBtn);
+titleBar.appendChild(leftSlot);
+titleBar.appendChild(rightSlot);
+
+const homeScroll = new FakeEl("div");
+homeScroll.setAttribute("data-sidebar-scroll-container", "true");
+const navBranch = new FakeEl("div");
+const navItems = new FakeEl("div");
+navItems.setAttribute("data-testid", "sidebar-navigation-items");
+const autoBtn = new FakeEl("button");
+autoBtn.setAttribute("data-testid", "automations-button");
+autoBtn.textContent = "自动化";
+const plugBtn = new FakeEl("a");
+plugBtn.setAttribute("data-testid", "plugins-button");
+plugBtn.textContent = "插件";
+navItems.appendChild(autoBtn);
+navItems.appendChild(plugBtn);
+navBranch.appendChild(navItems);
+
+const listBranch = new FakeEl("div");
+const listInner = new FakeEl("div");
+const convList = new FakeEl("div");
+convList.setAttribute("data-testid", "conversation-list-sidebar");
+
+const openBoxSec = new FakeEl("div");
+openBoxSec.setAttribute("data-sidebar-section-drop-id", "proj-open-box");
+const openBoxBtn = new FakeEl("button");
+openBoxBtn.setAttribute("data-testid", "project-header");
+openBoxBtn.setAttribute("data-project-label", "Open-Box");
+openBoxBtn.setAttribute("data-project-icon", "folder");
+openBoxBtn.setAttribute("aria-expanded", "true");
+openBoxBtn.textContent = "Open-Box";
+openBoxSec.appendChild(openBoxBtn);
+const runRowWrap = new FakeEl("div");
+runRowWrap.setAttribute("data-sidebar-row-id", "run-1");
+const runRow = new FakeEl("div");
+runRow.setAttribute("data-testid", "conversation-row-sidebar");
+runRow.setAttribute("data-cascade-id", "run-1");
+runRowWrap.appendChild(runRow);
+openBoxSec.appendChild(runRowWrap);
+
+const idleProjSec = new FakeEl("div");
+idleProjSec.setAttribute("data-sidebar-section-drop-id", "proj-ange");
+const idleProjBtn = new FakeEl("button");
+idleProjBtn.setAttribute("data-testid", "project-header");
+idleProjBtn.setAttribute("data-project-label", "AnGe-Gravity");
+idleProjBtn.setAttribute("data-project-icon", "folder");
+idleProjBtn.setAttribute("aria-expanded", "false");
+idleProjBtn.textContent = "AnGe-Gravity";
+idleProjSec.appendChild(idleProjBtn);
+const idleRowWrap = new FakeEl("div");
+idleRowWrap.setAttribute("data-sidebar-row-id", "done-1");
+const idleRow = new FakeEl("div");
+idleRow.setAttribute("data-testid", "conversation-row-sidebar");
+idleRow.setAttribute("data-cascade-id", "done-1");
+idleRowWrap.appendChild(idleRow);
+idleProjSec.appendChild(idleRowWrap);
+
+convList.appendChild(openBoxSec);
+convList.appendChild(idleProjSec);
+listInner.appendChild(convList);
+listBranch.appendChild(listInner);
+
+homeScroll.appendChild(navBranch);
+homeScroll.appendChild(listBranch);
+mobileLayout.appendChild(titleBar);
+mobileLayout.appendChild(homeScroll);
+body.appendChild(mobileLayout);
+
+const store = Object.create(null);
+global.document = {
+  documentElement: docEl,
+  head, body,
+  title: "Antigravity",
+  cookie: "",
+  visibilityState: "visible",
+  createElement: (tag) => new FakeEl(tag),
+  createTextNode: (v) => ({ nodeType: 3, textContent: String(v || ""), parentElement: null, children: [] }),
+  createTreeWalker: () => ({ nextNode: () => null }),
+  getElementById: (id) => docEl.querySelector("#" + id),
+  querySelector: (sel) => docEl.querySelector(sel),
+  querySelectorAll: (sel) => docEl.querySelectorAll(sel),
+  addEventListener: () => {}
+};
+global.MutationObserver = class { observe() {} disconnect() {} };
+global.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; }
+};
+global.location = { protocol: "http:", host: "127.0.0.1:58900", origin: "http://127.0.0.1:58900", pathname: "/", search: "" };
+global.history = { pushState: () => {}, replaceState: () => {} };
+const now = Date.now();
+const iso = (d) => new Date(now + d).toISOString();
+global.fetch = async (url) => {
+  if (String(url).includes("GetAllCascadeTrajectories")) {
+    return {
+      ok: true, status: 200,
+      json: async () => ({
+        trajectorySummaries: {
+          "run-1": { summary: "OPEN-BOX 节点BUG修复", status: "CASCADE_RUN_STATUS_RUNNING", lastUserInputTime: iso(-60000), lastModifiedTime: iso(-30000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/ange/Code/Open-Box" }] },
+          "done-1": { summary: "网页翻译功能失效问题", status: "CASCADE_RUN_STATUS_IDLE", lastModifiedTime: iso(-120000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/ange/Code/AnGe-Gravity" }] }
+        }
+      })
+    };
+  }
+  return { ok: true, status: 200, json: async () => ({}) };
+};
+global.WebSocket = class { constructor() { this.readyState = 1; } close() {} };
+global.WebSocket.OPEN = 1;
+global.window = global;
+global.window.__APP_CONFIG__ = { csrfToken: "tok", productName: "Antigravity" };
+global.window.getComputedStyle = () => ({ backgroundColor: "rgb(255, 255, 255)" });
+global.window.addEventListener = () => {};
+global.window.dispatchEvent = () => {};
+global.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+
+const patched = ` + strconv.Quote(js) + `.replace(
+  "function mountOrSyncSidebar() {",
+  "window.__testMountOrSyncSidebar = mountOrSyncSidebar; function mountOrSyncSidebar() {"
+);
+eval(patched);
+
+(async () => {
+  await new Promise(r => setTimeout(r, 40));
+
+  // 1. Mobile title bar replaces Antigravity S3a logo with [AnGe-Gravity icon] AnGe-Gravity
+  assert.strictEqual(s3aWrap.getAttribute("data-mgy-mobile-orig-logo"), "1", "S3a Antigravity logo wrapper must be non-destructively hidden");
+  const brand = document.getElementById("mgy-mobile-brand-header");
+  assert.ok(brand && leftSlot.contains(brand), "mobile brand header must mount into title bar left slot");
+  const logoImg = brand.querySelector(".mgy-mobile-brand-logo");
+  const brandTitle = brand.querySelector(".mgy-mobile-brand-title");
+  assert.strictEqual(logoImg.src, "/icons/icon.svg?v=6");
+  assert.strictEqual(brandTitle.textContent, "AnGe-Gravity");
+
+  // 2. Mobile home conversation list mounts PC Tasks Tab host between navBranch and listBranch, defaulting to "tasks"
+  assert.strictEqual(homeScroll.getAttribute("data-mgy-mobile-home-sidebar"), "1");
+  assert.strictEqual(homeScroll.getAttribute("data-mgy-sidebar-tab"), "tasks", "fresh mobile home must default to PC tasks tab style");
+  const host = document.getElementById("mgy-desktop-tasks-host");
+  assert.ok(host && homeScroll.contains(host), "PC tasks host must mount into mobile home scroll container");
+  assert.strictEqual(homeScroll.children.indexOf(navBranch), 0);
+  assert.strictEqual(homeScroll.children.indexOf(host), 1);
+  assert.strictEqual(homeScroll.children.indexOf(listBranch), 2);
+  assert.strictEqual(listBranch.getAttribute("data-mgy-native-projects-node"), "1", "native status list branch must be marked hidden on tasks tab");
+
+  // 3. Task panel renders both In-Progress and Completed rows matching PC style
+  const panel = document.getElementById("mgy-desktop-tasks-panel");
+  const rows = panel.querySelectorAll(".mgy-task-row");
+  assert.strictEqual(rows.length, 2, "must render running and completed task rows on mobile home");
+
+  // 4. Switching tabs updates mobile home sidebar attribute and syncs PC-parity running folder/row indicators
+  host.querySelector('[data-mgy-tab="projects"]').click();
+  assert.strictEqual(homeScroll.getAttribute("data-mgy-sidebar-tab"), "projects");
+  assert.strictEqual(openBoxBtn.getAttribute("data-mgy-has-running"), "1", "running mobile project folder must get data-mgy-has-running=1");
+  assert.strictEqual(idleProjBtn.getAttribute("data-mgy-has-running"), null, "idle mobile project folder must not get data-mgy-has-running");
+  assert.strictEqual(runRow.getAttribute("data-mgy-running"), "1", "running mobile conversation row must get data-mgy-running=1");
+  assert.strictEqual(idleRow.getAttribute("data-mgy-running"), null, "idle mobile conversation row must not get data-mgy-running");
+  const styleEl = document.getElementById("mgy-desktop-tasks-css");
+  assert.ok(styleEl, "desktop tasks stylesheet must be injected on mobile home");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] button[data-testid='project-header'][data-mgy-has-running='1'] .truncate"), "mobile running project label CSS must mirror PC");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'] svg path"), "mobile running project closed folder filled CSS must mirror PC");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] button[data-testid='project-header'][data-mgy-has-running='1'][data-project-icon='folder'][aria-expanded='true'] svg path"), "mobile running project open folder filled CSS must mirror PC");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] button[data-testid='project-header'][data-mgy-has-running='1'] [data-testid='project-header-icon']::after"), "mobile running project folder ripple CSS must mirror PC");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::before"), "mobile running row dot CSS must mirror PC");
+  assert.ok(styleEl.textContent.includes("[data-mgy-mobile-home-sidebar='1'] [data-testid='conversation-row-sidebar'][data-mgy-running='1']::after"), "mobile running row ripple CSS must mirror PC");
+  host.querySelector('[data-mgy-tab="tasks"]').click();
+  assert.strictEqual(homeScroll.getAttribute("data-mgy-sidebar-tab"), "tasks");
+
+  // 5. Navigating from Mobile Home to a Chat removes #mgy-mobile-brand-header cleanly
+  leftSlot.children = [];
+  rightSlot.children = [];
+  const backBtn = new FakeEl("button");
+  backBtn.setAttribute("data-testid", "mobile-back-to-home");
+  leftSlot.appendChild(backBtn);
+  mobileLayout.removeChild(homeScroll);
+  window.__testMountOrSyncSidebar();
+  assert.strictEqual(document.getElementById("mgy-mobile-brand-header"), null, "brand header must unmount on non-home chat screens");
+
+  console.log("NODE_MOBILE_HOME_OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+
+	cmd := exec.Command(nodePath, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node mobile home test failed: %v\n%s", err, string(out))
+	}
+	if !bytes.Contains(out, []byte("NODE_MOBILE_HOME_OK")) {
 		t.Fatalf("unexpected output: %s", string(out))
 	}
 }

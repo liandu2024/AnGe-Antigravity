@@ -341,13 +341,14 @@ func isRelayCorePath(method, path string) bool {
 }
 
 func isRelayStaticWebPath(method, path string) bool {
-	// Read-only static PWA & Desktop Workbench shell assets so browsers can bootstrap Web Crypto E2EE.
+	// Read-only static AnGe-Gravity workbench shell assets so browsers can bootstrap Web Crypto E2EE.
 	// Note: `/desktop` on relay transport only serves the unprivileged static E2EE bootstrap shell;
-	// the authenticated Desktop Workbench HTML (with CSRF config) is fetched strictly inside `/api/v1/e2ee/rpc`.
+	// the authenticated Workbench HTML (with CSRF config) is fetched strictly inside `/api/v1/e2ee/rpc`.
 	if method == http.MethodGet || method == http.MethodHead {
 		switch path {
-		case "/", "/index.html", "/desktop", "/pwa", "/style.css", "/antigravity-parity.css", "/sw.js", "/favicon.ico",
-			"/manifest.json", "/manifest-en.json", "/manifest-ja.json", "/manifest-zh-hant.json", "/manifest-tr.json", "/mermaid.min.js",
+		case "/", "/index.html", "/desktop", "/desktop/", "/pwa", "/pwa/", "/sw.js", "/favicon.ico",
+			"/manifest.json", "/manifest-en.json", "/manifest-ja.json", "/manifest-zh-hant.json", "/manifest-tr.json",
+			"/manifest-desktop.json", "/manifest-desktop-en.json", "/manifest-desktop-ja.json", "/manifest-desktop-zh-hant.json", "/manifest-desktop-tr.json",
 			"/main.js", "/jetbox.css", "/compiled_tailwind.css", "/prism_bundle.js",
 			"/diff_worker.js", "/audio_processor.js", "/icon.png":
 			return true

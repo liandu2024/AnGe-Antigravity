@@ -22,12 +22,12 @@ func get(t *testing.T, h http.Handler, path string, hdr map[string]string) *http
 func TestHandlerETagAndGzip(t *testing.T) {
 	h := Handler()
 
-	plain := get(t, h, "/style.css", nil)
+	plain := get(t, h, "/js/e2ee.js", nil)
 	if plain.Code != 200 || plain.Header().Get("ETag") == "" || plain.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("plain: code=%d etag=%q enc=%q", plain.Code, plain.Header().Get("ETag"), plain.Header().Get("Content-Encoding"))
 	}
 
-	gz := get(t, h, "/style.css", map[string]string{"Accept-Encoding": "gzip"})
+	gz := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip"})
 	if gz.Header().Get("Content-Encoding") != "gzip" || gz.Header().Get("Content-Length") == "" {
 		t.Fatalf("gzip headers: %v", gz.Header())
 	}
@@ -44,32 +44,70 @@ func TestHandlerETagAndGzip(t *testing.T) {
 	}
 
 	// Conditional request -> 304 with no body.
-	cond := get(t, h, "/style.css", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gz.Header().Get("ETag")})
+	cond := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gz.Header().Get("ETag")})
 	if cond.Code != http.StatusNotModified || cond.Body.Len() != 0 {
 		t.Fatalf("conditional: code=%d bodyLen=%d", cond.Code, cond.Body.Len())
 	}
 
 	// Range bypasses gzip.
-	rng := get(t, h, "/style.css", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
+	rng := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
 	if rng.Code != http.StatusPartialContent || rng.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("range: code=%d enc=%q", rng.Code, rng.Header().Get("Content-Encoding"))
 	}
 }
 
-func TestHandlerFallbackAnd404(t *testing.T) {
+func TestHandlerManifestsAnd404(t *testing.T) {
 	h := Handler()
-	if rec := get(t, h, "/some/spa/route", nil); rec.Code != 200 {
-		t.Fatalf("spa fallback: %d", rec.Code)
+	if rec := get(t, h, "/some/unknown/route", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown route must 404: %d", rec.Code)
 	}
 	if rec := get(t, h, "/missing.js", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing asset: %d", rec.Code)
 	}
-	if rec := get(t, h, "/", nil); rec.Header().Get("Cache-Control") != "no-cache, must-revalidate" {
-		t.Fatalf("index cache-control: %q", rec.Header().Get("Cache-Control"))
+	if rec := get(t, h, "/sw.js", nil); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache, must-revalidate" {
+		t.Fatalf("sw.js code=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
-	for _, p := range []string{"/manifest.json", "/manifest-en.json", "/manifest-ja.json", "/js/i18n.js"} {
-		if rec := get(t, h, p, nil); rec.Code != http.StatusOK {
+	for _, p := range []string{
+		"/manifest.json",
+		"/manifest-zh-hant.json",
+		"/manifest-en.json",
+		"/manifest-ja.json",
+		"/manifest-tr.json",
+		"/manifest-desktop.json",
+		"/manifest-desktop-zh-hant.json",
+		"/manifest-desktop-en.json",
+		"/manifest-desktop-ja.json",
+		"/manifest-desktop-tr.json",
+		"/js/e2ee.js",
+		"/favicon.ico",
+		"/icons/icon-192.png",
+		"/admin.html",
+	} {
+		rec := get(t, h, p, nil)
+		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200 for %s, got %d", p, rec.Code)
 		}
+		if len(p) > 9 && p[:9] == "/manifest" {
+			body := rec.Body.String()
+			if !containsAll(body, `"name": "AnGe-Gravity"`, `"short_name": "AnGe-Gravity"`, `"start_url": "/"`) {
+				t.Fatalf("manifest %s missing unified AnGe-Gravity fields: %s", p, body)
+			}
+		}
 	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

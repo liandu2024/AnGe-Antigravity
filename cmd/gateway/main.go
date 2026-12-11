@@ -41,8 +41,8 @@ import (
 	"antigravity-mobile/web"
 )
 
-// Version represents the Multigravity Gateway release version.
-var Version = "1.3.2"
+// Version represents the AnGe-Antigravity Gateway release version.
+var Version = "1.4.0"
 
 // envDisabled reports whether an opt-out switch is explicitly turned off ("0", "false", "off", "no").
 func envDisabled(name string) bool {
@@ -3073,9 +3073,9 @@ func buildRouterWithOptions(
 	rootMux.HandleFunc("GET /icon.png", p.HandleDesktopStatic)
 	rootMux.Handle("/symbols-icons/", http.HandlerFunc(p.HandleDesktopStatic))
 
-	// Dedicated direct endpoints for Desktop and PWA
+	// Unified AnGe-Gravity workbench endpoint (used by both PC and mobile/tablet browsers)
 	desktopIndexGzipHandler := web.GzipHandler(http.HandlerFunc(p.HandleDesktopIndex))
-	rootMux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
+	serveUnifiedWorkbench := func(w http.ResponseWriter, r *http.Request) {
 		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
 			serveDesktopRelayShellPage(w, r)
 			return
@@ -3089,8 +3089,15 @@ func buildRouterWithOptions(
 			return
 		}
 		desktopIndexGzipHandler.ServeHTTP(w, r)
-	})
-	rootMux.HandleFunc("GET /pwa", webHandler.ServeHTTP)
+	}
+	rootMux.HandleFunc("GET /desktop", serveUnifiedWorkbench)
+	rootMux.HandleFunc("GET /desktop/", serveUnifiedWorkbench)
+	// Legacy /pwa bookmarks & Home Screen shortcuts redirect cleanly to the unified root workbench
+	redirectLegacyPWA := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusFound)
+	}
+	rootMux.HandleFunc("GET /pwa", redirectLegacyPWA)
+	rootMux.HandleFunc("GET /pwa/", redirectLegacyPWA)
 
 	// Proactively redirect /onboarding to root to prevent web clients getting trapped
 	rootMux.HandleFunc("GET /onboarding", func(w http.ResponseWriter, r *http.Request) {
@@ -3098,10 +3105,7 @@ func buildRouterWithOptions(
 		http.Redirect(w, r, redirectURL, http.StatusTemporaryRedirect)
 	})
 
-	// Adaptive Web frontend:
-	// - PC / Computers (Mac, Windows, Linux) -> Desktop Workbench
-	// - iPhone or Tablet (iPad, Android, Mobile) -> Mobile PWA
-	// - Explicit ?view=desktop or ?view=pwa / cookie override
+	// Unified Web frontend: all clients (PC, phone, tablet) share the single AnGe-Gravity workbench.
 	adaptiveWebHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 
@@ -3111,9 +3115,11 @@ func buildRouterWithOptions(
 			return
 		}
 
-		// Embedded web files for mobile PWA
-		if path == "/style.css" || path == "/antigravity-parity.css" || strings.HasPrefix(path, "/js/") || path == "/mermaid.min.js" ||
-			path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" || path == "/sw.js" || path == "/favicon.ico" || strings.HasPrefix(path, "/icons/") {
+		// Embedded shared web assets (E2EE shim, unified manifests, service worker, icons, favicon)
+		if strings.HasPrefix(path, "/js/") ||
+			path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
+			path == "/manifest-desktop.json" || path == "/manifest-desktop-en.json" || path == "/manifest-desktop-ja.json" || path == "/manifest-desktop-zh-hant.json" || path == "/manifest-desktop-tr.json" ||
+			path == "/sw.js" || path == "/favicon.ico" || strings.HasPrefix(path, "/icons/") {
 			webHandler.ServeHTTP(w, r)
 			return
 		}
@@ -3124,46 +3130,7 @@ func buildRouterWithOptions(
 			return
 		}
 
-		// Determine view mode (desktop vs pwa).
-		// When connected to agy CLI without an explicit ?view= or cookie override, default PC
-		// browsers to PWA so CLI-originated history conversations remain immediately visible.
-		viewMode := determineViewModeForUpstream(r, p.IsCLIUpstream())
-		qv := r.URL.Query().Get("view")
-		if qv == "" {
-			qv = r.URL.Query().Get("mode")
-		}
-
-		// Explicit ?view query parameter overrides viewMode and sets cookie
-		if qv != "" {
-			http.SetCookie(w, &http.Cookie{
-				Name:     "agy_view_mode",
-				Value:    viewMode,
-				Path:     "/",
-				MaxAge:   86400 * 365,
-				SameSite: http.SameSiteLaxMode,
-				Secure:   auth.IsHTTPSRequest(r),
-			})
-		}
-
-		if viewMode == "desktop" {
-			if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-				serveDesktopRelayShellPage(w, r)
-				return
-			}
-			if !authHandler.RequestAuthorized(r) {
-				if e2ee.IsE2EEDecrypted(r.Context()) {
-					http.Error(w, "unauthorized", http.StatusUnauthorized)
-					return
-				}
-				serveDesktopPairingPage(w, r)
-				return
-			}
-			desktopIndexGzipHandler.ServeHTTP(w, r)
-			return
-		}
-
-		// Mobile / tablet view
-		webHandler.ServeHTTP(w, r)
+		serveUnifiedWorkbench(w, r)
 	})
 
 	rootMux.Handle("/", adaptiveWebHandler)
@@ -3224,62 +3191,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(status)
 	w.Write(data)
-}
-
-// determineViewMode detects whether the client should receive the desktop workbench or mobile PWA.
-// - Computers/PC (Mac, Windows, Linux) -> "desktop"
-// - iPhone or Tablets (iPad, Android, Mobile, Tablet) -> "pwa"
-// - Explicit ?view=desktop or ?view=pwa (or cookie) overrides default.
-func determineViewMode(r *http.Request) string {
-	return determineViewModeForUpstream(r, false)
-}
-
-// determineViewModeForUpstream extends determineViewMode with upstream-mode awareness:
-// when connected to Antigravity CLI (`agy`), the official Desktop Workbench UI hides CLI-source
-// history conversations, so default PC browsers on `/` land on PWA unless explicitly overridden
-// via `?view=desktop` or the `agy_view_mode` cookie.
-func determineViewModeForUpstream(r *http.Request, isCLIUpstream bool) string {
-	// 1. Explicit query parameter (?view=desktop / ?view=pwa / ?view=mobile)
-	qView := strings.ToLower(r.URL.Query().Get("view"))
-	if qView == "" {
-		qView = strings.ToLower(r.URL.Query().Get("mode"))
-	}
-	if qView == "desktop" || qView == "pc" {
-		return "desktop"
-	}
-	if qView == "pwa" || qView == "mobile" || qView == "phone" || qView == "tablet" || qView == "ipad" {
-		return "pwa"
-	}
-
-	// 2. Explicit cookie (agy_view_mode)
-	if c, err := r.Cookie("agy_view_mode"); err == nil {
-		val := strings.ToLower(c.Value)
-		if val == "desktop" {
-			return "desktop"
-		}
-		if val == "pwa" || val == "mobile" {
-			return "pwa"
-		}
-	}
-
-	// 3. User-Agent detection:
-	// iPhone or Tablet (iPad, Android, Mobile, Tablet) -> PWA
-	ua := strings.ToLower(r.UserAgent())
-	isPhoneOrTablet := strings.Contains(ua, "iphone") || strings.Contains(ua, "ipod") ||
-		strings.Contains(ua, "ipad") || strings.Contains(ua, "tablet") ||
-		strings.Contains(ua, "android") || strings.Contains(ua, "mobile")
-
-	if isPhoneOrTablet {
-		return "pwa"
-	}
-
-	// 4. agy CLI upstream: default PC browsers to PWA so CLI history conversations are visible.
-	if isCLIUpstream {
-		return "pwa"
-	}
-
-	// Default to desktop for PC / Computer (Mac, Windows, Linux)
-	return "desktop"
 }
 
 // resolvePairedStreamDeviceID extracts the real paired device_id for active WebSocket

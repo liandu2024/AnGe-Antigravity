@@ -50,6 +50,9 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		"window.__mgyEnhanceCustomSelects = enhanceCustomSelects;",
 		"enhanceCustomSelects(bodyEl);",
 		"function ensureCornerRadiusVars()",
+		".mgy-acct-qrow {",
+		"grid-template-columns: 4.4em minmax(80px, 1fr) 3.2em 12.5em 5.2em;",
+		".mgy-acct-qtok {",
 	} {
 		if !strings.Contains(pt, needle) {
 			t.Fatalf("desktop_power_tools.js missing settings center radius/font-scale requirement: %q", needle)
@@ -81,6 +84,7 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		"#mgy-pt-modal .mgy-sc-card,",
 		"#mgy-pt-modal .mgy-sc-select-trigger,",
 		"#mgy-composer-ctx-btn,",
+		"#mgy-main-fullscreen-btn,",
 		".mgy-tb-btn,",
 		"#mgy-outline-popover .mgy-ol-filter-input,",
 		"#mgy-ctx-popover .mgy-ctx-metrics-card,",
@@ -215,6 +219,32 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 	if !strings.Contains(tasks, `> .surface-composer-card:not(:first-child) > [data-testid='holiday-frost-overlay']`) {
 		t.Fatalf("desktop_tasks_tab_script.go missing square top-corner guard for .surface-composer-card and holiday-frost-overlay")
 	}
+	// 12b. Portrait phone composer declutter: show compact "^ 34/50 v" turn counter (hide TOC icon & verbose label, keep #mgy-tb-outline clickable) and collapse context token pill to tap-for-details ring icon
+	for _, needle := range []string{
+		`class="mgy-ctx-ring-svg"`,
+		`<span class="mgy-ctx-label">${esc(shortLabel)}</span>`,
+		`btn.className = "no-focus-agent-input";`,
+		`@media (max-width: 560px)`,
+		`#mgy-tb-outline .mgy-tb-label-compact`,
+		`<span class="mgy-tb-label-full">${esc(T.turnFmt(cur, total))}</span><span class="mgy-tb-label-compact">${esc(` + "`${cur}/${total}`" + `)}</span>`,
+		`.surface-composer #mgy-titlebar-turn-group #mgy-tb-outline svg`,
+		`.surface-composer #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-full`,
+		`.surface-composer #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-compact`,
+		`.surface-composer #mgy-titlebar-turn-group .mgy-tb-btn.icon-only`,
+		`.surface-composer #mgy-composer-ctx-btn .mgy-ctx-label`,
+		`.surface-composer #mgy-composer-ctx-btn .mgy-ctx-ring-svg`,
+		`outlineBtn.style.display = hasTurns ? "" : "none";`,
+	} {
+		if !strings.Contains(pt, needle) {
+			t.Fatalf("desktop_power_tools.js missing portrait phone compact turn-counter / icon-only context guard: %q", needle)
+		}
+	}
+	if strings.Contains(pt, "[data-testid=\"mobile-layout\"] #mgy-titlebar-turn-group,\n        .surface-composer #mgy-titlebar-turn-group {\n          display: none !important;") {
+		t.Fatalf("desktop_power_tools.js must not hide #mgy-titlebar-turn-group on portrait phone")
+	}
+	if strings.Contains(pt, "[data-testid=\"mobile-layout\"] #mgy-titlebar-turn-group #mgy-tb-outline,\n        .surface-composer #mgy-titlebar-turn-group #mgy-tb-outline {\n          display: none !important;") {
+		t.Fatalf("desktop_power_tools.js must not hide #mgy-tb-outline on portrait phone (must show compact cur/total counter)")
+	}
 
 	// 13. Sidebar quota card & rows must not show hover tooltip popups ("点击展开模型剩余额度详情" / "该分组包含的模型：...")
 	for _, forbidden := range []string{
@@ -296,10 +326,16 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		}
 	}
 
-	// 16. Turn navigator maps user-message wrappers to turnOutline, uses load-older-messages-button, cancels concurrent jumps, and re-anchors on scrollHeight shifts
+	// 16. Turn navigator maps user-message wrappers to turnOutline, uses load-older-messages-button, cancels concurrent jumps, re-anchors on scrollHeight shifts,
+	//     and styles jump highlight with translucent accent wash, dashed outline, and global corner radius (--agy-radius-card)
 	for _, required := range []string{
 		`function collectDomTurns(host, outline, totalHint)`,
 		`function cancelActiveJumpReanchor()`,
+		`function highlightTurnElement(targetEl)`,
+		`.mgy-turn-jump-highlight {`,
+		`border-radius: var(--agy-radius-card, 19px) !important;`,
+		`background-color: var(--mgy-accent-soft, rgba(15, 118, 110, 0.09)) !important;`,
+		`1.5px dashed`,
 		`[data-testid="load-older-messages-button"]`,
 		`const reanchorIfShifted = (forceCorrect) => {`,
 		`if (sessionState.jumpSeq !== mySeq) return;`,
@@ -311,14 +347,98 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 			t.Fatalf("desktop_power_tools.js missing stable turn-navigation guard: %q", required)
 		}
 	}
+	if strings.Contains(pt, `targetEl.style.boxShadow = "0 0 0 1.5px var(--mgy-accent, #0f766e)"`) {
+		t.Fatalf("desktop_power_tools.js must not use legacy solid sharp-corner boxShadow for turn-jump highlight")
+	}
 	for _, forbidden := range []string{
 		`function maybeFetchChapters()`,
 		`data-ch-toggle`,
 		`.mgy-ol-ch-btn`,
 		`ICONS.arrowDown : ICONS.down`,
+		`data-sug-edit`,
+		`.mgy-sug-edit`,
+		`fillComposerText(s, true)`,
 	} {
 		if strings.Contains(pt, forbidden) {
-			t.Fatalf("desktop_power_tools.js must not reintroduce outline chapter grouping: %q", forbidden)
+			t.Fatalf("desktop_power_tools.js must not reintroduce forbidden UI/behavior: %q", forbidden)
 		}
+	}
+
+	// Suggested reply chips: single click inserts into composer without submitting, return icon sits on the right
+	sugStart := strings.Index(pt, "function renderNextPromptBar()")
+	sugEnd := strings.Index(pt, "function syncConversationWidgets()")
+	if sugStart < 0 || sugEnd <= sugStart {
+		t.Fatalf("desktop_power_tools.js missing renderNextPromptBar()")
+	}
+	sugBlock := pt[sugStart:sugEnd]
+	textIdx := strings.Index(sugBlock, "${esc(s)}</span>")
+	replyIdx := strings.Index(sugBlock, "${ICONS.reply}")
+	if textIdx < 0 || replyIdx < 0 || replyIdx < textIdx {
+		t.Fatalf("desktop_power_tools.js must render return icon to the right of suggested reply text")
+	}
+	if !strings.Contains(sugBlock, "fillComposerText(s, false)") {
+		t.Fatalf("desktop_power_tools.js must insert suggested reply into composer without auto-sending")
+	}
+
+	// AnGe-Gravity settings (task retention + global corner radius) live inside Unified Control Center
+	for _, required := range []string{
+		`id: "appearance"`,
+		`label: pick("外观与任务"`,
+		`id="mgy-sc-ange-mount"`,
+		`window.__mgyMountAngeSettingsTab`,
+		`window.__mgyUnmountAngeSettingsTab`,
+	} {
+		if !strings.Contains(pt, required) {
+			t.Fatalf("desktop_power_tools.js missing Unified Control Center AnGe-Gravity settings tab requirement: %q", required)
+		}
+	}
+
+	// 17. Main conversation pane fullscreen toggle (#mgy-main-fullscreen-btn) mounts before overflow menu in pane-titlebar-toolbar,
+	//     mirrors native data-side-panel-maximized full-viewport inset card behavior, and collapses composer to floating pill (click to expand)
+	for _, required := range []string{
+		`fullscreen: ` + "`<svg width=\"18\" height=\"18\"",
+		`fullscreenExit: ` + "`<svg width=\"18\" height=\"18\"",
+		`maximizePane: "最大化面板"`,
+		`restorePane: "恢复面板"`,
+		`askAnything: "输入任意内容"`,
+		`workingStatus: "工作中..."`,
+		`#mgy-main-fullscreen-btn {`,
+		`padding: 8px !important;`,
+		`class="mgy-fc-status is-live"`,
+		`class="mgy-fc-sep"`,
+		`html[data-mgy-main-maximized="1"] .agy-inset-shell > .absolute.left-0.top-0,`,
+		`html[data-mgy-main-maximized="1"] .agy-inset-shell > [data-testid="sidebar-split"] > :first-child,`,
+		`html[data-mgy-main-maximized="1"] .agy-inset-shell [data-testid="aux-pane-split"] > :last-child,`,
+		`html[data-mgy-main-maximized="1"] .agy-inset-shell > .absolute.right-0 [data-testid="toggle-maximize-pane"],`,
+		`html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body] {`,
+		`html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] [data-testid="autoscroll-viewport"] > div`,
+		`html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] [data-testid="autoscroll-viewport"] > div`,
+		`function syncMainComposerSafeBottom(keepAtBottom)`,
+		`html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] > div:has([data-testid="agent-input-box"])`,
+		`html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] > div:has([data-testid="agent-input-box"])`,
+		`#mgy-main-floating-composer-host {`,
+		`#mgy-main-floating-pill {`,
+		`function findMainTitlebarActionRow()`,
+		`function setMainPaneMaximized(nextActive)`,
+		`function setMainComposerExpanded(nextExpanded, opts)`,
+		`function renderMainFloatingComposerPill()`,
+		`[data-testid="input-cancel-button"]`,
+		`[data-testid="live-status-row"], [data-testid="idle-status-text"]`,
+		`sidebarStatusState.trajectories.get(cid)`,
+		`sessionState.hasRunningTasks`,
+		`sessionState.hasRunningSubagents`,
+		`function renderMainFullscreenButton()`,
+		`document.documentElement.setAttribute("data-mgy-main-maximized", "1");`,
+		`document.documentElement.setAttribute("data-mgy-main-composer", "collapsed");`,
+		`document.documentElement.removeAttribute("data-mgy-main-maximized");`,
+		`document.documentElement.removeAttribute("data-mgy-main-composer");`,
+		`btn.setAttribute("data-testid", "mgy-toggle-maximize-main-pane");`,
+	} {
+		if !strings.Contains(pt, required) {
+			t.Fatalf("desktop_power_tools.js missing main pane fullscreen / floating composer requirement: %q", required)
+		}
+	}
+	if strings.Contains(pt, "0 0 0 4px var(--onyx-frame") || strings.Contains(pt, "0 0 0 5px rgb(") {
+		t.Fatalf("desktop_power_tools.js must not render double-bezel outer frame rings on floating composer")
 	}
 }

@@ -38,7 +38,11 @@
     sfDone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`,
     sfError: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><line x1="8" y1="5.1" x2="8" y2="8.4"/><circle cx="8" cy="10.9" r="0.7" fill="currentColor" stroke="none"/></svg>`,
     brandMark: `<svg width="18" height="18" viewBox="0 0 512 512" fill="none" aria-hidden="true"><g fill="currentColor" transform="translate(256 256) scale(1.32) translate(-256 -252)"><path d="M 256.00 98.16 C 312.43 98.16, 330.19 176.54, 349.00 254.91 C 362.59 321.79, 402.30 374.04, 416.93 392.85 C 421.11 399.12, 414.84 406.44, 404.39 405.39 C 399.16 405.39, 396.03 403.30, 392.89 401.21 C 316.61 349.53, 323.93 239.24, 256.00 239.24 C 188.07 239.24, 195.39 349.53, 119.11 401.21 C 115.97 403.30, 112.84 405.39, 107.61 405.39 C 97.16 406.44, 90.89 399.12, 95.07 392.85 C 109.70 374.04, 149.41 321.79, 163.00 254.91 C 181.81 176.54, 199.57 98.16, 256.00 98.16 Z"/><path d="M 256.00 275.00 C 288.00 275.00, 300.00 312.00, 316.00 348.00 C 326.00 371.00, 342.00 386.00, 351.00 394.00 C 355.00 398.00, 351.00 404.00, 342.00 404.00 C 335.00 404.00, 329.00 400.00, 323.00 394.00 C 296.00 371.00, 286.00 332.00, 256.00 332.00 C 226.00 332.00, 216.00 371.00, 189.00 394.00 C 183.00 400.00, 177.00 404.00, 170.00 404.00 C 161.00 404.00, 157.00 398.00, 161.00 394.00 C 170.00 386.00, 186.00 371.00, 196.00 348.00 C 212.00 312.00, 224.00 275.00, 256.00 275.00 Z"/></g></svg>`,
-    check: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`
+    check: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>`,
+    fullscreen: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9V5.75A.75.75 0 0 1 5.75 5H9"/><path d="M15 5h3.25a.75.75 0 0 1 .75.75V9"/><path d="M19 15v3.25a.75.75 0 0 1-.75.75H15"/><path d="M9 19H5.75a.75.75 0 0 1-.75-.75V15"/></svg>`,
+    fullscreenExit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v3.25a.75.75 0 0 1-.75.75H5"/><path d="M19 9h-3.25a.75.75 0 0 1-.75-.75V5"/><path d="M15 19v-3.25a.75.75 0 0 1 .75-.75H19"/><path d="M5 15h3.25a.75.75 0 0 1 .75.75V19"/></svg>`,
+    mic: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
+    attach: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`
   };
 
   const T = IS_EN ? {
@@ -50,6 +54,12 @@
     jumpBottom: "Bottom",
     prevTurn: "Previous turn",
     nextTurn: "Next turn",
+    maximizePane: "Maximize Pane",
+    restorePane: "Restore Pane",
+    askAnything: "Ask anything",
+    workingStatus: "Working...",
+    attachedCount: (n) => `${n} Attached`,
+    recordAudio: "Record audio",
     toolsUnit: (n) => `${n} tools`,
     noTurns: "No turns yet",
     ctxTitle: "Context Window & Token Usage",
@@ -120,11 +130,11 @@
     notifTestBody: "Browser alert chime, system notification, and tab title indicator are working.",
     copiedToast: "Copied to clipboard",
     filePreviewTitle: "Inline preview size limit",
-    filePreviewDesc: "Files above this limit skip inline preview to protect memory and offer direct download (relay capped at 64 MB; text preview capped at 10 MB).",
+    filePreviewDesc: "Unlimited by default on direct connections (localhost / LAN / public IP reverse proxy) with zero-RAM media streaming; E2EE relay is capped at 64 MB.",
     fileDownloadTitle: "Max single-file download limit",
-    fileDownloadDesc: "Relay enforces a hard 64 MB single-file ceiling; higher options apply to direct LAN connections only.",
-    fileUnlimited: "Unlimited (LAN only)",
-    fileLanOnlyTag: "LAN only",
+    fileDownloadDesc: "Unlimited by default on direct connections (localhost / LAN / public IP reverse proxy); E2EE relay enforces a hard 64 MB single-file ceiling.",
+    fileUnlimited: "Unlimited (Direct)",
+    fileLanOnlyTag: "Direct only",
     fileRelayCapTag: "Relay cap",
     previewBlockedMsg: (sizeMB, capMB) => `File size (${sizeMB} MB) exceeds the ${capMB} MB inline preview limit. Preview is disabled; please download directly below.`,
     downloadBlockedMsg: (sizeMB, capMB) => `File (${sizeMB} MB) exceeds your ${capMB} MB download limit. You can adjust it in AnGe-Gravity Settings Center.`,
@@ -164,6 +174,12 @@
     jumpBottom: "Sona",
     prevTurn: "Önceki tur",
     nextTurn: "Sonraki tur",
+    maximizePane: "Paneli Büyüt",
+    restorePane: "Paneli Geri Yükle",
+    askAnything: "Herhangi bir şey sor",
+    workingStatus: "Çalışıyor...",
+    attachedCount: (n) => `${n} Ek`,
+    recordAudio: "Ses kaydet",
     toolsUnit: (n) => `${n} araç`,
     noTurns: "Henüz tur yok",
     ctxTitle: "Bağlam Penceresi ve Token Kullanımı",
@@ -234,11 +250,11 @@
     notifTestBody: "Tarayıcı uyarı sesi, sistem bildirimi ve sekme göstergesi çalışıyor.",
     copiedToast: "Panoya kopyalandı",
     filePreviewTitle: "Çevrimiçi önizleme boyut sınırı",
-    filePreviewDesc: "Bu sınırın üzerindeki dosyalar belleği korumak için önizlenmez ve indirme önerilir (Relay sınırı 64 MB; metin önizleme 10 MB).",
+    filePreviewDesc: "Doğrudan bağlantılarda (yerel / LAN / genel IP ters proxy) sıfır RAM medya akışıyla varsayılan olarak sınırsızdır; E2EE Relay 64 MB ile sınırlıdır.",
     fileDownloadTitle: "Tek dosya maksimum indirme sınırı",
-    fileDownloadDesc: "Relay bağlantısında tek dosya kesin sınırı 64 MB'tır; daha yüksek seçenekler yalnızca doğrudan LAN için geçerlidir.",
-    fileUnlimited: "Sınırsız (yalnızca LAN)",
-    fileLanOnlyTag: "yalnızca LAN",
+    fileDownloadDesc: "Doğrudan bağlantılarda varsayılan olarak sınırsızdır; E2EE Relay bağlantısında tek dosya kesin sınırı 64 MB'tır.",
+    fileUnlimited: "Sınırsız (Doğrudan)",
+    fileLanOnlyTag: "Doğrudan",
     fileRelayCapTag: "Relay sınırı",
     previewBlockedMsg: (sizeMB, capMB) => `Dosya boyutu (${sizeMB} MB), ${capMB} MB çevrimiçi önizleme sınırını aşıyor. Önizleme devre dışı; lütfen aşağıdan doğrudan indirin.`,
     downloadBlockedMsg: (sizeMB, capMB) => `Dosya (${sizeMB} MB), ${capMB} MB indirme sınırınızı aşıyor. AnGe-Gravity Ayar Merkezi'nden değiştirebilirsiniz.`,
@@ -278,6 +294,12 @@
     jumpBottom: "末尾",
     prevTurn: "前のターン",
     nextTurn: "次のターン",
+    maximizePane: "パネルを最大化",
+    restorePane: "パネルを復元",
+    askAnything: "何でも質問する",
+    workingStatus: "作業中...",
+    attachedCount: (n) => `${n} 件添付`,
+    recordAudio: "音声を録音",
     toolsUnit: (n) => `ツール ${n}`,
     noTurns: "まだターンがありません",
     ctxTitle: "コンテキストとトークン詳細",
@@ -348,11 +370,11 @@
     notifTestBody: "システム通知・サウンド・タブ点滅は正常に動作しています。",
     copiedToast: "クリップボードにコピーしました",
     filePreviewTitle: "オンラインプレビュー上限サイズ",
-    filePreviewDesc: "上限を超えるファイルはメモリ保護のためプレビューせず直接ダウンロードを案内します（リレー上限 64 MB・テキスト上限 10 MB）。",
+    filePreviewDesc: "直結（ローカル / LAN / グローバルIPリバースプロキシ）ではデフォルト無制限・ゼロメモリ動画ストリーミング対応。E2EEリレーのみ 64 MB 上限です。",
     fileDownloadTitle: "単一ファイルの最大ダウンロード上限",
-    fileDownloadDesc: "リレー接続の単一ファイル絶対上限は 64 MB です。64 MB 超の設定は LAN 直結時のみ有効です。",
-    fileUnlimited: "無制限（LAN限定）",
-    fileLanOnlyTag: "LAN限定",
+    fileDownloadDesc: "直結（ローカル / LAN / リバースプロキシ）ではデフォルト無制限。E2EEリレー接続のみ単一ファイル絶対上限 64 MB です。",
+    fileUnlimited: "無制限（直結）",
+    fileLanOnlyTag: "直結のみ",
     fileRelayCapTag: "リレー上限",
     previewBlockedMsg: (sizeMB, capMB) => `ファイルサイズ（${sizeMB} MB）がプレビュー上限（${capMB} MB）を超えているためプレビューできません。下のボタンから直接ダウンロードしてください。`,
     downloadBlockedMsg: (sizeMB, capMB) => `ファイル（${sizeMB} MB）がダウンロード上限（${capMB} MB）を超えています。AnGe-Gravity 設定センターで変更できます。`,
@@ -392,6 +414,12 @@
     jumpBottom: "底部",
     prevTurn: "上一輪提問",
     nextTurn: "下一輪提問",
+    maximizePane: "最大化面板",
+    restorePane: "恢復面板",
+    askAnything: "輸入任意內容",
+    workingStatus: "工作中...",
+    attachedCount: (n) => `${n} 個附件`,
+    recordAudio: "錄製音訊",
     toolsUnit: (n) => `${n} 次工具`,
     noTurns: "暫無對話輪次",
     ctxTitle: "上下文視窗與 Token 明細",
@@ -462,11 +490,11 @@
     notifTestBody: "提示音、系統通知與標籤頁提醒均運作正常。",
     copiedToast: "已複製到剪貼簿",
     filePreviewTitle: "線上預覽大小上限",
-    filePreviewDesc: "超過該大小將禁止線上預覽以保護記憶體並引導下載（中繼強制封頂 64 MB，純文字預覽上限 10 MB）。",
+    filePreviewDesc: "本機 / 區網 / 公網反代直連預設不限制，音影片走零記憶體串流直出；僅 E2EE 中繼強制封頂 64 MB。",
     fileDownloadTitle: "單一檔案最大下載上限",
-    fileDownloadDesc: "中繼節點單檔絕對上限 64 MB；高於 64 MB 的選項僅在區域網路直連生效。",
-    fileUnlimited: "不限制（僅區網）",
-    fileLanOnlyTag: "僅區網",
+    fileDownloadDesc: "本機 / 區網 / 公網反代直連預設不限制；僅 E2EE 中繼節點單檔絕對上限 64 MB。",
+    fileUnlimited: "不限制（直連）",
+    fileLanOnlyTag: "僅直連",
     fileRelayCapTag: "中繼上限",
     previewBlockedMsg: (sizeMB, capMB) => `檔案大小（${sizeMB} MB）超過目前線上預覽上限（${capMB} MB），已禁止預覽，請點擊下方按鈕直接下載。`,
     downloadBlockedMsg: (sizeMB, capMB) => `檔案（${sizeMB} MB）超過目前設定的單檔下載上限（${capMB} MB），可在 AnGe-Gravity 設定中心調整。`,
@@ -506,6 +534,12 @@
     jumpBottom: "底部",
     prevTurn: "上一轮提问",
     nextTurn: "下一轮提问",
+    maximizePane: "最大化面板",
+    restorePane: "恢复面板",
+    askAnything: "输入任意内容",
+    workingStatus: "工作中...",
+    attachedCount: (n) => `${n} 个附件`,
+    recordAudio: "录制音频",
     toolsUnit: (n) => `${n} 次工具`,
     noTurns: "暂无对话轮次",
     ctxTitle: "上下文窗口与 Token 明细",
@@ -576,11 +610,11 @@
     notifTestBody: "提示音、系统通知与标签页提醒均工作正常。",
     copiedToast: "已复制到剪贴板",
     filePreviewTitle: "文件在线预览大小上限",
-    filePreviewDesc: "超过该大小将禁止在线预览以保护内存并引导下载（中继强制封顶 64 MB，文本预览固定上限 10 MB）。",
+    filePreviewDesc: "本机 / 局域网 / 公网反代直连默认不限制，音视频走零内存流式直出；仅 E2EE 中继强制封顶 64 MB。",
     fileDownloadTitle: "单文件最大下载上限",
-    fileDownloadDesc: "中继节点单文件绝对上限 64 MB；超过 64 MB 的档位仅在局域网直连生效。",
-    fileUnlimited: "不限制（仅局域网）",
-    fileLanOnlyTag: "仅局域网",
+    fileDownloadDesc: "本机 / 局域网 / 公网反代直连默认不限制；仅 E2EE 中继节点单文件绝对上限 64 MB。",
+    fileUnlimited: "不限制（直连）",
+    fileLanOnlyTag: "仅直连",
     fileRelayCapTag: "中继上限",
     previewBlockedMsg: (sizeMB, capMB) => `文件大小（${sizeMB} MB）超过当前在线预览上限（${capMB} MB），已禁止在线预览，请点击下方按钮直接下载。`,
     downloadBlockedMsg: (sizeMB, capMB) => `文件（${sizeMB} MB）超过当前设置的单文件下载上限（${capMB} MB），可在 AnGe-Gravity 设置中心调整。`,
@@ -1012,7 +1046,7 @@
     const c = 2 * Math.PI * r;
     const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
     const dash = (clamped / 100) * c;
-    return `<svg width="13" height="13" viewBox="0 0 16 16" style="flex:0 0 auto;transform:rotate(-90deg);"><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}"/></svg>`;
+    return `<svg class="mgy-ctx-ring-svg" width="13" height="13" viewBox="0 0 16 16" style="flex:0 0 auto;transform:rotate(-90deg);"><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}"/></svg>`;
   }
 
   // ---- Native Design-Token Styles (100% bound to Antigravity CSS variables) ----
@@ -1053,6 +1087,7 @@
         line-height: 1;
         cursor: pointer;
         white-space: nowrap;
+        touch-action: manipulation;
         transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
       }
       .mgy-tb-btn.icon-only {
@@ -1060,7 +1095,16 @@
         min-width: 28px;
         padding: 0;
       }
-      .mgy-tb-btn:hover:not(:disabled),
+      #mgy-tb-outline .mgy-tb-label-compact {
+        display: none;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .mgy-tb-btn:hover:not(:disabled) {
+          background: var(--mgy-surface-hover);
+          color: var(--mgy-ink);
+        }
+      }
+      .mgy-tb-btn:active:not(:disabled),
       .mgy-tb-btn.active {
         background: var(--mgy-surface-hover);
         color: var(--mgy-ink);
@@ -1076,6 +1120,328 @@
         background: var(--mgy-line-strong);
         margin: 0 3px;
         flex: 0 0 auto;
+      }
+
+      /* Turn-jump target highlight: translucent design-system wash + dashed accent outline + global corner radius */
+      .mgy-turn-jump-highlight {
+        border-radius: var(--agy-radius-card, 19px) !important;
+        background-color: var(--mgy-accent-soft, rgba(15, 118, 110, 0.09)) !important;
+        outline: 1.5px dashed var(--mgy-accent, #0f766e);
+        outline: 1.5px dashed color-mix(in srgb, var(--mgy-accent, #0f766e) 58%, transparent) !important;
+        outline-offset: -1.5px;
+        transition: background-color 280ms var(--mgy-ease), outline-color 280ms var(--mgy-ease);
+      }
+      .mgy-turn-jump-highlight.is-fading {
+        background-color: transparent !important;
+        outline-color: transparent !important;
+      }
+
+      /* Main conversation pane fullscreen toggle (mounted before overflow menu in pane-titlebar-toolbar) */
+      #mgy-main-fullscreen-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        min-width: 28px;
+        min-height: 28px;
+        padding: 0;
+        border: none;
+        border-radius: var(--agy-radius-field, 18px);
+        background: transparent;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        cursor: pointer;
+        flex: 0 0 auto;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
+        user-select: none;
+        touch-action: manipulation;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+      #mgy-main-fullscreen-btn svg {
+        width: 18px;
+        height: 18px;
+        display: block;
+        pointer-events: none;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        #mgy-main-fullscreen-btn:hover {
+          background: var(--secondary, var(--mgy-surface-hover));
+          color: var(--foreground, var(--mgy-ink));
+        }
+      }
+      #mgy-main-fullscreen-btn:active {
+        background: var(--secondary, var(--mgy-surface-active));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      #mgy-main-fullscreen-btn:focus-visible {
+        outline: 2px solid var(--mgy-accent);
+        outline-offset: 2px;
+      }
+      @media (max-width: 560px) {
+        #mgy-main-fullscreen-btn {
+          display: none !important;
+        }
+      }
+      [data-testid="mobile-layout"] #mgy-main-fullscreen-btn {
+        display: none !important;
+      }
+      /* Maximized main conversation pane — mirrors native data-side-panel-maximized full-viewport inset card */
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > .absolute.left-0.top-0,
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > [data-testid="sidebar-peek-hot-zone"],
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > [data-testid="sidebar-split"] > :first-child,
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > [data-testid="sidebar-split"] > [data-split-sash],
+      html[data-mgy-main-maximized="1"] .agy-inset-shell [data-testid="aux-pane-split"] > [data-split-sash],
+      html[data-mgy-main-maximized="1"] .agy-inset-shell [data-testid="aux-pane-split"] > :last-child,
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > .absolute.right-0 [data-testid="toggle-maximize-pane"],
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > .absolute.right-0 [data-testid="right-cluster-fade"] {
+        display: none !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell > [data-testid="sidebar-split"] > :last-child,
+      html[data-mgy-main-maximized="1"] .agy-inset-shell [data-testid="aux-pane-split"] > :first-child {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-layout-vars {
+        --sidebar-width: 0px !important;
+        --aux-pane-width: 0px !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-header] {
+        padding-left: var(--card-gap, 8px) !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell [data-main-content-header] .agy-layout-vars:not([data-testid="pane-titlebar-toolbar"]) {
+        padding-left: 8px !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell:has(> .absolute.right-0 [data-testid="toggle-aux-sidebar"]) [data-main-content-header] [data-testid="pane-titlebar-toolbar"] {
+        padding-right: 40px !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body],
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body] .agy-layout-vars {
+        --card-gap-left: var(--card-gap, 8px) !important;
+        --card-gap-right: var(--card-gap, 8px) !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body] {
+        margin: 0 var(--card-gap, 8px) var(--card-gap, 8px) var(--card-gap, 8px) !important;
+        border-radius: var(--agy-radius-shell, var(--card-radius, 20px)) !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body]::after {
+        right: 0 !important;
+        border-radius: var(--agy-radius-shell, var(--card-radius, 20px)) !important;
+        box-shadow: inset 0 0 0 1px var(--card-edge) !important;
+      }
+      html[data-mgy-main-maximized="1"] .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body]::before {
+        box-shadow: none !important;
+      }
+      html[data-mgy-main-maximized="1"] body [data-testid="aux-pane-split"][data-mgy-split-open="1"] .browser-hole-opaque > div.flex-1.min-h-0.flex.flex-col:not(.rounded-full):not([class*="rounded-full"]),
+      html[data-mgy-main-maximized="1"] body [data-testid="aux-pane-split"] .browser-hole-opaque > div.flex-1.min-h-0.flex.flex-col:not(.rounded-full):not([class*="rounded-full"]) {
+        border-radius: var(--agy-radius-shell, 29px) !important;
+      }
+      /* Maximized main chat floating composer (mirrors native agy-floating-composer-pill / expanded) */
+      @keyframes mgyMainComposerFadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] [data-testid="autoscroll-viewport"] > div {
+        padding-bottom: 84px !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] [data-testid="autoscroll-viewport"] > div {
+        padding-bottom: var(--mgy-main-fc-safe-bottom, 168px) !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] .agy-inset-shell [data-main-content-body] .agy-scroll-bottom {
+        bottom: 76px !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] .agy-scroll-bottom {
+        bottom: calc(var(--mgy-main-fc-safe-bottom, 168px) - 4px) !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] > div:has([data-testid="agent-input-box"]) {
+        display: none !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] [data-testid="conversation-view"] > div:has([data-testid="agent-input-box"]) {
+        position: fixed !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 28px !important;
+        margin: 0 auto !important;
+        width: min(680px, calc(100vw - 32px)) !important;
+        max-width: calc(100vw - 32px) !important;
+        padding: 0 !important;
+        z-index: 40 !important;
+        animation: mgyMainComposerFadeIn 160ms var(--mgy-ease);
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"] .agy-inset-shell [data-main-content-body] [data-testid="agent-input-box"] .surface-composer {
+        box-shadow: 0 12px 32px -10px rgb(10 10 12 / 0.16), 0 4px 12px -2px rgb(10 10 12 / 0.08) !important;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="expanded"]:is(.dark, .theme-dark, [style*="color-scheme: dark"], [style*="color-scheme:dark"], :has(> body.dark), :has(> body.theme-dark)) .agy-inset-shell [data-main-content-body] [data-testid="agent-input-box"] .surface-composer {
+        box-shadow: 0 18px 44px -10px rgb(0 0 0 / 0.56), 0 4px 12px -2px rgb(0 0 0 / 0.34) !important;
+      }
+      #mgy-main-floating-composer-host {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 28px;
+        z-index: 35;
+        display: none;
+        justify-content: center;
+        padding: 0 16px;
+        pointer-events: none;
+      }
+      html[data-mgy-main-maximized="1"][data-mgy-main-composer="collapsed"] #mgy-main-floating-composer-host[data-visible="1"] {
+        display: flex;
+      }
+      #mgy-main-floating-pill {
+        pointer-events: auto;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        width: min(240px, calc(100vw - 32px));
+        padding: 0;
+        border-radius: var(--agy-radius-panel, 21px) !important;
+        background: var(--card, var(--mgy-surface));
+        box-shadow: 0 12px 32px -10px rgb(10 10 12 / 0.16), 0 4px 12px -2px rgb(10 10 12 / 0.08) !important;
+        font-family: inherit;
+        transition: width 200ms var(--mgy-ease), box-shadow 180ms var(--mgy-ease);
+      }
+      #mgy-main-floating-pill[data-has-attachments="true"],
+      #mgy-main-floating-pill[data-has-draft="true"] {
+        width: min(296px, calc(100vw - 32px));
+      }
+      #mgy-main-floating-pill[data-has-status="true"] {
+        width: min(332px, calc(100vw - 32px));
+      }
+      #mgy-main-floating-pill[data-has-status="true"][data-has-attachments="true"] {
+        width: min(392px, calc(100vw - 32px));
+      }
+      :root:has(> body.dark) #mgy-main-floating-pill,
+      :root:has(> body.theme-dark) #mgy-main-floating-pill,
+      html.dark #mgy-main-floating-pill,
+      html.theme-dark #mgy-main-floating-pill,
+      html[style*="color-scheme: dark"] #mgy-main-floating-pill,
+      html[style*="color-scheme:dark"] #mgy-main-floating-pill {
+        box-shadow: 0 18px 44px -10px rgb(0 0 0 / 0.56), 0 4px 12px -2px rgb(0 0 0 / 0.34) !important;
+      }
+      #mgy-main-floating-pill .mgy-fc-card {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        width: 100%;
+        padding: 8px !important;
+        background: var(--card, var(--mgy-surface));
+        border-radius: max(0px, calc(var(--agy-radius-panel, 21px) - 1px)) !important;
+        box-sizing: border-box;
+      }
+      #mgy-main-floating-trigger {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 28px;
+        align-self: stretch;
+        margin: 0;
+        padding: 0;
+        border: none;
+        background: transparent;
+        text-align: left;
+        cursor: text;
+        outline: none;
+        font-family: inherit;
+      }
+      #mgy-main-floating-pill .mgy-fc-status {
+        display: none;
+        align-items: center;
+        gap: 5px;
+        flex: 0 0 auto;
+        white-space: nowrap;
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        line-height: 20px;
+        color: var(--muted-foreground, var(--mgy-ink-2));
+        user-select: none;
+      }
+      #mgy-main-floating-pill .mgy-fc-status svg {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+      }
+      #mgy-main-floating-pill[data-has-status="true"] .mgy-fc-status {
+        display: inline-flex;
+      }
+      #mgy-main-floating-pill .mgy-fc-sep {
+        display: none;
+        width: 1px;
+        height: 14px;
+        background: var(--mgy-line-strong);
+        flex: 0 0 auto;
+      }
+      #mgy-main-floating-pill[data-has-status="true"] .mgy-fc-sep {
+        display: inline-block;
+      }
+      #mgy-main-floating-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: var(--mgy-fs-base);
+        line-height: 20px;
+        color: var(--foreground, var(--mgy-ink));
+        opacity: 0.6;
+        user-select: none;
+      }
+      #mgy-main-floating-pill[data-has-draft="true"] #mgy-main-floating-text {
+        opacity: 0.9;
+      }
+      #mgy-main-floating-badge {
+        display: none;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+        padding: 2px 6px;
+        border-radius: var(--agy-radius-micro, 6px);
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        white-space: nowrap;
+        user-select: none;
+      }
+      #mgy-main-floating-pill[data-has-attachments="true"] #mgy-main-floating-badge {
+        display: inline-flex;
+      }
+      #mgy-main-floating-mic {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0;
+        border: none;
+        border-radius: var(--agy-radius-field, 18px);
+        background: transparent;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        cursor: pointer;
+        outline: none;
+        transition: background-color 150ms ease, color 150ms ease;
+      }
+      #mgy-main-floating-mic svg {
+        width: 18px;
+        height: 18px;
+        display: block;
+        pointer-events: none;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        #mgy-main-floating-mic:hover {
+          background: var(--secondary, var(--mgy-surface-hover));
+          color: var(--foreground, var(--mgy-ink));
+        }
+      }
+      #mgy-main-floating-mic:active {
+        background: var(--secondary, var(--mgy-surface-active));
       }
 
       /* Composer footer context indicator — matches native agy-composer-footer controls with zero layout shift */
@@ -1106,6 +1472,9 @@
         user-select: none;
         transition: background-color 120ms ease, color 120ms ease;
       }
+      #mgy-composer-ctx-btn > * {
+        pointer-events: none;
+      }
       #mgy-composer-ctx-btn.mgy-ctx-loading {
         cursor: default;
         pointer-events: none;
@@ -1125,6 +1494,71 @@
         background: var(--mgy-surface-hover);
         flex: 0 0 auto;
         animation: mgyCtxPulse 1.35s ease-in-out infinite;
+      }
+      /* Portrait phone composer declutter: show compact "^ 34/50 v" turn nav (hide TOC icon & verbose label), collapse context token pill to tap-for-details ring icon */
+      @media (max-width: 560px) {
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group,
+        .surface-composer #mgy-titlebar-turn-group {
+          gap: 1px;
+        }
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group #mgy-tb-outline,
+        .surface-composer #mgy-titlebar-turn-group #mgy-tb-outline {
+          padding: 0 4px;
+          gap: 0;
+          min-width: 0;
+          height: 28px;
+          font-size: var(--mgy-fs-sm);
+        }
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group #mgy-tb-outline svg,
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-full,
+        .surface-composer #mgy-titlebar-turn-group #mgy-tb-outline svg,
+        .surface-composer #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-full {
+          display: none !important;
+        }
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-compact,
+        .surface-composer #mgy-titlebar-turn-group #mgy-tb-outline .mgy-tb-label-compact {
+          display: inline;
+        }
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group .mgy-tb-btn.icon-only,
+        .surface-composer #mgy-titlebar-turn-group .mgy-tb-btn.icon-only {
+          width: 26px;
+          min-width: 26px;
+          height: 28px;
+          flex: 0 0 26px;
+        }
+        [data-testid="mobile-layout"] #mgy-titlebar-turn-group .mgy-tb-btn.icon-only svg,
+        .surface-composer #mgy-titlebar-turn-group .mgy-tb-btn.icon-only svg {
+          width: 15px;
+          height: 15px;
+        }
+        [data-testid="mobile-layout"] #mgy-composer-ctx-btn,
+        .surface-composer #mgy-composer-ctx-btn {
+          min-width: calc(var(--spacing, 0.25rem) * 7);
+          width: calc(var(--spacing, 0.25rem) * 7);
+          height: calc(var(--spacing, 0.25rem) * 7);
+          padding: 0;
+          gap: 0;
+          margin-right: 0;
+        }
+        [data-testid="mobile-layout"] #mgy-composer-ctx-btn .mgy-ctx-label,
+        [data-testid="mobile-layout"] #mgy-composer-ctx-btn .mgy-ctx-skel-bar,
+        .surface-composer #mgy-composer-ctx-btn .mgy-ctx-label,
+        .surface-composer #mgy-composer-ctx-btn .mgy-ctx-skel-bar {
+          display: none !important;
+        }
+        [data-testid="mobile-layout"] #mgy-composer-ctx-btn .mgy-ctx-ring-svg,
+        .surface-composer #mgy-composer-ctx-btn .mgy-ctx-ring-svg {
+          width: 16px;
+          height: 16px;
+        }
+        [data-testid="mobile-layout"] #mgy-composer-ctx-btn .mgy-ctx-skel-ring,
+        .surface-composer #mgy-composer-ctx-btn .mgy-ctx-skel-ring {
+          width: 15px;
+          height: 15px;
+        }
+        #mgy-ctx-popover {
+          max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 72px) !important;
+        }
       }
       :root,
       #mgy-pt-modal,
@@ -1558,9 +1992,9 @@
       .mgy-sug-send {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         height: 100%;
-        padding: calc(3px * var(--app-font-scale, 1)) 9px;
+        padding: calc(3px * var(--app-font-scale, 1)) 10px;
         background: transparent;
         border: none;
         color: inherit;
@@ -1569,20 +2003,12 @@
         cursor: pointer;
         max-width: 310px;
       }
-      .mgy-sug-edit {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        padding: 0 7px;
-        background: transparent;
-        border: none;
-        border-left: 1px solid var(--mgy-border);
-        color: inherit;
-        opacity: 0.65;
-        cursor: pointer;
+      .mgy-sug-send svg {
+        flex-shrink: 0;
+        opacity: 0.72;
+        transition: opacity 120ms ease;
       }
-      .mgy-sug-edit:hover {
+      .mgy-sug-chip:hover .mgy-sug-send svg {
         opacity: 1;
       }
 
@@ -1860,13 +2286,15 @@
       .mgy-sc-body > * {
         flex-shrink: 0;
       }
-      #mgy-sc-ai-mount {
+      #mgy-sc-ai-mount,
+      #mgy-sc-ange-mount {
         display: flex;
         flex-direction: column;
         gap: 16px;
         flex-shrink: 0;
       }
-      #mgy-sc-ai-mount > * {
+      #mgy-sc-ai-mount > *,
+      #mgy-sc-ange-mount > * {
         flex-shrink: 0;
       }
       .mgy-sc-sec-title {
@@ -1907,6 +2335,75 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
+      }
+      .mgy-acct-qrow {
+        display: grid;
+        grid-template-columns: 4.4em minmax(80px, 1fr) 3.2em 12.5em 5.2em;
+        align-items: center;
+        column-gap: 10px;
+        width: 100%;
+        font-size: var(--mgy-fs-sm);
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-acct-qrow.no-tok {
+        grid-template-columns: 4.4em minmax(80px, 1fr) 3.2em 5.2em;
+      }
+      .mgy-acct-qlbl {
+        min-width: 0;
+        color: var(--mgy-ink-3);
+        font-size: var(--mgy-fs-sm);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-acct-qtrack {
+        width: 100%;
+        min-width: 0;
+        height: 4px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--mgy-ink) 9%, transparent);
+        overflow: hidden;
+      }
+      .mgy-acct-qfill {
+        height: 100%;
+        border-radius: 999px;
+        transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .mgy-acct-qpct {
+        min-width: 0;
+        text-align: right;
+        font-weight: 580;
+        font-size: var(--mgy-fs-sm);
+        white-space: nowrap;
+      }
+      .mgy-acct-qtok {
+        min-width: 0;
+        text-align: right;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .mgy-acct-qcd {
+        min-width: 0;
+        text-align: right;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        opacity: 0.85;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      @media (max-width: 560px) {
+        .mgy-acct-qrow,
+        .mgy-acct-qrow.no-tok {
+          grid-template-columns: 4.2em minmax(64px, 1fr) 3.1em 4.8em;
+          column-gap: 8px;
+        }
+        .mgy-acct-qtok {
+          display: none;
+        }
       }
       .mgy-sc-card-accent {
         position: relative;
@@ -2946,6 +3443,8 @@
     cascadeId: "",
     loadedForCid: "",
     status: "",
+    hasRunningTasks: false,
+    hasRunningSubagents: false,
     title: "",
     turnOutline: [],
     contextMeter: null,
@@ -2974,6 +3473,9 @@
       if (sessionState.cascadeId) {
         sessionState.cascadeId = "";
         sessionState.loadedForCid = "";
+        sessionState.status = "";
+        sessionState.hasRunningTasks = false;
+        sessionState.hasRunningSubagents = false;
         sessionState.turnOutline = [];
         sessionState.contextMeter = null;
         sessionState.suggestedResponses = [];
@@ -2987,6 +3489,9 @@
     if (switched) {
       sessionState.cascadeId = cid;
       sessionState.loadedForCid = "";
+      sessionState.status = "";
+      sessionState.hasRunningTasks = false;
+      sessionState.hasRunningSubagents = false;
       sessionState.turnOutline = [];
       sessionState.contextMeter = null;
       sessionState.suggestedResponses = [];
@@ -3030,6 +3535,7 @@
         sessionState.loadedForCid = cid;
         sessionState.lastFetchedAt = Date.now();
         renderComposerContextButton();
+        renderMainFloatingComposerPill();
         return;
       }
       if (!res.ok) {
@@ -3046,6 +3552,8 @@
       sessionState.etag = et;
       sessionState.lastFetchedAt = Date.now();
       sessionState.status = data.status || "";
+      sessionState.hasRunningTasks = Boolean(data.hasRunningTasks);
+      sessionState.hasRunningSubagents = Boolean(data.hasRunningSubagents);
       sessionState.title = data.title || "";
       sessionState.turnOutline = Array.isArray(data.turnOutline) ? data.turnOutline : [];
       sessionState.contextMeter = data.contextMeter || null;
@@ -3357,6 +3865,50 @@
     sessionState.currentTurnIdx = total;
   }
 
+  let activeJumpHighlightEl = null;
+  let activeJumpHighlightFadeTimer = null;
+  let activeJumpHighlightClearTimer = null;
+
+  function clearJumpHighlight(el) {
+    const target = el || activeJumpHighlightEl;
+    if (activeJumpHighlightFadeTimer) {
+      clearTimeout(activeJumpHighlightFadeTimer);
+      activeJumpHighlightFadeTimer = null;
+    }
+    if (activeJumpHighlightClearTimer) {
+      clearTimeout(activeJumpHighlightClearTimer);
+      activeJumpHighlightClearTimer = null;
+    }
+    if (target && target.classList) {
+      target.classList.remove("mgy-turn-jump-highlight", "is-fading");
+    }
+    if (!el || target === activeJumpHighlightEl) {
+      activeJumpHighlightEl = null;
+    }
+  }
+
+  function highlightTurnElement(targetEl) {
+    if (!targetEl || !targetEl.isConnected) return;
+    ensureStyles();
+    ensureCornerRadiusVars();
+    clearJumpHighlight();
+    activeJumpHighlightEl = targetEl;
+    targetEl.classList.remove("is-fading");
+    targetEl.classList.add("mgy-turn-jump-highlight");
+    activeJumpHighlightFadeTimer = setTimeout(() => {
+      activeJumpHighlightFadeTimer = null;
+      if (activeJumpHighlightEl === targetEl && targetEl.isConnected) {
+        targetEl.classList.add("is-fading");
+      }
+    }, 900);
+    activeJumpHighlightClearTimer = setTimeout(() => {
+      activeJumpHighlightClearTimer = null;
+      if (activeJumpHighlightEl === targetEl) {
+        clearJumpHighlight(targetEl);
+      }
+    }, 1220);
+  }
+
   function cancelActiveJumpReanchor() {
     if (typeof sessionState.activeReanchorCleanup === "function") {
       try { sessionState.activeReanchorCleanup(); } catch (_) {}
@@ -3480,17 +4032,7 @@
     };
 
     const highlightEl = (targetEl) => {
-      if (!targetEl || !targetEl.isConnected) return;
-      const prevShadow = targetEl.style.boxShadow;
-      const prevTrans = targetEl.style.transition;
-      targetEl.style.transition = "outline-color 260ms ease, box-shadow 260ms ease";
-      targetEl.style.boxShadow = "0 0 0 1.5px var(--mgy-accent, #0f766e)";
-      setTimeout(() => {
-        if (targetEl && targetEl.isConnected) {
-          targetEl.style.boxShadow = prevShadow;
-          targetEl.style.transition = prevTrans;
-        }
-      }, 1050);
+      highlightTurnElement(targetEl);
     };
 
     if (vp) {
@@ -3771,6 +4313,7 @@
       prevBtn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (prevBtn.disabled || sessionState.totalTurns <= 1) return;
         const cur = Math.max(1, Math.min(sessionState.totalTurns || 1, sessionState.currentTurnIdx || sessionState.totalTurns || 1));
         if (cur > 1) jumpToTurn(cur - 1);
         else jumpToTop();
@@ -3803,6 +4346,7 @@
       nextBtn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (nextBtn.disabled || sessionState.totalTurns <= 1) return;
         const total = sessionState.totalTurns || 1;
         const cur = Math.max(1, Math.min(total, sessionState.currentTurnIdx || total));
         if (cur < total) jumpToTurn(cur + 1);
@@ -3823,14 +4367,19 @@
       host.appendChild(group);
     }
 
-    if (!cid || sessionState.totalTurns <= 0) {
+    if (!cid) {
       group.style.display = "none";
+      group.dataset.navSig = "";
       return;
     }
 
+    const total = sessionState.totalTurns || 0;
+    const hasTurns = total > 0;
     group.style.display = "inline-flex";
-    const cur = Math.max(1, Math.min(sessionState.totalTurns, sessionState.currentTurnIdx || sessionState.totalTurns));
-    const navSig = `${cur}:${sessionState.totalTurns}:${sessionState.atTop ? 1 : 0}:${sessionState.atBottom ? 1 : 0}:${sessionState.outlineOpen ? 1 : 0}`;
+    const cur = hasTurns
+      ? Math.max(1, Math.min(total, sessionState.currentTurnIdx || total))
+      : 0;
+    const navSig = `${cur}:${total}:${sessionState.atTop ? 1 : 0}:${sessionState.atBottom ? 1 : 0}:${sessionState.outlineOpen ? 1 : 0}`;
     if (group.dataset.navSig === navSig) return;
     group.dataset.navSig = navSig;
 
@@ -3844,14 +4393,17 @@
       prevBtn.disabled = singleTurn || (cur <= 1 && sessionState.atTop);
     }
     if (outlineBtn) {
+      outlineBtn.style.display = hasTurns ? "" : "none";
       outlineBtn.classList.toggle("active", !!sessionState.outlineOpen);
-      const tipText = T.turnTip(cur, sessionState.totalTurns);
-      outlineBtn.setAttribute("data-mgy-tip", tipText);
-      outlineBtn.setAttribute("aria-label", tipText);
-      outlineBtn.innerHTML = `${ICONS.toc}<span>${esc(T.turnFmt(cur, sessionState.totalTurns))}</span>`;
+      if (hasTurns) {
+        const tipText = T.turnTip(cur, total);
+        outlineBtn.setAttribute("data-mgy-tip", tipText);
+        outlineBtn.setAttribute("aria-label", tipText);
+        outlineBtn.innerHTML = `${ICONS.toc}<span class="mgy-tb-label-full">${esc(T.turnFmt(cur, total))}</span><span class="mgy-tb-label-compact">${esc(`${cur}/${total}`)}</span>`;
+      }
     }
     if (nextBtn) {
-      const onLast = cur >= sessionState.totalTurns;
+      const onLast = !hasTurns || cur >= total;
       nextBtn.style.display = "inline-flex";
       nextBtn.disabled = singleTurn || onLast;
       nextBtn.innerHTML = ICONS.down;
@@ -3879,7 +4431,7 @@
     const pop = ensureBodyPopover("mgy-outline-popover");
     const anchor = document.getElementById("mgy-tb-outline");
 
-    if (!sessionState.outlineOpen || !anchor || !anchor.isConnected) {
+    if (!sessionState.outlineOpen || !anchor || !anchor.isConnected || window.getComputedStyle(anchor).display === "none") {
       pop.classList.remove("is-open");
       return;
     }
@@ -4064,7 +4616,11 @@
       btn = document.createElement("button");
       btn.type = "button";
       btn.id = "mgy-composer-ctx-btn";
+      btn.className = "no-focus-agent-input";
       btn.setAttribute("data-mgy-ai-ui", "1");
+      btn.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+      });
       btn.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -4130,7 +4686,7 @@
     const stateKey = `ready:${pct.toFixed(1)}:${shortLabel}`;
     if (btn.getAttribute("data-ctx-state") !== stateKey) {
       btn.setAttribute("data-ctx-state", stateKey);
-      btn.innerHTML = `${contextRingSvg(pct, col)}<span>${esc(shortLabel)}</span>`;
+      btn.innerHTML = `${contextRingSvg(pct, col)}<span class="mgy-ctx-label">${esc(shortLabel)}</span>`;
     }
     btn.style.display = "inline-flex";
   }
@@ -4337,32 +4893,22 @@
       <span style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);margin-right:2px;">${esc(T.nextSugLabel)}</span>
       ${sugs.slice(0, 3).map((s, idx) => `
         <span class="mgy-sug-chip">
-          <button data-sug-send="${idx}" type="button" class="mgy-sug-send" data-mgy-tip="${esc(s)}" aria-label="${esc(s)}">
-            ${ICONS.reply}
+          <button data-sug-insert="${idx}" type="button" class="mgy-sug-send" data-mgy-tip="${esc(s)}" aria-label="${esc(s)}">
             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s)}</span>
+            ${ICONS.reply}
           </button>
-          <button data-sug-edit="${idx}" type="button" class="mgy-sug-edit" data-mgy-tip="${esc(T.editTip)}" aria-label="${esc(T.editTip)}">${ICONS.edit}</button>
         </span>
       `).join("")}
       <button data-sug-dismiss type="button" data-mgy-tip="${esc(T.dismissTip)}" aria-label="${esc(T.dismissTip)}" style="margin-left:auto;background:transparent;border:none;border-radius:var(--agy-radius-field, 18px);color:var(--mgy-ink-3);cursor:pointer;padding:3px;display:inline-flex;">${ICONS.closeSm}</button>
     `;
 
-    bar.querySelectorAll("[data-sug-send]").forEach((b) => {
+    bar.querySelectorAll("[data-sug-insert]").forEach((b) => {
       b.addEventListener("click", (ev) => {
         ev.preventDefault();
-        const s = sugs[Number(b.getAttribute("data-sug-send"))];
+        const s = sugs[Number(b.getAttribute("data-sug-insert"))];
         if (s) {
-          sessionState.dismissedSugKey = sugKey;
-          renderNextPromptBar();
-          fillComposerText(s, true);
+          fillComposerText(s, false);
         }
-      });
-    });
-    bar.querySelectorAll("[data-sug-edit]").forEach((b) => {
-      b.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        const s = sugs[Number(b.getAttribute("data-sug-edit"))];
-        if (s) fillComposerText(s, false);
       });
     });
     const dis = bar.querySelector("[data-sug-dismiss]");
@@ -4374,7 +4920,376 @@
     }
   }
 
+  // ---- Feature 1b: Main Conversation Pane Fullscreen / Restore Toggle + Floating Composer Pill ----
+
+  const mainFullscreenState = {
+    active: false,
+    auxWasOpenOnEnter: false,
+    composerExpanded: false,
+    outsidePointerDown: false,
+    composerResizeObs: null
+  };
+
+  function disconnectMainComposerResizeObserver() {
+    if (mainFullscreenState.composerResizeObs) {
+      try { mainFullscreenState.composerResizeObs.disconnect(); } catch (_) {}
+      mainFullscreenState.composerResizeObs = null;
+    }
+  }
+
+  function syncMainComposerSafeBottom(keepAtBottom) {
+    const root = document.documentElement;
+    if (!mainFullscreenState.active || !mainFullscreenState.composerExpanded) {
+      root.style.removeProperty("--mgy-main-fc-safe-bottom");
+      return;
+    }
+    const box = getMainConversationComposerBox();
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    // Card bottom sits 8px above viewport bottom; composer sits at bottom:28px (+20px inside card) + 16px breathing room
+    const safePx = Math.ceil(rect.height + 36);
+    root.style.setProperty("--mgy-main-fc-safe-bottom", `${safePx}px`);
+    if (keepAtBottom) {
+      const vp = findChatScrollViewport();
+      if (vp) vp.scrollTop = vp.scrollHeight;
+    }
+  }
+
+  function getMainConversationComposerBox() {
+    const body = document.querySelector(".agy-inset-shell [data-main-content-body]");
+    if (!body) return null;
+    return body.querySelector('[data-testid="conversation-view"] [data-testid="agent-input-box"]') || null;
+  }
+
+  function readMainComposerLiveMeta() {
+    const body = document.querySelector(".agy-inset-shell [data-main-content-body]");
+    const box = body ? (body.querySelector('[data-testid="conversation-view"] [data-testid="agent-input-box"]') || null) : null;
+    if (!box) return { exists: false, draft: "", attachments: 0, running: false };
+    let draft = "";
+    const ed = box.querySelector('[contenteditable="true"], textarea');
+    if (ed) {
+      const raw = ed.tagName === "TEXTAREA" ? (ed.value || "") : (ed.innerText || ed.textContent || "");
+      draft = String(raw).replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+    }
+    let attachments = 0;
+    const attSet = new Set();
+    const attNodes = box.querySelectorAll('[data-testid*="attachment"], .mgy-dr-att-img-chip, .mgy-dr-att-file-chip, [data-testid="context-chip"], img[src^="blob:"], img[src^="data:"]');
+    for (let i = 0; i < attNodes.length; i++) {
+      const n = attNodes[i];
+      if (!n || !n.isConnected) continue;
+      if (n.closest && n.closest('[data-mgy-context-bar="1"], #mgy-convo-context-bar')) continue;
+      const chip = (n.closest && n.closest('[data-testid*="attachment"], .mgy-dr-att-img-chip, .mgy-dr-att-file-chip, [data-testid="context-chip"]')) || n;
+      attSet.add(chip);
+    }
+    attachments = attSet.size;
+    const domRunning = Boolean(
+      box.querySelector('[data-testid="input-cancel-button"]') ||
+      (body && body.querySelector('[data-testid="live-status-row"], [data-testid="idle-status-text"]'))
+    );
+    const cid = getActiveCascadeId();
+    const metaMatches = !cid || sessionState.cascadeId === cid;
+    const stStr = metaMatches ? String(sessionState.status || "").toUpperCase() : "";
+    const metaRunning = Boolean(
+      metaMatches && (
+        sessionState.hasRunningTasks ||
+        sessionState.hasRunningSubagents ||
+        (stStr && !stStr.includes("IDLE") && !stStr.includes("DONE") && !stStr.includes("ERROR") && !stStr.includes("FAILED") && !stStr.includes("UNSPECIFIED"))
+      )
+    );
+    const sbRec = cid ? sidebarStatusState.trajectories.get(cid) : null;
+    const sidebarRunning = Boolean(sbRec && sbRec.statusKind === "running");
+    const running = domRunning || metaRunning || sidebarRunning;
+    return { exists: true, draft: draft, attachments: attachments, running: running };
+  }
+
+  function renderMainFloatingComposerPill() {
+    let host = document.getElementById("mgy-main-floating-composer-host");
+    if (!mainFullscreenState.active || mainFullscreenState.composerExpanded) {
+      if (host) host.setAttribute("data-visible", "0");
+      return;
+    }
+    const meta = readMainComposerLiveMeta();
+    if (!meta.exists) {
+      if (host) host.setAttribute("data-visible", "0");
+      return;
+    }
+    ensureStyles();
+    ensureCornerRadiusVars();
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "mgy-main-floating-composer-host";
+      host.setAttribute("data-mgy-ai-ui", "1");
+      host.innerHTML = `
+        <div id="mgy-main-floating-pill" class="agy-floating-composer-pill surface-composer" data-mode="collapsed" data-has-attachments="false" data-has-status="false" data-has-draft="false">
+          <div class="surface-composer-card mgy-fc-card">
+            <button id="mgy-main-floating-trigger" type="button" aria-expanded="false">
+              <span id="mgy-main-floating-status" class="mgy-fc-status is-live">${ICONS.sfRunning}<span>${esc(T.workingStatus)}</span></span>
+              <span class="mgy-fc-sep" aria-hidden="true"></span>
+              <span id="mgy-main-floating-text">${esc(T.askAnything)}</span>
+              <span id="mgy-main-floating-badge"></span>
+            </button>
+            <button id="mgy-main-floating-mic" type="button" data-mgy-tip="${esc(T.recordAudio)}" aria-label="${esc(T.recordAudio)}">${ICONS.mic}</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(host);
+      const trigger = host.querySelector("#mgy-main-floating-trigger");
+      const micBtn = host.querySelector("#mgy-main-floating-mic");
+      if (trigger) {
+        trigger.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        trigger.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setMainComposerExpanded(true, { startMic: false });
+        });
+      }
+      if (micBtn) {
+        micBtn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        micBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setMainComposerExpanded(true, { startMic: true });
+        });
+      }
+    } else if (host.parentElement !== document.body) {
+      document.body.appendChild(host);
+    }
+
+    const pill = host.querySelector("#mgy-main-floating-pill");
+    const txtEl = host.querySelector("#mgy-main-floating-text");
+    const badgeEl = host.querySelector("#mgy-main-floating-badge");
+    if (pill) {
+      pill.setAttribute("data-has-status", meta.running ? "true" : "false");
+      pill.setAttribute("data-has-attachments", meta.attachments > 0 ? "true" : "false");
+      pill.setAttribute("data-has-draft", meta.draft ? "true" : "false");
+    }
+    if (txtEl) {
+      const wantTxt = meta.draft || T.askAnything;
+      if (txtEl.textContent !== wantTxt) txtEl.textContent = wantTxt;
+    }
+    if (badgeEl) {
+      if (meta.attachments > 0) {
+        const wantHtml = `${ICONS.attach}<span>${esc(T.attachedCount(meta.attachments))}</span>`;
+        if (badgeEl.dataset.attCount !== String(meta.attachments)) {
+          badgeEl.dataset.attCount = String(meta.attachments);
+          badgeEl.innerHTML = wantHtml;
+        }
+      } else if (badgeEl.dataset.attCount) {
+        badgeEl.dataset.attCount = "";
+        badgeEl.innerHTML = "";
+      }
+    }
+    host.setAttribute("data-visible", "1");
+  }
+
+  function setMainComposerExpanded(nextExpanded, opts) {
+    if (!mainFullscreenState.active) {
+      mainFullscreenState.composerExpanded = false;
+      disconnectMainComposerResizeObserver();
+      document.documentElement.removeAttribute("data-mgy-main-composer");
+      document.documentElement.style.removeProperty("--mgy-main-fc-safe-bottom");
+      renderMainFloatingComposerPill();
+      return;
+    }
+    const vpBefore = findChatScrollViewport();
+    const wasAtBottom = !!(vpBefore && (vpBefore.scrollHeight - vpBefore.scrollTop - vpBefore.clientHeight) <= 48);
+    const expanded = !!nextExpanded;
+    mainFullscreenState.composerExpanded = expanded;
+    document.documentElement.setAttribute("data-mgy-main-composer", expanded ? "expanded" : "collapsed");
+    if (!expanded) {
+      disconnectMainComposerResizeObserver();
+      document.documentElement.style.removeProperty("--mgy-main-fc-safe-bottom");
+      if (sessionState.outlineOpen) {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+      }
+      if (sessionState.ctxPopoverOpen) {
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+      }
+      hideGlobalTooltip();
+      renderMainFloatingComposerPill();
+      return;
+    }
+    renderMainFloatingComposerPill();
+    requestAnimationFrame(() => {
+      const box = getMainConversationComposerBox();
+      if (!box) return;
+      syncMainComposerSafeBottom(wasAtBottom);
+      disconnectMainComposerResizeObserver();
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(() => {
+          const vpNow = findChatScrollViewport();
+          const nearBottom = !!(vpNow && (vpNow.scrollHeight - vpNow.scrollTop - vpNow.clientHeight) <= 48);
+          syncMainComposerSafeBottom(nearBottom);
+        });
+        try {
+          ro.observe(box);
+          mainFullscreenState.composerResizeObs = ro;
+        } catch (_) {}
+      }
+      if (opts && opts.startMic) {
+        const nativeMic = box.querySelector('button[aria-label*="录制"], button[aria-label*="錄製"], button[aria-label*="语音"], button[aria-label*="語音"], button[aria-label*="Voice"], button[aria-label*="Record"], button[aria-label*="Dictat"], button[data-testid*="mic"], button[data-testid*="voice"]');
+        if (nativeMic && !nativeMic.disabled) {
+          nativeMic.click();
+          return;
+        }
+      }
+      const ed = box.querySelector('[contenteditable="true"], textarea');
+      if (ed && typeof ed.focus === "function") {
+        try { ed.focus({ preventScroll: true }); } catch (_) { ed.focus(); }
+      }
+    });
+  }
+
+  function isTargetInsideExpandedComposerSystem(target) {
+    if (!target || target.nodeType !== 1 || !target.closest) return false;
+    if (target.closest('[data-testid="agent-input-box"]')) return true;
+    if (target.closest('#mgy-main-floating-composer-host, #mgy-convo-context-popover, #mgy-outline-popover, #mgy-ctx-popover, #mgy-sc-select-popover, #mgy-pt-backdrop, #mgy-main-fullscreen-btn')) return true;
+    if (target.closest('.no-focus-agent-input, .selection-popup, [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-select-popup], [data-popover-popup], [data-hover-card-popup], [data-base-ui-portal], [data-floating-ui-portal]')) return true;
+    return false;
+  }
+
+  function findMainTitlebarActionRow() {
+    if (document.querySelector('[data-testid="mobile-layout"]')) return null;
+    const shell = document.querySelector(".agy-inset-shell");
+    if (!shell) return null;
+    const hdr = shell.querySelector("[data-main-content-header]");
+    if (!hdr) return null;
+    const tb = hdr.querySelector('[data-testid="pane-titlebar-toolbar"]');
+    if (!tb) return null;
+    return tb.querySelector("div.flex.items-center") || tb;
+  }
+
+  function isAuxPanelCurrentlyOpen() {
+    const sheet = document.querySelector(".agy-inset-shell .agy-sheet[data-sheet-inset]");
+    if (!sheet) return false;
+    if (sheet.hasAttribute("data-side-panel-docked") || sheet.hasAttribute("data-side-panel-maximized")) {
+      return true;
+    }
+    const split = sheet.querySelector('[data-testid="aux-pane-split"]');
+    return !!(split && split.getAttribute("data-mgy-split-open") === "1");
+  }
+
+  function updateMainFullscreenButtonUI() {
+    const btn = document.getElementById("mgy-main-fullscreen-btn");
+    if (!btn || !btn.isConnected) return;
+    const isMax = !!mainFullscreenState.active;
+    const label = isMax ? T.restorePane : T.maximizePane;
+    const wantIcon = isMax ? "exit" : "enter";
+    if (btn.dataset.fsState !== wantIcon) {
+      btn.dataset.fsState = wantIcon;
+      btn.innerHTML = isMax ? ICONS.fullscreenExit : ICONS.fullscreen;
+    }
+    if (btn.getAttribute("data-mgy-tip") !== label) btn.setAttribute("data-mgy-tip", label);
+    if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-pressed", isMax ? "true" : "false");
+    btn.classList.toggle("is-maximized", isMax);
+  }
+
+  function setMainPaneMaximized(nextActive) {
+    const canMaximize = !document.querySelector('[data-testid="mobile-layout"]')
+      && (typeof window.innerWidth !== "number" || window.innerWidth > 560)
+      && !!document.querySelector(".agy-inset-shell");
+    const active = !!nextActive && canMaximize;
+    if (mainFullscreenState.active === active) {
+      updateMainFullscreenButtonUI();
+      return;
+    }
+    mainFullscreenState.active = active;
+    if (active) {
+      mainFullscreenState.auxWasOpenOnEnter = isAuxPanelCurrentlyOpen();
+      mainFullscreenState.composerExpanded = false;
+      document.documentElement.setAttribute("data-mgy-main-maximized", "1");
+      document.documentElement.setAttribute("data-mgy-main-composer", "collapsed");
+    } else {
+      mainFullscreenState.auxWasOpenOnEnter = false;
+      mainFullscreenState.composerExpanded = false;
+      disconnectMainComposerResizeObserver();
+      document.documentElement.removeAttribute("data-mgy-main-maximized");
+      document.documentElement.removeAttribute("data-mgy-main-composer");
+      document.documentElement.style.removeProperty("--mgy-main-fc-safe-bottom");
+    }
+    if (sessionState.outlineOpen) {
+      sessionState.outlineOpen = false;
+      renderTitlebarTurnNav();
+      renderOutlinePopover();
+    }
+    if (sessionState.ctxPopoverOpen) {
+      sessionState.ctxPopoverOpen = false;
+      renderComposerContextButton();
+      renderContextPopover();
+    }
+    hideGlobalTooltip();
+    updateMainFullscreenButtonUI();
+    renderMainFloatingComposerPill();
+    try { window.dispatchEvent(new Event("resize")); } catch (_) {}
+  }
+
+  function renderMainFullscreenButton() {
+    ensureStyles();
+    ensureCornerRadiusVars();
+
+    if (mainFullscreenState.active) {
+      const sheet = document.querySelector(".agy-inset-shell .agy-sheet[data-sheet-inset]");
+      const isNarrow = typeof window.innerWidth === "number" && window.innerWidth <= 560;
+      const nativeAuxMax = !!(sheet && sheet.hasAttribute("data-side-panel-maximized"));
+      const auxNewlyOpened = !mainFullscreenState.auxWasOpenOnEnter && isAuxPanelCurrentlyOpen();
+      if (!sheet || isNarrow || document.querySelector('[data-testid="mobile-layout"]') || nativeAuxMax || auxNewlyOpened) {
+        setMainPaneMaximized(false);
+      }
+    }
+
+    const row = findMainTitlebarActionRow();
+    const allBtns = document.querySelectorAll("#mgy-main-fullscreen-btn");
+    let btn = (row && row.querySelector("#mgy-main-fullscreen-btn")) || allBtns[0] || null;
+    for (let i = 0; i < allBtns.length; i++) {
+      if (allBtns[i] !== btn) allBtns[i].remove();
+    }
+
+    if (!row) {
+      if (btn) btn.remove();
+      return;
+    }
+
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "mgy-main-fullscreen-btn";
+      btn.setAttribute("data-testid", "mgy-toggle-maximize-main-pane");
+      btn.setAttribute("data-mgy-ai-ui", "1");
+      btn.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setMainPaneMaximized(!mainFullscreenState.active);
+      });
+    }
+
+    // Insert right before the first native toolbar action button (e.g. ⋮ overflow menu), after any MGY drafts badge
+    let anchor = null;
+    for (let i = 0; i < row.children.length; i++) {
+      const ch = row.children[i];
+      if (ch === btn) continue;
+      if (ch.id === "mgy-drafts-inbox-btn" || ch.getAttribute("data-mgy-drafts-ui") === "1") continue;
+      anchor = ch;
+      break;
+    }
+    if (btn.parentElement !== row || btn.nextElementSibling !== anchor) {
+      row.insertBefore(btn, anchor);
+    }
+
+    updateMainFullscreenButtonUI();
+    renderMainFloatingComposerPill();
+  }
+
   function syncConversationWidgets() {
+    renderMainFullscreenButton();
     renderTitlebarTurnNav();
     renderComposerContextButton();
     renderNextPromptBar();
@@ -4669,8 +5584,12 @@
 
   // ---- Feature 6: Configurable File Inline Preview Limit & Direct Disk-Streamed Download ----
 
-  const DEFAULT_MAX_PREVIEW_MB = 20;
+  const DEFAULT_MAX_PREVIEW_MB = 0;
+  const DEFAULT_MEDIA_PREVIEW_MB = 200;
   const RELAY_MAX_SINGLE_FILE_MB = 64;
+  const DIRECT_STREAM_MEDIA_RE = /\.(mp3|wav|ogg|m4a|mp4|webm|mov|m4v|mkv)$/i;
+  const DIRECT_STREAM_IMAGE_RE = /\.(png|jpe?g|gif|webp|ico)$/i;
+  const DIRECT_STREAM_ARCHIVE_BIN_RE = /\.(gz|tgz|zip|tar|bz2|tbz|tbz2|xz|txz|zst|7z|rar|br|bin|exe|dll|so|dylib|o|a|class|pyc|pyo|wasm|pb|binpb|pftrace|parquet|feather|h5|hdf5|npy|npz|db|sqlite|sqlite3)$/i;
 
   function isRelayOriginDesktop() {
     try {
@@ -4685,9 +5604,9 @@
   }
 
   function formatFileLimitOption(v, isDownload) {
-    if (isDownload && v === 0) return T.fileUnlimited;
+    if (v === 0) return T.fileUnlimited;
     const base = v >= 1024 && v % 1024 === 0 ? `${v / 1024} GB` : `${v} MB`;
-    if (isDownload && v === RELAY_MAX_SINGLE_FILE_MB) return `${base} (${T.fileRelayCapTag})`;
+    if (v === RELAY_MAX_SINGLE_FILE_MB) return `${base} (${T.fileRelayCapTag})`;
     if (v > RELAY_MAX_SINGLE_FILE_MB) return `${base} (${T.fileLanOnlyTag})`;
     return base;
   }
@@ -4708,8 +5627,10 @@
   const fileLimitPrefs = {
     maxPreviewMB: (() => {
       try {
-        const v = Number(localStorage.getItem("mgy_max_preview_mb") || String(DEFAULT_MAX_PREVIEW_MB));
-        return Number.isFinite(v) && v >= 5 ? v : DEFAULT_MAX_PREVIEW_MB;
+        const raw = localStorage.getItem("mgy_max_preview_mb");
+        if (raw === null) return DEFAULT_MAX_PREVIEW_MB;
+        const v = Number(raw);
+        return Number.isFinite(v) && (v === 0 || v >= 5) ? v : DEFAULT_MAX_PREVIEW_MB;
       } catch (_) { return DEFAULT_MAX_PREVIEW_MB; }
     })(),
     maxDownloadMB: (() => {
@@ -4725,7 +5646,7 @@
   function applyFileLimitStateFromServer(d) {
     if (!d || typeof d !== "object") return false;
     let changed = false;
-    if (typeof d.maxPreviewMB === "number" && d.maxPreviewMB >= 5) {
+    if (typeof d.maxPreviewMB === "number" && (d.maxPreviewMB === 0 || d.maxPreviewMB >= 5)) {
       if (fileLimitPrefs.maxPreviewMB !== d.maxPreviewMB) changed = true;
       fileLimitPrefs.maxPreviewMB = d.maxPreviewMB;
       try { localStorage.setItem("mgy_max_preview_mb", String(d.maxPreviewMB)); } catch (_) {}
@@ -4784,10 +5705,77 @@
     }
   }
 
-  window.__mgyPreviewLimitBytes = function(_isMedia) {
-    const raw = Number(fileLimitPrefs.maxPreviewMB) > 0 ? Number(fileLimitPrefs.maxPreviewMB) : DEFAULT_MAX_PREVIEW_MB;
-    const eff = isRelayOriginDesktop() ? Math.min(raw, RELAY_MAX_SINGLE_FILE_MB) : raw;
+  window.__mgyPreviewLimitBytes = function(isMedia) {
+    const raw = Number(fileLimitPrefs.maxPreviewMB);
+    const maxDlMB = Number(fileLimitPrefs.maxDownloadMB) || 0;
+    const onRelay = isRelayOriginDesktop();
+    // 0 means unlimited on direct connections (localhost / LAN / public IP reverse proxy);
+    // E2EE Relay always enforces its 64MB single-response protocol ceiling.
+    if (!Number.isFinite(raw) || raw <= 0) {
+      if (onRelay) {
+        const relayCap = maxDlMB > 0 ? Math.min(maxDlMB, RELAY_MAX_SINGLE_FILE_MB) : RELAY_MAX_SINGLE_FILE_MB;
+        return relayCap * 1024 * 1024;
+      }
+      if (maxDlMB > 0) return maxDlMB * 1024 * 1024;
+      return Number.MAX_SAFE_INTEGER;
+    }
+    let tierMB = isMedia && raw >= 20 ? Math.max(raw, DEFAULT_MEDIA_PREVIEW_MB) : raw;
+    if (maxDlMB > 0) tierMB = Math.min(tierMB, maxDlMB);
+    const eff = onRelay ? Math.min(tierMB, RELAY_MAX_SINGLE_FILE_MB) : tierMB;
     return eff * 1024 * 1024;
+  };
+
+  function buildGatewayRawInlineUrl(rawUri, convId, mtime) {
+    let clean = String(rawUri || "").trim();
+    if (!clean) return "";
+    try {
+      if (clean.startsWith("file://")) {
+        clean = decodeURIComponent(clean.slice(7));
+      } else if (/^[a-z0-9+.-]+:\/\//i.test(clean) && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+        const u = new URL(clean);
+        clean = decodeURIComponent(u.pathname || "");
+      }
+    } catch (_) {}
+    clean = clean.split("#")[0].split("?")[0];
+    if (!clean) return "";
+    const params = new URLSearchParams();
+    params.set("uri", clean);
+    const cid = convId || getActiveCascadeId() || "";
+    if (cid) params.set("cascade_id", cid);
+    if (mtime != null && String(mtime) !== "") params.set("v", String(mtime));
+    return `/api/v1/files/raw?${params.toString()}`;
+  }
+
+  // Zero-RAM HTTP Range streaming for local audio/video, large raster images (>4MB), and
+  // non-previewable archives/binaries on direct connections (localhost / LAN / public IP reverse proxy).
+  // Verified with a fast HEAD probe so remote SSH/VM paths or paths outside allowlist gracefully
+  // fall back to upstream readFile without breaking anything.
+  window.__mgyResolveDirectMediaUrl = async function(uriObj, convId, statObj) {
+    try {
+      if (isRelayOriginDesktop() || !uriObj) return null;
+      const isObj = typeof uriObj === "object";
+      if (isObj) {
+        if (uriObj.scheme && uriObj.scheme !== "file") return null;
+        if (uriObj.authority) return null;
+      }
+      const rawStr = typeof uriObj === "string"
+        ? uriObj
+        : (typeof uriObj.toString === "function" ? uriObj.toString() : String(uriObj.path || ""));
+      if (!rawStr) return null;
+      if (/^[a-z0-9+.-]+:\/\//i.test(rawStr) && !rawStr.startsWith("file:///")) return null;
+      const cleanPath = (isObj && typeof uriObj.path === "string" ? uriObj.path : rawStr).split("#")[0].split("?")[0];
+      const isStreamMedia = DIRECT_STREAM_MEDIA_RE.test(cleanPath);
+      const isLargeImage = DIRECT_STREAM_IMAGE_RE.test(cleanPath) && statObj && !statObj.content && Number(statObj.size || 0) > 4 * 1024 * 1024;
+      const isArchiveBin = DIRECT_STREAM_ARCHIVE_BIN_RE.test(cleanPath);
+      if (!isStreamMedia && !isLargeImage && !isArchiveBin) return null;
+      const url = buildGatewayRawInlineUrl(rawStr, convId, statObj && statObj.mtime);
+      if (!url) return null;
+      const res = await fetch(url, { method: "HEAD", credentials: "same-origin" });
+      if (!res || !res.ok) return null;
+      return url;
+    } catch (_) {
+      return null;
+    }
   };
 
   window.__mgyPreviewBlockedMsg = function(sizeBytes, capBytes) {
@@ -4795,7 +5783,7 @@
     if (isRelayOriginDesktop() && Number(sizeBytes) > RELAY_MAX_SINGLE_FILE_MB * 1048576) {
       return T.relayDownloadBlockedMsg(sizeMB);
     }
-    const capMB = Math.max(1, Math.round((Number(capBytes) || DEFAULT_MAX_PREVIEW_MB * 1048576) / 1048576));
+    const capMB = Math.max(1, Math.round((Number(capBytes) || 20 * 1048576) / 1048576));
     return T.previewBlockedMsg(sizeMB, capMB);
   };
 
@@ -5007,10 +5995,12 @@
   function renderFileLimitsCardHtml() {
     const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
     const secTitle = pick("文件预览与下载上限", "檔案預覽與下載上限", "File Preview & Download Limits", "ファイルプレビュー・ダウンロード上限", "Dosya Önizleme ve İndirme Sınırları");
-    const prevOpts = [10, 20, 32, 50, 64, 100, 200];
-    if (fileLimitPrefs.maxPreviewMB >= 5 && !prevOpts.includes(fileLimitPrefs.maxPreviewMB)) {
-      prevOpts.push(fileLimitPrefs.maxPreviewMB);
-      prevOpts.sort((a, b) => a - b);
+    const prevOpts = [10, 20, 32, 50, 64, 100, 200, 0];
+    if (fileLimitPrefs.maxPreviewMB > 0 && !prevOpts.includes(fileLimitPrefs.maxPreviewMB)) {
+      prevOpts.splice(prevOpts.length - 1, 0, fileLimitPrefs.maxPreviewMB);
+      const nonZeroPrev = prevOpts.filter((v) => v > 0).sort((a, b) => a - b);
+      prevOpts.length = 0;
+      prevOpts.push(...nonZeroPrev, 0);
     }
     const dlValues = [20, 32, 50, 64, 200, 500, 1024, 2048, 0];
     if (fileLimitPrefs.maxDownloadMB > 0 && !dlValues.includes(fileLimitPrefs.maxDownloadMB)) {
@@ -5140,6 +6130,31 @@
   }
 
   let activeCustomSelect = null;
+  let desktopDismissShield = null;
+  let desktopShieldSeq = 0;
+
+  function armDesktopDismissShield(ev, opts) {
+    const ms = opts && Number(opts.ms) > 0 ? Number(opts.ms) : 420;
+    desktopDismissShield = {
+      seq: desktopShieldSeq,
+      ended: Boolean(opts && opts.ended),
+      until: Date.now() + ms,
+    };
+    if (ev) {
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+    }
+  }
+
+  function isDesktopShieldActive() {
+    if (!desktopDismissShield) return false;
+    if (Date.now() > desktopDismissShield.until) {
+      desktopDismissShield = null;
+      return false;
+    }
+    return desktopDismissShield.seq === desktopShieldSeq;
+  }
 
   function closeCustomSelectPopover() {
     if (!activeCustomSelect) {
@@ -5272,6 +6287,7 @@
       const target = ev.target;
       if (target && (pop.contains(target) || trigger.contains(target) || anchorEl.contains(target))) return;
       closeCustomSelectPopover();
+      armDesktopDismissShield(ev, { ended: false });
     };
     const onScroll = (ev) => {
       if (ev.target && pop.contains(ev.target)) return;
@@ -5617,6 +6633,9 @@
     cockpitState.confirmSwitchId = "";
     closeCustomSelectPopover();
     hideGlobalTooltip();
+    if (typeof window.__mgyUnmountAngeSettingsTab === "function") {
+      try { window.__mgyUnmountAngeSettingsTab(); } catch (_) {}
+    }
     const bd = document.getElementById("mgy-pt-backdrop");
     if (!bd || bd.classList.contains("is-closing")) return;
     bd.classList.remove("is-open");
@@ -5925,7 +6944,7 @@
     }
   }
 
-  function renderAccountBucketRow(label, bk) {
+  function renderAccountBucketRow(label, bk, showTokCol = true) {
     if (!bk || typeof bk.remaining_percent !== "number") return "";
     const pct = Math.max(0, Math.min(100, Math.round(bk.remaining_percent)));
     const col = pct <= 15 ? "var(--mgy-red-text)" : (pct < 40 ? "var(--mgy-orange-text)" : "var(--primary, var(--mgy-accent))");
@@ -5934,14 +6953,14 @@
       ? `${fmtTok(bk.est_remaining_tokens)} / ${fmtTok(bk.est_total_tokens)} tok`
       : "";
     return `
-      <div style="display:flex;align-items:center;gap:8px;font-size:var(--mgy-fs-sm);font-variant-numeric:tabular-nums;">
-        <span style="flex:0 0 4.8em;color:var(--mgy-ink-3);font-size:var(--mgy-fs-sm);white-space:nowrap;">${esc(label)}</span>
-        <div style="flex:1 1 auto;height:4px;border-radius:999px;background:color-mix(in srgb,var(--mgy-ink) 9%,transparent);overflow:hidden;">
-          <div style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 420ms cubic-bezier(0.22,1,0.36,1);"></div>
+      <div class="mgy-acct-qrow${showTokCol ? "" : " no-tok"}">
+        <span class="mgy-acct-qlbl">${esc(label)}</span>
+        <div class="mgy-acct-qtrack">
+          <div class="mgy-acct-qfill" style="width:${pct}%;background:${col};"></div>
         </div>
-        <span style="flex:0 0 3.2em;text-align:right;font-weight:580;font-size:var(--mgy-fs-sm);color:${pct <= 15 ? "var(--mgy-red)" : "var(--mgy-ink)"};">${pct}%</span>
-        ${tokHint ? `<span style="flex:0 0 auto;font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);">${esc(tokHint)}</span>` : ""}
-        ${cd ? `<span style="flex:0 0 5.2em;text-align:right;font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);opacity:0.8;white-space:nowrap;">${esc(cd)}</span>` : ""}
+        <span class="mgy-acct-qpct" style="color:${pct <= 15 ? "var(--mgy-red)" : "var(--mgy-ink)"};">${pct}%</span>
+        ${showTokCol ? `<span class="mgy-acct-qtok">${esc(tokHint)}</span>` : ""}
+        <span class="mgy-acct-qcd">${esc(cd)}</span>
       </div>
     `;
   }
@@ -5992,6 +7011,12 @@
         group: pick("系统与提醒", "系統與提醒", "System", "システム", "Sistem"),
         items: [
           {
+            id: "appearance",
+            label: pick("外观与任务", "外觀與任務", "Appearance & Tasks", "外観とタスク", "Görünüm ve Görevler"),
+            sub: pick("跨端同步任务列表与全局圆角偏好，修改后将在 PC、移动端与客户端实时生效", "跨端同步任務清單與全域圓角偏好，修改後將在 PC、行動端與客戶端即時生效", "Cross-device task retention and global corner radius preferences", "タスク保持時間と全体角丸設定を端末間でリアルタイム同期", "Görev saklama süresi ve genel köşe yarıçapı tercihlerini cihazlar arası eşitle"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M9 3v18"/><path d="M9 12h12"/></svg>`
+          },
+          {
             id: "system",
             label: pick("提醒与文件限制", "提醒與檔案限制", "Alerts & File Limits", "通知とファイル制限", "Uyarılar ve Dosya Sınırları"),
             sub: pick("浏览器实时提醒、系统通知与文件在线预览/下载上限", "瀏覽器即時提醒、系統通知與檔案線上預覽/下載上限", "Browser real-time alerts, chime & gateway file size limits", "ブラウザ通知・サウンド・ファイルプレビュー／ダウンロード上限", "Canlı tarayıcı uyarıları, ses ve dosya boyut sınırları"),
@@ -6032,7 +7057,6 @@
         </div>
         <div class="mgy-sc-sidebar-foot">
           <span data-ck-ver>Gateway</span>
-          <a href="/pwa" style="color:var(--mgy-ink-2);text-decoration:none;font-weight:500;">${esc(pick("打开 PWA ↗", "開啟 PWA ↗", "Open PWA ↗", "PWA を開く ↗", "PWA'yı Aç ↗"))}</a>
         </div>
       </aside>
       <section class="mgy-sc-main">
@@ -6163,8 +7187,14 @@
     const busy = tab === "accounts" ? cockpitState.loadingQuotas : (tab === "tokens" ? cockpitState.loadingTokens : false);
     const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
 
+    if (tab !== "appearance" && typeof window.__mgyUnmountAngeSettingsTab === "function") {
+      try { window.__mgyUnmountAngeSettingsTab(); } catch (_) {}
+    }
+
     let bodyHtml = "";
-    if (tab === "system") {
+    if (tab === "appearance") {
+      bodyHtml = `<div id="mgy-sc-ange-mount"></div>`;
+    } else if (tab === "system") {
       bodyHtml = buildNotificationControlsHtml(true) + renderFileLimitsCardHtml();
     } else if (tab === "ai" || tab === "ai_logs") {
       bodyHtml = `<div id="mgy-sc-ai-mount"></div>`;
@@ -6186,6 +7216,9 @@
       } else {
         const confirmLbl = pick("确认切号", "確認切號", "Confirm", "確定", "Onayla");
         const cancelLbl = pick("取消", "取消", "Cancel", "キャンセル", "İptal");
+        const hasAnyTok = allAccs.some((a) =>
+          [a.gemini_5h, a.gemini_weekly, a.claude_5h, a.claude_weekly].some((b) => b && b.est_total_tokens > 0)
+        );
         bodyHtml = allAccs.map((acc) => {
           const isCur = !!acc.is_current;
           const pace = calcWeeklyPaceBadge(acc.gemini_weekly);
@@ -6215,14 +7248,14 @@
               </div>
               <div style="display:flex;flex-direction:column;gap:8px;">
                 <div style="font-size:var(--mgy-fs-xs);font-weight:600;color:var(--mgy-ink-2);">Gemini</div>
-                ${renderAccountBucketRow(T.w5h, acc.gemini_5h)}
-                ${renderAccountBucketRow(T.wWeek, acc.gemini_weekly)}
+                ${renderAccountBucketRow(T.w5h, acc.gemini_5h, hasAnyTok)}
+                ${renderAccountBucketRow(T.wWeek, acc.gemini_weekly, hasAnyTok)}
               </div>
               ${(acc.claude_5h || acc.claude_weekly) ? `
                 <div style="display:flex;flex-direction:column;gap:8px;">
                   <div style="font-size:var(--mgy-fs-xs);font-weight:600;color:var(--mgy-ink-2);">Claude / GPT</div>
-                  ${renderAccountBucketRow(T.w5h, acc.claude_5h)}
-                  ${renderAccountBucketRow(T.wWeek, acc.claude_weekly)}
+                  ${renderAccountBucketRow(T.w5h, acc.claude_5h, hasAnyTok)}
+                  ${renderAccountBucketRow(T.wWeek, acc.claude_weekly, hasAnyTok)}
                 </div>
               ` : ""}
               ${renderBankedResetsRow(acc)}
@@ -6317,7 +7350,12 @@
     bodyEl.innerHTML = bodyHtml;
     bodyEl.scrollTop = prevScroll;
 
-    if (tab === "ai" || tab === "ai_logs") {
+    if (tab === "appearance") {
+      const mountEl = bodyEl.querySelector("#mgy-sc-ange-mount");
+      if (mountEl && typeof window.__mgyMountAngeSettingsTab === "function") {
+        window.__mgyMountAngeSettingsTab(mountEl);
+      }
+    } else if (tab === "ai" || tab === "ai_logs") {
       const mountEl = bodyEl.querySelector("#mgy-sc-ai-mount");
       if (mountEl && typeof window.__mgyMountAIAssistTab === "function") {
         window.__mgyMountAIAssistTab(mountEl, tab === "ai_logs" ? "logs" : "settings");
@@ -6640,10 +7678,18 @@
     if (!item || typeof item !== "object") return "done";
     const st = String(item.status || "").toUpperCase();
     const isRunning =
-      st === "CASCADE_RUN_STATUS_RUNNING" ||
-      st === "CASCADE_RUN_STATUS_TASK_RUNNING" ||
-      Boolean(item.hasRunningSubagents) ||
-      Number(item.swarmWorkingCount || 0) > 0;
+      !item.killed &&
+      !item.hasError && (
+        st === "CASCADE_RUN_STATUS_RUNNING" ||
+        st === "CASCADE_RUN_STATUS_BUSY" ||
+        st === "CASCADE_RUN_STATUS_TASK_RUNNING" ||
+        st === "CASCADE_RUN_STATUS_CANCELING" ||
+        Boolean(item.hasRunningTasks) ||
+        Boolean(item.hasRunningSubagents) ||
+        Number(item.backgroundTaskCount || 0) > 0 ||
+        Boolean(item.notFullyIdle) ||
+        Number(item.swarmWorkingCount || 0) > 0
+      );
     if (isRunning) {
       return "running";
     }
@@ -6772,6 +7818,7 @@
       sidebarStatusState.lastEtag = "";
       sidebarStatusState.lastFetchedAt = Date.now();
       renderSidebarStatusUI();
+      renderMainFloatingComposerPill();
     }
     return true;
   }
@@ -6815,6 +7862,7 @@
       sidebarStatusState.trajectories = next;
       sidebarStatusState.lastFetchedAt = Date.now();
       renderSidebarStatusUI();
+      renderMainFloatingComposerPill();
     } catch (_) {
     } finally {
       sidebarStatusState.inFlight = false;
@@ -7357,6 +8405,7 @@
       domSyncScheduled = false;
       mountSidebarButtons();
       renderSidebarStatusUI();
+      renderMainFullscreenButton();
       scrubNativeTitles(document);
       if (location.pathname !== lastPath) {
         lastPath = location.pathname;
@@ -7383,6 +8432,7 @@
     installOverlayScrollbarGuard();
     mountSidebarButtons();
     renderSidebarStatusUI();
+    renderMainFullscreenButton();
     lastPath = location.pathname;
     lastMetaPollAt = Date.now();
     fetchActiveSessionMeta(true);
@@ -7412,6 +8462,7 @@
     });
 
     window.addEventListener("resize", () => {
+      renderMainFullscreenButton();
       if (sessionState.outlineOpen) renderOutlinePopover();
       if (sessionState.ctxPopoverOpen) renderContextPopover();
       const liveModal = getLiveCockpitModal();
@@ -7419,21 +8470,136 @@
       renderSidebarStatusUI();
     }, { passive: true });
 
-    document.addEventListener("click", (ev) => {
+    document.addEventListener("pointerdown", (ev) => {
+      if (ev && ev.isPrimary === false) return;
+      if (desktopDismissShield && (desktopDismissShield.ended || Date.now() > desktopDismissShield.until)) {
+        desktopDismissShield = null;
+      }
+      desktopShieldSeq += 1;
       const t = ev.target;
-      if (sessionState.ctxPopoverOpen && t && !t.closest("#mgy-ctx-popover") && !t.closest("#mgy-composer-ctx-btn")) {
+      if (mainFullscreenState.active && mainFullscreenState.composerExpanded) {
+        mainFullscreenState.outsidePointerDown = !isTargetInsideExpandedComposerSystem(t);
+      } else {
+        mainFullscreenState.outsidePointerDown = false;
+      }
+      let closedAny = false;
+      if (sessionState.ctxPopoverOpen && t && !t.closest("#mgy-ctx-popover")) {
         sessionState.ctxPopoverOpen = false;
         renderComposerContextButton();
         renderContextPopover();
+        closedAny = true;
       }
-      if (sessionState.outlineOpen && t && !t.closest("#mgy-outline-popover") && !t.closest("#mgy-tb-outline")) {
+      if (sessionState.outlineOpen && t && !t.closest("#mgy-outline-popover")) {
         sessionState.outlineOpen = false;
         renderTitlebarTurnNav();
         renderOutlinePopover();
+        closedAny = true;
       }
-    });
+      if (closedAny) {
+        armDesktopDismissShield(ev, { ended: false });
+      }
+    }, true);
+
+    document.addEventListener("mousedown", (ev) => {
+      if (!isDesktopShieldActive()) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+    }, true);
+
+    const swallowDesktopGestureEnd = (ev) => {
+      if (!isDesktopShieldActive()) return;
+      desktopDismissShield.ended = true;
+      desktopDismissShield.until = Date.now() + 420;
+      if (ev.cancelable !== false) ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+    };
+    document.addEventListener("pointerup", swallowDesktopGestureEnd, true);
+    document.addEventListener("mouseup", swallowDesktopGestureEnd, true);
+    document.addEventListener("touchend", swallowDesktopGestureEnd, { capture: true, passive: false });
+
+    document.addEventListener("click", (ev) => {
+      if (isDesktopShieldActive()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        desktopDismissShield = null;
+        return;
+      }
+      const t = ev.target;
+      if (mainFullscreenState.active && t && t.closest) {
+        const auxToggle = t.closest('[data-testid="toggle-aux-sidebar"]');
+        if (auxToggle) {
+          const revealDocked = mainFullscreenState.auxWasOpenOnEnter;
+          setMainPaneMaximized(false);
+          if (revealDocked) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.stopImmediatePropagation();
+          }
+          return;
+        }
+        const toolbarBtn = t.closest('[data-testid="pane-titlebar-toolbar"] button');
+        if (toolbarBtn && toolbarBtn.id !== "mgy-main-fullscreen-btn" && !toolbarBtn.closest('[data-mgy-ai-ui="1"]')) {
+          const lbl = String(toolbarBtn.getAttribute("aria-label") || toolbarBtn.getAttribute("data-mgy-tip") || "");
+          if (/概览|概覽|overview|概要|genel|artifacts|产物|產物/i.test(lbl)) {
+            setMainPaneMaximized(false);
+          }
+        }
+        if (mainFullscreenState.composerExpanded) {
+          const sendBtn = t.closest('[data-testid="agent-input-box"] .agy-send-button');
+          if (sendBtn && !sendBtn.disabled) {
+            setTimeout(() => {
+              if (mainFullscreenState.active && mainFullscreenState.composerExpanded) {
+                const m = readMainComposerLiveMeta();
+                if (!m.draft && m.attachments === 0) setMainComposerExpanded(false);
+              }
+            }, 260);
+          } else if (mainFullscreenState.outsidePointerDown && !isTargetInsideExpandedComposerSystem(t)) {
+            mainFullscreenState.outsidePointerDown = false;
+            const sel = window.getSelection ? window.getSelection() : null;
+            if (!sel || sel.isCollapsed) {
+              setMainComposerExpanded(false);
+            }
+          }
+        }
+      }
+      let closedAny = false;
+      if (sessionState.ctxPopoverOpen && t && !t.closest("#mgy-ctx-popover")) {
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+        closedAny = true;
+      }
+      if (sessionState.outlineOpen && t && !t.closest("#mgy-outline-popover")) {
+        sessionState.outlineOpen = false;
+        renderTitlebarTurnNav();
+        renderOutlinePopover();
+        closedAny = true;
+      }
+      if (closedAny) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+      }
+    }, true);
 
     document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.isComposing && ev.keyCode !== 229) {
+        if (mainFullscreenState.active && mainFullscreenState.composerExpanded && ev.target && ev.target.closest && ev.target.closest('[data-testid="agent-input-box"]')) {
+          const ed = ev.target.closest('[contenteditable="true"]');
+          if (!ed || ed.getAttribute("aria-expanded") !== "true") {
+            setTimeout(() => {
+              if (mainFullscreenState.active && mainFullscreenState.composerExpanded) {
+                const m = readMainComposerLiveMeta();
+                if (!m.draft && m.attachments === 0) setMainComposerExpanded(false);
+              }
+            }, 260);
+          }
+        }
+        return;
+      }
       if (ev.key !== "Escape") return;
       hideGlobalTooltip();
       if (activeCustomSelect) {
@@ -7458,10 +8624,21 @@
         if (liveModal && cockpitState.tab === "accounts") renderCockpitBody(liveModal, { resetScroll: false });
         return;
       }
+      if (document.getElementById("mgy-ange-dismiss-popover")) {
+        return;
+      }
       const bd = document.getElementById("mgy-pt-backdrop");
       if (bd) {
         closeCockpitModal();
         return;
+      }
+      if (mainFullscreenState.active && mainFullscreenState.composerExpanded && !ev.isComposing && ev.keyCode !== 229) {
+        const box = getMainConversationComposerBox();
+        const ed = box && box.querySelector('[contenteditable="true"]');
+        if (!ed || ed.getAttribute("aria-expanded") !== "true") {
+          setMainComposerExpanded(false);
+          return;
+        }
       }
       if (sidebarStatusState.filter !== "all") {
         setSidebarFilter("all");
@@ -7488,10 +8665,13 @@
       }
       if (!sawExternal) return;
       // Mount the composer context skeleton & turn nav synchronously before browser paint so controls never jump
+      if (!document.getElementById("mgy-main-fullscreen-btn") && document.querySelector(".agy-inset-shell [data-main-content-header] [data-testid=\"pane-titlebar-toolbar\"]")) {
+        renderMainFullscreenButton();
+      }
       if (!document.getElementById("mgy-composer-ctx-btn") && getActiveCascadeId()) {
         renderComposerContextButton();
       }
-      if (!document.getElementById("mgy-titlebar-turn-group") && getActiveCascadeId() && sessionState.totalTurns > 0) {
+      if (!document.getElementById("mgy-titlebar-turn-group") && getActiveCascadeId()) {
         renderTitlebarTurnNav();
       }
       onDomActivity();
@@ -7505,7 +8685,7 @@
         fetchSidebarTrajectories(false);
       }
       if (!getActiveCascadeId()) return;
-      const isIdle = !sessionState.status || sessionState.status.includes("IDLE");
+      const isIdle = (!sessionState.status || sessionState.status.includes("IDLE")) && !sessionState.hasRunningTasks && !sessionState.hasRunningSubagents;
       if (wsHealthy && isIdle) return;
       if (Date.now() - lastMetaPollAt >= 8000) {
         lastMetaPollAt = Date.now();

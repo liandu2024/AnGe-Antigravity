@@ -166,7 +166,7 @@ func TestUnauthorizedAPIRejected(t *testing.T) {
 func TestStaticWebAssetsAccessible(t *testing.T) {
 	router := setupTestRouter(t)
 
-	for _, p := range []string{"/", "/js/core.js", "/js/cockpit.js", "/style.css", "/manifest.json", "/favicon.ico"} {
+	for _, p := range []string{"/js/e2ee.js", "/sw.js", "/manifest.json", "/manifest-en.json", "/manifest-desktop.json", "/favicon.ico", "/icons/icon-192.png"} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, req)
@@ -174,94 +174,6 @@ func TestStaticWebAssetsAccessible(t *testing.T) {
 		if rr.Code != http.StatusOK {
 			t.Errorf("expected 200 for %s, got %d", p, rr.Code)
 		}
-	}
-}
-
-func TestDetermineViewMode(t *testing.T) {
-	tests := []struct {
-		name       string
-		url        string
-		userAgent  string
-		cookie     *http.Cookie
-		expectMode string
-	}{
-		{
-			name:       "PC Mac Chrome default",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-			expectMode: "desktop",
-		},
-		{
-			name:       "PC Windows Edge default",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
-			expectMode: "desktop",
-		},
-		{
-			name:       "PC Linux Firefox default",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/119.0",
-			expectMode: "desktop",
-		},
-		{
-			name:       "iPhone Safari -> PWA",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-			expectMode: "pwa",
-		},
-		{
-			name:       "iPad Safari -> PWA",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (iPad; CPU OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1",
-			expectMode: "pwa",
-		},
-		{
-			name:       "Android Phone -> PWA",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-			expectMode: "pwa",
-		},
-		{
-			name:       "Android Tablet -> PWA",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (Linux; Android 13; SM-X900) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-			expectMode: "pwa",
-		},
-		{
-			name:       "Query override view=desktop on mobile",
-			url:        "http://localhost:58900/?view=desktop",
-			userAgent:  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-			expectMode: "desktop",
-		},
-		{
-			name:       "Query override view=pwa on desktop",
-			url:        "http://localhost:58900/?view=pwa",
-			userAgent:  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-			expectMode: "pwa",
-		},
-		{
-			name:       "Cookie override desktop",
-			url:        "http://localhost:58900/",
-			userAgent:  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-			cookie:     &http.Cookie{Name: "agy_view_mode", Value: "desktop"},
-			expectMode: "desktop",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
-			if tc.userAgent != "" {
-				req.Header.Set("User-Agent", tc.userAgent)
-			}
-			if tc.cookie != nil {
-				req.AddCookie(tc.cookie)
-			}
-			actual := determineViewMode(req)
-			if actual != tc.expectMode {
-				t.Errorf("expected view mode %q, got %q", tc.expectMode, actual)
-			}
-		})
 	}
 }
 
@@ -291,9 +203,8 @@ func (s *stubMatrixDiscoverer) emit(info inspector.InstanceInfo) {
 	}
 }
 
-// TestRootRouteThreeModeMatrix verifies end-to-end `/` adaptive view routing across Desktop,
-// IDE, and agy CLI upstreams (including fb:wechat:20261203-desktop-web-cli-history: PC browsers
-// opening `/` on agy CLI default to PWA so CLI-originated history conversations stay visible).
+// TestRootRouteThreeModeMatrix verifies end-to-end unified `/` workbench routing across Desktop,
+// IDE, and agy CLI upstreams for both PC and mobile clients, plus legacy /pwa redirect & AnGe-Gravity manifests.
 func TestRootRouteThreeModeMatrix(t *testing.T) {
 	proxy.ClearDesktopStaticCache()
 	t.Cleanup(proxy.ClearDesktopStaticCache)
@@ -334,10 +245,9 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 	const mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
 
 	modes := []struct {
-		name           string
-		info           inspector.InstanceInfo
-		upstreamCode   int
-		wantDefaultPWA bool
+		name         string
+		info         inspector.InstanceInfo
+		upstreamCode int
 	}{
 		{
 			name: "Desktop",
@@ -345,8 +255,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 				PID: 9101, Port: lsPort, CSRFToken: "tok-desktop", IsHealthy: true,
 				Version: "2.36.0", AppDataDir: filepath.Join(tmpDir, ".gemini", "antigravity"), IsCLI: false,
 			},
-			upstreamCode:   http.StatusOK,
-			wantDefaultPWA: false,
+			upstreamCode: http.StatusOK,
 		},
 		{
 			name: "IDE",
@@ -354,8 +263,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 				PID: 9102, Port: lsPort, CSRFToken: "tok-ide", IsHealthy: true,
 				Version: "2.36.0", AppDataDir: filepath.Join(tmpDir, ".gemini", "antigravity"), IsCLI: false,
 			},
-			upstreamCode:   http.StatusOK,
-			wantDefaultPWA: false,
+			upstreamCode: http.StatusOK,
 		},
 		{
 			name: "agy CLI",
@@ -363,8 +271,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 				PID: 9103, Port: lsPort, CSRFToken: "tok-cli", IsHealthy: true,
 				Version: "1.5.22", AppDataDir: filepath.Join(tmpDir, ".gemini", "antigravity-cli"), IsCLI: true,
 			},
-			upstreamCode:   http.StatusOK,
-			wantDefaultPWA: true,
+			upstreamCode: http.StatusOK,
 		},
 	}
 
@@ -374,62 +281,90 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 			indexStatus = tc.upstreamCode
 			disc.emit(tc.info)
 
-			// 1. PC browser hitting GET / without explicit view override
+			// 1. PC browser hitting GET / receives unified workbench
 			reqPC := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 			reqPC.RemoteAddr = "127.0.0.1:50001"
 			reqPC.Header.Set("User-Agent", pcUA)
 			rrPC := httptest.NewRecorder()
 			router.ServeHTTP(rrPC, reqPC)
-			if rrPC.Code != http.StatusOK {
+			if rrPC.Code != http.StatusOK || !strings.Contains(rrPC.Body.String(), "/gateway/desktop-bundle.js") {
 				t.Fatalf("PC GET / status = %d body=%s", rrPC.Code, rrPC.Body.String())
 			}
-			body := rrPC.Body.String()
-			isDesktopWorkbench := strings.Contains(body, "/gateway/desktop-bundle.js")
-			isPWA := strings.Contains(body, "/js/init.js")
-			if tc.wantDefaultPWA {
-				if !isPWA || isDesktopWorkbench {
-					t.Fatalf("expected agy CLI default PC GET / to serve PWA, got desktop=%v pwa=%v", isDesktopWorkbench, isPWA)
-				}
-			} else {
-				if !isDesktopWorkbench {
-					t.Fatalf("expected %s default PC GET / to serve Desktop Workbench, got pwa=%v", tc.name, isPWA)
-				}
-			}
 
-			// 2. Mobile browser hitting GET / always receives PWA
+			// 2. Mobile browser hitting GET / also receives unified workbench
 			reqMob := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 			reqMob.RemoteAddr = "127.0.0.1:50002"
 			reqMob.Header.Set("User-Agent", mobileUA)
 			rrMob := httptest.NewRecorder()
 			router.ServeHTTP(rrMob, reqMob)
-			if rrMob.Code != http.StatusOK || !strings.Contains(rrMob.Body.String(), "/js/init.js") {
-				t.Fatalf("expected mobile GET / to serve PWA, status=%d", rrMob.Code)
+			if rrMob.Code != http.StatusOK || !strings.Contains(rrMob.Body.String(), "/gateway/desktop-bundle.js") {
+				t.Fatalf("expected mobile GET / to serve unified workbench, status=%d", rrMob.Code)
 			}
 
-			// 3. Explicit ?view=desktop under agy CLI honors override when upstream serves 200,
-			//    and cleanly redirects 302 -> /?view=pwa when upstream returns 404.
+			// 3. When upstream returns 404 for workbench HTML, respond 503 cleanly instead of looping to /?view=pwa
 			if tc.info.IsCLI {
-				reqForceDesk := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/?view=desktop", nil)
-				reqForceDesk.RemoteAddr = "127.0.0.1:50003"
-				reqForceDesk.Header.Set("User-Agent", pcUA)
-				rrForceDesk := httptest.NewRecorder()
-				router.ServeHTTP(rrForceDesk, reqForceDesk)
-				if rrForceDesk.Code != http.StatusOK || !strings.Contains(rrForceDesk.Body.String(), "/gateway/desktop-bundle.js") {
-					t.Fatalf("explicit ?view=desktop on CLI with 200 upstream should serve Workbench, status=%d", rrForceDesk.Code)
-				}
-
 				proxy.ClearDesktopStaticCache()
 				indexStatus = http.StatusNotFound
-				reqMissingWB := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/?view=desktop", nil)
+				reqMissingWB := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 				reqMissingWB.RemoteAddr = "127.0.0.1:50004"
 				reqMissingWB.Header.Set("User-Agent", pcUA)
 				rrMissingWB := httptest.NewRecorder()
 				router.ServeHTTP(rrMissingWB, reqMissingWB)
-				if rrMissingWB.Code != http.StatusFound || rrMissingWB.Header().Get("Location") != "/?view=pwa" {
-					t.Fatalf("explicit ?view=desktop on CLI with 404 upstream should redirect to /?view=pwa, got %d loc=%q", rrMissingWB.Code, rrMissingWB.Header().Get("Location"))
+				if rrMissingWB.Code != http.StatusServiceUnavailable {
+					t.Fatalf("CLI with 404 upstream workbench should return 503, got %d loc=%q", rrMissingWB.Code, rrMissingWB.Header().Get("Location"))
 				}
 			}
 		})
+	}
+
+	// 4. Unified Home Screen Web App ("AnGe-Gravity") + legacy /pwa & /desktop compatibility
+	proxy.ClearDesktopStaticCache()
+	indexStatus = http.StatusOK
+	disc.emit(modes[0].info)
+
+	reqMobRoot := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/desktop", nil)
+	reqMobRoot.RemoteAddr = "127.0.0.1:50010"
+	reqMobRoot.Header.Set("User-Agent", mobileUA)
+	reqMobRoot.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	rrMobRoot := httptest.NewRecorder()
+	router.ServeHTTP(rrMobRoot, reqMobRoot)
+	if rrMobRoot.Code != http.StatusOK ||
+		!strings.Contains(rrMobRoot.Body.String(), `/manifest.json?v=7`) ||
+		!strings.Contains(rrMobRoot.Body.String(), `<meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />`) ||
+		strings.Contains(rrMobRoot.Body.String(), `AnGe-Gravity Native`) {
+		t.Fatalf("GET /desktop must serve unified AnGe-Gravity HTML with /manifest.json?v=7, status=%d", rrMobRoot.Code)
+	}
+
+	reqMobConvo := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/c/conv-1", nil)
+	reqMobConvo.RemoteAddr = "127.0.0.1:50011"
+	reqMobConvo.Header.Set("User-Agent", mobileUA)
+	rrMobConvo := httptest.NewRecorder()
+	router.ServeHTTP(rrMobConvo, reqMobConvo)
+	if rrMobConvo.Code != http.StatusOK || !strings.Contains(rrMobConvo.Body.String(), "/gateway/desktop-bundle.js") {
+		t.Fatalf("iPhone GET /c/conv-1 must serve unified workbench, status=%d", rrMobConvo.Code)
+	}
+
+	reqLegacyPWA := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/pwa", nil)
+	reqLegacyPWA.RemoteAddr = "127.0.0.1:50012"
+	reqLegacyPWA.Header.Set("User-Agent", pcUA)
+	rrLegacyPWA := httptest.NewRecorder()
+	router.ServeHTTP(rrLegacyPWA, reqLegacyPWA)
+	if rrLegacyPWA.Code != http.StatusFound || rrLegacyPWA.Header().Get("Location") != "/" {
+		t.Fatalf("legacy GET /pwa must redirect 302 -> /, got status=%d loc=%q", rrLegacyPWA.Code, rrLegacyPWA.Header().Get("Location"))
+	}
+
+	for _, mfPath := range []string{"/manifest.json?v=7", "/manifest-desktop.json?v=6"} {
+		reqMf := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900"+mfPath, nil)
+		reqMf.RemoteAddr = "127.0.0.1:50013"
+		rrMf := httptest.NewRecorder()
+		router.ServeHTTP(rrMf, reqMf)
+		if rrMf.Code != http.StatusOK ||
+			!strings.Contains(rrMf.Body.String(), `"start_url": "/"`) ||
+			!strings.Contains(rrMf.Body.String(), `"name": "AnGe-Gravity"`) ||
+			!strings.Contains(rrMf.Body.String(), `"short_name": "AnGe-Gravity"`) ||
+			strings.Contains(rrMf.Body.String(), `AnGe-Gravity Native`) {
+			t.Fatalf("GET %s failed: status=%d body=%s", mfPath, rrMf.Code, rrMf.Body.String())
+		}
 	}
 }
 

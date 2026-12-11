@@ -571,7 +571,7 @@ func TestRelayGuardMiddleware_DisableWebOption(t *testing.T) {
 	guarded := RelayGuardMiddlewareWithOptions(inner, RelayGuardOptions{DisableWeb: true})
 
 	// Static Web/PWA assets must be blocked with 403 over relay when DisableWeb=true
-	for _, path := range []string{"/", "/index.html", "/js/e2ee.js", "/sw.js", "/manifest.json"} {
+	for _, path := range []string{"/", "/index.html", "/js/e2ee.js", "/sw.js", "/manifest.json", "/manifest-desktop.json", "/manifest-desktop-en.json"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req = req.WithContext(WithRelayTransport(req.Context()))
 		rr := httptest.NewRecorder()

@@ -92,9 +92,10 @@ const (
 // IsWhitelistedPath checks if a request path should bypass authentication.
 func IsWhitelistedPath(path string) bool {
 	// Root and standard static web files
-	if path == "/" || path == "/index.html" || path == "/desktop" || path == "/pwa" || path == "/onboarding" || path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
-		path == "/sw.js" || path == "/style.css" || path == "/antigravity-parity.css" || strings.HasPrefix(path, "/js/") ||
-		path == "/mermaid.min.js" || path == "/favicon.ico" ||
+	if path == "/" || path == "/index.html" || path == "/desktop" || path == "/desktop/" || path == "/pwa" || path == "/pwa/" || path == "/onboarding" ||
+		path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
+		path == "/manifest-desktop.json" || path == "/manifest-desktop-en.json" || path == "/manifest-desktop-ja.json" || path == "/manifest-desktop-zh-hant.json" || path == "/manifest-desktop-tr.json" ||
+		path == "/sw.js" || strings.HasPrefix(path, "/js/") || path == "/favicon.ico" ||
 		strings.HasPrefix(path, "/c/") || path == "/history" {
 		return true
 	}

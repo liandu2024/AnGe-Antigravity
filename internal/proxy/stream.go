@@ -673,9 +673,34 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 			}
 			details.BranchOrigin = &originCopy
 		}
-		if details.BranchOrigin == nil || !details.BranchOrigin.IsSideQuestion {
-			details.SideQuestions = p.buildSideQuestionCardsForLang(r.Context(), cascadeID, details.AllMessages, port, token, streamUILang)
+		var (
+			auxWG         sync.WaitGroup
+			sideQuestions []SideQuestionCardItem
+			livePending   []QueuedMessageItem
+			genMeta       *ContextMeterItem
+		)
+		wantSideQuestions := details.BranchOrigin == nil || !details.BranchOrigin.IsSideQuestion
+		wantPending := firstPush || details.Status == "CASCADE_RUN_STATUS_RUNNING" || len(details.QueuedMessages) > 0 || prevQueuedCount > 0
+		if wantSideQuestions {
+			auxWG.Add(1)
+			go func() {
+				defer auxWG.Done()
+				sideQuestions = p.buildSideQuestionCardsForLang(r.Context(), cascadeID, details.AllMessages, port, token, streamUILang)
+			}()
 		}
+		if wantPending {
+			auxWG.Add(1)
+			go func() {
+				defer auxWG.Done()
+				livePending = p.GetCachedOrFetchPendingMessages(cascadeID, port, token)
+			}()
+		}
+		auxWG.Add(1)
+		go func() {
+			defer auxWG.Done()
+			genMeta = p.fetchUpstreamGeneratorMetadata(cascadeID, port, token)
+		}()
+
 		if details.Title != "" && !isUntitledPlaceholderTitle(details.Title) {
 			cachedStreamTitle = details.Title
 		} else if cachedStreamTitle != "" && !isUntitledPlaceholderTitle(cachedStreamTitle) {
@@ -687,12 +712,15 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 				cachedStreamTitle = t
 			}
 		}
+
+		auxWG.Wait()
+		if wantSideQuestions {
+			details.SideQuestions = sideQuestions
+		}
 		fetchedLivePending := false
-		if firstPush || details.Status == "CASCADE_RUN_STATUS_RUNNING" || len(details.QueuedMessages) > 0 || prevQueuedCount > 0 {
-			if qm := p.GetCachedOrFetchPendingMessages(cascadeID, port, token); qm != nil {
-				details.QueuedMessages = qm
-				fetchedLivePending = true
-			}
+		if wantPending && livePending != nil {
+			details.QueuedMessages = livePending
+			fetchedLivePending = true
 		}
 		if details.QueuedMessages == nil {
 			details.QueuedMessages = []QueuedMessageItem{}
@@ -701,7 +729,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 		}
 		details.ContextMeter = applyTrajectoryContextEnrichmentForLang(
 			withLastActivityAt(
-				p.fetchUpstreamGeneratorMetadata(cascadeID, port, token),
+				genMeta,
 				extractLastActivityAt(rawResp.Trajectory.Steps),
 			),
 			rawResp.Trajectory.Steps,

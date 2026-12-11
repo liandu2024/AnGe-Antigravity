@@ -221,8 +221,15 @@ func truncateToMaxRunes(raw string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
 }
 
+var reCapitalizedProseLabel = regexp.MustCompile(`^(?:[A-Z][a-z]{2,}(?:-[a-z]{2,})*[:;!?]?|[A-Z]{3,12}:)$`)
+
 func looksLikeBareCodeToken(t string) bool {
 	if strings.ContainsAny(t, " \t\r\n") {
+		return false
+	}
+	// Capitalized single-word or hyphenated prose labels (e.g. "Behavior:", "Trade-offs:", "Summary:")
+	// commonly appear inside <strong> tags in Markdown artifacts and are natural language, not code tokens.
+	if reCapitalizedProseLabel.MatchString(t) {
 		return false
 	}
 	lower := strings.ToLower(t)
@@ -758,9 +765,11 @@ func (p *Proxy) HandleAIAssistTranslate(w http.ResponseWriter, r *http.Request) 
 		disabledReason = "swarmTranslateEnabled=false"
 	}
 	// Strict server-side gate: when the feature is disabled, perform zero model calls
-	// (req.Force only bypasses failBackoff, except explicit settings connectivity probes).
+	// (req.Force only bypasses failBackoff, except explicit settings connectivity probes
+	// and explicit manual Artifact document translation clicks).
 	isSettingsTest := sourceModule == "desktop.settings_test" || sourceModule == "web.settings_test" || sourceModule == "ios.settings_test"
-	if !featureEnabled && !(req.Force && isSettingsTest) {
+	isManualArtifact := (sourceModule == "desktop.artifact_view" || sourceModule == "web.artifact_view") && kindSummary == "artifact"
+	if !featureEnabled && !(req.Force && (isSettingsTest || isManualArtifact)) {
 		p.recordTranslationLog(TranslationLogEntry{
 			Client:     clientTag,
 			Module:     sourceModule,

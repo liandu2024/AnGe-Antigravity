@@ -277,6 +277,85 @@ func appendNormalizedContextItems(rawMap map[string]interface{}) bool {
 	return true
 }
 
+// normalizeArtifactComments converts legacy protobuf-es JS oneof wrappers
+// (`scope: { case: "fullFile", value: {} }`) and numeric approvalStatus values
+// into canonical ProtoJSON wire format (`fullFile: {}`, `approvalStatus: "ARTIFACT_APPROVAL_STATUS_APPROVED"`)
+// expected by LanguageServer's SendUserCascadeMessage handler.
+func normalizeArtifactComments(rawMap map[string]interface{}) bool {
+	comments, ok := rawMap["artifactComments"].([]interface{})
+	if !ok || len(comments) == 0 {
+		return false
+	}
+	changed := false
+	for _, entry := range comments {
+		ac, ok := entry.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if uri, ok := ac["artifactUri"].(string); ok {
+			trimmed := strings.TrimSpace(uri)
+			if strings.HasPrefix(trimmed, "/") {
+				ac["artifactUri"] = filePathToURI(trimmed)
+				changed = true
+			}
+		}
+		if scopeObj, hasScope := ac["scope"].(map[string]interface{}); hasScope {
+			caseName, _ := scopeObj["case"].(string)
+			val := scopeObj["value"]
+			delete(ac, "scope")
+			switch caseName {
+			case "fullFile", "full_file":
+				if valMap, ok := val.(map[string]interface{}); ok && valMap != nil {
+					ac["fullFile"] = valMap
+				} else {
+					ac["fullFile"] = map[string]interface{}{}
+				}
+			case "selections":
+				if val != nil {
+					ac["selections"] = val
+				}
+			default:
+				if _, hasFF := ac["fullFile"]; !hasFF {
+					if _, hasSel := ac["selections"]; !hasSel {
+						ac["fullFile"] = map[string]interface{}{}
+					}
+				}
+			}
+			changed = true
+		}
+		switch st := ac["approvalStatus"].(type) {
+		case float64:
+			switch int(st) {
+			case 1:
+				ac["approvalStatus"] = "ARTIFACT_APPROVAL_STATUS_APPROVED"
+				changed = true
+			case 2:
+				ac["approvalStatus"] = "ARTIFACT_APPROVAL_STATUS_REQUESTED_CHANGES"
+				changed = true
+			}
+		case int:
+			switch st {
+			case 1:
+				ac["approvalStatus"] = "ARTIFACT_APPROVAL_STATUS_APPROVED"
+				changed = true
+			case 2:
+				ac["approvalStatus"] = "ARTIFACT_APPROVAL_STATUS_REQUESTED_CHANGES"
+				changed = true
+			}
+		}
+		// Ensure full-file approval comments always carry the fullFile oneof target.
+		if stStr, ok := ac["approvalStatus"].(string); ok && stStr == "ARTIFACT_APPROVAL_STATUS_APPROVED" {
+			_, hasFF := ac["fullFile"]
+			_, hasSel := ac["selections"]
+			if !hasFF && !hasSel {
+				ac["fullFile"] = map[string]interface{}{}
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
 // compactMentionSnippet flattens markdown/multiline rule or plugin text into a crisp single-line preview.
 func compactMentionSnippet(raw string, maxRunes int) string {
 	s := strings.TrimSpace(raw)

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"unicode"
@@ -365,6 +366,12 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 		if !strings.Contains(html, `.surface-composer:not(.agy-floating-composer-pill) > .surface-composer-card > .relative.w-full > .border-b.border-border:has([data-testid="input-attachment"])`) {
 			t.Fatalf("HandleDesktopIndex(%s) missing symmetric attachment preview bar inset rule", tc.lang)
 		}
+		if !strings.Contains(html, `.surface-composer.agy-floating-composer-pill > .surface-composer-card {`) {
+			t.Fatalf("HandleDesktopIndex(%s) missing uniform 8px padding rule for floating composer pill card", tc.lang)
+		}
+		if !strings.Contains(html, `[data-testid="aux-pane-floating-composer-host"]`) {
+			t.Fatalf("HandleDesktopIndex(%s) missing hide rule for maximized file/side-panel floating composer", tc.lang)
+		}
 		for _, want := range []string{
 			`padding: 0 8px 8px !important;`,
 			`padding: 8px 0 !important;`,
@@ -378,6 +385,10 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 			`--card-gap-left: 0px !important;`,
 			`height: 44px !important;`,
 			`[data-testid="sidebar-navigation-items"]`,
+			`grid-template-columns: repeat(2, minmax(0, 1fr)) !important;`,
+			`[data-testid="automations-button"]`,
+			`[data-testid="plugins-button"]`,
+			`[data-testid="automations-shortcut"]`,
 			`padding: 8px 7px 0 8px !important;`,
 			`[data-testid="overview-panel-host"]`,
 			`--overview-panel-reserve: 0px !important;`,
@@ -389,6 +400,7 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 			`[data-testid="worked-for-collapsible"]`,
 			`[data-testid="tool-group-collapsible"]`,
 			`.inline-pill`,
+			`padding: 4px 8px 4px 4px !important;`,
 			`body [data-markdown-root] :not(pre) > code`,
 			`[data-testid="conversation-list-sidebar"][data-sidebar-scroll-container="true"]`,
 			`[data-testid="side-panel-new-tab-view"]`,
@@ -420,8 +432,16 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 			`body [data-markdown-root] pre > .md-code-surface`,
 			`[role="tooltip"]`,
 			`.settings-modal-container .max-w-2xl`,
+			`padding: 16px 16px 24px !important;`,
 			`.settings-modal-container .bg-sidebar`,
+			`padding: 16px 0 12px 0 !important;`,
+			`padding: 16px 8px 8px !important;`,
 			`.agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) > :first-child`,
+			`--sash-line-top: 44px !important;`,
+			`width: 1px !important;`,
+			`box-shadow: inset 1px 0 0 var(--sash-line) !important;`,
+			`.agy-inset-shell .agy-sheet[data-sheet-inset]:not([data-side-panel-maximized]) [data-side-panel-strip]`,
+			`padding-left: max(var(--card-gap, 8px), calc(var(--static-cluster-width, 150px) - var(--sidebar-width, 0px) + var(--card-gap, 8px))) !important;`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("HandleDesktopIndex(%s) missing unified 8px desktop rhythm rule: %q", tc.lang, want)
@@ -465,6 +485,22 @@ func TestDesktopAIAssistScriptContracts(t *testing.T) {
 		"const IS_TR = UI_LANG === \"tr\"",
 		"mgy-ai-builtin-notice",
 		"GetModelResponse",
+		// Expanded sidebar quota rows use fixed 4-column grid so bars/pct/countdown align vertically
+		"grid-template-columns: 3.3em minmax(48px, 1fr) 2.8em 4.1em;",
+		"text-align: right;",
+		// Sidebar quota card defaults to collapsed compact summary unless explicitly expanded ("0")
+		`localStorage.getItem(QUOTA_COLLAPSE_KEY) !== "0"`,
+		`catch (_) { return true; }`,
+		// PC Artifact Document View manual Translate / Original toggle button & isolated chunked state machine
+		`function mountArtifactViewTranslateButtons(`,
+		`function toggleArtifactViewTranslate(`,
+		`function restoreArtifactViewTranslation(`,
+		`function isArtifactDocAlreadyTargetLang(`,
+		`function collectArtifactViewUnits(`,
+		`data-mgy-art-tr-btn`,
+		`desktop.artifact_view`,
+		`ART_INLINE_FMT_TAGS`,
+		`RE_PROSE_LABEL_WORD`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("desktop_ai_assist.js missing expected contract %q", want)
@@ -483,5 +519,100 @@ func TestPatchDesktopSidebarSectionScroll(t *testing.T) {
 	}
 	if strings.Contains(got, `if(Ha)Ma={position:"sticky"`) {
 		t.Fatalf("sticky branch still active: %s", got)
+	}
+}
+
+func TestPatchDesktopMobileHomeComposer(t *testing.T) {
+	in := []byte(`F.createElement(L4,{conversationId:void 0,isLoading:!1,dropdownPlacement:"top-start",openConversationOptimistically:c,showBottomToolbar:!0,aboveContent:F.createElement(OKd,null),initialQuery:f})`)
+	got := string(patchDesktopMobileHomeComposer(in))
+	want := `showBottomToolbar:!0,toolbarPlacement:"top",renderToolbarLeading:__mgyV=>F.createElement(OKd,{menuSide:"top",afterProjectContent:__mgyV})`
+	if !strings.Contains(got, want) {
+		t.Fatalf("expected mobile home composer patched to top toolbar with afterProjectContent, got: %s", got)
+	}
+	if strings.Contains(got, "aboveContent:") {
+		t.Fatalf("aboveContent should be replaced by toolbarPlacement+renderToolbarLeading, got: %s", got)
+	}
+	// Already-top desktop home call must remain untouched
+	desktopIn := []byte(`showBottomToolbar:!0,toolbarPlacement:"top",renderToolbarLeading:v=>F.createElement(OKd,{menuSide:"top",afterProjectContent:v})`)
+	if string(patchDesktopMobileHomeComposer(desktopIn)) != string(desktopIn) {
+		t.Fatalf("desktop home composer should not be modified")
+	}
+}
+
+func TestPatchDesktopBaseUIAnimationAbort(t *testing.T) {
+	in := []byte(`function TF(a,b=!1){var c=FF();return DE((d,f=null)=>{function g(){Promise.all(k.getAnimations().map(m=>m.finished)).then(()=>{f?.aborted||zo.flushSync(d)}).catch(()=>{var m=k.getAnimations();!f?.aborted&&m.length>0&&m.some(n=>n.pending||n.playState!=="finished")&&g()})}c.cancel()})}`)
+	got := string(patchDesktopBaseUIAnimationAbort(in))
+	want := `Promise.all(k.getAnimations().map(m=>m.finished)).then(()=>{f?.aborted||zo.flushSync(d)}).catch(()=>{var m=k.getAnimations();f?.aborted||(m.length>0&&m.some(n=>n.pending||n.playState!=="finished")?g():zo.flushSync(d))})`
+	if !strings.Contains(got, want) {
+		t.Fatalf("expected Base UI TF animation-abort catch patched to flushSync on empty animations, got:\n%s", got)
+	}
+
+	// Execute the exact patched catch logic in Node to verify all 3 behavioral branches:
+	// (1) aborted animation + empty getAnimations() + !signal.aborted => flushSync(d) IS called
+	// (2) aborted animation + signal.aborted === true => flushSync(d) is NOT called
+	// (3) aborted animation + replacement running animation => retries g(), then flushSync(d)
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	script := `
+const assert = require("assert");
+const snippet = ` + "`" + want + "`" + `;
+async function runCase(setup) {
+  let flushCount = 0;
+  let retries = 0;
+  const zo = { flushSync(fn) { flushCount++; fn(); } };
+  const d = () => {};
+  const { k, f } = setup();
+  function g() {
+    retries++;
+    eval(snippet);
+  }
+  g();
+  await new Promise((r) => setTimeout(r, 30));
+  return { flushCount, retries };
+}
+(async () => {
+  // Case 1: OS photo picker suspends WebView -> animation rejects AbortError -> getAnimations() is empty
+  const c1 = await runCase(() => {
+    let calls = 0;
+    const anim = { finished: Promise.reject(new Error("AbortError")), pending: false, playState: "idle" };
+    return {
+      k: { getAnimations: () => (++calls === 1 ? [anim] : []) },
+      f: { aborted: false },
+    };
+  });
+  assert.strictEqual(c1.flushCount, 1, "Case 1 must unmount via flushSync when animations abort with empty list");
+  assert.strictEqual(c1.retries, 1);
+
+  // Case 2: Signal aborted (sheet reopened before close finished) => MUST NOT unmount
+  const c2 = await runCase(() => {
+    let calls = 0;
+    const anim = { finished: Promise.reject(new Error("AbortError")), pending: false, playState: "idle" };
+    return {
+      k: { getAnimations: () => (++calls === 1 ? [anim] : []) },
+      f: { aborted: true },
+    };
+  });
+  assert.strictEqual(c2.flushCount, 0, "Case 2 must not unmount when AbortSignal is aborted");
+
+  // Case 3: Replacement animation still running => retries g(), then unmounts when finished
+  const c3 = await runCase(() => {
+    let calls = 0;
+    const abortedAnim = { finished: Promise.reject(new Error("AbortError")), pending: false, playState: "idle" };
+    const nextAnim = { finished: Promise.resolve(), pending: false, playState: "running" };
+    return {
+      k: { getAnimations: () => { calls++; return calls === 1 ? [abortedAnim] : calls <= 3 ? [nextAnim] : []; } },
+      f: { aborted: false },
+    };
+  });
+  assert.strictEqual(c3.retries, 2, "Case 3 must retry g() while replacement animation is running");
+  assert.strictEqual(c3.flushCount, 1, "Case 3 must unmount once replacement animation finishes");
+  process.stdout.write("OK");
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("Base UI TF animation-abort Node verification failed: err=%v out=%s", err, string(out))
 	}
 }

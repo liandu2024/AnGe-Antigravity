@@ -2,12 +2,12 @@
   "id": "/",
   "name": "AnGe-Gravity",
   "short_name": "AnGe-Gravity",
-  "description": "AnGe-Gravity AI エージェント用ワークベンチ＆モバイルクライアント",
+  "description": "AnGe-Gravity AI エージェントワークベンチ",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#fafafa",
-  "theme_color": "#fafafa",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "lang": "ja",
   "categories": ["utilities", "productivity", "developer"],
   "icons": [
@@ -37,10 +37,10 @@
   ],
   "shortcuts": [
     {
-      "name": "新規タスク",
+      "name": "新しい会話",
       "short_name": "新規",
-      "description": "新しい AI タスクを作成して開始",
-      "url": "/?action=new",
+      "description": "AnGe-Gravity を開いて新しい会話を開始",
+      "url": "/",
       "icons": [{ "src": "/icons/icon-192.png?v=6", "sizes": "192x192" }]
     }
   ],
@@ -50,14 +50,14 @@
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "AnGe-Gravity モバイルコンソール"
+      "label": "AnGe-Gravity モバイルワークベンチ"
     },
     {
       "src": "/icons/icon-512.png?v=6",
       "sizes": "512x512",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "AnGe-Gravity デスクトップコンソール"
+      "label": "AnGe-Gravity デスクトップワークベンチ"
     }
   ]
 }

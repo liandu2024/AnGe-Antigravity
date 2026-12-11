@@ -151,6 +151,8 @@ type Proxy struct {
 	desktopRemoteUpdateCheckFn func(ctx context.Context, curVer string, force bool) (string, error)
 
 	slashCache slashCommandCache
+	// disableSlashWarm skips the connect-time "/" menu prefetch (tests that count GetSlashCommands calls).
+	disableSlashWarm bool
 	compat     compatState
 
 	// allTrajectories shares one GetAllCascadeTrajectories response across Watcher, list polls and lookups.
@@ -993,6 +995,7 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 		gen := liveModels.invalidate()
 		if p.mediumClient != nil {
 			go p.ensureLiveModelsForGen(warmCtx, gen)
+			go p.warmSlashCommands(warmCtx)
 		}
 		if upstreamSwitched {
 			ClearDesktopStaticCache()

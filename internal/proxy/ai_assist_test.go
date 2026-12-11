@@ -1956,6 +1956,118 @@ func TestStepDetailTranslate_T2006DecouplingT2008PlaceholdersAndT2013CacheShellF
 	}
 }
 
+func TestManualArtifactViewTranslateAllowanceAndGates(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("AGY_DATA_DIR", tmpDir)
+	t.Setenv("MULTIGRAVITY_DATA_DIR", tmpDir)
+	t.Setenv("MGY_AI_ASSIST_API_KEY", "")
+	t.Setenv("MGY_AI_STEP_DETAIL_TRANSLATE", "")
+	t.Setenv("MGY_AI_FOCUS_TRANSLATE", "")
+	t.Setenv("MGY_AI_STEP_PLAN_TRANSLATE", "")
+	p := &Proxy{}
+	calls := 0
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		calls++
+		return `[{"i":0,"t":"建议保持移动应用配对兼容性不变。"}]`, nil
+	}
+
+	// 1. Engine configured (builtin) while ALL auto-translate toggles remain OFF.
+	builtin := AIAssistEngineBuiltin
+	if _, err := p.aiAssistPrefs.Update(AIAssistPrefsPatch{EngineMode: &builtin}); err != nil {
+		t.Fatalf("update prefs: %v", err)
+	}
+
+	// 1a. Non-forced artifact_view, non-allowlisted forced module, mixed kinds, or English target MUST issue 0 calls (T2-006).
+	for _, body := range []string{
+		`{"client":"desktop","sourceModule":"desktop.artifact_view","targetLang":"zh-Hans","force":false,"items":[{"id":"a1","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."}]}`,
+		`{"client":"desktop","sourceModule":"desktop.artifact_card","targetLang":"zh-Hans","force":true,"items":[{"id":"a2","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."}]}`,
+		`{"client":"web","sourceModule":"web.artifact_view","targetLang":"zh-Hans","force":true,"items":[{"id":"a3","kind":"thought","text":"Recommend keeping mobile App pairing compatibility intact."}]}`,
+		`{"client":"desktop","sourceModule":"desktop.artifact_view","targetLang":"zh-Hans","force":true,"items":[{"id":"a4","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."},{"id":"a5","kind":"thought","text":"Another internal reasoning note."}]}`,
+		`{"client":"desktop","sourceModule":"desktop.artifact_view","targetLang":"en","force":true,"items":[{"id":"a6","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."}]}`,
+	} {
+		rec := httptest.NewRecorder()
+		p.HandleAIAssistTranslate(rec, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/translate", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp AIAssistTranslateResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if len(resp.Translations) != 0 {
+			t.Fatalf("expected 0 translations for gated request, got %+v", resp.Translations)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("expected 0 LLM calls for gated requests, got %d", calls)
+	}
+
+	// 1b. Explicit manual click (desktop.artifact_view + kind=artifact + force=true) translates once.
+	desktopBody := `{"client":"desktop","sourceModule":"desktop.artifact_view","targetLang":"zh-Hans","force":true,"items":[{"id":"m1","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."}]}`
+	recDesktop := httptest.NewRecorder()
+	p.HandleAIAssistTranslate(recDesktop, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/translate", strings.NewReader(desktopBody)))
+	var respDesktop AIAssistTranslateResponse
+	if err := json.Unmarshal(recDesktop.Body.Bytes(), &respDesktop); err != nil {
+		t.Fatalf("unmarshal desktop: %v", err)
+	}
+	if respDesktop.Translations["m1"] != "建议保持移动应用配对兼容性不变。" {
+		t.Fatalf("desktop manual artifact translate mismatch: %+v", respDesktop)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 LLM call after desktop manual translate, got %d", calls)
+	}
+
+	// 1c. Second click from PWA (web.artifact_view + kind=artifact + force=true) hits SHA-256 cache (0 extra LLM calls).
+	webBody := `{"client":"web","sourceModule":"web.artifact_view","targetLang":"zh-Hans","force":true,"items":[{"id":"m2","kind":"artifact","text":"Recommend keeping mobile App pairing compatibility intact."}]}`
+	recWeb := httptest.NewRecorder()
+	p.HandleAIAssistTranslate(recWeb, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/translate", strings.NewReader(webBody)))
+	var respWeb AIAssistTranslateResponse
+	if err := json.Unmarshal(recWeb.Body.Bytes(), &respWeb); err != nil {
+		t.Fatalf("unmarshal web: %v", err)
+	}
+	if respWeb.Translations["m2"] != "建议保持移动应用配对兼容性不变。" {
+		t.Fatalf("web manual artifact translate mismatch: %+v", respWeb)
+	}
+	if calls != 1 {
+		t.Fatalf("expected cache hit with 1 total LLM call, got %d", calls)
+	}
+
+	// 2. When inference engine is NOT configured/available (custom openai mode without API key), even force=true returns empty and makes 0 calls.
+	openaiMode := AIAssistEngineOpenAI
+	if _, err := p.aiAssistPrefs.Update(AIAssistPrefsPatch{EngineMode: &openaiMode}); err != nil {
+		t.Fatalf("switch openai without key: %v", err)
+	}
+	if p.IsAIAssistAvailable() {
+		t.Fatal("expected IsAIAssistAvailable() == false without API key")
+	}
+	unavailBody := `{"client":"desktop","sourceModule":"desktop.artifact_view","targetLang":"zh-Hans","force":true,"items":[{"id":"m3","kind":"artifact","text":"Another untranslated architecture note."}]}`
+	recUnavail := httptest.NewRecorder()
+	p.HandleAIAssistTranslate(recUnavail, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/translate", strings.NewReader(unavailBody)))
+	var respUnavail AIAssistTranslateResponse
+	if err := json.Unmarshal(recUnavail.Body.Bytes(), &respUnavail); err != nil {
+		t.Fatalf("unmarshal unavail: %v", err)
+	}
+	if len(respUnavail.Translations) != 0 {
+		t.Fatalf("expected empty translations when engine unavailable, got %+v", respUnavail.Translations)
+	}
+	if calls != 1 {
+		t.Fatalf("expected 0 extra LLM calls when engine unavailable, got %d", calls)
+	}
+
+	// 3. Capitalized & all-caps bold Markdown labels (e.g. "BLUF:", "Behavior:", "Trade-offs:") must pass script check,
+	// while bare code tokens/paths/flags/kebab identifiers remain skipped.
+	for _, wantTr := range []string{"BLUF:", "NOTE:", "SUMMARY:", "Behavior:", "Trade-offs:", "Summary:", "Prerequisites:"} {
+		if !stepDetailNeedsTranslation(wantTr, "zh-Hans") {
+			t.Errorf("expected prose label %q to require translation", wantTr)
+		}
+	}
+	for _, wantSkip := range []string{"APIClient+Phase3.swift", "handleCascadePermissions", "--no-daemon", "artifact-view", "Content-Type", "foo:bar", "HTTP/1.1", "AGY_DATA_DIR"} {
+		if stepDetailNeedsTranslation(wantSkip, "zh-Hans") {
+			t.Errorf("expected code token %q to be skipped", wantSkip)
+		}
+	}
+}
+
 func TestScriptCheckSkipsChineseWithCodeTokensAndLinks(t *testing.T) {
 	alreadyZh := []string{
 		"正在读取 Record.tsx",

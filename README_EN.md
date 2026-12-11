@@ -1,7 +1,7 @@
 # AnGe-Antigravity (`agy`)
 
 <p align="center">
-  <strong>Private-Network & Reverse-Proxy First Remote Gateway and Web / PWA Workbench for Antigravity</strong>
+  <strong>Private-Network & Reverse-Proxy First Remote Gateway and Unified Enhanced Workbench (AnGe-Gravity)</strong>
 </p>
 
 <p align="center">
@@ -13,14 +13,52 @@
 
 ---
 
+## Screenshots
+
+### Desktop Unified Workbench
+
+![Desktop Unified Workbench](docs/screenshots/desktop-workbench.png)
+
+### Main Conversation Fullscreen & Single-Row Floating Composer
+
+![Main Conversation Fullscreen](docs/screenshots/desktop-fullscreen.png)
+
+### Unified Control Center (Quotas · Token Stats · AI Translation · Appearance)
+
+![Unified Control Center](docs/screenshots/control-center.png)
+
+### Mobile Responsive Workbench & Gateway Admin Console
+
+<table>
+  <tr>
+    <td align="center" width="38%">
+      <img src="docs/screenshots/mobile-workbench.png" alt="Mobile Responsive Workbench" width="280" />
+      <br />
+      <sub>Unified Mobile Workbench (compact <code>^ turn v</code> nav, roaming drafts, context ring)</sub>
+    </td>
+    <td align="center" width="62%">
+      <img src="docs/screenshots/admin-console.png" alt="Gateway Admin Console /admin" />
+      <br />
+      <sub>Standalone <code>/admin</code> Gateway Console (LAN discovery, reverse-proxy URL hot-reload, QR pairing)</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Overview
 
-**AnGe-Antigravity** is a single-binary Go gateway with an embedded Web/PWA frontend for accessing and enhancing your local Antigravity workspace across devices.
+**AnGe-Antigravity** is a single-binary Go gateway that enhances and serves your local Antigravity workbench seamlessly across desktop, tablet, and mobile browsers under a single unified web app named **`AnGe-Gravity`**.
 
 All built-in public tunnels, cloud relay servers, and default third-party push relays have been removed. The gateway is designed strictly for **private networks (LAN / Tailscale / WireGuard / ZeroTier)** and **self-hosted reverse proxies (Nginx / Caddy / Traefik / Lucky)** so all conversations, files, and credentials stay under your own infrastructure.
 
 ## Key Features
 
+- **Unified Single Workbench Across All Devices**:
+  - Desktop, tablet, and mobile browsers share one unified enhanced workbench (legacy duplicate PWA removed) with installable Home Screen / Desktop Web App support named **`AnGe-Gravity`**;
+  - **Main Pane Fullscreen & Floating Composer**: One-click distraction-free fullscreen mode with a uniform-8px single-row floating composer pill (`[live indicator] Working... | Ask anything`), dynamic bottom scroll clearance when expanded, and unobstructed code/file fullscreen;
+  - **Document-Level Smart Artifact Translation**: Automatically translates non-target-language artifacts on open while accurately detecting whole-document language to keep the translate button disabled when the document is already in your target language;
+  - **Power Tools**: Unified Control Center (account quotas, token history, AI assist, global corner radius & theme), turn outline & rounded dashed jump highlight, compact mobile `^ cur/total v` turn nav, cross-device roaming drafts, and unlimited direct LAN file preview/download.
 - **Zero Third-Party Public Relays**: No Cloudflare Tunnel auto-downloads, no public relay pool, and no default outbound APNs relay.
 - **First-Class Private Networking**:
   - Works seamlessly across RFC 1918 LANs, **Tailscale CGNAT (`100.64.0.0/10`)**, `*.ts.net`, `.local`, and IPv6 ULA;
@@ -96,8 +134,9 @@ If the reverse proxy runs on a separate host or container network, set `MULTIGRA
 ## Testing
 
 ```bash
-go test ./cmd/... ./internal/...
-node --test web/media_render_test.mjs
+go vet ./...
+go test ./...
+for f in web/js/*.js web/sw.js web/admin.js internal/proxy/*.js; do node --check "$f"; done
 ```
 
 ## License
