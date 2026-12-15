@@ -1307,9 +1307,111 @@ func writeStagedBinary(destPath string, src io.Reader) error {
 	return nil
 }
 
+const defaultDarwinCodesignIdentifier = "com.ange.gravity.agy"
+
+func isSHA1Hex(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// parsePreferredDarwinSigningIdentity selects a valid local Apple code-signing
+// certificate SHA-1 from `security find-identity -v -p codesigning` output,
+// preferring Developer ID Application over Apple Development so macOS TCC ties
+// permissions to a stable Designated Requirement across binary updates.
+func parsePreferredDarwinSigningIdentity(findIdentityOutput string) string {
+	var fallbackAppleDev string
+	for _, rawLine := range strings.Split(findIdentityOutput, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !isSHA1Hex(fields[1]) {
+			continue
+		}
+		if strings.Contains(line, `"Developer ID Application:`) {
+			return fields[1]
+		}
+		if fallbackAppleDev == "" && strings.Contains(line, `"Apple Development:`) {
+			fallbackAppleDev = fields[1]
+		}
+	}
+	return fallbackAppleDev
+}
+
+func isNonAdhocCodesignInfo(codesignDVOutput string) bool {
+	if strings.Contains(codesignDVOutput, "Signature=adhoc") {
+		return false
+	}
+	for _, rawLine := range strings.Split(codesignDVOutput, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "TeamIdentifier=") {
+			val := strings.TrimSpace(strings.TrimPrefix(line, "TeamIdentifier="))
+			return val != "" && !strings.EqualFold(val, "not set")
+		}
+	}
+	return false
+}
+
+func hasValidNonAdhocDarwinSignature(binPath string) bool {
+	verifyCtx, cancelVerify := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelVerify()
+	if err := exec.CommandContext(verifyCtx, "codesign", "--verify", "--strict", binPath).Run(); err != nil {
+		return false
+	}
+	infoCtx, cancelInfo := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelInfo()
+	out, err := exec.CommandContext(infoCtx, "codesign", "-dv", binPath).CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return isNonAdhocCodesignInfo(string(out))
+}
+
 func prepareDarwinBinary(binPath string) {
-	_ = exec.Command("xattr", "-d", "com.apple.quarantine", binPath).Run()
-	_ = exec.Command("codesign", "-s", "-", "-f", binPath).Run()
+	qCtx, cancelQ := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = exec.CommandContext(qCtx, "xattr", "-d", "com.apple.quarantine", binPath).Run()
+	cancelQ()
+
+	identifier := strings.TrimSpace(os.Getenv("AGY_CODESIGN_IDENTIFIER"))
+	if identifier == "" {
+		identifier = defaultDarwinCodesignIdentifier
+	}
+	signID := strings.TrimSpace(os.Getenv("AGY_CODESIGN_ID"))
+
+	// Preserve an existing valid non-adhoc Apple signature unless explicitly overridden.
+	if signID == "" && hasValidNonAdhocDarwinSignature(binPath) {
+		return
+	}
+
+	if signID == "" {
+		idCtx, cancelID := context.WithTimeout(context.Background(), 5*time.Second)
+		if out, err := exec.CommandContext(idCtx, "security", "find-identity", "-v", "-p", "codesigning").Output(); err == nil {
+			signID = parsePreferredDarwinSigningIdentity(string(out))
+		}
+		cancelID()
+	}
+
+	if signID != "" && signID != "-" {
+		signCtx, cancelSign := context.WithTimeout(context.Background(), 10*time.Second)
+		err := exec.CommandContext(signCtx, "codesign", "--force", "--sign", signID, "--identifier", identifier, "--timestamp=none", binPath).Run()
+		cancelSign()
+		if err == nil {
+			return
+		}
+	}
+
+	fbCtx, cancelFB := context.WithTimeout(context.Background(), 10*time.Second)
+	_ = exec.CommandContext(fbCtx, "codesign", "--force", "--sign", "-", "--identifier", identifier, binPath).Run()
+	cancelFB()
 }
 
 func verifyBinaryExecutable(ctx context.Context, binPath string) error {

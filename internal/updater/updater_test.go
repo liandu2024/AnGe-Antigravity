@@ -793,3 +793,47 @@ func TestIsNetworkError(t *testing.T) {
 		t.Fatalf("checksum fetch failure should be classified as network error, got %v", err)
 	}
 }
+
+func TestParsePreferredDarwinSigningIdentity(t *testing.T) {
+	both := `
+  1) 33B903721F9DB34C5178CE333C186D8FBA24CDE3 "Apple Development: Alice (TEAM111111)"
+  2) FB37733205AA89C99712A2AA12CA4E5734EE59C4 "Developer ID Application: Example Corp (TEAM222222)"
+     2 valid identities found
+`
+	if got := parsePreferredDarwinSigningIdentity(both); got != "FB37733205AA89C99712A2AA12CA4E5734EE59C4" {
+		t.Fatalf("expected Developer ID Application hash, got %q", got)
+	}
+
+	devOnly := `
+  1) 33B903721F9DB34C5178CE333C186D8FBA24CDE3 "Apple Development: Alice (TEAM111111)"
+     1 valid identities found
+`
+	if got := parsePreferredDarwinSigningIdentity(devOnly); got != "33B903721F9DB34C5178CE333C186D8FBA24CDE3" {
+		t.Fatalf("expected Apple Development fallback hash, got %q", got)
+	}
+
+	none := `     0 valid identities found`
+	if got := parsePreferredDarwinSigningIdentity(none); got != "" {
+		t.Fatalf("expected empty identity when none found, got %q", got)
+	}
+}
+
+func TestIsNonAdhocCodesignInfo(t *testing.T) {
+	adhoc := `Executable=/Users/test/.local/bin/agy
+Identifier=agy-1234
+Signature=adhoc
+TeamIdentifier=not set
+`
+	if isNonAdhocCodesignInfo(adhoc) {
+		t.Fatal("ad-hoc signature must return false")
+	}
+
+	devID := `Executable=/Users/test/.local/bin/agy
+Identifier=com.ange.gravity.agy
+Signature size=4762
+TeamIdentifier=N6776QH5ZQ
+`
+	if !isNonAdhocCodesignInfo(devID) {
+		t.Fatal("valid Developer ID signature must return true")
+	}
+}

@@ -594,7 +594,35 @@ GLOBAL_LINKED=false
 
 if [ "${OS_TYPE}" = "darwin" ]; then
     xattr -d com.apple.quarantine "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-    codesign -s - -f "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+    # Preserve an existing valid non-adhoc Apple signature unless explicitly overridden;
+    # otherwise sign with a local Apple certificate + stable identifier so macOS TCC
+    # remembers folder permissions across updates instead of re-prompting on every CDHash change.
+    AGY_SIGN_IDENTIFIER="${AGY_CODESIGN_IDENTIFIER:-com.ange.gravity.agy}"
+    AGY_SIGN_ID="${AGY_CODESIGN_ID:-}"
+    AGY_KEEP_SIG=false
+    if [ -z "${AGY_SIGN_ID}" ] && codesign --verify --strict "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null; then
+        AGY_SIG_INFO="$(codesign -dv "${INSTALL_DIR}/${BIN_NAME}" 2>&1 || true)"
+        if ! printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'Signature=adhoc' && \
+           printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'TeamIdentifier=' && \
+           ! printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'TeamIdentifier=not set'; then
+            AGY_KEEP_SIG=true
+        fi
+    fi
+    if [ "${AGY_KEEP_SIG}" = "false" ]; then
+        if [ -z "${AGY_SIGN_ID}" ] && command -v security >/dev/null 2>&1; then
+            AGY_IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+            AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Developer ID Application:/ {print $2; exit}')"
+            if [ -z "${AGY_SIGN_ID}" ]; then
+                AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Apple Development:/ {print $2; exit}')"
+            fi
+        fi
+        if [ -n "${AGY_SIGN_ID}" ] && [ "${AGY_SIGN_ID}" != "-" ]; then
+            codesign --force --sign "${AGY_SIGN_ID}" --identifier "${AGY_SIGN_IDENTIFIER}" --timestamp=none "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || \
+                codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+        else
+            codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+        fi
+    fi
 
     # 尝试将可执行文件软链接至已在默认 PATH 中的全局目录 (当前终端即可直接运行，免 source)
     CANDIDATE_DIRS=("/opt/homebrew/bin" "/usr/local/bin")

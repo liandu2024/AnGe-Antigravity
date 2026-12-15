@@ -4,6 +4,8 @@ BIN_NAME := agy
 # Version derives from the latest git tag (leading 'v' stripped); falls back to the default baked into main.go.
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
 LDFLAGS := -s -w $(if $(VERSION),-X 'main.Version=$(VERSION)')
+AGY_CODESIGN_ID ?=
+AGY_CODESIGN_IDENTIFIER ?= com.ange.gravity.agy
 ifeq ($(OS),Windows_NT)
   BIN_NAME := agy.exe
 endif
@@ -16,7 +18,7 @@ ifeq ($(OS),Windows_NT)
 	@echo Build complete: bin/$(BIN_NAME)
 else
 	@ln -sf agy bin/gateway
-	@codesign -s - -f bin/agy 2>/dev/null || true
+	@AGY_CODESIGN_ID="$(AGY_CODESIGN_ID)" AGY_CODESIGN_IDENTIFIER="$(AGY_CODESIGN_IDENTIFIER)" ./scripts/codesign-macos.sh bin/agy
 	@echo "Build complete: bin/agy (symlinked as bin/gateway)"
 endif
 
@@ -34,7 +36,7 @@ ifeq ($(OS),Windows_NT)
 else
 	@mkdir -p $(HOME)/.local/bin
 	@install -m 0755 bin/agy $(HOME)/.local/bin/agy.new
-	@codesign -s - -f $(HOME)/.local/bin/agy.new 2>/dev/null || true
+	@AGY_CODESIGN_ID="$(AGY_CODESIGN_ID)" AGY_CODESIGN_IDENTIFIER="$(AGY_CODESIGN_IDENTIFIER)" ./scripts/codesign-macos.sh $(HOME)/.local/bin/agy.new
 	@mv -f $(HOME)/.local/bin/agy.new $(HOME)/.local/bin/agy
 	@echo "Installed agy to $(HOME)/.local/bin/agy"
 endif
