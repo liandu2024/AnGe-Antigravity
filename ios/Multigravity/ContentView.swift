@@ -2,10 +2,10 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var store: GatewayStore
-    let systemColorScheme: ColorScheme
     @Binding var showHostManager: Bool
     @Binding var showQRScanner: Bool
 
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var webTheme: WebThemeUpdate?
     @State private var loadProgress: Double = 0
     @State private var isLoading = false
@@ -15,16 +15,11 @@ struct ContentView: View {
     @State private var qrDelivery: WebQRDelivery?
     @State private var scanErrorAlert: String?
 
-    private var effectiveColorScheme: ColorScheme? {
-        guard let webTheme else { return nil }
-        return webTheme.isDark ? .dark : .light
-    }
-
     private var backdropColor: Color {
         if let hex = webTheme?.backgroundHex, let parsed = Color(hex: hex) {
             return parsed
         }
-        if webTheme?.isDark == true {
+        if (webTheme?.isDark ?? (systemColorScheme == .dark)) {
             return Color(red: 0.055, green: 0.059, blue: 0.071)
         }
         return Color(red: 0.98, green: 0.98, blue: 0.98)
@@ -39,7 +34,6 @@ struct ContentView: View {
                     url: launchURL,
                     reloadToken: store.reloadToken,
                     allowedHosts: store.currentAllowedHosts,
-                    systemColorScheme: systemColorScheme,
                     qrDelivery: qrDelivery,
                     onThemeChanged: { update in
                         webTheme = update
@@ -109,7 +103,6 @@ struct ContentView: View {
                 )
             }
         }
-        .preferredColorScheme(effectiveColorScheme)
         .sheet(isPresented: $showHostManager) {
             GatewaySetupView(
                 store: store,

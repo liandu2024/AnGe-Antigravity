@@ -19,7 +19,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
     let allowedHosts: Set<String>
-    let systemColorScheme: ColorScheme
     let qrDelivery: WebQRDelivery?
     let onThemeChanged: (WebThemeUpdate) -> Void
     let onProgressChanged: (Double) -> Void
@@ -64,7 +63,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
-        webView.overrideUserInterfaceStyle = (systemColorScheme == .dark) ? .dark : .light
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -76,10 +74,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let desiredStyle: UIUserInterfaceStyle = (systemColorScheme == .dark) ? .dark : .light
-        if webView.overrideUserInterfaceStyle != desiredStyle {
-            webView.overrideUserInterfaceStyle = desiredStyle
-        }
         context.coordinator.load(url: url, token: reloadToken, in: webView)
         if let delivery = qrDelivery {
             context.coordinator.deliverQR(delivery, in: webView)
@@ -164,7 +158,13 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             || (root && parseRGB(getComputedStyle(root).backgroundColor));
           var isDark = false;
           var bgHex = null;
-          if (bgRGB) {
+          if (body && body.classList && body.classList.contains("theme-light")) {
+            isDark = false;
+            bgHex = bgRGB ? toHex(bgRGB) : "#fafafa";
+          } else if (body && body.classList && body.classList.contains("theme-dark")) {
+            isDark = true;
+            bgHex = bgRGB ? toHex(bgRGB) : "#131c2e";
+          } else if (bgRGB) {
             var lum = (0.2126 * bgRGB[0] + 0.7152 * bgRGB[1] + 0.0722 * bgRGB[2]) / 255;
             isDark = lum < 0.45;
             bgHex = toHex(bgRGB);
