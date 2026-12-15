@@ -1,26 +1,31 @@
-# AnGe-Antigravity v1.5.0
+# AnGe-Antigravity v1.6.0
 
 ## 主要更新（中文）
 
-### 全新 iOS & Android 原生 PWA 壳客户端
-- **100% 统一桌面端增强工作台**：彻底移除旧版双端手写原生 UI 及冗余依赖，iOS（`WKWebView` + SwiftUI，零第三方依赖）与 Android（Chromium `WebView` + Jetpack Compose）全面封装当前 Desktop PWA 工作台，竖屏单栏 / 横屏双栏与电脑端完全一致。
-- **原生扫码与相册离线识图**：iOS 接入原生 `AVCaptureSession` 扫码与 `PHPicker` + CoreImage `CIDetector` 相册识图；Android 接入 ZXing 相机扫码与 `MultiFormatReader` 相册离线解图，支持扫码直填自动登录与跨主机自动切换。
-- **多主机管理与线路容错**：支持保存多台电脑网关、LAN 与公网/中继备用地址自动回退、局域网自签证书自动放行、原生文件下载、Android 返回键优先关弹窗/回列表及状态栏明暗背景实时联动。
-- **统一品牌标识与图标精修**：iOS 与 Android Direct 渠道统一包名为 `com.ange.gravity`、应用名为 **`AnGe-Gravity`**，全套自适应/传统/iOS 图标重绘并留足四周安全内边距。
+### 全端锁屏任务完成与审批推送
+- **iOS 直连 Apple APNs（零第三方中转）**：内置纯 Go HTTP/2 + ES256 JWT 直连引擎（`APNS_KEY_PATH` / `APNS_KEY_ID` / `APNS_TEAM_ID`），iOS 客户端启用 `aps-environment` 推送权限并自动上报设备令牌，锁屏或杀后台也能实时收到任务完成、等待审批与错误提醒，点击通知直达对应会话。
+- **Web / PWA 标准锁屏推送（RFC 8030 + VAPID）**：网关启动自动生成并持久化本地 VAPID 密钥对，Service Worker 支持后台 `push` 与点击跳会话，兼容 iOS 主屏 PWA 与主流桌面/移动浏览器。
+- **Android 零 GMS 前台保活推送**：新增 `GatewayNotificationService` 持久 WebSocket 前台通知通道，不依赖 Google Play 服务即可在锁屏与后台实时弹出高优先级通知并支持点击深链直达会话。
 
-### 配对界面重构（常驻扫码）
-- **常驻二维码配对入口**：直连配对页与 E2EE 中继配对页均升级为常驻「扫描配对二维码」「从相册识别二维码」操作区，并内置输入框一键「粘贴」与原生壳内「切换主机」快捷入口；浏览器端同步支持内置相机实时扫码与图库识码。
+### 统一设置中心「关于」与 PC / Android 自动升级
+- **全新「关于」页面**：侧栏「系统与提醒」新增「关于」入口，内置 GitHub 仓库、YouTube 频道、安格视界 TG 群、反馈入口以及安格生态推荐（安格超市置顶 + AnGe-Panel 官网、OPENDOOR、DownMan、TOPIP 紧凑两行布局，全套内置官方矢量 SVG 图标）。
+- **PC 端一键热升级**：支持在线检测最新版本、SHA-256 校验、macOS 稳定证书重签与 `syscall.Exec` 无感原地重启，前端自动轮询升级进度并等待恢复。
+- **Android 端应用内自动升级**：新增网关 APK 代理流接口（优先直连 GitHub / 国内镜像兜底 + `X-APK-SHA256` 校验），Android Direct 客户端支持应用内实时进度下载、包名与 SHA-256 完整性校验，并经 `FileProvider` 自动唤起系统安装器完成覆盖升级。
 
-### Antigravity 2.40.0 全面适配与体验增强
-- **完整接入 Antigravity 2.40.0**：同步补齐 19 个新增 Language Server RPC 接口（共 397 个接口全覆盖），修复全部 5 处上游 `DesktopConvOrder` 注入签名漂移，支持 `model_availabilities` 可用性展示。
-- **控制中心与提示词缓存保活（Prompt Cache Keep-Alive）**：按项目统一视觉系统重写控制中心分页与缓存保活配置界面。
-- **交互与多媒体精修**：音视频与 SVG 等媒体统一固定为单次播放；修复竖屏顶栏「跨端草稿箱」内联定位导致的闪烁问题；完善附件拖拽排序、Swarm 侧栏与斜杠指令智能翻译。
+### 移动端原生手势、媒体看图与主题精修
+- **真原生手势返回与浮层历史栈**：iOS 启用原生 `WKWebView.allowsBackForwardNavigationGestures` 并移除自定义假返回条；新增 History-Sentinel 浮层历史栈，右滑手势可逐层优雅退出全屏、右侧边栏、看图灯箱与抽屉，回到打开前的精确状态，不再误切上级栏目。
+- **媒体灯箱安全区与触摸手势**：修复 iOS 状态栏与 Liquid Glass 顶栏导致的关闭按钮模糊与无法点击问题，补齐底部安全区留白；支持下滑关闭、左右切图、双击 `1x ↔ 2.5x` 缩放与双指缩放回弹。
+- **视频全屏、系统明暗主题与图标比例校准**：修复移动端 HTML5 视频播放与全屏支持、修复 iOS/Android 跟随系统浅/深主题不同步问题、校准 iOS 与 PWA 图标安全内边距（70% 主体 + 15% 四周安全距），并恢复侧栏「自动化 / 插件中心」一行两列布局。
+
+### macOS 权限防弹窗与发版规范
+- **稳定 Apple 开发者签名**：本地 `make install-local`、安装脚本与自更新统一使用固定标识符 `com.ange.gravity.agy` 与稳定 Apple 开发者证书签名，彻底消除升级后 macOS 反复弹窗询问访问「文稿」权限的问题。
+- **多端版本同步脚本**：新增 `scripts/bump-version.sh` 统一递增 Go / iOS / Android 版本号与构建号，iOS 原生桥接改为动态读取 `CFBundleShortVersionString`。
 
 ---
 
 ## Highlights (English)
 
-- **All-New Native iOS & Android PWA Shell Apps**: Replaced the legacy hand-coded native clients with ultra-lean native `WKWebView` (SwiftUI, zero third-party deps) and Chromium `WebView` (Jetpack Compose) shells running the full Desktop PWA workbench in portrait and landscape, unified under bundle/application ID `com.ange.gravity` and display name **`AnGe-Gravity`** with freshly calibrated safe-padded icons.
-- **Redesigned Pairing Screen with Persistent QR Scan**: Both direct and E2EE relay pairing screens now permanently feature primary **Scan Pairing QR Code** and **Decode QR from Photos** actions, one-tap clipboard paste, and native **Switch Host** access—backed by native iOS (`AVCaptureSession` + `CIDetector`), Android (ZXing camera + offline image decoder), and web camera/photo QR decoding.
-- **Antigravity 2.40.0 Full Compatibility**: Ported all 19 new Language Server RPCs (`397` total), repaired all 5 drifted `DesktopConvOrder` injection signatures, and delivered redesigned Control Center tabs, Prompt Cache Keep-Alive controls, and model availability badges.
-- **Quality & Polish**: Single-play media playback across audio/video/SVG, flicker-free portrait header mounting for the cross-device drafts inbox button, attachment reordering, and enhanced Swarm/slash-command translation.
+- **Lock-Screen Task & Approval Push Across All Platforms**: Added zero-relay direct Apple APNs HTTP/2 + ES256 JWT delivery (with iOS APNs entitlement & automatic token sync), RFC 8030/8291/8292 VAPID Web Push for PWA/browsers, and a zero-GMS Android foreground WebSocket notification service (`GatewayNotificationService`) with deep-link navigation to conversations.
+- **Control Center "About" Tab with PC & Android Auto-Update**: Added the redesigned **About** page featuring GitHub links, embedded official SVG brand icons for AnGe Market and ecosystem links, live update checks, one-click PC gateway hot self-update (`syscall.Exec`), and Android in-app APK download/SHA-256 verification/installer handoff via gateway proxy streaming.
+- **Genuine Native Mobile Gestures, Lightbox & Theme Polish**: Enabled true native iOS `WKWebView` swipe-back with a History-Sentinel overlay stack (unwinding fullscreen/panels/lightboxes before routes), fixed lightbox safe-area overlap and added native photo/video touch gestures, restored HTML5 video fullscreen & true system light/dark theme sync, calibrated app icon safe padding, and restored the 2-column Automations/Plugins sidebar row.
+- **Stable macOS Signing**: Signed `agy` consistently with fixed identifier `com.ange.gravity.agy` to eliminate repeated macOS TCC Documents permission prompts across rebuilds and self-updates.
