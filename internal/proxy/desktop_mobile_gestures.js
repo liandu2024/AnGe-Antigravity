@@ -10,9 +10,9 @@
   window.__AGY_MOBILE_GESTURES_INSTALLED__ = true;
 
   const SPRING = "cubic-bezier(0.22, 1, 0.36, 1)";
-  const EDGE_ZONE_PX = 28;
-  const EDGE_COMMIT_PX = 76;
-  const EDGE_COMMIT_VX = 0.52;
+  const EDGE_ZONE_PX = 48;
+  const EDGE_COMMIT_PX = 68;
+  const EDGE_COMMIT_VX = 0.42;
   const DISMISS_COMMIT_PX = 92;
   const DISMISS_COMMIT_VY = 0.48;
   const PAGER_COMMIT_PX = 64;
@@ -105,8 +105,15 @@
   function findMobileBackButton() {
     const selectors = [
       '[data-testid="mobile-back-stack-back"]',
+      '[data-testid="mobile-back-to-home"]',
+      '[data-testid="titlebar-custom-back-button"]',
+      '[data-testid="new-sidecar-back"]',
+      '[data-testid="url-security-back"]',
+      '[data-testid="browser-cert-back-button"]',
+      '[data-testid="model-selector-mode-back"]',
       '[data-testid="mobile-title-bar"] button[aria-label*="Back"]',
       '[data-testid="mobile-title-bar"] button[aria-label*="返回"]',
+      '[data-testid="mobile-title-bar"] button[aria-label*="Go Back"]',
       '[data-testid="mobile-layout"] button[aria-label*="Back"]',
       '[data-testid="mobile-layout"] button[aria-label*="返回"]'
     ];
@@ -115,6 +122,14 @@
       if (btn && !btn.disabled && isVisible(btn)) return btn;
     }
     return null;
+  }
+
+  function isAnyLightboxZoomed() {
+    const mediaModal = document.querySelector('[data-testid="media-modal"]');
+    if (mediaModal && isVisible(mediaModal) && getMediaModalZoom(mediaModal) > 1.02) return true;
+    const draftLb = document.getElementById("mgy-draft-lightbox");
+    if (draftLb && isVisible(draftLb) && getDraftLightboxZoom(draftLb) > 1.02) return true;
+    return false;
   }
 
   function findTopBottomSheet() {
@@ -155,6 +170,7 @@
     if (document.fullscreenElement || document.webkitFullscreenElement) return true;
     if (isVisible(document.getElementById("mgy-draft-lightbox"))) return true;
     if (isVisible(document.querySelector('[data-testid="media-modal"]'))) return true;
+    if (isVisible(document.querySelector('[data-testid="mobile-layer-jump-backdrop"]'))) return true;
     if (findCustomDismissibleOverlay()) return true;
     if (findTopBottomSheet()) return true;
     if (findTopDialog()) return true;
@@ -229,6 +245,12 @@
       if (mediaModal && isVisible(mediaModal)) {
         return closeMediaModal(mediaModal);
       }
+      // 3b. Mobile back-stack jump menu backdrop
+      const jumpBd = document.querySelector('[data-testid="mobile-layer-jump-backdrop"]');
+      if (jumpBd && isVisible(jumpBd)) {
+        jumpBd.click();
+        return true;
+      }
       // 4. AI Assist modal backdrop
       const aiBackdrop = document.getElementById("mgy-ai-backdrop");
       if (aiBackdrop && isVisible(aiBackdrop)) {
@@ -293,17 +315,62 @@
   }
 
   installUnifiedBackHandler();
+  // Sync live back-navigation availability to native iOS/Android gesture recognizers (e.g., UIScreenEdgePanGestureRecognizer)
+  let lastReportedNativeBack = null;
+  let nativeBackSyncTimer = 0;
+  function reportNativeBackStateNow() {
+    nativeBackSyncTimer = 0;
+    try {
+      if (typeof window.__AGY_NATIVE_BACK_STATE__ !== "function") return;
+      const canBack = Boolean(canHandleBack() && !isAnyLightboxZoomed());
+      if (canBack === lastReportedNativeBack) return;
+      lastReportedNativeBack = canBack;
+      window.__AGY_NATIVE_BACK_STATE__(canBack);
+    } catch (_) {}
+  }
+  function scheduleNativeBackSync(delayMs) {
+    if (typeof window.__AGY_NATIVE_BACK_STATE__ !== "function") return;
+    if (nativeBackSyncTimer) return;
+    nativeBackSyncTimer = setTimeout(reportNativeBackStateNow, typeof delayMs === "number" ? delayMs : 90);
+  }
+  reportNativeBackStateNow();
+
   // Re-wrap once after DOMContentLoaded in case desktop_power_tools.js defines window.__agyHandleBack during boot()
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
-      setTimeout(installUnifiedBackHandler, 0);
+      setTimeout(() => {
+        installUnifiedBackHandler();
+        reportNativeBackStateNow();
+      }, 0);
     }, { once: true });
   } else {
-    setTimeout(installUnifiedBackHandler, 0);
+    setTimeout(() => {
+      installUnifiedBackHandler();
+      reportNativeBackStateNow();
+    }, 0);
   }
   window.addEventListener("load", () => {
     installUnifiedBackHandler();
+    reportNativeBackStateNow();
   }, { once: true });
+  window.addEventListener("popstate", () => scheduleNativeBackSync(40));
+  window.addEventListener("hashchange", () => scheduleNativeBackSync(40));
+  window.addEventListener("click", () => scheduleNativeBackSync(80), true);
+  try {
+    const startBackObserver = () => {
+      if (typeof window.__AGY_NATIVE_BACK_STATE__ !== "function") return;
+      const root = document.body || document.documentElement;
+      if (!root) return;
+      const mo = new MutationObserver(() => scheduleNativeBackSync(100));
+      mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "data-mgy-zoom", "style"] });
+      reportNativeBackStateNow();
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startBackObserver, { once: true });
+    } else {
+      startBackObserver();
+    }
+  } catch (_) {}
 
   // Only bind touch gesture listeners on touch-capable devices
   const isTouchCapable = ("ontouchstart" in window) || ((navigator && navigator.maxTouchPoints) > 0);
@@ -693,11 +760,11 @@
     // ---- Edge Swipe-Back ----
     if (g.kind === "edgeBack") {
       if (!g.mode) {
-        if (ady > 14 && ady > adx * 1.1) {
+        if (ady > 16 && ady > adx * 1.15) {
           g = null;
           return;
         }
-        if (dx > 10 && dx > ady * 1.35) {
+        if (dx > 8 && dx > ady * 1.15) {
           g.mode = "edgeBack";
           if (g.pageEl) g.pageEl.style.willChange = "transform";
         } else {
@@ -860,13 +927,14 @@
     }
 
     if (state.mode === "edgeBack") {
-      const commit = state.dx >= EDGE_COMMIT_PX || (state.dx >= 38 && vx >= EDGE_COMMIT_VX);
+      const commit = state.dx >= EDGE_COMMIT_PX || (state.dx >= 32 && vx >= EDGE_COMMIT_VX);
       if (commit) {
         if (!state.crossed) triggerHaptic("light");
         cleanupGestureVisuals(state, true);
         setTimeout(() => {
           try { window.__agyHandleBack && window.__agyHandleBack(); } catch (_) {}
-        }, 30);
+          scheduleNativeBackSync(80);
+        }, 25);
       } else {
         cleanupGestureVisuals(state, true);
       }
@@ -939,8 +1007,11 @@
     g = null;
   }
 
-  window.addEventListener("touchstart", onTouchStart, { passive: true, capture: false });
-  window.addEventListener("touchmove", onTouchMove, { passive: false, capture: false });
-  window.addEventListener("touchend", onTouchEnd, { passive: true, capture: false });
-  window.addEventListener("touchcancel", onTouchCancel, { passive: true, capture: false });
+  window.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
+  window.addEventListener("touchmove", onTouchMove, { passive: false, capture: true });
+  window.addEventListener("touchend", (ev) => {
+    onTouchEnd(ev);
+    scheduleNativeBackSync(100);
+  }, { passive: true, capture: true });
+  window.addEventListener("touchcancel", onTouchCancel, { passive: true, capture: true });
 })();
