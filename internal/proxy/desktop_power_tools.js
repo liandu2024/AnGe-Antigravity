@@ -3097,7 +3097,443 @@
         height: 0 !important;
       }
 
+      /* About Tab (Swiss Editorial Studio — aligned with Control Center tokens & global radius) */
+      .mgy-ab-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding-bottom: 6px;
+      }
+      .mgy-ab-hero-card {
+        border-radius: var(--agy-radius-card, 18px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--card, var(--mgy-surface));
+        overflow: hidden;
+      }
+      .mgy-ab-hero-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 18px 20px;
+      }
+      .mgy-ab-hero-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-ab-logo-box {
+        width: 48px;
+        height: 48px;
+        flex-shrink: 0;
+        border-radius: var(--agy-radius-field, 14px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--secondary, var(--mgy-surface-hover));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+      .mgy-ab-logo-box img {
+        width: 30px;
+        height: 30px;
+        object-fit: contain;
+        display: block;
+      }
+      .mgy-ab-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 7px;
+      }
+      .mgy-ab-title {
+        font-size: calc(16px * var(--app-font-scale, 1));
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        color: var(--mgy-ink);
+        line-height: 1.25;
+      }
+      .mgy-ab-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        line-height: 1.45;
+        font-variant-numeric: tabular-nums;
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--mgy-ink-2);
+        border: 1px solid var(--border, var(--mgy-line));
+        white-space: nowrap;
+      }
+      .mgy-ab-pill.teal {
+        background: var(--mgy-green-bg, rgba(15, 118, 110, 0.1));
+        color: var(--mgy-green-text, #0f766e);
+        border-color: color-mix(in srgb, var(--mgy-green-text, #0f766e) 22%, transparent);
+      }
+      .mgy-ab-pill.warn {
+        background: color-mix(in srgb, #b45309 11%, transparent);
+        color: #b45309;
+        border-color: color-mix(in srgb, #b45309 24%, transparent);
+      }
+      .mgy-ab-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        flex-shrink: 0;
+      }
+      .mgy-ab-sub {
+        margin-top: 5px;
+        font-size: var(--mgy-fs-sm);
+        color: var(--mgy-ink-3);
+        line-height: 1.48;
+        text-wrap: pretty;
+      }
+      .mgy-ab-hero-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .mgy-ab-link-btn {
+        text-decoration: none;
+      }
+      .mgy-ab-update-strip {
+        border-top: 1px solid var(--border, var(--mgy-line));
+        background: color-mix(in srgb, var(--secondary, var(--mgy-surface-hover)) 48%, transparent);
+        padding: 12px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mgy-ab-update-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .mgy-ab-update-row + .mgy-ab-update-row {
+        padding-top: 10px;
+        border-top: 1px dashed var(--border, var(--mgy-line));
+      }
+      .mgy-ab-update-info {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 240px;
+        flex-wrap: wrap;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.45;
+      }
+      .mgy-ab-update-lead {
+        font-weight: 600;
+        color: var(--mgy-ink);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-ab-update-lead.is-accent {
+        color: var(--mgy-green-text, #0f766e);
+      }
+      .mgy-ab-update-lead.is-err {
+        color: #dc2626;
+      }
+      .mgy-ab-update-meta {
+        color: var(--mgy-ink-3);
+        font-variant-numeric: tabular-nums;
+      }
+      .mgy-ab-update-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+      .mgy-ab-ext-text-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: var(--mgy-fs-sm);
+        font-weight: 500;
+        color: var(--mgy-ink-2);
+        text-decoration: none;
+        padding: 4px 6px;
+        border-radius: var(--agy-radius-micro, 8px);
+        transition: color 140ms var(--mgy-ease), background-color 140ms var(--mgy-ease);
+      }
+      .mgy-ab-ext-text-link:hover {
+        color: var(--mgy-ink);
+        background: var(--secondary, var(--mgy-surface-hover));
+      }
+      .mgy-ab-prog-track {
+        width: 100%;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--border, var(--mgy-line));
+        overflow: hidden;
+      }
+      .mgy-ab-prog-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--mgy-green-text, #0f766e);
+        transition: width 180ms var(--mgy-ease);
+      }
+      .mgy-ab-prog-fill.is-indet {
+        width: 38%;
+        animation: mgy-ab-indet 1.3s ease-in-out infinite;
+      }
+      @keyframes mgy-ab-indet {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(300%); }
+      }
+      @keyframes mgy-ab-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      .mgy-ab-spin {
+        animation: mgy-ab-spin 0.9s linear infinite;
+      }
+      .mgy-ab-community {
+        border-top: 1px solid var(--border, var(--mgy-line));
+        padding: 12px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .mgy-ab-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 11px;
+        border-radius: var(--agy-radius-field, 12px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--card, var(--mgy-surface));
+        color: var(--mgy-ink-2);
+        text-decoration: none;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        line-height: 1.25;
+        transition: background-color 140ms var(--mgy-ease), border-color 140ms var(--mgy-ease), color 140ms var(--mgy-ease), transform 180ms var(--mgy-spring);
+      }
+      .mgy-ab-chip:hover {
+        background: var(--secondary, var(--mgy-surface-hover));
+        border-color: color-mix(in srgb, var(--mgy-ink) 20%, var(--border, var(--mgy-line)));
+        color: var(--mgy-ink);
+      }
+      .mgy-ab-chip:active {
+        transform: scale(0.98);
+      }
+      .mgy-ab-chip .mgy-ab-arrow {
+        opacity: 0.48;
+        transition: opacity 140ms var(--mgy-ease), transform 160ms var(--mgy-ease);
+      }
+      .mgy-ab-chip:hover .mgy-ab-arrow {
+        opacity: 0.92;
+        transform: translate(1px, -1px);
+      }
+      .mgy-ab-sec-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 2px 2px 0;
+      }
+      .mgy-ab-sec-title {
+        font-size: var(--mgy-fs-md);
+        font-weight: 600;
+        color: var(--mgy-ink);
+        letter-spacing: -0.01em;
+      }
+      .mgy-ab-sec-hint {
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+      }
+      .mgy-ab-spotlight {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 15px 18px;
+        border-radius: var(--agy-radius-card, 18px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--card, var(--mgy-surface));
+        text-decoration: none;
+        color: inherit;
+        transition: background-color 150ms var(--mgy-ease), border-color 150ms var(--mgy-ease), transform 180ms var(--mgy-spring);
+      }
+      .mgy-ab-spotlight:hover {
+        background: color-mix(in srgb, var(--secondary, var(--mgy-surface-hover)) 55%, var(--card, var(--mgy-surface)));
+        border-color: color-mix(in srgb, var(--mgy-green-text, #0f766e) 32%, var(--border, var(--mgy-line)));
+      }
+      .mgy-ab-spotlight:active {
+        transform: scale(0.992);
+      }
+      .mgy-ab-spotlight-left {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-ab-icon-box {
+        width: 38px;
+        height: 38px;
+        flex-shrink: 0;
+        border-radius: var(--agy-radius-field, 12px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--mgy-ink-2);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mgy-ab-spotlight-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        flex-shrink: 0;
+      }
+      .mgy-ab-domain {
+        font-family: var(--agy-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        letter-spacing: -0.01em;
+      }
+      .mgy-ab-cta-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 6px 11px;
+        border-radius: var(--agy-radius-field, 12px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--card, var(--mgy-surface));
+        color: var(--mgy-ink);
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        white-space: nowrap;
+        transition: background-color 140ms var(--mgy-ease), border-color 140ms var(--mgy-ease);
+      }
+      .mgy-ab-spotlight:hover .mgy-ab-cta-pill {
+        background: var(--mgy-ink);
+        color: var(--mgy-on-ink);
+        border-color: transparent;
+      }
+      .mgy-ab-eco-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .mgy-ab-eco-card {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 15px 16px;
+        border-radius: var(--agy-radius-card, 18px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--card, var(--mgy-surface));
+        text-decoration: none;
+        color: inherit;
+        transition: background-color 150ms var(--mgy-ease), border-color 150ms var(--mgy-ease), transform 180ms var(--mgy-spring);
+      }
+      .mgy-ab-eco-card:hover {
+        background: color-mix(in srgb, var(--secondary, var(--mgy-surface-hover)) 55%, var(--card, var(--mgy-surface)));
+        border-color: color-mix(in srgb, var(--mgy-ink) 20%, var(--border, var(--mgy-line)));
+      }
+      .mgy-ab-eco-card:active {
+        transform: scale(0.99);
+      }
+      .mgy-ab-eco-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .mgy-ab-eco-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-ab-eco-name-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .mgy-ab-eco-name {
+        font-size: var(--mgy-fs-base);
+        font-weight: 600;
+        color: var(--mgy-ink);
+        line-height: 1.3;
+      }
+      .mgy-ab-eco-desc {
+        margin-top: 3px;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        line-height: 1.45;
+        text-wrap: pretty;
+      }
+      .mgy-ab-eco-arrow {
+        color: var(--mgy-ink-3);
+        flex-shrink: 0;
+        margin-top: 2px;
+        transition: color 140ms var(--mgy-ease), transform 160ms var(--mgy-ease);
+      }
+      .mgy-ab-eco-card:hover .mgy-ab-eco-arrow {
+        color: var(--mgy-ink);
+        transform: translate(1px, -1px);
+      }
+      .mgy-ab-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 4px 2px 0;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+      }
+
       @media (max-width: 720px) {
+        .mgy-ab-hero-top {
+          flex-direction: column;
+          align-items: stretch;
+          padding: 15px 14px;
+        }
+        .mgy-ab-hero-actions {
+          width: 100%;
+        }
+        .mgy-ab-hero-actions > * {
+          flex: 1 1 0;
+          min-height: 38px;
+        }
+        .mgy-ab-update-strip, .mgy-ab-community {
+          padding: 12px 14px;
+        }
+        .mgy-ab-spotlight {
+          flex-direction: column;
+          align-items: stretch;
+          padding: 14px;
+        }
+        .mgy-ab-spotlight-right {
+          justify-content: space-between;
+          padding-top: 8px;
+          border-top: 1px solid var(--border, var(--mgy-line));
+        }
+        .mgy-ab-eco-grid {
+          grid-template-columns: 1fr;
+        }
         #mgy-pt-modal {
           flex-direction: column;
           height: 90vh;
@@ -6618,7 +7054,7 @@
   // ---- Feature 3: Unified AnGe-Gravity Control Center (Accounts, Tokens, AI, System) ----
 
   const cockpitState = {
-    tab: "accounts", // "accounts" | "tokens" | "ai" | "memories" | "ai_logs" | "remote_agents" | "remote_plugins" | "appearance" | "projects_archive" | "system"
+    tab: "accounts", // "accounts" | "tokens" | "ai" | "memories" | "ai_logs" | "remote_agents" | "remote_plugins" | "appearance" | "projects_archive" | "system" | "about"
     quotas: null,
     autoSwitch: null,
     tokenHistory: null,
@@ -6661,6 +7097,27 @@
       busyId: "",
       showArchived: true,
       error: ""
+    },
+    about: {
+      loading: false,
+      checkedOnce: false,
+      data: null,
+      error: "",
+      confirmGatewayApply: false,
+      gatewayApplying: false,
+      reconnecting: false,
+      reconnectMessage: "",
+      upgradedToVersion: "",
+      pollTimer: null,
+      androidUpdate: {
+        state: "idle", // "idle" | "downloading" | "verifying" | "permission_required" | "installing" | "error"
+        progress: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        version: "",
+        message: "",
+        error: ""
+      }
     },
     remoteAgents: {
       loading: false,
@@ -6909,6 +7366,12 @@
       if (!cockpitState.loadedTabs.system) {
         cockpitState.loadedTabs.system = true;
         pullFileLimitsFromGateway();
+      }
+    } else if (tab === "about") {
+      syncAndroidUpdateStateFromNative();
+      if (!cockpitState.loadedTabs.about) {
+        cockpitState.loadedTabs.about = true;
+        loadAboutUpdateStatus(false);
       }
     }
     if (!cockpitState.loadedTabs._verChecked && !cockpitState.gatewayVersion) {
@@ -7536,10 +7999,644 @@
       const data = await res.json();
       if (data && data.currentVersion) {
         cockpitState.gatewayVersion = String(data.currentVersion).replace(/^v/i, "");
+        if (!cockpitState.about.data) {
+          cockpitState.about.data = data;
+          cockpitState.about.checkedOnce = true;
+        }
         const modal = getLiveCockpitModal();
         if (modal) updateCockpitChrome(modal);
       }
     } catch (_) {}
+  }
+
+  function compareSemver(a, b) {
+    const parse = (v) => String(v || "").trim().replace(/^v/i, "").split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+    const pa = parse(a);
+    const pb = parse(b);
+    const len = Math.max(pa.length, pb.length, 3);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da > db) return 1;
+      if (da < db) return -1;
+    }
+    return 0;
+  }
+
+  function formatBytesShort(n) {
+    const num = Number(n || 0);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    if (num >= 1024 * 1024) return (num / (1024 * 1024)).toFixed(1) + " MB";
+    if (num >= 1024) return Math.round(num / 1024) + " KB";
+    return num + " B";
+  }
+
+  function syncAndroidUpdateStateFromNative() {
+    try {
+      if (typeof window.__AGY_NATIVE_GET_APP_UPDATE_STATE__ === "function") {
+        const snap = window.__AGY_NATIVE_GET_APP_UPDATE_STATE__();
+        if (snap && typeof snap === "object" && snap.state) {
+          cockpitState.about.androidUpdate = Object.assign({}, cockpitState.about.androidUpdate, snap);
+        }
+      }
+    } catch (_) {}
+  }
+
+  function handleAndroidUpdateEvent(ev) {
+    if (!ev || typeof ev !== "object") return;
+    cockpitState.about.androidUpdate = Object.assign({}, cockpitState.about.androidUpdate, ev);
+    const modal = getLiveCockpitModal();
+    if (modal && cockpitState.tab === "about") {
+      renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+  window.__AGY_ANDROID_UPDATE_EVENT__ = handleAndroidUpdateEvent;
+
+  function clearAboutPollTimer() {
+    if (cockpitState.about.pollTimer) {
+      clearTimeout(cockpitState.about.pollTimer);
+      cockpitState.about.pollTimer = null;
+    }
+  }
+
+  function isGatewayUpdateActiveState(st) {
+    return st === "checking" || st === "downloading" || st === "verifying" || st === "replacing" || st === "restarting";
+  }
+
+  async function loadAboutUpdateStatus(forceRefresh) {
+    const ab = cockpitState.about;
+    if (ab.loading) return;
+    ab.loading = true;
+    ab.error = "";
+    if (forceRefresh) {
+      ab.upgradedToVersion = "";
+      ab.confirmGatewayApply = false;
+    }
+    const m0 = getLiveCockpitModal();
+    if (m0 && cockpitState.tab === "about") {
+      renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const url = forceRefresh ? "/gateway/self/update?refresh=1" : "/gateway/self/update";
+      const res = await fetch(url, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      ab.data = data;
+      ab.checkedOnce = true;
+      if (data && data.currentVersion) {
+        cockpitState.gatewayVersion = String(data.currentVersion).replace(/^v/i, "");
+      }
+      if (data && isGatewayUpdateActiveState(data.state)) {
+        ab.gatewayApplying = true;
+        scheduleGatewayUpdatePoll(data.targetVersion || data.latestVersion || "");
+      }
+    } catch (err) {
+      ab.error = (err && err.message) ? String(err.message) : "检查更新失败";
+    } finally {
+      ab.loading = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "about") {
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      }
+    }
+  }
+
+  function scheduleGatewayUpdatePoll(targetVer) {
+    clearAboutPollTimer();
+    cockpitState.about.pollTimer = setTimeout(() => {
+      pollGatewayUpdateProgress(targetVer, 0, false);
+    }, 1100);
+  }
+
+  async function pollGatewayUpdateProgress(targetVer, reconnectAttempts, sawRestart) {
+    clearAboutPollTimer();
+    const ab = cockpitState.about;
+    try {
+      const res = await fetch("/gateway/self/update", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      ab.data = data;
+      if (data && data.currentVersion) {
+        cockpitState.gatewayVersion = String(data.currentVersion).replace(/^v/i, "");
+      }
+      const st = String((data && data.state) || "idle");
+      const curVer = String((data && data.currentVersion) || "").replace(/^v/i, "");
+      const normTarget = String(targetVer || (data && data.targetVersion) || "").replace(/^v/i, "");
+
+      if (sawRestart || (normTarget && curVer && compareSemver(curVer, normTarget) >= 0 && !isGatewayUpdateActiveState(st))) {
+        ab.gatewayApplying = false;
+        ab.reconnecting = false;
+        ab.reconnectMessage = "";
+        ab.upgradedToVersion = curVer || normTarget;
+        ab.error = "";
+        const modal = getLiveCockpitModal();
+        if (modal) {
+          updateCockpitChrome(modal);
+          if (cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+        }
+        flashCockpitSyncPill(IS_EN ? `Updated to v${ab.upgradedToVersion}` : `网关已升级至 v${ab.upgradedToVersion}`, false);
+        return;
+      }
+
+      if (st === "restarting") {
+        ab.reconnecting = true;
+        ab.reconnectMessage = (data && data.stageMessage) || (IS_EN ? "Restarting gateway..." : "新版本已安装，正在热重启并等待网关恢复...");
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+        ab.pollTimer = setTimeout(() => pollGatewayUpdateProgress(normTarget, reconnectAttempts + 1, true), 1300);
+        return;
+      }
+
+      if (isGatewayUpdateActiveState(st)) {
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+        ab.pollTimer = setTimeout(() => pollGatewayUpdateProgress(normTarget, reconnectAttempts, false), 1100);
+        return;
+      }
+
+      ab.gatewayApplying = false;
+      ab.reconnecting = false;
+      ab.reconnectMessage = "";
+      if (st === "failed" && data && data.error) {
+        ab.error = data.error;
+      } else if (st === "completed") {
+        ab.upgradedToVersion = curVer || normTarget;
+      }
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+      }
+    } catch (_) {
+      // Transient connection drop is expected while syscall.Exec restarts the gateway binary.
+      if (reconnectAttempts < 35) {
+        ab.reconnecting = true;
+        ab.reconnectMessage = IS_EN ? "Gateway restarting, reconnecting..." : "网关正在重启，正在自动重连...";
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+        ab.pollTimer = setTimeout(() => pollGatewayUpdateProgress(targetVer, reconnectAttempts + 1, true), 1300);
+      } else {
+        ab.gatewayApplying = false;
+        ab.reconnecting = false;
+        ab.reconnectMessage = "";
+        ab.error = IS_EN ? "Gateway restart took too long; please refresh the page." : "等待网关重启超时，请手动刷新页面确认新版本状态。";
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function triggerGatewaySelfUpdate() {
+    const ab = cockpitState.about;
+    if (ab.gatewayApplying) return;
+    const data = ab.data || {};
+    if (Number(data.runningCount || 0) > 0 && !ab.confirmGatewayApply) {
+      ab.confirmGatewayApply = true;
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+      return;
+    }
+    ab.confirmGatewayApply = false;
+    ab.gatewayApplying = true;
+    ab.reconnecting = false;
+    ab.upgradedToVersion = "";
+    ab.error = "";
+    const modal0 = getLiveCockpitModal();
+    if (modal0 && cockpitState.tab === "about") renderCockpitBody(modal0, { resetScroll: false });
+    try {
+      const res = await fetch("/gateway/self/update/apply", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((payload && payload.error) || ("HTTP " + res.status));
+      if (ab.data) {
+        ab.data.state = (payload && payload.state) || "checking";
+        ab.data.stageMessage = (payload && payload.message) || "";
+      }
+      const modal1 = getLiveCockpitModal();
+      if (modal1 && cockpitState.tab === "about") renderCockpitBody(modal1, { resetScroll: false });
+      scheduleGatewayUpdatePoll(data.latestVersion || "");
+    } catch (err) {
+      ab.gatewayApplying = false;
+      ab.error = (err && err.message) ? String(err.message) : "发起网关更新失败";
+      const modal2 = getLiveCockpitModal();
+      if (modal2 && cockpitState.tab === "about") renderCockpitBody(modal2, { resetScroll: false });
+    }
+  }
+
+  function triggerAndroidNativeUpdate() {
+    const ab = cockpitState.about;
+    const data = ab.data || {};
+    const fallbacks = [];
+    if (Array.isArray(data.androidApkMirrors)) {
+      data.androidApkMirrors.forEach((u) => { if (u) fallbacks.push(String(u)); });
+    }
+    if (data.androidApkDirectUrl) fallbacks.push(String(data.androidApkDirectUrl));
+    const primaryUrl = data.androidApkUrl || fallbacks.shift() || "";
+    if (!primaryUrl) {
+      ab.androidUpdate = Object.assign({}, ab.androidUpdate, {
+        state: "error",
+        error: IS_EN ? "No Android APK asset found in this release." : "当前版本暂未附带 Android 安装包，请前往 GitHub Releases 查看。"
+      });
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+      return;
+    }
+    if (typeof window.__AGY_NATIVE_START_APP_UPDATE__ === "function") {
+      const started = window.__AGY_NATIVE_START_APP_UPDATE__({
+        primaryUrl,
+        fallbackUrls: fallbacks,
+        expectedSha256: data.androidApkSha256 || "",
+        version: data.latestVersion || data.tag || ""
+      });
+      if (started) {
+        ab.androidUpdate = Object.assign({}, ab.androidUpdate, {
+          state: "downloading",
+          progress: 0,
+          message: IS_EN ? "Connecting to update source..." : "正在连接更新源...",
+          error: ""
+        });
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "about") renderCockpitBody(modal, { resetScroll: false });
+        return;
+      }
+    }
+    window.open(data.androidApkDirectUrl || data.releaseUrl || "https://github.com/liandu2024/AnGe-Antigravity/releases", "_blank", "noopener,noreferrer");
+  }
+
+  function renderAboutTabHtml() {
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+    const ab = cockpitState.about;
+    const data = ab.data || {};
+    const curVer = String(data.currentVersion || cockpitState.gatewayVersion || "1.5.0").replace(/^v/i, "");
+    const latestVer = String(data.latestVersion || "").replace(/^v/i, "");
+    const releaseUrl = data.releaseUrl || "https://github.com/liandu2024/AnGe-Antigravity/releases";
+    const publishedAt = data.publishedAt ? ` · ${data.publishedAt}` : "";
+    const gwUpdateAvail = Boolean(data.updateAvailable && latestVer && compareSemver(latestVer, curVer) > 0);
+    const gwState = String(data.state || "idle");
+    const gwActive = ab.gatewayApplying || ab.reconnecting || isGatewayUpdateActiveState(gwState);
+
+    const nativeApp = window.__AGY_NATIVE_APP__ && typeof window.__AGY_NATIVE_APP__ === "object" ? window.__AGY_NATIVE_APP__ : null;
+    const isAndroidApp = Boolean(nativeApp && nativeApp.platform === "android");
+    const isIosApp = Boolean(nativeApp && nativeApp.platform === "ios");
+    const nativeVer = nativeApp && nativeApp.version ? String(nativeApp.version).replace(/^v/i, "") : "";
+    const androidUpdateAvail = Boolean(isAndroidApp && latestVer && nativeVer && compareSemver(latestVer, nativeVer) > 0);
+    const iosUpdateAvail = Boolean(isIosApp && latestVer && nativeVer && compareSemver(latestVer, nativeVer) > 0);
+    const androidSt = ab.androidUpdate || {};
+    const androidBusy = androidSt.state === "downloading" || androidSt.state === "verifying";
+
+    const extArrowSvg = `<svg class="mgy-ab-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></svg>`;
+    const cardArrowSvg = `<svg class="mgy-ab-eco-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></svg>`;
+    const githubSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>`;
+    const refreshIconSvg = `<svg class="${ab.loading ? "mgy-ab-spin" : ""}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`;
+
+    // 1. Build Gateway Update Row HTML
+    let gwRowHtml = "";
+    if (ab.loading && !gwActive) {
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead">${refreshIconSvg}<span>${esc(pick("正在检测最新版本...", "正在檢測最新版本...", "Checking for updates...", "最新バージョンを確認中...", "Güncellemeler denetleniyor..."))}</span></span>
+          </div>
+        </div>
+      `;
+    } else if (gwActive) {
+      const stageText = ab.reconnectMessage || data.stageMessage || pick("正在执行自动升级...", "正在執行自動升級...", "Applying gateway update...", "自動更新を実行中...", "Güncelleme uygulanıyor...");
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(stageText)}</span></span>
+            ${latestVer ? `<span class="mgy-ab-update-meta">v${esc(curVer)} → v${esc(latestVer)}</span>` : ""}
+          </div>
+        </div>
+        <div class="mgy-ab-prog-track"><div class="mgy-ab-prog-fill is-indet"></div></div>
+      `;
+    } else if (ab.upgradedToVersion) {
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(pick(`网关已成功升级至 v${ab.upgradedToVersion}`, `閘道已成功升級至 v${ab.upgradedToVersion}`, `Gateway updated to v${ab.upgradedToVersion}`, `ゲートウェイを v${ab.upgradedToVersion} に更新しました`, `Gateway v${ab.upgradedToVersion} sürümüne güncellendi`))}</span></span>
+          </div>
+          <div class="mgy-ab-update-actions">
+            <button data-ab-reload type="button" class="mgy-sc-btn sm">${esc(pick("刷新工作台", "重新整理工作台", "Reload Workbench", "再読み込み", "Yenile"))}</button>
+          </div>
+        </div>
+      `;
+    } else if (ab.error || data.checkError) {
+      const errMsg = ab.error || data.checkError;
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead is-err">${esc(pick("检测或升级遇到问题", "檢測或升級遇到問題", "Update check failed", "更新確認に失敗しました", "Güncelleme denetimi başarısız"))}</span>
+            <span class="mgy-ab-update-meta">${esc(errMsg)}</span>
+          </div>
+          <div class="mgy-ab-update-actions">
+            <a class="mgy-ab-ext-text-link" href="${esc(releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("前往发布页", "前往發布頁", "Releases", "リリース", "Sürümler"))}${extArrowSvg}</a>
+            <button data-ab-check type="button" class="mgy-sc-btn sm">${esc(pick("重试", "重試", "Retry", "再試行", "Tekrar dene"))}</button>
+          </div>
+        </div>
+      `;
+    } else if (gwUpdateAvail) {
+      const canSelf = data.canSelfUpdate !== false;
+      const runCnt = Number(data.runningCount || 0);
+      let actionHtml = "";
+      if (!canSelf) {
+        actionHtml = `<a class="mgy-sc-btn sm primary mgy-ab-link-btn" href="${esc(releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("下载新版", "下載新版", "Download", "ダウンロード", "İndir"))}${extArrowSvg}</a>`;
+      } else if (ab.confirmGatewayApply) {
+        actionHtml = `
+          <span class="mgy-ab-update-meta">${esc(pick(`当前有 ${runCnt} 个任务运行中`, `目前有 ${runCnt} 個任務執行中`, `${runCnt} active task(s)`, `${runCnt} 件のタスク実行中`, `${runCnt} aktif görev`))}</span>
+          <button data-ab-gw-cancel type="button" class="mgy-sc-btn sm">${esc(pick("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>
+          <button data-ab-gw-apply type="button" class="mgy-sc-btn sm primary">${esc(pick("确认升级并重启", "確認升級並重啟", "Confirm & Restart", "更新して再起動", "Onayla ve Yeniden Başlat"))}</button>
+        `;
+      } else {
+        actionHtml = `
+          <a class="mgy-ab-ext-text-link" href="${esc(releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("更新日志", "更新日誌", "Changelog", "変更履歴", "Değişiklikler"))}${extArrowSvg}</a>
+          <button data-ab-gw-apply type="button" class="mgy-sc-btn sm primary">${esc(pick("立即升级网关", "立即升級閘道", "Upgrade Gateway", "今すぐ更新", "Ağ Geçidini Güncelle"))}</button>
+        `;
+      }
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(pick(`发现网关新版本 v${latestVer}`, `發現閘道新版本 v${latestVer}`, `Gateway v${latestVer} available`, `ゲートウェイ v${latestVer} が利用可能`, `Gateway v${latestVer} mevcut`))}</span></span>
+            <span class="mgy-ab-update-meta">${esc(canSelf ? pick("支持一键自动热升级并无感重启", "支援一鍵自動熱升級並無感重啟", "One-click automatic self-update & restart", "ワンクリック自動更新・再起動に対応", "Tek tıkla otomatik güncelleme") : (data.cannotUpdateReason || pick("请前往发布页手动升级", "請前往發布頁手動升級", "Manual upgrade required", "手動更新が必要です", "Manuel güncelleme gerekli")))}${esc(publishedAt)}</span>
+          </div>
+          <div class="mgy-ab-update-actions">${actionHtml}</div>
+        </div>
+      `;
+    } else {
+      gwRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead"><span class="mgy-ab-dot" style="color:var(--mgy-green-text,#0f766e);"></span><span>${esc(pick(`网关已是最新版本 v${curVer}`, `閘道已是最新版本 v${curVer}`, `Gateway is up to date (v${curVer})`, `ゲートウェイは最新です (v${curVer})`, `Ağ geçidi güncel (v${curVer})`))}</span></span>
+            <span class="mgy-ab-update-meta">${esc(pick("支持 PC 网关自动热升级与 Android 客户端一键更新", "支援 PC 閘道自動熱升級與 Android 客戶端一鍵更新", "Supports PC gateway auto-update & Android in-app upgrade", "PC自動更新・Androidアプリ内更新に対応", "PC ve Android otomatik güncellemeyi destekler"))}${esc(publishedAt)}</span>
+          </div>
+          <div class="mgy-ab-update-actions">
+            <a class="mgy-ab-ext-text-link" href="${esc(releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("版本发布", "版本發布", "Releases", "リリース", "Sürümler"))}${extArrowSvg}</a>
+          </div>
+        </div>
+      `;
+    }
+
+    // 2. Build Mobile Client Update Row HTML (Android in-app auto-updater / iOS release notice)
+    let clientRowHtml = "";
+    if (isAndroidApp && (androidUpdateAvail || androidBusy || androidSt.state === "permission_required" || androidSt.state === "installing" || androidSt.state === "error")) {
+      const apkSizeStr = formatBytesShort(data.androidApkSize || androidSt.totalBytes);
+      const dlStr = formatBytesShort(androidSt.downloadedBytes);
+      const totStr = formatBytesShort(androidSt.totalBytes || data.androidApkSize);
+      const pct = Number(androidSt.progress || 0);
+      if (androidBusy) {
+        const metaText = dlStr && totStr ? `${dlStr} / ${totStr}` : (apkSizeStr || "");
+        clientRowHtml = `
+          <div class="mgy-ab-update-row">
+            <div class="mgy-ab-update-info">
+              <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(androidSt.message || pick("正在下载 Android 更新包...", "正在下載 Android 更新包...", "Downloading Android APK...", "Android APK をダウンロード中...", "Android APK indiriliyor..."))}</span></span>
+              ${metaText ? `<span class="mgy-ab-update-meta">${esc(metaText)}</span>` : ""}
+            </div>
+          </div>
+          <div class="mgy-ab-prog-track"><div class="mgy-ab-prog-fill ${pct > 0 ? "" : "is-indet"}" ${pct > 0 ? `style="width:${Math.min(100, pct)}%;"` : ""}></div></div>
+        `;
+      } else if (androidSt.state === "permission_required") {
+        clientRowHtml = `
+          <div class="mgy-ab-update-row">
+            <div class="mgy-ab-update-info">
+              <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(androidSt.message || pick("请授予“安装未知应用”权限，返回后将自动继续安装", "請授予「安裝未知應用」權限，返回後將自動繼續安裝", "Grant install permission in Android settings to continue automatically", "権限を許可して戻ると自動でインストールします", "Devam etmek için kurulum izni verin"))}</span></span>
+            </div>
+            <div class="mgy-ab-update-actions">
+              <button data-ab-android-apply type="button" class="mgy-sc-btn sm primary">${esc(pick("继续安装", "繼續安裝", "Resume Install", "インストール続行", "Devam Et"))}</button>
+            </div>
+          </div>
+        `;
+      } else if (androidSt.state === "installing") {
+        clientRowHtml = `
+          <div class="mgy-ab-update-row">
+            <div class="mgy-ab-update-info">
+              <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(androidSt.message || pick("已校验完成，请在系统安装弹窗中确认更新", "已校驗完成，請在系統安裝彈窗中確認更新", "Verified! Confirm upgrade in the Android installer prompt", "検証完了。システムのインストール画面で確定してください", "Doğrulandı! Android yükleyicide onaylayın"))}</span></span>
+            </div>
+            <div class="mgy-ab-update-actions">
+              <button data-ab-android-apply type="button" class="mgy-sc-btn sm">${esc(pick("重新唤起", "重新喚起", "Reopen", "再表示", "Yeniden Aç"))}</button>
+            </div>
+          </div>
+        `;
+      } else if (androidSt.state === "error") {
+        clientRowHtml = `
+          <div class="mgy-ab-update-row">
+            <div class="mgy-ab-update-info">
+              <span class="mgy-ab-update-lead is-err">${esc(pick("Android 自动更新失败", "Android 自動更新失敗", "Android update failed", "Android 更新失敗", "Android güncellemesi başarısız"))}</span>
+              <span class="mgy-ab-update-meta">${esc(androidSt.error || "")}</span>
+            </div>
+            <div class="mgy-ab-update-actions">
+              <a class="mgy-ab-ext-text-link" href="${esc(data.androidApkDirectUrl || releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("手动下载", "手動下載", "Manual", "手動取得", "Manuel"))}${extArrowSvg}</a>
+              <button data-ab-android-apply type="button" class="mgy-sc-btn sm primary">${esc(pick("重试更新", "重試更新", "Retry", "再試行", "Tekrar Dene"))}</button>
+            </div>
+          </div>
+        `;
+      } else {
+        const canDirect = nativeApp && nativeApp.canSelfUpdate !== false && typeof window.__AGY_NATIVE_START_APP_UPDATE__ === "function";
+        clientRowHtml = `
+          <div class="mgy-ab-update-row">
+            <div class="mgy-ab-update-info">
+              <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(pick(`发现 Android 客户端新版本 v${latestVer}`, `發現 Android 客戶端新版本 v${latestVer}`, `Android App v${latestVer} available`, `Android アプリ v${latestVer} が利用可能`, `Android Uygulaması v${latestVer} mevcut`))}</span></span>
+              <span class="mgy-ab-update-meta">${esc(pick(`当前 v${nativeVer}`, `目前 v${nativeVer}`, `Current v${nativeVer}`, `現在 v${nativeVer}`, `Mevcut v${nativeVer}`))}${apkSizeStr ? ` · ${esc(apkSizeStr)}` : ""}</span>
+            </div>
+            <div class="mgy-ab-update-actions">
+              ${canDirect
+                ? `<button data-ab-android-apply type="button" class="mgy-sc-btn sm primary">${esc(pick("一键更新客户端", "一鍵更新客戶端", "Update Android App", "アプリを更新", "Uygulamayı Güncelle"))}</button>`
+                : `<a class="mgy-sc-btn sm primary mgy-ab-link-btn" href="${esc(data.androidApkDirectUrl || releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("下载新版 APK", "下載新版 APK", "Download APK", "APK を取得", "APK İndir"))}${extArrowSvg}</a>`
+              }
+            </div>
+          </div>
+        `;
+      }
+    } else if (isIosApp && iosUpdateAvail) {
+      clientRowHtml = `
+        <div class="mgy-ab-update-row">
+          <div class="mgy-ab-update-info">
+            <span class="mgy-ab-update-lead is-accent"><span class="mgy-ab-dot"></span><span>${esc(pick(`发现 iOS 客户端新版本 v${latestVer}`, `發現 iOS 客戶端新版本 v${latestVer}`, `iOS App v${latestVer} available`, `iOS アプリ v${latestVer} が利用可能`, `iOS Uygulaması v${latestVer} mevcut`))}</span></span>
+            <span class="mgy-ab-update-meta">${esc(pick(`当前 v${nativeVer} · 请通过 Xcode 或发布页更新`, `目前 v${nativeVer} · 請透過 Xcode 或發布頁更新`, `Current v${nativeVer} · Update via Xcode or Releases`, `現在 v${nativeVer} · Xcode または Releases から更新`, `Mevcut v${nativeVer}`))}</span>
+          </div>
+          <div class="mgy-ab-update-actions">
+            <a class="mgy-sc-btn sm mgy-ab-link-btn" href="${esc(releaseUrl)}" target="_blank" rel="noopener noreferrer">${esc(pick("前往发布页", "前往發布頁", "Releases", "リリース", "Sürümler"))}${extArrowSvg}</a>
+          </div>
+        </div>
+      `;
+    }
+
+    const ecoCards = [
+      {
+        name: "AnGe-Panel",
+        badge: pick("官网", "官網", "Official", "公式", "Resmi"),
+        desc: pick("颜值+体验，双天花板的网站书签收藏导航系统", "顏值+體驗，雙天花板的網站書籤收藏導航系統", "Self-hosted bookmark & personal navigation dashboard", "軽量で美しいセルフホスト型ブックマークナビ", "Kendi kendine barındırılan modern yer imi paneli"),
+        domain: "panel.angeworld.cc",
+        href: "https://panel.angeworld.cc",
+        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`
+      },
+      {
+        name: "OPENDOOR",
+        badge: "",
+        desc: pick("按需付费 AI 接口", "按量付費 AI 介面", "Pay-as-you-go AI API gateway", "従量課金 AI API サービス", "Kullandıkça öde AI API"),
+        domain: "ai.opendoor.sbs",
+        href: "https://ai.opendoor.sbs",
+        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2-5 4 10 2-5h4"/></svg>`
+      },
+      {
+        name: "DownMan",
+        badge: "",
+        desc: pick("极速下载工具", "極速下載工具", "High-speed multi-protocol downloader", "高速ダウンローダー", "Yüksek hızlı indirme aracı"),
+        domain: "downman.sbs",
+        href: "https://downman.sbs",
+        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19h14"/></svg>`
+      },
+      {
+        name: "TOPIP",
+        badge: "",
+        desc: pick("纯净住宅 IP", "純淨住宅 IP", "Clean residential IP network", "クリーン住宅用 IP", "Temiz konut IP hizmeti"),
+        domain: "topip.sbs",
+        href: "https://topip.sbs",
+        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4"/><path d="M12 3.5a12.5 12.5 0 0 1 0 17"/><path d="M12 3.5a12.5 12.5 0 0 0 0 17"/></svg>`
+      }
+    ];
+
+    return `
+      <div class="mgy-ab-wrap">
+        <div class="mgy-ab-hero-card">
+          <div class="mgy-ab-hero-top">
+            <div class="mgy-ab-hero-left">
+              <span class="mgy-ab-logo-box"><img src="/icons/icon.svg?v=6" alt="AnGe-Gravity" /></span>
+              <div style="min-width:0;">
+                <div class="mgy-ab-title-row">
+                  <span class="mgy-ab-title">AnGe-Gravity</span>
+                  <span class="mgy-ab-pill">v${esc(curVer)}</span>
+                  <span class="mgy-ab-pill teal"><span class="mgy-ab-dot"></span><span>${esc(pick("Gateway 在线", "Gateway 在線", "Gateway Online", "Gateway オンライン", "Gateway Çevrimiçi"))}</span></span>
+                  ${nativeVer ? `<span class="mgy-ab-pill">${esc(isAndroidApp ? "Android" : "iOS")} v${esc(nativeVer)}</span>` : ""}
+                </div>
+                <div class="mgy-ab-sub">${esc(pick("Antigravity 多端工作台网关 · 桌面端、PWA 与 iOS / Android 原生互联", "Antigravity 多端工作台閘道 · 桌面端、PWA 與 iOS / Android 原生互聯", "Multi-device workbench gateway for Antigravity · Desktop, PWA, iOS & Android", "Antigravity マルチ端末ゲートウェイ · デスクトップ / PWA / iOS / Android 対応", "Antigravity çoklu cihaz ağ geçidi · Masaüstü, PWA, iOS ve Android"))}</div>
+              </div>
+            </div>
+            <div class="mgy-ab-hero-actions">
+              <button data-ab-check type="button" class="mgy-sc-btn primary" ${ab.loading || gwActive ? "disabled" : ""}>${refreshIconSvg}<span>${esc(ab.loading ? pick("检测中...", "檢測中...", "Checking...", "確認中...", "Denetleniyor...") : pick("检测升级", "檢測升級", "Check Updates", "更新を確認", "Güncelleme Denetle"))}</span></button>
+              <a class="mgy-sc-btn mgy-ab-link-btn" href="https://github.com/liandu2024/AnGe-Antigravity" target="_blank" rel="noopener noreferrer">${githubSvg}<span>${esc(pick("GitHub 仓库", "GitHub 倉庫", "GitHub", "GitHub", "GitHub"))}</span></a>
+            </div>
+          </div>
+
+          <div class="mgy-ab-update-strip">
+            ${gwRowHtml}
+            ${clientRowHtml}
+          </div>
+
+          <div class="mgy-ab-community">
+            <a class="mgy-ab-chip" href="https://github.com/liandu2024/AnGe-Antigravity" target="_blank" rel="noopener noreferrer">
+              ${githubSvg}
+              <span>liandu2024/AnGe-Antigravity</span>
+              ${extArrowSvg}
+            </a>
+            <a class="mgy-ab-chip" href="https://www.youtube.com/@Ange-Digital-Life" target="_blank" rel="noopener noreferrer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5.5" width="19" height="13" rx="3.5"/><path d="M10.2 9.5 15 12l-4.8 2.5V9.5Z" fill="currentColor" stroke="none"/></svg>
+              <span>${esc(pick("YouTube 频道", "YouTube 頻道", "YouTube Channel", "YouTube チャンネル", "YouTube Kanalı"))}</span>
+              ${extArrowSvg}
+            </a>
+            <a class="mgy-ab-chip" href="https://t.me/angeworld2024" target="_blank" rel="noopener noreferrer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5 2 12.5l7 2.2L18.5 8 11.5 15.8l.4 4.2 3.2-2.9 4.2 2.9L21 5Z"/></svg>
+              <span>${esc(pick("安格视界 TG 群", "安格視界 TG 群", "Telegram Group", "Telegram グループ", "Telegram Grubu"))}</span>
+              ${extArrowSvg}
+            </a>
+            <a class="mgy-ab-chip" href="https://github.com/liandu2024/AnGe-Antigravity/issues" target="_blank" rel="noopener noreferrer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              <span>${esc(pick("反馈与建议", "回饋與建議", "Feedback & Issues", "フィードバック", "Geri Bildirim"))}</span>
+              ${extArrowSvg}
+            </a>
+          </div>
+        </div>
+
+        <div class="mgy-ab-sec-head">
+          <div class="mgy-ab-sec-title">${esc(pick("安格生态与推荐", "安格生態與推薦", "AnGe Ecosystem & Partners", "AnGe エコシステムとおすすめ", "AnGe Ekosistemi"))}</div>
+          <div class="mgy-ab-sec-hint">${esc(pick("同系列自托管工具与精选基础设施", "同系列自託管工具與精選基礎設施", "Self-hosted tools & curated infrastructure", "セルフホストツールと厳選サービス", "Kendi kendine barındırılan araçlar ve seçkin hizmetler"))}</div>
+        </div>
+
+        <a class="mgy-ab-spotlight" href="https://blog.angeworld.cc/market" target="_blank" rel="noopener noreferrer">
+          <div class="mgy-ab-spotlight-left">
+            <span class="mgy-ab-icon-box">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-1.5 11h-15L3 9Z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg>
+            </span>
+            <div style="min-width:0;">
+              <div class="mgy-ab-eco-name-row">
+                <span class="mgy-ab-eco-name">${esc(pick("安格超市", "安格超市", "AnGe Market", "AnGe マーケット", "AnGe Market"))}</span>
+                <span class="mgy-ab-pill teal">${esc(pick("精选推荐", "精選推薦", "Featured", "おすすめ", "Öne Çıkan"))}</span>
+              </div>
+              <div class="mgy-ab-eco-desc">${esc(pick("VPS / 住宅 IP / 账号等精选资源", "VPS / 住宅 IP / 帳號等精選資源", "VPS, residential IPs, accounts & curated digital resources", "VPS・住宅用IP・アカウント等の厳選リソース", "VPS, konut IP ve seçkin dijital kaynaklar"))}</div>
+            </div>
+          </div>
+          <div class="mgy-ab-spotlight-right">
+            <span class="mgy-ab-domain">blog.angeworld.cc/market</span>
+            <span class="mgy-ab-cta-pill"><span>${esc(pick("立即前往", "立即前往", "Visit", "開く", "Ziyaret Et"))}</span>${extArrowSvg}</span>
+          </div>
+        </a>
+
+        <div class="mgy-ab-eco-grid">
+          ${ecoCards.map((item) => `
+            <a class="mgy-ab-eco-card" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer">
+              <div class="mgy-ab-eco-top">
+                <div class="mgy-ab-eco-head">
+                  <span class="mgy-ab-icon-box">${item.icon}</span>
+                  <div style="min-width:0;">
+                    <div class="mgy-ab-eco-name-row">
+                      <span class="mgy-ab-eco-name">${esc(item.name)}</span>
+                      ${item.badge ? `<span class="mgy-ab-pill teal">${esc(item.badge)}</span>` : ""}
+                    </div>
+                    <div class="mgy-ab-eco-desc">${esc(item.desc)}</div>
+                  </div>
+                </div>
+                ${cardArrowSvg}
+              </div>
+              <div class="mgy-ab-domain">${esc(item.domain)}</div>
+            </a>
+          `).join("")}
+        </div>
+
+        <div class="mgy-ab-footer">
+          <span>${esc(pick("基于 Antigravity 本地直连安全代理 · 零第三方中转", "基於 Antigravity 本地直連安全代理 · 零第三方中轉", "Direct local secure proxy for Antigravity · Zero third-party relay", "ローカル直結セキュアプロキシ・第三者リレー不使用", "Yerel güvenli proxy · Üçüncü taraf röle yok"))}</span>
+          <span class="mgy-ab-domain">MIT License · AnGe World</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindAboutTabEvents(bodyEl, modal) {
+    bodyEl.querySelectorAll("[data-ab-check]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        loadAboutUpdateStatus(true);
+      });
+    });
+    const gwApply = bodyEl.querySelector("[data-ab-gw-apply]");
+    if (gwApply) {
+      gwApply.addEventListener("click", () => {
+        triggerGatewaySelfUpdate();
+      });
+    }
+    const gwCancel = bodyEl.querySelector("[data-ab-gw-cancel]");
+    if (gwCancel) {
+      gwCancel.addEventListener("click", () => {
+        cockpitState.about.confirmGatewayApply = false;
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    const androidApply = bodyEl.querySelector("[data-ab-android-apply]");
+    if (androidApply) {
+      androidApply.addEventListener("click", () => {
+        triggerAndroidNativeUpdate();
+      });
+    }
+    const reloadBtn = bodyEl.querySelector("[data-ab-reload]");
+    if (reloadBtn) {
+      reloadBtn.addEventListener("click", () => {
+        location.reload();
+      });
+    }
   }
 
   function renderBankedResetsRow(acc) {
@@ -8915,6 +10012,12 @@
             label: pick("提醒与文件限制", "提醒與檔案限制", "Alerts & File Limits", "通知とファイル制限", "Uyarılar ve Dosya Sınırları"),
             sub: pick("浏览器实时提醒、系统通知与文件在线预览/下载上限", "瀏覽器即時提醒、系統通知與檔案線上預覽/下載上限", "Browser real-time alerts, chime & gateway file size limits", "ブラウザ通知・サウンド・ファイルプレビュー／ダウンロード上限", "Canlı tarayıcı uyarıları, ses ve dosya boyut sınırları"),
             icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`
+          },
+          {
+            id: "about",
+            label: pick("关于", "關於", "About", "バージョン情報", "Hakkında"),
+            sub: pick("开源仓库、版本升级、社区交流与安格生态推荐", "開源倉庫、版本升級、社群交流與安格生態推薦", "GitHub repository, updates, community & AnGe ecosystem", "GitHub リポジトリ・アップデート・コミュニティとおすすめサービス", "GitHub deposu, güncellemeler, topluluk ve AnGe ekosistemi"),
+            icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`
           }
         ]
       }
@@ -9121,6 +10224,8 @@
       bodyHtml = `<div id="mgy-sc-ange-mount"></div>`;
     } else if (tab === "system") {
       bodyHtml = buildNotificationControlsHtml(true) + renderFileLimitsCardHtml();
+    } else if (tab === "about") {
+      bodyHtml = renderAboutTabHtml();
     } else if (tab === "ai" || tab === "ai_logs") {
       bodyHtml = `<div id="mgy-sc-ai-mount"></div>`;
     } else if (tab === "accounts") {
@@ -9297,6 +10402,8 @@
     } else if (tab === "system") {
       bindNotificationControlEvents(bodyEl, () => renderCockpitBody(modal, { resetScroll: false }));
       bindFileLimitEvents(bodyEl);
+    } else if (tab === "about") {
+      bindAboutTabEvents(bodyEl, modal);
     } else if (tab === "memories") {
       bindV240MemoriesEvents(bodyEl, modal);
     } else if (tab === "projects_archive") {

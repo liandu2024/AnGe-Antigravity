@@ -229,10 +229,21 @@ fun WebWorkbenchView(
                     cookieManager.setAcceptCookie(true)
                     cookieManager.setAcceptThirdPartyCookies(this, true)
 
+                    val webViewSelf = this
+                    com.antigravity.mobile.AppSelfUpdater.setStateListener { stateJson ->
+                        runCatching {
+                            webViewSelf.evaluateJavascript(
+                                "window.__AGY_ANDROID_UPDATE_EVENT__ && window.__AGY_ANDROID_UPDATE_EVENT__($stateJson);",
+                                null
+                            )
+                        }
+                    }
+
                     addJavascriptInterface(
                         AgyNativeBridge(
                             context = ctx.applicationContext,
                             mainHandler = mainHandler,
+                            webViewUrlProvider = { webViewSelf.url ?: launchUrl },
                             onTheme = { isDark, bgHex ->
                                 val parsedColor = bgHex?.let {
                                     runCatching { Color(AndroidColor.parseColor(it)) }.getOrNull()
@@ -413,6 +424,9 @@ fun WebWorkbenchView(
                     isLoading = true
                     webView.loadUrl(launchUrl)
                 }
+            },
+            onRelease = {
+                com.antigravity.mobile.AppSelfUpdater.setStateListener(null)
             }
         )
 
@@ -570,6 +584,7 @@ private fun OfflineRecoveryOverlay(
 private class AgyNativeBridge(
     private val context: Context,
     private val mainHandler: Handler,
+    private val webViewUrlProvider: () -> String,
     private val onTheme: (Boolean, String?) -> Unit,
     private val onOpenHosts: () -> Unit,
     private val onOpenQrScanner: () -> Unit,
@@ -610,6 +625,36 @@ private class AgyNativeBridge(
             kind = kind ?: "done",
             cascadeId = cascadeId ?: ""
         )
+    }
+
+    @JavascriptInterface
+    fun startAppUpdate(primaryUrl: String?, fallbackUrlsJson: String?, expectedSha256: String?, versionLabel: String?) {
+        mainHandler.post {
+            val baseUrl = runCatching { webViewUrlProvider() }.getOrDefault("")
+            val resolvedPrimary = resolveUrlAgainstBase(primaryUrl, baseUrl)
+            val cookieHeader = resolvedPrimary?.let { CookieManager.getInstance().getCookie(it) }
+                ?: baseUrl.takeIf { it.isNotBlank() }?.let { CookieManager.getInstance().getCookie(it) }
+            com.antigravity.mobile.AppSelfUpdater.startUpdate(
+                context = context.applicationContext,
+                primaryUrl = resolvedPrimary,
+                fallbackUrlsJson = fallbackUrlsJson,
+                cookieHeader = cookieHeader,
+                expectedSha256 = expectedSha256,
+                versionLabel = versionLabel
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun getAppUpdateState(): String {
+        return com.antigravity.mobile.AppSelfUpdater.getCurrentStateJson()
+    }
+
+    private fun resolveUrlAgainstBase(raw: String?, baseUrl: String): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        return runCatching { URI(baseUrl).resolve(trimmed).toString() }.getOrNull()
     }
 
     @JavascriptInterface
@@ -721,7 +766,30 @@ private fun buildBlobDownloadScript(blobUrl: String, filename: String, mimeType:
 
 private val ANDROID_NATIVE_BRIDGE_JS = """
 (function () {
-  window.__AGY_NATIVE_APP__ = { platform: "android", version: "${BuildConfig.VERSION_NAME}" };
+  window.__AGY_NATIVE_APP__ = { platform: "android", version: "${BuildConfig.VERSION_NAME}", canSelfUpdate: ${BuildConfig.DISTRIBUTION_CHANNEL == "direct"} };
+  window.__AGY_NATIVE_START_APP_UPDATE__ = function (opts) {
+    try {
+      if (!opts || typeof opts !== "object") return false;
+      if (window.AgyNative && window.AgyNative.startAppUpdate) {
+        window.AgyNative.startAppUpdate(
+          String(opts.primaryUrl || ""),
+          JSON.stringify(Array.isArray(opts.fallbackUrls) ? opts.fallbackUrls : []),
+          String(opts.expectedSha256 || ""),
+          String(opts.version || "")
+        );
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  };
+  window.__AGY_NATIVE_GET_APP_UPDATE_STATE__ = function () {
+    try {
+      if (window.AgyNative && window.AgyNative.getAppUpdateState) {
+        return JSON.parse(window.AgyNative.getAppUpdateState() || "{}");
+      }
+    } catch (_) {}
+    return null;
+  };
   window.__AGY_NATIVE_OPEN_HOSTS__ = function () {
     try {
       if (window.AgyNative && window.AgyNative.openHostManager) {

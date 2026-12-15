@@ -247,6 +247,11 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppSelfUpdater.resumePendingInstallIfAllowed(this)
+    }
+
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()

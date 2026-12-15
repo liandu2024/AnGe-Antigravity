@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Direct-distribution build (GitHub Releases / Official Website / Obtainium).
-         Desktop PWA native shell uses Android system SAF / Photo Picker with zero broad storage permissions. -->
+         Enables in-app APK self-update installer handoff via FileProvider without Play Store restrictions. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

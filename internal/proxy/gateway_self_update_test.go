@@ -250,3 +250,20 @@ func TestGatewaySelfUpdate_InspectsCapabilityWithoutCustomBuildBlock(t *testing.
 		t.Fatalf("self-update must not be blocked by legacy custom-build guard, got %q", st.CannotUpdateReason)
 	}
 }
+
+func TestGatewaySelfUpdate_AndroidAPKRouteValidation(t *testing.T) {
+	p := &Proxy{}
+	p.SetGatewayVersion("1.5.0")
+
+	recMethod := httptest.NewRecorder()
+	p.HandleGatewaySelfUpdate(recMethod, httptest.NewRequest(http.MethodPost, "/gateway/self/update/android-apk", nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for POST /gateway/self/update/android-apk, got %d", recMethod.Code)
+	}
+
+	recBadTag := httptest.NewRecorder()
+	p.HandleGatewaySelfUpdate(recBadTag, httptest.NewRequest(http.MethodGet, "/gateway/self/update/android-apk?tag=../../etc/passwd", nil))
+	if recBadTag.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid tag, got %d: %s", recBadTag.Code, recBadTag.Body.String())
+	}
+}

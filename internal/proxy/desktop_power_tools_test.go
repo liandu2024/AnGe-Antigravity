@@ -895,3 +895,43 @@ func TestV240_DesktopUIWarmPrecisionAndGlobalRadius(t *testing.T) {
 		}
 	}
 }
+
+func TestAboutTab_EcosystemOrderAndAutoUpdateControls(t *testing.T) {
+	pt := desktopPowerToolsScriptRaw
+
+	for _, needle := range []string{
+		`id: "about"`,
+		`function renderAboutTabHtml()`,
+		`function bindAboutTabEvents(bodyEl, modal)`,
+		`function triggerGatewaySelfUpdate()`,
+		`function triggerAndroidNativeUpdate()`,
+		`window.__AGY_ANDROID_UPDATE_EVENT__`,
+		`window.__AGY_NATIVE_START_APP_UPDATE__`,
+		`https://github.com/liandu2024/AnGe-Antigravity`,
+		`https://www.youtube.com/@Ange-Digital-Life`,
+		`https://t.me/angeworld2024`,
+		`https://blog.angeworld.cc/market`,
+		`https://panel.angeworld.cc`,
+		`https://ai.opendoor.sbs`,
+		`https://downman.sbs`,
+		`https://topip.sbs`,
+		`/gateway/self/update?refresh=1`,
+		`/gateway/self/update/apply`,
+	} {
+		if !strings.Contains(pt, needle) {
+			t.Fatalf("desktop_power_tools.js missing About tab / auto-update item: %q", needle)
+		}
+	}
+
+	// Verify 安格超市 (market) appears BEFORE AnGe-Panel in renderAboutTabHtml (spotlight first).
+	fnStart := strings.Index(pt, "function renderAboutTabHtml()")
+	if fnStart < 0 {
+		t.Fatalf("renderAboutTabHtml not found")
+	}
+	aboutBody := pt[fnStart:]
+	marketIdx := strings.Index(aboutBody, `class="mgy-ab-spotlight" href="https://blog.angeworld.cc/market"`)
+	panelCardIdx := strings.Index(aboutBody, `class="mgy-ab-eco-grid"`)
+	if marketIdx < 0 || panelCardIdx < 0 || marketIdx >= panelCardIdx {
+		t.Fatalf("expected AnGe Market spotlight card to appear before the 2x2 eco grid (marketIdx=%d, gridIdx=%d)", marketIdx, panelCardIdx)
+	}
+}

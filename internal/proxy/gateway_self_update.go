@@ -7,7 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,9 +34,16 @@ type GatewaySelfUpdateStatus struct {
 	State              string `json:"state"` // "idle" | "checking" | "downloading" | "verifying" | "replacing" | "restarting" | "completed" | "failed"
 	StageMessage       string `json:"stageMessage,omitempty"`
 	TargetVersion      string `json:"targetVersion,omitempty"`
-	Error              string `json:"error,omitempty"`
-	CheckError         string `json:"checkError,omitempty"`
-	ReleaseURL         string `json:"releaseUrl,omitempty"`
+	Error               string   `json:"error,omitempty"`
+	CheckError          string   `json:"checkError,omitempty"`
+	ReleaseURL          string   `json:"releaseUrl,omitempty"`
+	PublishedAt         string   `json:"publishedAt,omitempty"`
+	AndroidAPKName      string   `json:"androidApkName,omitempty"`
+	AndroidAPKURL       string   `json:"androidApkUrl,omitempty"`
+	AndroidAPKDirectURL string   `json:"androidApkDirectUrl,omitempty"`
+	AndroidAPKMirrors   []string `json:"androidApkMirrors,omitempty"`
+	AndroidAPKSize      int64    `json:"androidApkSize,omitempty"`
+	AndroidAPKSHA256    string   `json:"androidApkSha256,omitempty"`
 }
 
 type gatewaySelfUpdateState struct {
@@ -183,7 +192,8 @@ func buildReleaseURL(tag string) string {
 	return fmt.Sprintf("%s/%s/releases/tag/%s", updater.DefaultGitHubBaseURL, updater.RepoFromEnv(), t)
 }
 
-// HandleGatewaySelfUpdate serves GET /gateway/self/update and POST /gateway/self/update/apply.
+// HandleGatewaySelfUpdate serves GET /gateway/self/update, POST /gateway/self/update/apply,
+// and GET /gateway/self/update/android-apk.
 func (p *Proxy) HandleGatewaySelfUpdate(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/gateway/self/update":
@@ -200,9 +210,83 @@ func (p *Proxy) HandleGatewaySelfUpdate(w http.ResponseWriter, r *http.Request) 
 		}
 		p.handleGatewaySelfUpdateApply(w, r)
 
+	case "/gateway/self/update/android-apk":
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		p.handleGatewayAndroidAPKDownload(w, r)
+
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (p *Proxy) handleGatewayAndroidAPKDownload(w http.ResponseWriter, r *http.Request) {
+	uiLang := resolveRequestUILang(r)
+	tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+	if tag == "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		latest, err := p.checkLatestSelfTag(ctx, p.GatewayVersion(), false)
+		cancel()
+		if err != nil || strings.TrimSpace(latest) == "" {
+			writeRPCError(w, http.StatusBadGateway, i18n.T5For(uiLang,
+				"无法解析最新 Android 安装包版本",
+				"無法解析最新 Android 安裝包版本",
+				"Failed to resolve latest Android APK release tag",
+				"最新の Android APK バージョンを取得できませんでした",
+				"En son Android APK sürüm etiketi çözümlenemedi",
+			))
+			return
+		}
+		tag = strings.TrimSpace(latest)
+	}
+	normTag, err := updater.EnsureTag(tag)
+	if err != nil {
+		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang,
+			"无效的版本号参数",
+			"無效的版本號參數",
+			"Invalid release tag parameter",
+			"無効なバージョンタグです",
+			"Geçersiz sürüm etiketi parametresi",
+		))
+		return
+	}
+
+	rc, info, size, err := updater.OpenAndroidAPKStream(r.Context(), normTag, updater.Options{
+		CurrentVersion: p.GatewayVersion(),
+		Lang:           uiLang,
+	})
+	if err != nil {
+		slog.Warn("[SelfUpdate] 代理下载 Android APK 失败", "tag", normTag, "err", err)
+		writeRPCError(w, http.StatusBadGateway, i18n.T5For(uiLang,
+			"下载 Android 更新包失败，请稍后重试或前往 GitHub Releases 手动下载",
+			"下載 Android 更新包失敗，請稍後重試或前往 GitHub Releases 手動下載",
+			"Failed to download Android update APK; please retry or download from GitHub Releases",
+			"Android 更新 APK のダウンロードに失敗しました。再試行するか GitHub Releases から取得してください",
+			"Android güncelleme APK'sı indirilemedi; tekrar deneyin veya GitHub Releases üzerinden indirin",
+		))
+		return
+	}
+	defer rc.Close()
+
+	apkName := fmt.Sprintf("AnGe-Gravity-%s-android.apk", normTag)
+	if info != nil && strings.TrimSpace(info.AndroidAPKName) != "" {
+		apkName = info.AndroidAPKName
+	}
+	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, strings.ReplaceAll(apkName, `"`, "")))
+	w.Header().Set("Cache-Control", "no-store")
+	if info != nil && info.AndroidAPKSHA256 != "" {
+		w.Header().Set("X-APK-SHA256", info.AndroidAPKSHA256)
+	}
+	if size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	} else if info != nil && info.AndroidAPKSize > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(info.AndroidAPKSize, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, io.LimitReader(rc, 256*1024*1024))
 }
 
 func (p *Proxy) handleGatewaySelfUpdateStatus(w http.ResponseWriter, r *http.Request) {
@@ -287,6 +371,25 @@ func (p *Proxy) handleGatewaySelfUpdateStatus(w http.ResponseWriter, r *http.Req
 		Error:              jobErr,
 		CheckError:         checkErrMsg,
 		ReleaseURL:         buildReleaseURL(latestTag),
+	}
+	if latestTag != "" && p.selfUpdateCheckFn == nil {
+		assetCtx, cancelAssets := context.WithTimeout(r.Context(), 5*time.Second)
+		assetInfo, _ := updater.FetchReleaseAssetInfo(assetCtx, latestTag, forceRefresh, updater.Options{
+			CurrentVersion: curVer,
+			Lang:           uiLang,
+		})
+		cancelAssets()
+		if assetInfo != nil {
+			resp.PublishedAt = assetInfo.PublishedAt
+			resp.AndroidAPKName = assetInfo.AndroidAPKName
+			resp.AndroidAPKDirectURL = assetInfo.AndroidAPKURL
+			resp.AndroidAPKMirrors = assetInfo.AndroidAPKMirrors
+			resp.AndroidAPKSize = assetInfo.AndroidAPKSize
+			resp.AndroidAPKSHA256 = assetInfo.AndroidAPKSHA256
+			if assetInfo.AndroidAPKURL != "" {
+				resp.AndroidAPKURL = "/gateway/self/update/android-apk?tag=" + url.QueryEscape(latestTag)
+			}
+		}
 	}
 	writeJSONStatus(w, http.StatusOK, resp)
 }
