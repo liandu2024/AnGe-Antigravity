@@ -3362,7 +3362,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 14px;
-        padding: 15px 18px;
+        padding: 13px 15px;
         border-radius: var(--agy-radius-card, 18px);
         border: 1px solid var(--border, var(--mgy-line));
         background: var(--card, var(--mgy-surface));
@@ -3457,15 +3457,16 @@
       }
       .mgy-ab-eco-card {
         display: flex;
-        flex-direction: column;
+        align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 15px 16px;
+        padding: 12px 15px;
         border-radius: var(--agy-radius-card, 18px);
         border: 1px solid var(--border, var(--mgy-line));
         background: var(--card, var(--mgy-surface));
         text-decoration: none;
         color: inherit;
+        min-width: 0;
         transition: background-color 150ms var(--mgy-ease), border-color 150ms var(--mgy-ease), transform 180ms var(--mgy-spring);
       }
       .mgy-ab-eco-card:hover {
@@ -3475,16 +3476,17 @@
       .mgy-ab-eco-card:active {
         transform: scale(0.99);
       }
-      .mgy-ab-eco-top {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 10px;
-      }
       .mgy-ab-eco-head {
         display: flex;
-        align-items: flex-start;
-        gap: 11px;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .mgy-ab-eco-body {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
         min-width: 0;
         flex: 1 1 auto;
       }
@@ -3492,25 +3494,37 @@
         display: flex;
         align-items: center;
         gap: 6px;
-        flex-wrap: wrap;
+        min-width: 0;
       }
       .mgy-ab-eco-name {
         font-size: var(--mgy-fs-base);
         font-weight: 600;
         color: var(--mgy-ink);
         line-height: 1.3;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mgy-ab-eco-domain-inline {
+        font-family: var(--agy-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        font-size: calc(11.5px * var(--app-font-scale, 1));
+        color: var(--mgy-ink-3);
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
       }
       .mgy-ab-eco-desc {
-        margin-top: 3px;
         font-size: var(--mgy-fs-xs);
         color: var(--mgy-ink-3);
-        line-height: 1.45;
-        text-wrap: pretty;
+        line-height: 1.4;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .mgy-ab-eco-arrow {
         color: var(--mgy-ink-3);
         flex-shrink: 0;
-        margin-top: 2px;
         transition: color 140ms var(--mgy-ease), transform 160ms var(--mgy-ease);
       }
       .mgy-ab-eco-card:hover .mgy-ab-eco-arrow {
@@ -8542,7 +8556,7 @@
                   <span class="mgy-ab-pill teal"><span class="mgy-ab-dot"></span><span>${esc(pick("Gateway 在线", "Gateway 在線", "Gateway Online", "Gateway オンライン", "Gateway Çevrimiçi"))}</span></span>
                   ${nativeVer ? `<span class="mgy-ab-pill">${esc(isAndroidApp ? "Android" : "iOS")} v${esc(nativeVer)}</span>` : ""}
                 </div>
-                <div class="mgy-ab-sub">${esc(pick("Antigravity 多端工作台网关 · 桌面端、PWA 与 iOS / Android 原生互联", "Antigravity 多端工作台閘道 · 桌面端、PWA 與 iOS / Android 原生互聯", "Multi-device workbench gateway for Antigravity · Desktop, PWA, iOS & Android", "Antigravity マルチ端末ゲートウェイ · デスクトップ / PWA / iOS / Android 対応", "Antigravity çoklu cihaz ağ geçidi · Masaüstü, PWA, iOS ve Android"))}</div>
+                <div class="mgy-ab-sub">${esc(pick("Antigravity 多端工作台网关 · 桌面端、PWA 与原生客户端互联", "Antigravity 多端工作台閘道 · 桌面端、PWA 與原生客戶端互聯", "Multi-device workbench gateway for Antigravity · Desktop, PWA & Native Apps", "Antigravity マルチ端末ゲートウェイ · デスクトップ / PWA / ネイティブ対応", "Antigravity çoklu cihaz ağ geçidi · Masaüstü, PWA ve Yerel Uygulamalar"))}</div>
               </div>
             </div>
             <div class="mgy-ab-hero-actions">
@@ -8607,20 +8621,18 @@
         <div class="mgy-ab-eco-grid">
           ${ecoCards.map((item) => `
             <a class="mgy-ab-eco-card" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer">
-              <div class="mgy-ab-eco-top">
-                <div class="mgy-ab-eco-head">
-                  <span class="mgy-ab-icon-box ${esc(item.iconBoxCls || "is-site-tile")}"><img class="mgy-ab-site-img" src="${esc(item.iconSrc)}" alt="${esc(item.name)}" loading="lazy" /></span>
-                  <div style="min-width:0;">
-                    <div class="mgy-ab-eco-name-row">
-                      <span class="mgy-ab-eco-name">${esc(item.name)}</span>
-                      ${item.badge ? `<span class="mgy-ab-pill teal">${esc(item.badge)}</span>` : ""}
-                    </div>
-                    <div class="mgy-ab-eco-desc">${esc(item.desc)}</div>
+              <div class="mgy-ab-eco-head">
+                <span class="mgy-ab-icon-box ${esc(item.iconBoxCls || "is-site-tile")}"><img class="mgy-ab-site-img" src="${esc(item.iconSrc)}" alt="${esc(item.name)}" loading="lazy" /></span>
+                <div class="mgy-ab-eco-body">
+                  <div class="mgy-ab-eco-name-row">
+                    <span class="mgy-ab-eco-name">${esc(item.name)}</span>
+                    ${item.badge ? `<span class="mgy-ab-pill teal">${esc(item.badge)}</span>` : ""}
+                    <span class="mgy-ab-eco-domain-inline">${esc(item.domain)}</span>
                   </div>
+                  <div class="mgy-ab-eco-desc">${esc(item.desc)}</div>
                 </div>
-                ${cardArrowSvg}
               </div>
-              <div class="mgy-ab-domain">${esc(item.domain)}</div>
+              ${cardArrowSvg}
             </a>
           `).join("")}
         </div>
