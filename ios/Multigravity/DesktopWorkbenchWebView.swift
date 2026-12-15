@@ -57,7 +57,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsBackForwardNavigationGestures = true
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -67,21 +67,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         webView.isInspectable = true
         #endif
 
-        // True native UIKit left-edge swipe-back gesture recognizer:
-        // captures touches from the physical left bezel (where WebKit delays/gates touchstart)
-        // and routes cleanly through window.__agyHandleBack() with 120Hz spring visuals & Taptic feedback.
-        let edgePan = UIScreenEdgePanGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handleEdgeBackPan(_:))
-        )
-        edgePan.edges = .left
-        edgePan.cancelsTouchesInView = true
-        edgePan.delaysTouchesBegan = false
-        edgePan.delegate = context.coordinator
-        webView.addGestureRecognizer(edgePan)
-        webView.scrollView.panGestureRecognizer.require(toFail: edgePan)
-
-        context.coordinator.attach(webView: webView, edgePan: edgePan)
+        context.coordinator.attach(webView: webView)
         context.coordinator.load(url: url, token: reloadToken, in: webView)
         return webView
     }
@@ -112,7 +98,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         } catch (_) {}
       };
 
-      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "1.5.0", nativeEdgeBack: true };
+      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "1.5.0" };
       window.__AGY_NATIVE_OPEN_HOSTS__ = function () {
         post({ type: "openHosts" });
       };
@@ -124,9 +110,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
       };
       window.__AGY_NATIVE_HAPTIC__ = function (style) {
         post({ type: "haptic", style: style || "light" });
-      };
-      window.__AGY_NATIVE_BACK_STATE__ = function (canGoBack) {
-        post({ type: "backState", canGoBack: !!canGoBack });
       };
 
       var initialQS = new URLSearchParams(window.location.search || "");
@@ -242,15 +225,8 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
     })();
     """
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         var parent: DesktopWorkbenchWebView
-        private weak var webView: WKWebView?
-        private weak var edgePanRecognizer: UIScreenEdgePanGestureRecognizer?
-        private var edgePillView: EdgeBackPillView?
-        private var canHandleWebBack = false
-        private var hasReceivedBackState = false
-        private var didArmEdgeBack = false
-        private var edgeHaptic: UIImpactFeedbackGenerator?
         private var lastLoadedURL: URL?
         private var lastLoadedToken: UUID?
         private var lastDeliveredQRID: UUID?
@@ -261,9 +237,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             self.parent = parent
         }
 
-        func attach(webView: WKWebView, edgePan: UIScreenEdgePanGestureRecognizer) {
-            self.webView = webView
-            self.edgePanRecognizer = edgePan
+        func attach(webView: WKWebView) {
             progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, change in
                 guard let progress = change.newValue else { return }
                 Task { @MainActor [weak self] in
@@ -275,131 +249,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         func detach() {
             progressObservation?.invalidate()
             progressObservation = nil
-            edgePillView?.removeFromSuperview()
-            edgePillView = nil
-        }
-
-        // MARK: - Native Left-Edge Interactive Swipe-Back
-
-        private func ensureEdgePill(in hostView: UIView) -> EdgeBackPillView {
-            if let existing = edgePillView, existing.superview === hostView {
-                hostView.bringSubviewToFront(existing)
-                return existing
-            }
-            edgePillView?.removeFromSuperview()
-            let pill = EdgeBackPillView()
-            pill.alpha = 0
-            hostView.addSubview(pill)
-            edgePillView = pill
-            return pill
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard gestureRecognizer === edgePanRecognizer, let webView else {
-                return true
-            }
-            if !hasReceivedBackState {
-                return true
-            }
-            return canHandleWebBack || webView.canGoBack
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            false
-        }
-
-        @objc func handleEdgeBackPan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-            guard let webView else { return }
-            let hostView = webView.superview ?? webView
-            let translation = gesture.translation(in: hostView)
-            let velocity = gesture.velocity(in: hostView)
-            let location = gesture.location(in: hostView)
-            let tx = max(0, translation.x)
-            let commitThreshold: CGFloat = 68
-
-            switch gesture.state {
-            case .began:
-                didArmEdgeBack = false
-                let generator = UIImpactFeedbackGenerator(style: .light)
-                generator.prepare()
-                edgeHaptic = generator
-
-                let pill = ensureEdgePill(in: hostView)
-                let clampedY = min(max(96, location.y), max(96, hostView.bounds.height - 96))
-                pill.frame = CGRect(x: -44, y: clampedY - 23, width: 42, height: 46)
-                pill.layoutIfNeeded()
-                pill.setArmed(false, animated: false)
-                pill.alpha = 0
-                pill.transform = .identity
-
-            case .changed:
-                let progress = min(1, tx / commitThreshold)
-                let pill = ensureEdgePill(in: hostView)
-                let slideX = min(44, tx * 0.65)
-                let scale = 0.92 + progress * 0.1
-                pill.transform = CGAffineTransform(translationX: slideX, y: 0).scaledBy(x: scale, y: scale)
-                pill.alpha = min(1, progress * 1.35)
-
-                let pageShift = min(56, tx * 0.22)
-                webView.transform = CGAffineTransform(translationX: pageShift, y: 0)
-
-                let armed = tx >= commitThreshold
-                if armed != didArmEdgeBack {
-                    didArmEdgeBack = armed
-                    pill.setArmed(armed, animated: true)
-                    if armed {
-                        edgeHaptic?.impactOccurred()
-                    }
-                }
-
-            case .ended:
-                let shouldCommit = (tx >= commitThreshold) || (tx >= 28 && velocity.x >= 360)
-                if shouldCommit && !didArmEdgeBack {
-                    edgeHaptic?.impactOccurred()
-                }
-                resetEdgeBackVisuals(webView: webView)
-                if shouldCommit {
-                    triggerWebBack(in: webView)
-                }
-
-            case .cancelled, .failed:
-                resetEdgeBackVisuals(webView: webView)
-
-            default:
-                break
-            }
-        }
-
-        private func resetEdgeBackVisuals(webView: WKWebView) {
-            let pill = edgePillView
-            edgeHaptic = nil
-            didArmEdgeBack = false
-            UIView.animate(
-                withDuration: 0.24,
-                delay: 0,
-                usingSpringWithDamping: 0.86,
-                initialSpringVelocity: 0.4,
-                options: [.allowUserInteraction, .beginFromCurrentState]
-            ) {
-                webView.transform = .identity
-                pill?.alpha = 0
-                pill?.transform = .identity
-            } completion: { _ in
-                pill?.setArmed(false, animated: false)
-            }
-        }
-
-        private func triggerWebBack(in webView: WKWebView) {
-            let script = "(function(){try{return !!(window.__agyHandleBack && window.__agyHandleBack());}catch(_){return false;}})()"
-            webView.evaluateJavaScript(script) { [weak webView] result, _ in
-                let handled = (result as? Bool) ?? ((result as? NSNumber)?.boolValue ?? false)
-                if !handled, let webView, webView.canGoBack {
-                    webView.goBack()
-                }
-            }
         }
 
         func load(url: URL, token: UUID, in webView: WKWebView) {
@@ -458,9 +307,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 let generator = UIImpactFeedbackGenerator(style: feedbackStyle)
                 generator.prepare()
                 generator.impactOccurred()
-            case "backState":
-                hasReceivedBackState = true
-                canHandleWebBack = (body["canGoBack"] as? Bool) ?? false
             default:
                 break
             }
@@ -729,66 +575,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 top = presented
             }
             return top
-        }
-    }
-}
-
-private final class EdgeBackPillView: UIView {
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let accentOverlay = UIView()
-    private let iconView = UIImageView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.16
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 2, height: 3)
-
-        blurView.clipsToBounds = true
-        blurView.layer.cornerRadius = 23
-        blurView.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        blurView.layer.borderWidth = 0.5
-        blurView.layer.borderColor = UIColor.separator.cgColor
-        addSubview(blurView)
-
-        accentOverlay.backgroundColor = UIColor(red: 0.059, green: 0.463, blue: 0.431, alpha: 1.0)
-        accentOverlay.alpha = 0
-        blurView.contentView.addSubview(accentOverlay)
-
-        let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
-        iconView.image = UIImage(systemName: "chevron.left", withConfiguration: cfg)
-        iconView.tintColor = .label
-        iconView.contentMode = .center
-        blurView.contentView.addSubview(iconView)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        blurView.frame = bounds
-        accentOverlay.frame = blurView.bounds
-        iconView.frame = CGRect(x: 0, y: 0, width: bounds.width - 4, height: bounds.height)
-    }
-
-    func setArmed(_ armed: Bool, animated: Bool) {
-        let updates = {
-            self.accentOverlay.alpha = armed ? 1 : 0
-            self.iconView.tintColor = armed ? .white : .label
-            self.iconView.transform = armed
-                ? CGAffineTransform(translationX: -2, y: 0).scaledBy(x: 1.08, y: 1.08)
-                : .identity
-        }
-        if animated {
-            UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: updates)
-        } else {
-            updates()
         }
     }
 }
