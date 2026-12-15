@@ -82,6 +82,7 @@ type APNsRelayResponse struct {
 // APNsRelayClient dispatches native iOS alerts and Live Activity updates through the stateless APNs relay Worker.
 type APNsRelayClient struct {
 	relayURL               string
+	direct                 *directAPNsProvider
 	store                  *PushDeviceStore
 	client                 *http.Client
 	nowFunc                func() time.Time
@@ -506,6 +507,9 @@ func (c *APNsRelayClient) SendLiveActivity(ctx context.Context, target APNsLiveA
 }
 
 func (c *APNsRelayClient) postRelay(ctx context.Context, path string, body any, critical bool) (*APNsRelayResponse, error) {
+	if c.direct != nil {
+		return c.direct.send(ctx, c.client, path, body, c.now())
+	}
 	if err := validatePushEndpointURL(c.relayURL); err != nil {
 		return nil, err
 	}

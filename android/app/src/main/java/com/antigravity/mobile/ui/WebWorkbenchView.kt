@@ -358,6 +358,12 @@ fun WebWorkbenchView(
                             progress = 100
                             CookieManager.getInstance().flush()
                             view?.evaluateJavascript(ANDROID_NATIVE_BRIDGE_JS, null)
+                            if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                com.antigravity.mobile.GatewayNotificationService.syncStart(
+                                    context.applicationContext,
+                                    url
+                                )
+                            }
                         }
 
                         override fun onReceivedError(
@@ -596,6 +602,17 @@ private class AgyNativeBridge(
     }
 
     @JavascriptInterface
+    fun showNotification(title: String?, body: String?, kind: String?, cascadeId: String?) {
+        com.antigravity.mobile.GatewayNotificationService.showTaskNotification(
+            context = context.applicationContext,
+            title = title ?: "",
+            body = body ?: "",
+            kind = kind ?: "done",
+            cascadeId = cascadeId ?: ""
+        )
+    }
+
+    @JavascriptInterface
     fun saveBlobDownload(filename: String?, mimeType: String?, base64Data: String?) {
         val raw = base64Data?.takeIf { it.isNotBlank() } ?: return
         val cleanName = (filename?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "ange-download.bin")
@@ -723,6 +740,19 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
     try {
       if (window.AgyNative && window.AgyNative.openQrPhotoPicker) {
         window.AgyNative.openQrPhotoPicker();
+      }
+    } catch (_) {}
+  };
+  window.__AGY_NATIVE_NOTIFY__ = function (payload) {
+    try {
+      if (!payload || typeof payload !== "object") return;
+      if (window.AgyNative && window.AgyNative.showNotification) {
+        window.AgyNative.showNotification(
+          String(payload.title || ""),
+          String(payload.body || ""),
+          String(payload.kind || "done"),
+          String(payload.cascadeId || "")
+        );
       }
     } catch (_) {}
   };

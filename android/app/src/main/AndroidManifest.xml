@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -88,6 +90,12 @@
             android:screenOrientation="unspecified"
             android:stateNotNeeded="true"
             tools:replace="android:screenOrientation" />
+
+        <!-- Background persistent WebSocket listener for lock-screen task alerts (zero-GMS) -->
+        <service
+            android:name=".GatewayNotificationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- FileProvider for secure camera capture and exported file sharing -->
         <provider

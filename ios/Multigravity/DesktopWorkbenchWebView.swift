@@ -111,6 +111,16 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
       window.__AGY_NATIVE_HAPTIC__ = function (style) {
         post({ type: "haptic", style: style || "light" });
       };
+      window.__AGY_NATIVE_NOTIFY__ = function (payload) {
+        if (!payload || typeof payload !== "object") return;
+        post({
+          type: "notify",
+          title: String(payload.title || ""),
+          body: String(payload.body || ""),
+          kind: String(payload.kind || "done"),
+          cascadeId: String(payload.cascadeId || "")
+        });
+      };
 
       var initialQS = new URLSearchParams(window.location.search || "");
       var initialPairCode = (initialQS.get("pair_code") || initialQS.get("code") || "").trim();
@@ -227,10 +237,13 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         var parent: DesktopWorkbenchWebView
+        private weak var webView: WKWebView?
         private var lastLoadedURL: URL?
         private var lastLoadedToken: UUID?
         private var lastDeliveredQRID: UUID?
         private var progressObservation: NSKeyValueObservation?
+        private var openCascadeObserver: NSObjectProtocol?
+        private var tokenUpdatedObserver: NSObjectProtocol?
         private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
 
         init(parent: DesktopWorkbenchWebView) {
@@ -238,10 +251,30 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         }
 
         func attach(webView: WKWebView) {
+            self.webView = webView
             progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, change in
                 guard let progress = change.newValue else { return }
                 Task { @MainActor [weak self] in
                     self?.parent.onProgressChanged(progress)
+                }
+            }
+            openCascadeObserver = NotificationCenter.default.addObserver(
+                forName: .agyOpenCascade,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let cid = note.object as? String else { return }
+                Task { @MainActor [weak self] in
+                    self?.openCascadeInWebView(cid)
+                }
+            }
+            tokenUpdatedObserver = NotificationCenter.default.addObserver(
+                forName: .agyAPNsTokenUpdated,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncPushTokenIfPossible()
                 }
             }
         }
@@ -249,6 +282,34 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         func detach() {
             progressObservation?.invalidate()
             progressObservation = nil
+            if let obs = openCascadeObserver {
+                NotificationCenter.default.removeObserver(obs)
+                openCascadeObserver = nil
+            }
+            if let obs = tokenUpdatedObserver {
+                NotificationCenter.default.removeObserver(obs)
+                tokenUpdatedObserver = nil
+            }
+        }
+
+        private func openCascadeInWebView(_ cascadeID: String) {
+            guard let webView,
+                  let data = try? JSONSerialization.data(withJSONObject: [cascadeID]),
+                  let arr = String(data: data, encoding: .utf8)
+            else {
+                return
+            }
+            let js = "(function(){try{var cid=\(arr)[0];if(window.__agyOpenCascade){window.__agyOpenCascade(cid);}else if(cid){history.pushState(null,'','/c/'+cid);window.dispatchEvent(new PopStateEvent('popstate'));}}catch(_){}})();"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        private func syncPushTokenIfPossible() {
+            guard let webView, let pageURL = webView.url ?? lastLoadedURL else { return }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task { @MainActor in
+                    PushNotificationHub.shared.registerTokenWithGateway(pageURL: pageURL, cookies: cookies)
+                }
+            }
         }
 
         func load(url: URL, token: UUID, in webView: WKWebView) {
@@ -307,6 +368,17 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 let generator = UIImpactFeedbackGenerator(style: feedbackStyle)
                 generator.prepare()
                 generator.impactOccurred()
+            case "notify":
+                let title = (body["title"] as? String) ?? ""
+                let msg = (body["body"] as? String) ?? ""
+                let kind = (body["kind"] as? String) ?? "done"
+                let cascadeId = (body["cascadeId"] as? String) ?? ""
+                PushNotificationHub.shared.scheduleLocalNotification(
+                    title: title,
+                    body: msg,
+                    kind: kind,
+                    cascadeID: cascadeId
+                )
             default:
                 break
             }
@@ -380,6 +452,15 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent.onLoadingChanged(false)
             parent.onProgressChanged(1.0)
+            syncPushTokenIfPossible()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.syncPushTokenIfPossible()
+            }
+            if let pendingCID = PushNotificationHub.shared.consumePendingCascadeID() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.openCascadeInWebView(pendingCID)
+                }
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

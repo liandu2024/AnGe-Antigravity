@@ -163,6 +163,9 @@ dependencies {
     // External links via Chrome Custom Tabs
     implementation("androidx.browser:browser:1.8.0")
 
+    // Persistent WebSocket client for zero-GMS lock-screen task completion notifications
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     // Testing
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

@@ -728,17 +728,40 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	} else {
 		notif.AttachPushStore(pushStore)
 		if notifCfg.APNSEnabled {
-			apnsClient := notifier.NewAPNsRelayClient(notifCfg.APNSRelayURL, pushStore)
-			notif.AttachAPNsClient(apnsClient, notifCfg.LiveActivityPushEnabled)
-			if la := notif.LiveActivity(); la != nil {
-				la.SetDetailsPreprocessor(func(ctx context.Context, details *proxy.TrajectoryDetails, fallbackLang string) {
-					p.EnsureLiveTextTranslatedForLiveActivity(ctx, details, fallbackLang)
-				})
-				la.SetActiveStreamChecker(p.HasActiveDeviceStream)
+			var apnsClient *notifier.APNsRelayClient
+			if notifCfg.APNSKeyPath != "" && notifCfg.APNSKeyID != "" && notifCfg.APNSTeamID != "" {
+				directClient, derr := notifier.NewAPNsDirectClient(notifCfg.APNSKeyPath, notifCfg.APNSKeyID, notifCfg.APNSTeamID, notifCfg.APNSBundleID, pushStore)
+				if derr != nil {
+					slog.Warn("[APNs] ⚠️ 初始化直连 APNs 客户端失败，回退至中继模式", "err", derr)
+				} else {
+					apnsClient = directClient
+					slog.Info("[APNs] 🔔 已启用 Apple APNs 直连推送（零第三方中转）", "team_id", notifCfg.APNSTeamID, "key_id", notifCfg.APNSKeyID, "bundle_id", notifCfg.APNSBundleID)
+				}
 			}
+			if apnsClient == nil && notifCfg.APNSRelayURL != "" {
+				apnsClient = notifier.NewAPNsRelayClient(notifCfg.APNSRelayURL, pushStore)
+			}
+			if apnsClient != nil {
+				notif.AttachAPNsClient(apnsClient, notifCfg.LiveActivityPushEnabled)
+				if la := notif.LiveActivity(); la != nil {
+					la.SetDetailsPreprocessor(func(ctx context.Context, details *proxy.TrajectoryDetails, fallbackLang string) {
+						p.EnsureLiveTextTranslatedForLiveActivity(ctx, details, fallbackLang)
+					})
+					la.SetActiveStreamChecker(p.HasActiveDeviceStream)
+				}
+			}
+		}
+		if wpClient, wpErr := notifier.NewWebPushClient(notifCfg.WebPushVAPIDPath, notifCfg.WebPushStorePath, notifCfg.WebPushSubject); wpErr != nil {
+			slog.Warn("[WebPush] ⚠️ 初始化 Web Push VAPID 失败", "err", wpErr)
+		} else {
+			notif.AttachWebPushClient(wpClient)
+			slog.Info("[WebPush] 🔔 标准 Web Push (VAPID) 已就绪（支持 iOS 主屏 PWA / 浏览器锁屏推送）", "subscriptions", wpClient.Count())
 		}
 		authStore.SetOnDeviceRemoved(func(deviceID string) {
 			pushStore.RemoveDevice(deviceID)
+			if wp := notif.WebPushClient(); wp != nil {
+				wp.RemoveByDeviceID(deviceID)
+			}
 		})
 		authStore.SetOnClearAll(func() {
 			pushStore.ClearAll()
@@ -2738,6 +2761,90 @@ func buildRouterWithOptions(
 			"device_id": deviceID,
 			"message":   "push token registered successfully",
 		})
+	})
+
+	// Standard Web Push (RFC 8030 + VAPID) subscription endpoints for iOS Home Screen PWA & browsers
+	rootMux.HandleFunc("GET /api/v1/push/vapid-key", func(w http.ResponseWriter, r *http.Request) {
+		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		wp := (*notifier.WebPushClient)(nil)
+		if sink != nil {
+			wp = sink.WebPushClient()
+		}
+		if wp == nil || wp.PublicKey() == "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"enabled": false, "error": "web push unavailable"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":    true,
+			"public_key": wp.PublicKey(),
+		})
+	})
+
+	rootMux.HandleFunc("POST /api/v1/push/web-subscribe", func(w http.ResponseWriter, r *http.Request) {
+		setJSONDeadline(w)
+		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		if sink == nil || sink.WebPushClient() == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "web push unavailable"})
+			return
+		}
+		var req struct {
+			Endpoint string `json:"endpoint"`
+			Keys     struct {
+				P256DH string `json:"p256dh"`
+				Auth   string `json:"auth"`
+			} `json:"keys"`
+			P256DH string `json:"p256dh"`
+			Auth   string `json:"auth"`
+			Lang   string `json:"lang"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		p256dh := strings.TrimSpace(req.Keys.P256DH)
+		if p256dh == "" {
+			p256dh = strings.TrimSpace(req.P256DH)
+		}
+		authKey := strings.TrimSpace(req.Keys.Auth)
+		if authKey == "" {
+			authKey = strings.TrimSpace(req.Auth)
+		}
+		deviceID := ""
+		if authedDev, ok := auth.DeviceFromContext(r.Context()); ok && authedDev != nil {
+			deviceID = authedDev.DeviceID
+		}
+		err := sink.WebPushClient().Upsert(notifier.WebPushSubscription{
+			Endpoint:  req.Endpoint,
+			P256DH:    p256dh,
+			Auth:      authKey,
+			DeviceID:  deviceID,
+			Lang:      strings.TrimSpace(req.Lang),
+			UserAgent: r.UserAgent(),
+		})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		slog.Info("[WebPush] 📱 已注册 Web Push 锁屏推送订阅", "device_id", deviceID, "total", sink.WebPushClient().Count())
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+
+	rootMux.HandleFunc("POST /api/v1/push/web-unsubscribe", func(w http.ResponseWriter, r *http.Request) {
+		setJSONDeadline(w)
+		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		if sink == nil || sink.WebPushClient() == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+			return
+		}
+		var req struct {
+			Endpoint string `json:"endpoint"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+		_ = sink.WebPushClient().Remove(req.Endpoint)
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
 	// Smart notification alert preferences (task completion, stall, cache miss, quota alerts)

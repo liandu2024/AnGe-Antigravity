@@ -25,9 +25,18 @@ type NotificationConfig struct {
 	// APNs (iOS Native Push & Live Activity) fields
 	APNSEnabled             bool
 	APNSRelayURL            string // Stateless APNs relay endpoint (defaults to DefaultAPNSRelayURL)
+	APNSKeyPath             string // Direct APNs .p8 ECDSA P-256 auth key file path (zero third-party relay)
+	APNSKeyID               string // Apple 10-char APNs Key ID
+	APNSTeamID              string // Apple 10-char Developer Team ID
+	APNSBundleID            string // iOS App Bundle Identifier (defaults to com.ange.gravity)
 	LiveActivityPushEnabled bool   // Enable remote Dynamic Island / Live Activity updates via APNs
 	PushStorePath           string // Persisted push token store path (defaults to ~/.multigravity/push_devices.json)
 	PushRedact              bool   // Strip session titles, commands, paths, and text previews from outgoing push relays
+
+	// Standard Web Push (RFC 8030 + VAPID RFC 8292) fields
+	WebPushVAPIDPath string // Auto-generated ECDSA P-256 VAPID keypair path
+	WebPushStorePath string // Persisted Web Push subscription store path
+	WebPushSubject   string // VAPID sub claim (mailto: or https:)
 
 	// FCM (Android Push) fields
 	FCMEnabled     bool
@@ -171,14 +180,24 @@ func GetNotificationConfig() NotificationConfig {
 	if apnsRelayURL == "" {
 		apnsRelayURL = DefaultAPNSRelayURL
 	}
-	// Only enable APNs when a custom APNS_RELAY_URL is explicitly configured.
-	apnsEnabled := apnsRelayURL != ""
+	apnsKeyPath := strings.TrimSpace(os.Getenv("APNS_KEY_PATH"))
+	apnsKeyID := strings.TrimSpace(os.Getenv("APNS_KEY_ID"))
+	apnsTeamID := strings.TrimSpace(os.Getenv("APNS_TEAM_ID"))
+	apnsBundleID := strings.TrimSpace(os.Getenv("APNS_BUNDLE_ID"))
+	if apnsBundleID == "" {
+		apnsBundleID = "com.ange.gravity"
+	}
+	hasDirectAPNs := apnsKeyPath != "" && apnsKeyID != "" && apnsTeamID != ""
+
+	// Enable APNs when either direct .p8 key credentials or a custom APNS_RELAY_URL are configured.
+	apnsAvailable := hasDirectAPNs || apnsRelayURL != ""
+	apnsEnabled := apnsAvailable
 	if v := strings.TrimSpace(os.Getenv("APNS_ENABLED")); v != "" {
 		vLower := strings.ToLower(v)
-		apnsEnabled = apnsRelayURL != "" && (vLower == "1" || vLower == "true" || vLower == "yes" || vLower == "on")
+		apnsEnabled = apnsAvailable && (vLower == "1" || vLower == "true" || vLower == "yes" || vLower == "on")
 	} else if v := strings.TrimSpace(os.Getenv("APNS_ENABLE")); v != "" {
 		vLower := strings.ToLower(v)
-		apnsEnabled = apnsRelayURL != "" && (vLower == "1" || vLower == "true" || vLower == "yes" || vLower == "on")
+		apnsEnabled = apnsAvailable && (vLower == "1" || vLower == "true" || vLower == "yes" || vLower == "on")
 	}
 
 	liveActivityPushEnabled := apnsEnabled
@@ -192,6 +211,23 @@ func GetNotificationConfig() NotificationConfig {
 		pushStorePath = filepath.Join(GetDataDir(), "push_devices.json")
 	}
 
+	webPushVAPIDPath := strings.TrimSpace(os.Getenv("MGY_WEBPUSH_VAPID_PATH"))
+	if webPushVAPIDPath == "" {
+		webPushVAPIDPath = filepath.Join(GetDataDir(), "vapid_keys.json")
+	}
+	webPushStorePath := strings.TrimSpace(os.Getenv("MGY_WEBPUSH_STORE_PATH"))
+	if webPushStorePath == "" {
+		webPushStorePath = filepath.Join(GetDataDir(), "web_push_subs.json")
+	}
+	webPushSubject := strings.TrimSpace(os.Getenv("MGY_WEBPUSH_SUBJECT"))
+	if webPushSubject == "" {
+		if ddns := strings.TrimSpace(os.Getenv("DDNS_HOST")); ddns != "" {
+			webPushSubject = "mailto:push@" + ddns
+		} else {
+			webPushSubject = "mailto:push@ange-gravity.local"
+		}
+	}
+
 	pushRedact := envBoolAny("MGY_PUSH_REDACT", "PUSH_REDACT", "APNS_REDACT")
 
 	return NotificationConfig{
@@ -202,9 +238,16 @@ func GetNotificationConfig() NotificationConfig {
 		SoundComplete:           soundComplete,
 		APNSEnabled:             apnsEnabled,
 		APNSRelayURL:            apnsRelayURL,
+		APNSKeyPath:             apnsKeyPath,
+		APNSKeyID:               apnsKeyID,
+		APNSTeamID:              apnsTeamID,
+		APNSBundleID:            apnsBundleID,
 		LiveActivityPushEnabled: liveActivityPushEnabled,
 		PushStorePath:           pushStorePath,
 		PushRedact:              pushRedact,
+		WebPushVAPIDPath:        webPushVAPIDPath,
+		WebPushStorePath:        webPushStorePath,
+		WebPushSubject:          webPushSubject,
 		FCMEnabled:              fcmEnabled,
 		FCMServerKey:            fcmServerKey,
 		FCMDeviceToken:          fcmDeviceToken,

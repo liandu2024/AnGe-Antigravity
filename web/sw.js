@@ -388,3 +388,59 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+
+// ---- Standard Web Push (RFC 8030 + VAPID) Lock-Screen Notifications ----
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    if (event.data) {
+      try {
+        data = event.data.json() || {};
+      } catch (_) {
+        data = { body: event.data.text() };
+      }
+    }
+  } catch (_) {}
+
+  const title = (data && data.title) ? String(data.title) : "AnGe-Gravity";
+  const body = (data && data.body) ? String(data.body) : "任务状态已更新";
+  const cascadeId = (data && data.cascade_id) ? String(data.cascade_id) : "";
+  const url = (data && data.url) ? String(data.url) : (cascadeId ? `/c/${cascadeId}` : "/");
+  const tag = (data && data.tag) ? String(data.tag) : (cascadeId ? `agy-${cascadeId}` : "agy-alert");
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icons/icon-192.png?v=6",
+      badge: "/icons/icon-192.png?v=6",
+      tag,
+      renotify: true,
+      requireInteraction: data && data.kind === "action",
+      data: { url, cascadeId }
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const payload = (event.notification && event.notification.data) || {};
+  const targetUrl = payload.url || (payload.cascadeId ? `/c/${payload.cascadeId}` : "/");
+  const cascadeId = payload.cascadeId || "";
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ("focus" in client) {
+          client.focus();
+          if (cascadeId) {
+            try { client.postMessage({ type: "mgy-open-cascade", cascadeId, url: targetUrl }); } catch (_) {}
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});

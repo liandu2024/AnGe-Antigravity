@@ -254,6 +254,30 @@
       "android": "supported",
       "note": "Push/alert notification preferences configured by Web PWA, iOS, and Android; Desktop Web does not manage push preferences."
     },
+    "/api/v1/push/vapid-key": {
+      "category": "push",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Returns auto-generated VAPID public key for RFC 8030 Web Push subscriptions in browsers and iOS Home Screen PWA."
+    },
+    "/api/v1/push/web-subscribe": {
+      "category": "push",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Persists a browser / iOS Home Screen PWA Web Push subscription endpoint and encryption keys."
+    },
+    "/api/v1/push/web-unsubscribe": {
+      "category": "push",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Removes a browser / iOS Home Screen PWA Web Push subscription endpoint."
+    },
     "/api/v1/version": {
       "category": "gateway",
       "desktop_web": "exempt",

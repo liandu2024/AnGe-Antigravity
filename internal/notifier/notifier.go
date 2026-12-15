@@ -51,6 +51,7 @@ type Notifier struct {
 	senders          []NotificationSender
 	pushStore        *PushDeviceStore
 	apns             *APNsRelayClient
+	webPush          *WebPushClient
 	liveActivity     *LiveActivityDispatcher
 	dedup            *DedupCache
 	alertPrefs       *AlertPreferencesStore
@@ -456,6 +457,26 @@ func (n *Notifier) APNsClient() *APNsRelayClient {
 	return n.apns
 }
 
+// AttachWebPushClient attaches a standard RFC 8030 VAPID Web Push client to this Notifier.
+func (n *Notifier) AttachWebPushClient(client *WebPushClient) {
+	if n == nil || client == nil {
+		return
+	}
+	n.mu.Lock()
+	n.webPush = client
+	n.mu.Unlock()
+}
+
+// WebPushClient returns the attached Web Push client, if any.
+func (n *Notifier) WebPushClient() *WebPushClient {
+	if n == nil {
+		return nil
+	}
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.webPush
+}
+
 // LiveActivity returns the Live Activity dispatcher, if any.
 func (n *Notifier) LiveActivity() *LiveActivityDispatcher {
 	n.mu.RLock()
@@ -558,7 +579,7 @@ func (n *Notifier) CanActivateDynamically() bool {
 	}
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return n.apns != nil || n.pushStore != nil || n.hubRelaySender != nil
+	return n.apns != nil || n.webPush != nil || n.pushStore != nil || n.hubRelaySender != nil
 }
 
 // SetWebAlertSink registers a callback invoked with verified non-silent task alerts
@@ -586,6 +607,9 @@ func (n *Notifier) IsEnabled() bool {
 		return true
 	}
 	if n.pushStore != nil && n.pushStore.HasFCMTargets() && len(n.senders) > 0 {
+		return true
+	}
+	if n.webPush != nil && n.webPush.HasSubscriptions() {
 		return true
 	}
 	return n.apns != nil && n.apns.HasAlertTargets()
@@ -622,6 +646,9 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 	}
 	if n.apns != nil && n.apns.HasAlertTargets() {
 		senders = append(senders, n.apns)
+	}
+	if n.webPush != nil && n.webPush.HasSubscriptions() {
+		senders = append(senders, n.webPush)
 	}
 	if n.hubRelaySender != nil {
 		senders = append(senders, n.hubRelaySender)

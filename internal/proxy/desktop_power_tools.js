@@ -6084,7 +6084,16 @@
     const osBody = meta.summary ? `${heading} · ${meta.summary}` : heading;
 
     let sysNotif = null;
-    if ("Notification" in window && Notification.permission === "granted") {
+    if (typeof window.__AGY_NATIVE_NOTIFY__ === "function") {
+      try {
+        window.__AGY_NATIVE_NOTIFY__({
+          title: osTitle,
+          body: osBody,
+          kind: kind || "done",
+          cascadeId: resolvedCid || ""
+        });
+      } catch (_) {}
+    } else if ("Notification" in window && Notification.permission === "granted") {
       try {
         if (resolvedCid && activeSysNotifs.has(resolvedCid)) {
           try { activeSysNotifs.get(resolvedCid).close(); } catch (_) {}
@@ -6119,9 +6128,104 @@
     // Floating in-app toast cards disabled; OS notification / chime / title indicator remain available when enabled.
   }
 
+  function openCascadeFromNotification(cascadeId) {
+    const cid = String(cascadeId || "").trim();
+    if (!cid) return;
+    try {
+      const stack = document.getElementById("mgy-toast-stack");
+      if (stack) {
+        stack.querySelectorAll(`[data-notif-cid="${CSS.escape(cid)}"]`).forEach((el) => el.remove());
+        syncToastClearBar(stack);
+      }
+      if (getActiveCascadeId() !== cid) {
+        history.pushState(null, "", `/c/${cid}`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }
+    } catch (_) {}
+  }
+  window.__agyOpenCascade = openCascadeFromNotification;
+
+  try {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", (ev) => {
+        if (ev && ev.data && ev.data.type === "mgy-open-cascade" && ev.data.cascadeId) {
+          openCascadeFromNotification(ev.data.cascadeId);
+        }
+      });
+    }
+  } catch (_) {}
+
+  function urlBase64ToUint8Array(base64String) {
+    const s = String(base64String || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+    const pad = "=".repeat((4 - (s.length % 4)) % 4);
+    const raw = atob(s + pad);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  let webPushSubscribing = false;
+  async function syncWebPushSubscription(unsubscribe) {
+    if (typeof window.__AGY_NATIVE_APP__ === "object" && window.__AGY_NATIVE_APP__) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !window.isSecureContext) return;
+    if (webPushSubscribing) return;
+    webPushSubscribing = true;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (!reg || !reg.pushManager) return;
+      if (unsubscribe) {
+        const existing = await reg.pushManager.getSubscription();
+        if (existing) {
+          const ep = existing.endpoint;
+          try { await existing.unsubscribe(); } catch (_) {}
+          try {
+            await fetch("/api/v1/push/web-unsubscribe", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: ep })
+            });
+          } catch (_) {}
+        }
+        return;
+      }
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      const keyRes = await fetch("/api/v1/push/vapid-key", { credentials: "include" });
+      if (!keyRes.ok) return;
+      const keyJson = await keyRes.json();
+      if (!keyJson || !keyJson.enabled || !keyJson.public_key) return;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(keyJson.public_key)
+        });
+      }
+      if (!sub) return;
+      const subJson = typeof sub.toJSON === "function" ? sub.toJSON() : {};
+      await fetch("/api/v1/push/web-subscribe", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpoint: sub.endpoint,
+          keys: subJson.keys || {},
+          lang: (document.documentElement.lang || navigator.language || "zh").slice(0, 12)
+        })
+      });
+    } catch (_) {
+    } finally {
+      webPushSubscribing = false;
+    }
+  }
+  setTimeout(() => {
+    if (notifPrefs.enabled) syncWebPushSubscription(false);
+  }, 2200);
+
   function buildNotificationControlsHtml(includeHeading) {
-    const hasSys = "Notification" in window && window.isSecureContext;
-    const perm = ("Notification" in window) ? Notification.permission : "unsupported";
+    const isNativeShell = Boolean(window.__AGY_NATIVE_APP__);
+    const hasSys = isNativeShell || ("Notification" in window && window.isSecureContext);
+    const perm = isNativeShell ? "granted" : (("Notification" in window) ? Notification.permission : "unsupported");
     const permText = !hasSys
       ? T.notifInsecure
       : (perm === "granted"
@@ -6175,6 +6279,9 @@
             notifPrefs[key] ? "1" : "0"
           );
         } catch (_) {}
+        if (key === "enabled") {
+          syncWebPushSubscription(!notifPrefs.enabled);
+        }
         if (typeof flashCockpitSyncPill === "function" && container.closest("#mgy-pt-modal")) {
           flashCockpitSyncPill(IS_EN ? "Saved" : IS_TR ? "Kaydedildi" : IS_JA ? "保存済み" : IS_ZH_HANT ? "已儲存" : "已保存", false);
         }
@@ -6183,7 +6290,12 @@
     const grantBtn = container.querySelector("[data-nf-grant]");
     if (grantBtn) {
       grantBtn.addEventListener("click", async () => {
-        try { await Notification.requestPermission(); } catch (_) {}
+        try {
+          const res = await Notification.requestPermission();
+          if (res === "granted") {
+            await syncWebPushSubscription(false);
+          }
+        } catch (_) {}
         rerender();
       });
     }

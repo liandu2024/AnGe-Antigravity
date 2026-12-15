@@ -59,6 +59,10 @@ class MainActivity : ComponentActivity() {
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingOpenCascadeId: String? = null
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents?.trim() ?: return@registerForActivityResult
@@ -120,6 +124,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         store = GatewayStore(applicationContext)
+        GatewayNotificationService.ensureChannels(applicationContext)
+        requestNotificationPermissionIfNeeded()
         handleIntent(intent)
 
         setContent {
@@ -149,6 +155,11 @@ class MainActivity : ComponentActivity() {
                         .background(backdrop)
                 ) {
                     val launchUrl = state.buildLaunchUrl()
+                    LaunchedEffect(launchUrl) {
+                        if (!launchUrl.isNullOrBlank()) {
+                            GatewayNotificationService.syncStart(applicationContext, launchUrl)
+                        }
+                    }
                     if (launchUrl != null) {
                         WebWorkbenchView(
                             launchUrl = launchUrl,
@@ -169,7 +180,14 @@ class MainActivity : ComponentActivity() {
                             onRequestMediaPermission = { request ->
                                 handleWebMediaPermission(request)
                             },
-                            onWebViewReady = { wv -> activeWebView = wv },
+                            onWebViewReady = { wv ->
+                                activeWebView = wv
+                                val cid = pendingOpenCascadeId
+                                if (wv != null && !cid.isNullOrBlank()) {
+                                    pendingOpenCascadeId = null
+                                    dispatchOpenCascade(wv, cid)
+                                }
+                            },
                             onExitApp = { finish() }
                         )
 
@@ -235,9 +253,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        val cascadeId = intent?.getStringExtra(GatewayNotificationService.EXTRA_OPEN_CASCADE_ID)?.trim()
+        if (!cascadeId.isNullOrEmpty()) {
+            val wv = activeWebView
+            if (wv != null) {
+                dispatchOpenCascade(wv, cascadeId)
+            } else {
+                pendingOpenCascadeId = cascadeId
+            }
+        }
         val dataString = intent?.dataString ?: return
         if (store.handleIncomingUri(dataString)) {
             showHostManager = false
+        }
+    }
+
+    private fun dispatchOpenCascade(wv: WebView, cascadeId: String) {
+        val jsonArr = JSONObject().put("cid", cascadeId).toString()
+        val js = "(function(){try{var cid=$jsonArr.cid;if(window.__agyOpenCascade){window.__agyOpenCascade(cid);}else if(cid){history.pushState(null,'','/c/'+cid);window.dispatchEvent(new PopStateEvent('popstate'));}}catch(_){}})();"
+        wv.post { wv.evaluateJavascript(js, null) }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (!hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
