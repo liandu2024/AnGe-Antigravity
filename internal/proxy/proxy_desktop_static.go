@@ -2993,18 +2993,24 @@ body.theme-dark .surface-composer,
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) [data-testid="sidebar-navigation-items"] {
   gap: 8px !important;
 }
-/* Place Automations & Plugins side-by-side in one equal-width 2-column row across both PC sidebar and mobile home */
-[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) {
+/* Place Automations & Plugins side-by-side in one equal-width 2-column row across both PC sidebar and mobile home
+   (compatible with Antigravity 2.40+ wrapping sidebar plugins-button in a div.group.relative container). */
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has([data-testid="plugins-button"], a[href$="/customizations"]) {
   display: grid !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 8px !important;
   align-items: stretch !important;
 }
-[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > * {
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has([data-testid="plugins-button"], a[href$="/customizations"]) > * {
   grid-column: 1 / -1 !important;
 }
-[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > :is([data-testid="automations-button"], [data-testid="plugins-button"], a[href$="/customizations"]) {
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has([data-testid="plugins-button"], a[href$="/customizations"]) > :is([data-testid="automations-button"], [data-testid="plugins-button"], a[href$="/customizations"], :has(> [data-testid="plugins-button"]), :has(> a[href$="/customizations"])) {
   grid-column: span 1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has([data-testid="plugins-button"], a[href$="/customizations"]) :is([data-testid="automations-button"], [data-testid="plugins-button"], a[href$="/customizations"]) {
   width: 100% !important;
   min-width: 0 !important;
   box-sizing: border-box !important;
@@ -3013,7 +3019,7 @@ body.theme-dark .surface-composer,
   padding-left: 8px !important;
   padding-right: 8px !important;
 }
-[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has(> :is([data-testid="plugins-button"], a[href$="/customizations"])) > [data-testid="automations-button"] [data-testid="automations-shortcut"] {
+[data-testid="sidebar-navigation-items"]:has(> [data-testid="automations-button"]):has([data-testid="plugins-button"], a[href$="/customizations"]) > [data-testid="automations-button"] [data-testid="automations-shortcut"] {
   display: none !important;
 }
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) > .mt-3.h-px.shrink-0:has(+ #mgy-desktop-tasks-host) {
