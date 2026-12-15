@@ -1,6 +1,10 @@
-// Mobile Touch Gesture & Back-Navigation Integration for AnGe-Gravity
+// Mobile Touch Gesture & Native History-Stack Overlay Sync for AnGe-Gravity
 // - Leaves page-to-page edge-swipe navigation 100% to native OS/WebKit gestures
 //   (iOS WKWebView `allowsBackForwardNavigationGestures = true`, iOS Safari PWA native swipe, Android system predictive back).
+// - Pushes lightweight same-URL history sentinels whenever fullscreen modes (main/side pane maximize,
+//   media lightbox, draft lightbox, feed expand) or mobile sheets/modals open on touch devices,
+//   so native left-edge swipe-back restores the exact pre-fullscreen state instead of jumping to the previous tab/route,
+//   while closing via UI buttons cleanly pops the sentinel so history never accumulates stale entries.
 // - Provides unified layered `window.__agyHandleBack()` (for Android BackHandler & Escape fallback).
 // - Provides native-feel media lightbox gestures (swipe-down-to-dismiss, horizontal swipe prev/next)
 //   and swipe-down-to-close for custom mobile sheets/modals when scrolled to top.
@@ -84,6 +88,79 @@
     return 1;
   }
 
+  function findExpandedFeedDetailsButton() {
+    const btn = document.querySelector('[data-testid="feed-details-expand"]');
+    if (!btn || !isVisible(btn)) return null;
+    const lbl = (btn.getAttribute("aria-label") || "").toLowerCase();
+    if (lbl.includes("collapse") || lbl.includes("收起") || lbl.includes("退出") || lbl.includes("split")) {
+      return btn;
+    }
+    return null;
+  }
+
+  function isMainPaneMaximized() {
+    return document.documentElement.getAttribute("data-mgy-main-maximized") === "1";
+  }
+
+  function isSidePaneMaximized() {
+    return Boolean(document.querySelector('[data-side-panel-maximized="true"]'));
+  }
+
+  function isSidePaneOpen() {
+    if (document.querySelector('[data-side-panel-docked="true"], [data-side-panel-maximized="true"]')) return true;
+    const split = document.querySelector('[data-testid="aux-pane-split"]');
+    if (split && split.getAttribute("data-mgy-split-open") === "1") return true;
+    const toggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+    if (toggle && toggle.getAttribute("aria-expanded") === "true" && isVisible(toggle)) return true;
+    return false;
+  }
+
+  function isSidebarPopoverOpen() {
+    const bd = document.querySelector('[data-testid="sidebar-popover-backdrop"][data-browser-occluder="true"]');
+    return Boolean(bd && isVisible(bd));
+  }
+
+  function isOverviewOverlayOpen() {
+    const bd = document.querySelector('[data-testid="overview-panel-overlay-backdrop"]');
+    return Boolean(bd && isVisible(bd));
+  }
+
+  function exitMainPaneMaximized() {
+    if (!isMainPaneMaximized()) return false;
+    const btn = document.getElementById("mgy-main-fullscreen-btn");
+    if (btn && typeof btn.click === "function") {
+      btn.click();
+      return true;
+    }
+    document.documentElement.removeAttribute("data-mgy-main-maximized");
+    return true;
+  }
+
+  function exitSidePaneMaximized() {
+    if (!isSidePaneMaximized()) return false;
+    const btn = document.querySelector('[data-testid="toggle-maximize-pane"]');
+    if (btn && typeof btn.click === "function") {
+      btn.click();
+      return true;
+    }
+    return false;
+  }
+
+  function exitSidePaneOpen() {
+    if (!isSidePaneOpen()) return false;
+    const toggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+    if (toggle && typeof toggle.click === "function") {
+      toggle.click();
+      return true;
+    }
+    const mobToggle = document.querySelector('[data-testid="mobile-toggle-aux-sidebar"]');
+    if (mobToggle && typeof mobToggle.click === "function") {
+      mobToggle.click();
+      return true;
+    }
+    return false;
+  }
+
   function findMobileBackButton() {
     const selectors = [
       '[data-testid="mobile-back-stack-back"]',
@@ -106,8 +183,14 @@
     return null;
   }
 
+  function isSheetActive(el) {
+    if (!isVisible(el)) return false;
+    if (el.hasAttribute("data-ending-style") || el.hasAttribute("data-closed")) return false;
+    return true;
+  }
+
   function findTopBottomSheet() {
-    const sheets = Array.from(document.querySelectorAll('[data-bottom-sheet-popup]')).filter(isVisible);
+    const sheets = Array.from(document.querySelectorAll('[data-bottom-sheet-popup]')).filter(isSheetActive);
     if (!sheets.length) return null;
     sheets.sort((a, b) => (parseInt(a.getAttribute("data-sheet-depth") || "0", 10) || 0) - (parseInt(b.getAttribute("data-sheet-depth") || "0", 10) || 0));
     return sheets[sheets.length - 1];
@@ -168,11 +251,102 @@
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
   }
 
+  function closeBottomSheet(sheet) {
+    if (!sheet) return false;
+    dispatchEscapeOn(sheet);
+    setTimeout(() => {
+      if (sheet.isConnected && isSheetActive(sheet)) {
+        const bds = document.querySelectorAll('[data-testid="bottom-sheet-backdrop"]');
+        const bd = bds.length ? bds[bds.length - 1] : null;
+        if (bd) {
+          try { bd.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "touch" })); } catch (_) {}
+          try { bd.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); } catch (_) {}
+          if (typeof bd.click === "function") bd.click();
+        }
+      }
+    }, 30);
+    return true;
+  }
+
+  let powerToolsBackHandler = null;
+
+  function closeOverlayByKey(key) {
+    if (key === "draft-lightbox") {
+      const lb = document.getElementById("mgy-draft-lightbox");
+      return lb && isVisible(lb) ? closeDraftLightbox(lb) : false;
+    }
+    if (key === "media-modal") {
+      const modal = document.querySelector('[data-testid="media-modal"]');
+      return modal && isVisible(modal) ? closeMediaModal(modal) : false;
+    }
+    if (key === "main-max") {
+      return exitMainPaneMaximized();
+    }
+    if (key === "side-max") {
+      return exitSidePaneMaximized();
+    }
+    if (key === "side-open") {
+      return exitSidePaneOpen();
+    }
+    if (key === "sidebar-popover") {
+      const bd = document.querySelector('[data-testid="sidebar-popover-backdrop"][data-browser-occluder="true"]');
+      if (bd && typeof bd.click === "function") { bd.click(); return true; }
+      return false;
+    }
+    if (key === "overview-panel") {
+      const bd = document.querySelector('[data-testid="overview-panel-overlay-backdrop"]');
+      if (bd && typeof bd.click === "function") { bd.click(); return true; }
+      return false;
+    }
+    if (key === "feed-expand") {
+      const btn = findExpandedFeedDetailsButton();
+      if (btn) { btn.click(); return true; }
+      return false;
+    }
+    if (key === "mgy-ctx-popover" || key === "mgy-outline-popover") {
+      const el = document.getElementById(key);
+      if (!el || !isVisible(el)) return false;
+      if (powerToolsBackHandler && powerToolsBackHandler()) return true;
+      dispatchEscapeOn(el);
+      return true;
+    }
+    if (key === "mgy-pt-backdrop") {
+      const bd = document.getElementById("mgy-pt-backdrop");
+      if (!bd || !isVisible(bd)) return false;
+      if (powerToolsBackHandler && powerToolsBackHandler()) return true;
+      const closeBtn = bd.querySelector('#mgy-pt-close, button[aria-label*="关闭"], button[aria-label*="Close"]');
+      if (closeBtn) closeBtn.click();
+      else bd.click();
+      return true;
+    }
+    if (key === "mgy-ai-backdrop") {
+      const bd = document.getElementById("mgy-ai-backdrop");
+      if (!bd || !isVisible(bd)) return false;
+      const closeBtn = bd.querySelector('[data-ai-close], .mgy-ai-close, button[aria-label*="关闭"], button[aria-label*="Close"]');
+      if (closeBtn) closeBtn.click();
+      else bd.click();
+      return true;
+    }
+    if (key === "mgy-drafts-popover") {
+      const pop = document.getElementById("mgy-drafts-popover");
+      if (!pop || !isVisible(pop)) return false;
+      const btn = document.getElementById("mgy-drafts-inbox-btn");
+      if (btn) { btn.click(); return true; }
+      return false;
+    }
+    if (key.startsWith("bottom-sheet:")) {
+      const sheet = findTopBottomSheet();
+      return sheet ? closeBottomSheet(sheet) : false;
+    }
+    return false;
+  }
+
   // Install unified back handler (used by Android native BackHandler and Escape fallback)
   function installUnifiedBackHandler() {
     const prevHandler = typeof window.__agyHandleBack === "function" && !window.__agyHandleBack.__mgyUnified
       ? window.__agyHandleBack
       : (window.__agyHandleBack && window.__agyHandleBack.__mgyPrev) || null;
+    if (prevHandler) powerToolsBackHandler = prevHandler;
 
     const unified = function () {
       if (document.fullscreenElement || document.webkitFullscreenElement) {
@@ -197,16 +371,12 @@
       }
       const aiBackdrop = document.getElementById("mgy-ai-backdrop");
       if (aiBackdrop && isVisible(aiBackdrop)) {
-        const aiClose = aiBackdrop.querySelector('[data-ai-close], .mgy-ai-close, button[aria-label*="关闭"], button[aria-label*="Close"]');
-        if (aiClose) aiClose.click();
-        else aiBackdrop.click();
-        return true;
+        return closeOverlayByKey("mgy-ai-backdrop");
       }
       const customEl = findCustomDismissibleOverlay();
       if (customEl) {
         if (customEl.id === "mgy-drafts-popover") {
-          const btn = document.getElementById("mgy-drafts-inbox-btn");
-          if (btn) { btn.click(); return true; }
+          return closeOverlayByKey("mgy-drafts-popover");
         }
         if (prevHandler && prevHandler()) return true;
         dispatchEscapeOn(customEl);
@@ -214,20 +384,32 @@
       }
       const sheet = findTopBottomSheet();
       if (sheet) {
-        dispatchEscapeOn(sheet);
-        setTimeout(() => {
-          if (sheet.isConnected && isVisible(sheet)) {
-            const bds = document.querySelectorAll('[data-testid="bottom-sheet-backdrop"]');
-            const bd = bds.length ? bds[bds.length - 1] : null;
-            if (bd && typeof bd.click === "function") bd.click();
-          }
-        }, 40);
-        return true;
+        return closeBottomSheet(sheet);
       }
       const dlg = findTopDialog();
       if (dlg) {
         dispatchEscapeOn(dlg);
         return true;
+      }
+      if (isMainPaneMaximized()) {
+        return exitMainPaneMaximized();
+      }
+      if (isSidePaneMaximized()) {
+        return exitSidePaneMaximized();
+      }
+      if (isSidebarPopoverOpen()) {
+        return closeOverlayByKey("sidebar-popover");
+      }
+      if (isOverviewOverlayOpen()) {
+        return closeOverlayByKey("overview-panel");
+      }
+      const feedExp = findExpandedFeedDetailsButton();
+      if (feedExp) {
+        feedExp.click();
+        return true;
+      }
+      if (isSidePaneOpen()) {
+        return exitSidePaneOpen();
       }
       const mobileBack = findMobileBackButton();
       if (mobileBack) {
@@ -253,11 +435,264 @@
   }
   window.addEventListener("load", installUnifiedBackHandler, { once: true });
 
-  // Only bind touch content gestures (photo lightbox dismiss/pager + custom sheet dismiss) on touch devices.
-  // Never intercept screen-edge swipes so native iOS WKWebView/Safari back-forward gestures remain 100% native.
+  // Only bind touch content gestures & native-back history sentinels on touch-capable mobile/tablet devices.
   const isTouchCapable = ("ontouchstart" in window) || ((navigator && navigator.maxTouchPoints) > 0);
   if (!isTouchCapable) return;
+  const isMobileTouchDevice = Boolean(
+    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+    /iPhone|iPad|iPod|Android/i.test((navigator && navigator.userAgent) || "") ||
+    ((navigator && navigator.platform) === "MacIntel" && (navigator && navigator.maxTouchPoints) > 1)
+  );
 
+  // ---- Native Swipe-Back History Sentinel Stack for Fullscreen, Side Panels & Overlays ----
+  // When a fullscreen view, right side panel, drawer, lightbox, or mobile sheet opens on touch devices,
+  // push a same-URL history sentinel so iOS native WKWebView/Safari swipe-back (`history.back()`)
+  // restores the exact pre-open state of the current tab/conversation instead of jumping to the
+  // previous tab/route. Closing via UI buttons silently pops the sentinel so history stays clean.
+  const overlayStack = [];
+  const recentlyPoppedUntil = new Map();
+  let overlaySeq = (history.state && typeof history.state.__mgyOverlaySeq === "number")
+    ? history.state.__mgyOverlaySeq
+    : 0;
+  let pendingSelfPops = 0;
+  let closingFromPop = false;
+  let lastHref = location.href;
+  let baselinePanels = new Set();
+
+  function getActiveOverlayKeys() {
+    const keys = [];
+    if (isSidePaneOpen()) keys.push("side-open");
+    if (isMainPaneMaximized()) keys.push("main-max");
+    if (isSidePaneMaximized()) keys.push("side-max");
+    if (findExpandedFeedDetailsButton()) keys.push("feed-expand");
+    if (isSidebarPopoverOpen()) keys.push("sidebar-popover");
+    if (isOverviewOverlayOpen()) keys.push("overview-panel");
+    const sheets = Array.from(document.querySelectorAll('[data-bottom-sheet-popup]')).filter(isSheetActive);
+    if (sheets.length) {
+      sheets.sort((a, b) => (parseInt(a.getAttribute("data-sheet-depth") || "0", 10) || 0) - (parseInt(b.getAttribute("data-sheet-depth") || "0", 10) || 0));
+      for (let i = 0; i < sheets.length; i++) {
+        const depth = sheets[i].getAttribute("data-sheet-depth") || String(i);
+        keys.push("bottom-sheet:" + depth);
+      }
+    }
+    if (isVisible(document.getElementById("mgy-pt-backdrop"))) keys.push("mgy-pt-backdrop");
+    if (isVisible(document.getElementById("mgy-ai-backdrop"))) keys.push("mgy-ai-backdrop");
+    if (isVisible(document.getElementById("mgy-drafts-popover"))) keys.push("mgy-drafts-popover");
+    if (isVisible(document.getElementById("mgy-ctx-popover"))) keys.push("mgy-ctx-popover");
+    if (isVisible(document.getElementById("mgy-outline-popover"))) keys.push("mgy-outline-popover");
+    if (isVisible(document.querySelector('[data-testid="media-modal"]'))) keys.push("media-modal");
+    if (isVisible(document.getElementById("mgy-draft-lightbox"))) keys.push("draft-lightbox");
+    return keys;
+  }
+
+  function pushOverlaySentinel(key) {
+    try {
+      const cur = (history.state && typeof history.state === "object") ? history.state : {};
+      const curIdx = typeof cur.__TSR_index === "number" ? cur.__TSR_index : 0;
+      const seq = ++overlaySeq;
+      const nextState = Object.assign({}, cur, {
+        __TSR_index: curIdx + 1,
+        __mgyOverlay: key,
+        __mgyOverlaySeq: seq
+      });
+      history.pushState(nextState, "", location.href);
+      overlayStack.push({ key, seq });
+    } catch (_) {}
+  }
+
+  function syncOverlayHistory() {
+    if (!isMobileTouchDevice || closingFromPop) return;
+    const activeKeys = getActiveOverlayKeys();
+    const activeSet = new Set(activeKeys);
+
+    // If the SPA navigated to a brand-new URL, drop previous page's stack cleanly without calling history.back().
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      overlayStack.length = 0;
+      baselinePanels = new Set();
+      if (activeSet.has("side-open")) baselinePanels.add("side-open");
+      return;
+    }
+
+    // Clear baseline lock once the user closes a pre-existing docked panel so reopening it pushes a sentinel.
+    for (const bk of Array.from(baselinePanels)) {
+      if (!activeSet.has(bk)) baselinePanels.delete(bk);
+    }
+
+    // 1. Check if top overlay(s) were closed via UI (not popstate) and clean up matching sentinels
+    let popCount = 0;
+    const curStateSeq = (history.state && typeof history.state.__mgyOverlaySeq === "number")
+      ? history.state.__mgyOverlaySeq
+      : 0;
+
+    while (overlayStack.length > 0 && !activeSet.has(overlayStack[overlayStack.length - 1].key)) {
+      const removed = overlayStack.pop();
+      // Only unwind history if our sentinel is still at the tip of the history stack
+      // (if user navigated to a brand new URL while overlay was open, curStateSeq won't match).
+      if (popCount === 0 && curStateSeq === removed.seq) {
+        popCount = 1;
+      } else if (popCount > 0) {
+        popCount++;
+      }
+    }
+
+    // Remove any non-top stale entries silently without disturbing history above them
+    for (let i = overlayStack.length - 1; i >= 0; i--) {
+      if (!activeSet.has(overlayStack[i].key)) {
+        overlayStack.splice(i, 1);
+      }
+    }
+
+    if (popCount > 0) {
+      pendingSelfPops++;
+      setTimeout(() => {
+        if (pendingSelfPops > 0) pendingSelfPops--;
+      }, 600);
+      try {
+        if (popCount === 1) history.back();
+        else history.go(-popCount);
+      } catch (_) {
+        if (pendingSelfPops > 0) pendingSelfPops--;
+      }
+    }
+
+    // Clear recentlyPopped cooldown immediately once the overlay has finished unmounting from DOM
+    for (const rk of Array.from(recentlyPoppedUntil.keys())) {
+      if (!activeSet.has(rk)) recentlyPoppedUntil.delete(rk);
+    }
+
+    // 2. Push sentinels for any newly opened overlay/fullscreen/side-panel states
+    const now = Date.now();
+    const trackedSet = new Set(overlayStack.map((item) => item.key));
+    for (let i = 0; i < activeKeys.length; i++) {
+      const k = activeKeys[i];
+      const cooldownUntil = recentlyPoppedUntil.get(k) || 0;
+      if (cooldownUntil > now) continue;
+      if (cooldownUntil) recentlyPoppedUntil.delete(k);
+      if (!trackedSet.has(k) && !baselinePanels.has(k)) {
+        pushOverlaySentinel(k);
+        trackedSet.add(k);
+      }
+    }
+  }
+
+  function onPopState() {
+    if (!isMobileTouchDevice) return;
+    if (pendingSelfPops > 0) {
+      pendingSelfPops--;
+      return;
+    }
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      overlayStack.length = 0;
+      recentlyPoppedUntil.clear();
+      baselinePanels = new Set();
+      if (isSidePaneOpen()) baselinePanels.add("side-open");
+      return;
+    }
+    if (overlayStack.length === 0) return;
+
+    const curSeq = (history.state && typeof history.state.__mgyOverlaySeq === "number")
+      ? history.state.__mgyOverlaySeq
+      : 0;
+
+    const toClose = [];
+    while (overlayStack.length > 0 && overlayStack[overlayStack.length - 1].seq > curSeq) {
+      toClose.push(overlayStack.pop());
+    }
+    if (toClose.length === 0) return;
+
+    closingFromPop = true;
+    const cooldownDeadline = Date.now() + 450;
+    try {
+      for (let i = 0; i < toClose.length; i++) {
+        recentlyPoppedUntil.set(toClose[i].key, cooldownDeadline);
+        closeOverlayByKey(toClose[i].key);
+      }
+    } finally {
+      closingFromPop = false;
+    }
+  }
+
+  window.addEventListener("popstate", onPopState, true);
+
+  function startOverlayObserver() {
+    if (!isMobileTouchDevice) return;
+    try {
+      const root = document.documentElement;
+      if (!root) return;
+      // Record any already-open docked side panel at initial page boot as baseline so we don't synthesize extra history on boot
+      lastHref = location.href;
+      if (isSidePaneOpen()) baselinePanels.add("side-open");
+      const mo = new MutationObserver((mutations) => {
+        if (closingFromPop) return;
+        let relevant = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.type === "childList") {
+            relevant = true;
+            break;
+          }
+          if (m.type === "attributes") {
+            const name = m.attributeName;
+            if (
+              name === "data-mgy-main-maximized" ||
+              name === "data-side-panel-maximized" ||
+              name === "data-side-panel-docked" ||
+              name === "data-mgy-split-open" ||
+              name === "data-browser-occluder" ||
+              name === "data-open" ||
+              name === "data-ending-style" ||
+              name === "data-closed"
+            ) {
+              relevant = true;
+              break;
+            }
+            if (name === "aria-expanded" && m.target && m.target.getAttribute && m.target.getAttribute("data-testid") === "toggle-aux-sidebar") {
+              relevant = true;
+              break;
+            }
+            if (name === "style" && m.target && m.target.id === "mgy-drafts-popover") {
+              relevant = true;
+              break;
+            }
+            if (name === "aria-label" && m.target && m.target.getAttribute && m.target.getAttribute("data-testid") === "feed-details-expand") {
+              relevant = true;
+              break;
+            }
+          }
+        }
+        if (relevant) syncOverlayHistory();
+      });
+      mo.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          "data-mgy-main-maximized",
+          "data-side-panel-maximized",
+          "data-side-panel-docked",
+          "data-mgy-split-open",
+          "data-browser-occluder",
+          "data-open",
+          "data-ending-style",
+          "data-closed",
+          "aria-expanded",
+          "style",
+          "aria-label"
+        ]
+      });
+      syncOverlayHistory();
+    } catch (_) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startOverlayObserver, { once: true });
+  } else {
+    startOverlayObserver();
+  }
+
+  // ---- Content Touch Gestures (Photo Lightbox Dismiss/Pager + Custom Sheet Dismiss) ----
   let g = null;
 
   function sampleVelocity(state, x, y, now) {
