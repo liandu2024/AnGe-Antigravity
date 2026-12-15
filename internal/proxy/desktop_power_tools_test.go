@@ -915,6 +915,11 @@ func TestAboutTab_EcosystemOrderAndAutoUpdateControls(t *testing.T) {
 		`https://ai.opendoor.sbs`,
 		`https://downman.sbs`,
 		`https://topip.sbs`,
+		`/icons/eco/market.svg?v=1`,
+		`/icons/eco/panel.svg?v=1`,
+		`/icons/eco/opendoor.svg?v=1`,
+		`/icons/eco/downman.svg?v=1`,
+		`/icons/eco/topip.svg?v=1`,
 		`/gateway/self/update?refresh=1`,
 		`/gateway/self/update/apply`,
 	} {

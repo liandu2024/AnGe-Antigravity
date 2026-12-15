@@ -3388,13 +3388,36 @@
         width: 38px;
         height: 38px;
         flex-shrink: 0;
-        border-radius: var(--agy-radius-field, 12px);
+        border-radius: min(var(--agy-radius-field, 11px), 12px);
         border: 1px solid var(--border, var(--mgy-line));
         background: var(--secondary, var(--mgy-surface-hover));
         color: var(--mgy-ink-2);
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
+      }
+      .mgy-ab-icon-box.is-site-tile {
+        border: none;
+        background: transparent;
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--mgy-ink) 10%, transparent);
+      }
+      .mgy-ab-icon-box.is-site-paper {
+        background: #ffffff;
+        padding: 6px;
+        border-color: color-mix(in srgb, var(--mgy-ink) 12%, transparent);
+      }
+      .mgy-ab-site-img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+      .mgy-ab-icon-box.is-site-tile .mgy-ab-site-img {
+        object-fit: cover;
+      }
+      .mgy-ab-icon-box.is-site-inset .mgy-ab-site-img {
+        transform: scale(1.07);
       }
       .mgy-ab-spotlight-right {
         display: inline-flex;
@@ -8474,7 +8497,8 @@
         desc: pick("颜值+体验，双天花板的网站书签收藏导航系统", "顏值+體驗，雙天花板的網站書籤收藏導航系統", "Self-hosted bookmark & personal navigation dashboard", "軽量で美しいセルフホスト型ブックマークナビ", "Kendi kendine barındırılan modern yer imi paneli"),
         domain: "panel.angeworld.cc",
         href: "https://panel.angeworld.cc",
-        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`
+        iconSrc: "/icons/eco/panel.svg?v=1",
+        iconBoxCls: "is-site-paper"
       },
       {
         name: "OPENDOOR",
@@ -8482,7 +8506,8 @@
         desc: pick("按需付费 AI 接口", "按量付費 AI 介面", "Pay-as-you-go AI API gateway", "従量課金 AI API サービス", "Kullandıkça öde AI API"),
         domain: "ai.opendoor.sbs",
         href: "https://ai.opendoor.sbs",
-        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2-5 4 10 2-5h4"/></svg>`
+        iconSrc: "/icons/eco/opendoor.svg?v=1",
+        iconBoxCls: "is-site-tile"
       },
       {
         name: "DownMan",
@@ -8490,7 +8515,8 @@
         desc: pick("极速下载工具", "極速下載工具", "High-speed multi-protocol downloader", "高速ダウンローダー", "Yüksek hızlı indirme aracı"),
         domain: "downman.sbs",
         href: "https://downman.sbs",
-        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 19h14"/></svg>`
+        iconSrc: "/icons/eco/downman.svg?v=1",
+        iconBoxCls: "is-site-tile is-site-inset"
       },
       {
         name: "TOPIP",
@@ -8498,7 +8524,8 @@
         desc: pick("纯净住宅 IP", "純淨住宅 IP", "Clean residential IP network", "クリーン住宅用 IP", "Temiz konut IP hizmeti"),
         domain: "topip.sbs",
         href: "https://topip.sbs",
-        icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4"/><path d="M12 3.5a12.5 12.5 0 0 1 0 17"/><path d="M12 3.5a12.5 12.5 0 0 0 0 17"/></svg>`
+        iconSrc: "/icons/eco/topip.svg?v=1",
+        iconBoxCls: "is-site-tile"
       }
     ];
 
@@ -8560,8 +8587,8 @@
 
         <a class="mgy-ab-spotlight" href="https://blog.angeworld.cc/market" target="_blank" rel="noopener noreferrer">
           <div class="mgy-ab-spotlight-left">
-            <span class="mgy-ab-icon-box">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-1.5 11h-15L3 9Z"/><path d="M8 9V6a4 4 0 0 1 8 0v3"/></svg>
+            <span class="mgy-ab-icon-box is-site-tile">
+              <img class="mgy-ab-site-img" src="/icons/eco/market.svg?v=1" alt="AnGe Market" loading="lazy" />
             </span>
             <div style="min-width:0;">
               <div class="mgy-ab-eco-name-row">
@@ -8582,7 +8609,7 @@
             <a class="mgy-ab-eco-card" href="${esc(item.href)}" target="_blank" rel="noopener noreferrer">
               <div class="mgy-ab-eco-top">
                 <div class="mgy-ab-eco-head">
-                  <span class="mgy-ab-icon-box">${item.icon}</span>
+                  <span class="mgy-ab-icon-box ${esc(item.iconBoxCls || "is-site-tile")}"><img class="mgy-ab-site-img" src="${esc(item.iconSrc)}" alt="${esc(item.name)}" loading="lazy" /></span>
                   <div style="min-width:0;">
                     <div class="mgy-ab-eco-name-row">
                       <span class="mgy-ab-eco-name">${esc(item.name)}</span>
