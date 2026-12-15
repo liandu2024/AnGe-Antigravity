@@ -327,12 +327,16 @@ func TestPatchMainJS_MediaModalWheelAndPinchZoom(t *testing.T) {
 		out := string(LocalizeMainJSForLang(sample, lang))
 		for _, want := range []string{
 			`_mgyZRef=(0,F.useRef)(m)`,
+			`dataset.mgyZoom=String(`,
 			`_st.style.touchAction="none"`,
 			`_st.addEventListener("wheel",_onWheel,{passive:!1})`,
 			`_st.addEventListener("touchstart",_onTS,{passive:!1,capture:!0})`,
 			`_st.addEventListener("touchmove",_onTM,{passive:!1,capture:!0})`,
 			`_st.addEventListener("contextmenu",_onCtx,!0)`,
 			`_st.addEventListener("gesturestart",_onGest,{passive:!1})`,
+			`_st.addEventListener("dblclick",_onDbl,!0)`,
+			`_lastTap`,
+			`if(_mgyZRef.current.zoom<1)`,
 			`Math.min(Hsb,Math.max(Gsb,`,
 		} {
 			if !strings.Contains(out, want) {

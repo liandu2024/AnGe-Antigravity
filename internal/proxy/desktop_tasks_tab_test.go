@@ -289,6 +289,12 @@ func TestHandleDesktopIndexInjectsBrandAndTasksTab(t *testing.T) {
 			!strings.Contains(body, `[data-testid="mobile-title-bar"] [data-testid="breadcrumb-segment"]`) {
 			t.Errorf("[%s] expected iOS standalone top bar crispness & Liquid Glass feather-zone clearance CSS", tc.queryLang)
 		}
+		if !strings.Contains(body, `[data-testid="media-modal-header"] {`) ||
+			!strings.Contains(body, `padding-top: calc(env(safe-area-inset-top, 0px) + 14px) !important;`) ||
+			!strings.Contains(body, `[data-testid="media-modal"] div:has(> [data-testid="media-modal-zoom-controls"]) {`) ||
+			!strings.Contains(body, `padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;`) {
+			t.Errorf("[%s] expected media lightbox safe-area header & zoom-controls clearance CSS", tc.queryLang)
+		}
 		if !strings.Contains(body, `[data-testid="mobile-layout"] #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"]`) ||
 			!strings.Contains(body, `[data-testid="mobile-layout"] .surface-composer [data-testid="branch-pill-trigger"]`) {
 			t.Errorf("[%s] expected portrait phone git branch trigger hiding CSS", tc.queryLang)

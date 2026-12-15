@@ -3260,7 +3260,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        padding: 24px;
+        padding: calc(env(safe-area-inset-top, 0px) + 20px) max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) calc(env(safe-area-inset-bottom, 0px) + 20px) max(16px, calc(env(safe-area-inset-left, 0px) + 16px));
+        box-sizing: border-box;
         gap: 10px;
         overflow: hidden;
         touch-action: none;
@@ -4090,15 +4091,20 @@
     };
     const applyTransform = (interacting) => {
       if (!img) return;
+      lb.dataset.mgyZoom = String(zoom);
       img.classList.toggle("is-interacting", !!interacting);
       img.style.transform = `scale(${zoom}) translate(${zoom > 1 ? panX : 0}px, ${zoom > 1 ? panY : 0}px)`;
       img.style.cursor = zoom > 1 ? (interacting ? "grabbing" : "grab") : "zoom-in";
+    };
+    lb.__mgyClose = () => {
+      lightboxAtt = null;
+      renderLightbox();
     };
     applyTransform(false);
 
     lb.onclick = (ev) => {
       if (Date.now() < suppressClickUntil) return;
-      if (ev.target === lb || (ev.target === img && zoom <= 1)) {
+      if (ev.target === lb) {
         lightboxAtt = null;
         renderLightbox();
       }
@@ -4169,18 +4175,34 @@
       const a = ts[0], b = ts[1];
       return { d: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY), mx: (a.clientX + b.clientX) / 2, my: (a.clientY + b.clientY) / 2 };
     };
+    let tpan = null, tap = null, lastTap = null;
     const onTS = (ev) => {
+      const now = Date.now();
       if (ev.touches.length >= 2) {
         ev.preventDefault();
+        ev.stopPropagation();
         drag = null;
+        tpan = null;
+        tap = null;
         const m = touchMetrics(ev.touches);
         pinch = { d0: Math.max(10, m.d), mx0: m.mx, my0: m.my, z0: zoom, px0: zoom > 1 ? panX : 0, py0: zoom > 1 ? panY : 0 };
         applyTransform(true);
+      } else if (ev.touches.length === 1) {
+        const t = ev.touches[0];
+        tap = { x: t.clientX, y: t.clientY, t: now, moved: false };
+        if (zoom > 1.02) {
+          ev.stopPropagation();
+          drag = null;
+          tpan = { sx: t.clientX, sy: t.clientY, px: panX, py: panY, moved: false };
+        } else {
+          tpan = null;
+        }
       }
     };
     const onTM = (ev) => {
       if (pinch && ev.touches.length >= 2) {
         ev.preventDefault();
+        ev.stopPropagation();
         const m = touchMetrics(ev.touches);
         const rc = lb.getBoundingClientRect();
         const cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
@@ -4194,13 +4216,69 @@
         applyTransform(true);
       } else if (pinch) {
         ev.preventDefault();
+        ev.stopPropagation();
+      } else if (tpan && ev.touches.length === 1) {
+        const t = ev.touches[0];
+        const dx = t.clientX - tpan.sx, dy = t.clientY - tpan.sy;
+        if (!tpan.moved && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+          tpan.moved = true;
+          tap = null;
+        }
+        if (tpan.moved) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const c = clampPan(zoom, tpan.px + dx / zoom, tpan.py + dy / zoom);
+          panX = c.x; panY = c.y;
+          applyTransform(true);
+        }
+      } else if (tap && ev.touches.length === 1) {
+        const t = ev.touches[0];
+        if (Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 12) tap.moved = true;
       }
     };
     const onTE = (ev) => {
-      if (pinch && ev.touches.length < 2) {
+      const now = Date.now();
+      if (pinch && ev.touches.length === 1) {
         pinch = null;
-        suppressClickUntil = Date.now() + 350;
+        suppressClickUntil = now + 360;
+        if (zoom > 1.02) {
+          const rem = ev.touches[0];
+          tpan = { sx: rem.clientX, sy: rem.clientY, px: panX, py: panY, moved: true };
+        } else {
+          if (zoom < 1) { zoom = 1; panX = 0; panY = 0; }
+          applyTransform(false);
+        }
+      } else if (pinch && ev.touches.length === 0) {
+        pinch = null;
+        suppressClickUntil = now + 360;
+        if (zoom < 1) { zoom = 1; panX = 0; panY = 0; }
         applyTransform(false);
+      } else if (tpan && ev.touches.length === 0) {
+        if (tpan.moved) suppressClickUntil = now + 260;
+        tpan = null;
+        applyTransform(false);
+      }
+      if (ev.touches.length === 0 && tap) {
+        const tp = tap;
+        tap = null;
+        if (!tp.moved && now - tp.t < 260 && now > suppressClickUntil) {
+          if (lastTap && now - lastTap.t < 300 && Math.hypot(tp.x - lastTap.x, tp.y - lastTap.y) < 28) {
+            lastTap = null;
+            suppressClickUntil = now + 380;
+            if (zoom > 1.05) {
+              zoom = 1; panX = 0; panY = 0;
+            } else {
+              const rc = lb.getBoundingClientRect();
+              const tz = Math.min(MAX_Z, 2.5);
+              const cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
+              const c = clampPan(tz, (cx - tp.x) * (1 - 1 / tz), (cy - tp.y) * (1 - 1 / tz));
+              zoom = tz; panX = c.x; panY = c.y;
+            }
+            applyTransform(false);
+          } else {
+            lastTap = { x: tp.x, y: tp.y, t: now };
+          }
+        }
       }
     };
     if (lb._mgyWheelCleanup) {

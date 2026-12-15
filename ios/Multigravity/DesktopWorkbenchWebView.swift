@@ -108,6 +108,9 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
       window.__AGY_NATIVE_PICK_QR_PHOTO__ = function () {
         post({ type: "pickQRPhoto" });
       };
+      window.__AGY_NATIVE_HAPTIC__ = function (style) {
+        post({ type: "haptic", style: style || "light" });
+      };
 
       var initialQS = new URLSearchParams(window.location.search || "");
       var initialPairCode = (initialQS.get("pair_code") || initialQS.get("code") || "").trim();
@@ -298,6 +301,12 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 let isDark = (body["isDark"] as? Bool) ?? false
                 let bg = body["bg"] as? String
                 parent.onThemeChanged(WebThemeUpdate(isDark: isDark, backgroundHex: bg))
+            case "haptic":
+                let rawStyle = (body["style"] as? String) ?? "light"
+                let feedbackStyle: UIImpactFeedbackGenerator.FeedbackStyle = (rawStyle == "medium") ? .medium : .light
+                let generator = UIImpactFeedbackGenerator(style: feedbackStyle)
+                generator.prepare()
+                generator.impactOccurred()
             default:
                 break
             }

@@ -157,7 +157,7 @@ type desktopBundleCache struct {
 
 func getDesktopBundle() *desktopBundleCache {
 	desktopBundleOnce.Do(func() {
-		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n" + desktopAttachmentReorderScriptRaw + "\n")
+		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n" + desktopAttachmentReorderScriptRaw + "\n" + desktopMobileGesturesScriptRaw + "\n")
 		sum := sha256.Sum256(raw)
 		ver := fmt.Sprintf("%x", sum[:4])
 		etag := fmt.Sprintf(`"%x"`, sum[:8])
@@ -1900,7 +1900,8 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
           const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
             (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
           const isStandalone = window.navigator.standalone === true ||
-            Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+            Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+            Boolean(window.__AGY_NATIVE_APP__ && window.__AGY_NATIVE_APP__.platform === "ios");
           if (isIOS && isStandalone) {
             document.documentElement.setAttribute("data-ios-standalone", "1");
             const nudge = () => {
@@ -3226,7 +3227,21 @@ body.dark .agy-user-bubble {
   border-color: var(--border) !important;
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
 }
-/* Media Lightbox Header & Zoom Controls: uniform 8px spacing, 32px desktop button alignment with global corner radius, and solid opaque hover/active fill */
+/* Media Lightbox Header, Stage & Zoom Controls:
+   - Respect safe-area insets (iPhone Dynamic Island / iOS 26 Liquid Glass status-bar blur curtain + bottom Home Indicator)
+     so top-right Copy/Download/Close buttons sit cleanly below the status bar and stay sharp and clickable.
+   - Align outer spacing symmetrically (16px on mobile, balanced on desktop) with comfortable touch targets. */
+[data-testid="media-modal-header"] {
+  position: relative !important;
+  z-index: 20 !important;
+  height: auto !important;
+  min-height: 56px !important;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
+  padding-bottom: 12px !important;
+  padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+  padding-right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+  box-sizing: border-box !important;
+}
 [data-testid="media-modal-header"] > div {
   gap: 8px !important;
 }
@@ -3238,10 +3253,45 @@ body.dark .agy-user-bubble {
   border-color: var(--border, #e4e4e7) !important;
   color: var(--foreground, #18181b) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  touch-action: manipulation !important;
+  cursor: pointer;
 }
 [data-testid="media-modal-header"] button svg {
   width: 18px !important;
   height: 18px !important;
+}
+[data-testid="media-modal-stage"] > div {
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  padding-left: max(24px, calc(env(safe-area-inset-left, 0px) + 24px)) !important;
+  padding-right: max(24px, calc(env(safe-area-inset-right, 0px) + 24px)) !important;
+}
+[data-testid="media-modal"] > div:has(video) {
+  padding-top: 8px !important;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px) !important;
+  padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+  padding-right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+}
+[data-testid="media-modal"] div:has(> [data-testid="media-modal-zoom-controls"]) {
+  position: relative !important;
+  z-index: 20 !important;
+  height: auto !important;
+  min-height: 56px !important;
+  padding-top: 12px !important;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px) !important;
+  padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+  padding-right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+  box-sizing: border-box !important;
+}
+[data-testid="media-modal-footer"] {
+  position: relative !important;
+  z-index: 20 !important;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px) !important;
+}
+[data-testid="media-modal-title"] {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4.75rem) !important;
 }
 [data-testid="media-modal-zoom-controls"] {
   padding: 2px !important;
@@ -3252,6 +3302,7 @@ body.dark .agy-user-bubble {
 [data-testid="media-modal-zoom-controls"] button.rounded-full:not([role="radio"]) {
   height: 28px !important;
   border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 2px)) !important;
+  touch-action: manipulation !important;
 }
 [data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-out"],
 [data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-in"] {
@@ -3260,6 +3311,60 @@ body.dark .agy-user-bubble {
 [data-testid="media-modal-zoom-controls"] button svg {
   width: 16px !important;
   height: 16px !important;
+}
+@media (max-width: 640px) {
+  [data-testid="media-modal-header"] {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 14px) !important;
+    padding-bottom: 12px !important;
+    padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+    padding-right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+  }
+  [data-testid="media-modal-header"] > div {
+    gap: 10px !important;
+  }
+  [data-testid="media-modal-header"] button {
+    width: 38px !important;
+    height: 38px !important;
+  }
+  [data-testid="media-modal-header"] button svg {
+    width: 19px !important;
+    height: 19px !important;
+  }
+  [data-testid="media-modal-stage"] > div {
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+    padding-left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+    padding-right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+  }
+  [data-testid="media-modal"] div:has(> [data-testid="media-modal-zoom-controls"]) {
+    padding-top: 12px !important;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;
+  }
+  [data-testid="media-modal-zoom-controls"] {
+    padding: 3px !important;
+    gap: 3px !important;
+  }
+  [data-testid="media-modal-zoom-controls"] button,
+  [data-testid="media-modal-zoom-controls"] button.rounded-full:not([role="radio"]) {
+    height: 32px !important;
+  }
+  [data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-out"],
+  [data-testid="media-modal-zoom-controls"] button[data-testid="media-modal-zoom-in"] {
+    width: 32px !important;
+  }
+  [data-testid="media-modal-previous"],
+  [data-testid="media-modal-next"] {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;
+    width: 38px !important;
+    height: 38px !important;
+    z-index: 25 !important;
+  }
+  [data-testid="media-modal-previous"] {
+    left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+  }
+  [data-testid="media-modal-next"] {
+    right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+  }
 }
 [data-testid="media-modal-header"] button:hover:not(:disabled),
 button.bg-card[class*="hover:bg-secondary"]:hover:not(:disabled) {
