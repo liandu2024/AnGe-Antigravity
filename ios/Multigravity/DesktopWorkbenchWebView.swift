@@ -85,6 +85,13 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "agyNative")
     }
 
+    private static let appMarketingVersion: String = {
+        let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let safe = raw.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        return safe.isEmpty ? "1.5.0" : safe
+    }()
+
     private static let nativeBridgeScript: String = """
     (function () {
       if (window.__AGY_IOS_BRIDGE_INSTALLED__) return;
@@ -98,7 +105,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         } catch (_) {}
       };
 
-      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "1.5.0" };
+      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "\(appMarketingVersion)" };
       window.__AGY_NATIVE_OPEN_HOSTS__ = function () {
         post({ type: "openHosts" });
       };
