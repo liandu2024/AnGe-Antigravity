@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var store: GatewayStore
+    let systemColorScheme: ColorScheme
     @Binding var showHostManager: Bool
     @Binding var showQRScanner: Bool
 
@@ -38,6 +39,7 @@ struct ContentView: View {
                     url: launchURL,
                     reloadToken: store.reloadToken,
                     allowedHosts: store.currentAllowedHosts,
+                    systemColorScheme: systemColorScheme,
                     qrDelivery: qrDelivery,
                     onThemeChanged: { update in
                         webTheme = update

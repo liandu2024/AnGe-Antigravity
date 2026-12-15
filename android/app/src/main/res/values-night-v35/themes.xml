@@ -1,5 +1,7 @@
 <resources>
     <style name="Theme.Antigravity" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:isLightTheme">false</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

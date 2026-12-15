@@ -19,6 +19,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
     let allowedHosts: Set<String>
+    let systemColorScheme: ColorScheme
     let qrDelivery: WebQRDelivery?
     let onThemeChanged: (WebThemeUpdate) -> Void
     let onProgressChanged: (Double) -> Void
@@ -41,6 +42,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.preferences.isElementFullscreenEnabled = true
 
         let controller = WKUserContentController()
         controller.add(WeakScriptMessageHandler(delegate: context.coordinator), name: "agyNative")
@@ -62,6 +64,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
+        webView.overrideUserInterfaceStyle = (systemColorScheme == .dark) ? .dark : .light
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -73,6 +76,10 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        let desiredStyle: UIUserInterfaceStyle = (systemColorScheme == .dark) ? .dark : .light
+        if webView.overrideUserInterfaceStyle != desiredStyle {
+            webView.overrideUserInterfaceStyle = desiredStyle
+        }
         context.coordinator.load(url: url, token: reloadToken, in: webView)
         if let delivery = qrDelivery {
             context.coordinator.deliverQR(delivery, in: webView)

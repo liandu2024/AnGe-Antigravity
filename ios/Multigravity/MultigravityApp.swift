@@ -10,7 +10,7 @@ struct MultigravityApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(
+            SystemThemeBridgeView(
                 store: store,
                 showHostManager: $showHostManager,
                 showQRScanner: $showQRScanner
@@ -27,6 +27,22 @@ struct MultigravityApp: App {
                 }
             }
         }
+    }
+}
+
+private struct SystemThemeBridgeView: View {
+    @Environment(\.colorScheme) private var systemColorScheme
+    @ObservedObject var store: GatewayStore
+    @Binding var showHostManager: Bool
+    @Binding var showQRScanner: Bool
+
+    var body: some View {
+        ContentView(
+            store: store,
+            systemColorScheme: systemColorScheme,
+            showHostManager: $showHostManager,
+            showQRScanner: $showQRScanner
+        )
     }
 }
 

@@ -16,7 +16,9 @@ import android.os.Looper
 import android.os.Message
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
@@ -100,6 +102,7 @@ fun WebWorkbenchView(
     allowedHosts: Set<String>,
     fallbackEndpoint: String?,
     onThemeChanged: (AndroidWebThemeUpdate) -> Unit,
+    onFullscreenChanged: (Boolean) -> Unit,
     onOpenHostManager: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onPickQrPhoto: () -> Unit,
@@ -117,6 +120,7 @@ fun WebWorkbenchView(
     val latestAllowedHosts by rememberUpdatedState(allowedHosts)
     val latestFallback by rememberUpdatedState(fallbackEndpoint)
     val latestOnThemeChanged by rememberUpdatedState(onThemeChanged)
+    val latestOnFullscreenChanged by rememberUpdatedState(onFullscreenChanged)
     val latestOnOpenHostManager by rememberUpdatedState(onOpenHostManager)
     val latestOnOpenQrScanner by rememberUpdatedState(onOpenQrScanner)
     val latestOnPickQrPhoto by rememberUpdatedState(onPickQrPhoto)
@@ -126,14 +130,25 @@ fun WebWorkbenchView(
     val latestOnRequestMediaPermission by rememberUpdatedState(onRequestMediaPermission)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customFullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var lastLoadedKey by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var didAutoFailover by remember { mutableStateOf(false) }
 
+    fun exitVideoFullscreen() {
+        val cb = customFullscreenCallback
+        customFullscreenView = null
+        customFullscreenCallback = null
+        runCatching { cb?.onCustomViewHidden() }
+        latestOnFullscreenChanged(false)
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            exitVideoFullscreen()
             onWebViewReady(null)
             webViewRef?.let { wv ->
                 wv.stopLoading()
@@ -145,6 +160,10 @@ fun WebWorkbenchView(
     }
 
     BackHandler {
+        if (customFullscreenView != null) {
+            exitVideoFullscreen()
+            return@BackHandler
+        }
         val wv = webViewRef
         if (wv == null) {
             onExitApp()
@@ -164,11 +183,12 @@ fun WebWorkbenchView(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime))
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime))
+        ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -197,6 +217,12 @@ fun WebWorkbenchView(
                         builtInZoomControls = false
                         displayZoomControls = false
                         cacheMode = WebSettings.LOAD_DEFAULT
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            isAlgorithmicDarkeningAllowed = false
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            @Suppress("DEPRECATION")
+                            forceDark = WebSettings.FORCE_DARK_OFF
+                        }
                     }
 
                     val cookieManager = CookieManager.getInstance()
@@ -235,6 +261,23 @@ fun WebWorkbenchView(
                     webChromeClient = object : WebChromeClient() {
                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
                             progress = newProgress
+                        }
+
+                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            if (view == null) {
+                                callback?.onCustomViewHidden()
+                                return
+                            }
+                            if (customFullscreenView != null) {
+                                runCatching { customFullscreenCallback?.onCustomViewHidden() }
+                            }
+                            customFullscreenView = view
+                            customFullscreenCallback = callback
+                            latestOnFullscreenChanged(true)
+                        }
+
+                        override fun onHideCustomView() {
+                            exitVideoFullscreen()
                         }
 
                         override fun onShowFileChooser(
@@ -394,6 +437,38 @@ fun WebWorkbenchView(
                     onSwitchEndpoint(fb)
                 },
                 onOpenHosts = onOpenHostManager
+            )
+        }
+        }
+
+        val fsView = customFullscreenView
+        if (fsView != null) {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(AndroidColor.BLACK)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { container ->
+                    if (fsView.parent !== container) {
+                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        container.removeAllViews()
+                        container.addView(
+                            fsView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                }
             )
         }
     }

@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.antigravity.mobile.data.GatewayStore
 import com.antigravity.mobile.data.PairingLinkParser
 import com.antigravity.mobile.ui.AnGeGravityTheme
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     private var showHostManager by mutableStateOf(false)
     private var webTheme by mutableStateOf<AndroidWebThemeUpdate?>(null)
+    private var isVideoFullscreen by mutableStateOf(false)
     private var activeWebView: WebView? = null
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
@@ -126,10 +129,17 @@ class MainActivity : ComponentActivity() {
             val backdrop = webTheme?.backgroundColor
                 ?: if (effectiveDark) WarmPrecisionColors.DarkBgBase else WarmPrecisionColors.LightBgBase
 
-            LaunchedEffect(effectiveDark) {
+            LaunchedEffect(effectiveDark, isVideoFullscreen) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !effectiveDark
                 controller.isAppearanceLightNavigationBars = !effectiveDark
+                if (isVideoFullscreen) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
 
             AnGeGravityTheme(darkTheme = effectiveDark) {
@@ -146,6 +156,7 @@ class MainActivity : ComponentActivity() {
                             allowedHosts = state.allowedHosts,
                             fallbackEndpoint = state.nextFallbackEndpoint(),
                             onThemeChanged = { update -> webTheme = update },
+                            onFullscreenChanged = { fs -> isVideoFullscreen = fs },
                             onOpenHostManager = { showHostManager = true },
                             onOpenQrScanner = { launchQrScanner() },
                             onPickQrPhoto = { launchQrPhotoPicker() },
