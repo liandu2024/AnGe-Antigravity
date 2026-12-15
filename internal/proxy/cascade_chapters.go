@@ -28,8 +28,9 @@ type CascadeChapterTitle struct {
 
 // CascadeChaptersRequest is the request body of POST /gateway/cascade/chapters.
 type CascadeChaptersRequest struct {
-	CascadeID string             `json:"cascadeId"`
-	Ranges    []CascadeStepRange `json:"ranges"`
+	CascadeID  string             `json:"cascadeId"`
+	Ranges     []CascadeStepRange `json:"ranges"`
+	TargetLang string             `json:"targetLang,omitempty"`
 }
 
 // CascadeChaptersResponse is the response body of POST /gateway/cascade/chapters.
@@ -220,7 +221,11 @@ func (p *Proxy) HandleCascadeChapters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp != nil && len(resp.Chapters) > 0 {
-		resp.Chapters = p.TranslateChapterTitles(r.Context(), resp.Chapters, extractRequestLangHint(r))
+		langHint := strings.TrimSpace(req.TargetLang)
+		if langHint == "" {
+			langHint = extractRequestLangHint(r)
+		}
+		resp.Chapters = p.TranslateChapterTitles(r.Context(), resp.Chapters, langHint)
 	}
 	writeGitJSON(w, resp)
 }

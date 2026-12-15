@@ -157,7 +157,7 @@ type desktopBundleCache struct {
 
 func getDesktopBundle() *desktopBundleCache {
 	desktopBundleOnce.Do(func() {
-		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n")
+		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n" + desktopAttachmentReorderScriptRaw + "\n")
 		sum := sha256.Sum256(raw)
 		ver := fmt.Sprintf("%x", sum[:4])
 		etag := fmt.Sprintf(`"%x"`, sum[:8])
@@ -254,6 +254,49 @@ func ClearDesktopStaticCache() {
 var reDesktopSidebarStickyHeader = regexp.MustCompile(`if\([A-Za-z_$][\w$]*\)([A-Za-z_$][\w$]*=\{position:"sticky",top:` + "`" + `\$\{[A-Za-z_$][\w$]*\}px` + "`" + `,zIndex:[A-Za-z_$][\w$]*,width:"100%"\};else\{)`)
 var reDesktopMobileHomeComposer = regexp.MustCompile(`showBottomToolbar:!0,aboveContent:([A-Za-z_$][\w$]*)\.createElement\(([A-Za-z_$][\w$]*),null\)`)
 var reDesktopBaseUIAnimCatch = regexp.MustCompile(`Promise\.all\(([A-Za-z_$][\w$]*)\.getAnimations\(\)\.map\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.finished\)\)\.then\(\(\)=>\{([A-Za-z_$][\w$]*)\?\.aborted\|\|([A-Za-z_$][\w$]*)\.flushSync\(([A-Za-z_$][\w$]*)\)\}\)\.catch\(\(\)=>\{var ([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\.getAnimations\(\);![A-Za-z_$][\w$]*\?\.aborted&&[A-Za-z_$][\w$]*\.length>0&&[A-Za-z_$][\w$]*\.some\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.pending\|\|[A-Za-z_$][\w$]*\.playState!=="finished"\)&&([A-Za-z_$][\w$]*)\(\)\}\)`)
+var reDesktopOverviewNoAutoOpen = regexp.MustCompile(`(hasContent:[A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*\.hydrated:(?:!0|true),([A-Za-z_$][\w$]*)=)([A-Za-z_$][\w$]*)&&([A-Za-z_$][\w$]*)===(?:!0|true)\|\|[A-Za-z_$][\w$]*!==(?:!1|false)&&\(([A-Za-z_$][\w$]*)\|\|([A-Za-z_$][\w$]*)\)(,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*==="dropdown"\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*==="small"\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*)`)
+var reDesktopOverviewReserveVar = regexp.MustCompile(`(container:\{paddingRight:([A-Za-z_$][\w$]*),)(transition:"padding-right [^"]+"\},scrollArea:\{marginRight:` + "`" + `calc\(-1 \* \$\{[A-Za-z_$][\w$]*\}\)` + "`" + `)`)
+var reDesktopVideoPlayerNoAutoPlay = regexp.MustCompile(`(\.createElement\("video",\{ref:[A-Za-z_$][\w$]*,src:[A-Za-z_$][\w$]*,controls:(?:!0|true),)\s*autoPlay:[A-Za-z_$][\w$]*,(?:\s*muted:(?:!0|true),)?loop:(?:!0|true),(playsInline:(?:!0|true))`)
+var reDesktopVideoVisibilityAutoPlay = regexp.MustCompile(`&&\(([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\.current\)&&\(([A-Za-z_$][\w$]*)\?[A-Za-z_$][\w$]*\.play\(\)\?\.catch\(\(\)=>\{\}\):[A-Za-z_$][\w$]*\.pause\(\)\)`)
+var reDesktopMediaModalAutoPlay = regexp.MustCompile(`(if\([A-Za-z_$][\w$]*\)return\s*)[A-Za-z_$][\w$]*\.play\(\)\.catch\([A-Za-z_$][\w$]*=>\{[A-Za-z_$][\w$]* instanceof DOMException&&[A-Za-z_$][\w$]*\.name==="NotAllowedError"&&\([A-Za-z_$][\w$]*\.muted=(?:!0|true),[A-Za-z_$][\w$]*\.play\(\)\.catch\([A-Za-z_$][\w$]*\)\)\}\),(\(\)=>\{[A-Za-z_$][\w$]*\((?:!0|true)\);[A-Za-z_$][\w$]*\.pause\(\)\})`)
+var reDesktopInlineVideoMuted = regexp.MustCompile(`(\.createElement\("video",\{src:[A-Za-z_$][\w$]*,controls:!([A-Za-z_$][\w$]*),)\s*muted:(?:!0|true),(playsInline:(?:!0|true),preload:"metadata")`)
+
+// patchDesktopMediaPlaybackDefaults configures interactive media players (workspace file
+// preview, artifact video viewer, media lightbox modal, and playable inline chat cards) to:
+//  1. Start PAUSED by default (`preload:"metadata"`, no `autoPlay`, no mount/tab-focus `.play()`),
+//     only playing when the user explicitly clicks Play, while still pausing when switching away.
+//  2. Start UNMUTED by default (removes hardcoded `muted:!0` on interactive `<video controls>`).
+//  3. Play ONCE without looping (`loop:!1` instead of upstream `loop:!0`).
+//
+// Non-interactive background/thumbnail/WebRTC `<video>` elements remain untouched.
+func patchDesktopMediaPlaybackDefaults(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	out := reDesktopVideoPlayerNoAutoPlay.ReplaceAll(raw, []byte(`${1}preload:"metadata",loop:!1,${2}`))
+	out = reDesktopVideoVisibilityAutoPlay.ReplaceAll(out, []byte(`&&(${1}=${2}.current)&&(!${3}&&${1}.pause())`))
+	out = reDesktopMediaModalAutoPlay.ReplaceAll(out, []byte(`${1}${2}`))
+	out = reDesktopInlineVideoMuted.ReplaceAll(out, []byte(`${1}muted:!!${2},${3}`))
+	return out
+}
+
+// patchDesktopOverviewPanel fixes two upstream Overview Panel behaviors in main.js:
+//  1. Upstream defaults the right-hand Overview panel to auto-open on medium/large viewports
+//     whenever `overviewPanelOpen[cascadeId]` is undefined (`q !== false && (hasContent || customizeOpen)`),
+//     causing the panel to pop open unprompted when switching conversations, spawning subagents/artifacts,
+//     closing the side panel, or widening/maximizing the pane. Require explicit user open (`q === true`).
+//  2. Upstream refactored overview reserve spacing from CSS custom properties to inline `paddingRight`
+//     on `[data-testid="conversation-view"]` and `[data-testid="autoscroll-viewport"]`. Mirror the active
+//     reserve width onto `--overview-panel-reserve` on `conversation-view` so our unified 8px horizontal
+//     rhythm keeps the message stream and bottom composer dock pixel-aligned when Overview is opened.
+func patchDesktopOverviewPanel(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	out := reDesktopOverviewNoAutoOpen.ReplaceAll(raw, []byte(`${1}${4}===!0&&(${3}||${5}||${6})${7}`))
+	out = reDesktopOverviewReserveVar.ReplaceAll(out, []byte(`${1}"--overview-panel-reserve":${2},${3}`))
+	return out
+}
 
 // patchDesktopBaseUIAnimationAbort fixes an upstream Base UI unmount deadlock on mobile:
 // when a modal BottomSheet (such as the composer "+" context drawer) starts its 500ms CSS
@@ -295,7 +338,7 @@ func patchDesktopMobileHomeComposer(raw []byte) []byte {
 }
 
 func buildMainJSVariant(rawUpstream []byte, lang string) *desktopStaticCacheItem {
-	localized := localizeMainJSCheckedForLang(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang)))), lang)
+	localized := localizeMainJSCheckedForLang(patchDesktopMediaPlaybackDefaults(patchDesktopOverviewPanel(patchDesktopAttachmentReorder(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang))))))), lang)
 	h := sha256.Sum256(localized)
 	etag := fmt.Sprintf(`W/"%x-%s"`, h[:8], lang)
 
@@ -2295,23 +2338,27 @@ html.dark body[data-agy-theme] .agy-floating-composer-expanded .surface-composer
   padding: 8px !important;
   box-sizing: border-box !important;
 }
-/* Align New & Existing Conversation composer bottom & horizontal min-margins (narrow/split) to uniform 8px */
+/* Align New & Existing Conversation composer bottom & horizontal min-margins (narrow/split) to uniform 8px,
+   while preserving upstream --conversation-nav-reserve (Full Width dot rail) and --overview-panel-reserve (sibling Overview panel) */
 .agy-home .pb-6:has(.surface-composer:not(.agy-floating-composer-pill)),
 [data-chat-drop-id] > .pb-6:has(.surface-composer:not(.agy-floating-composer-pill)),
 .pb-4:has(.surface-composer:not(.agy-floating-composer-pill)) {
-  padding-left: 8px !important;
+  padding-left: calc(var(--conversation-nav-reserve, 0px) + 8px) !important;
   padding-right: 8px !important;
   padding-bottom: 8px !important;
 }
-[data-testid="overview-panel-host"] {
-  --overview-panel-reserve: 0px !important;
-  --overview-panel-gutter-reserve: 0px !important;
-  --conversation-nav-reserve: 0px !important;
+[data-testid="conversation-view"] > .pb-1:has(.surface-composer:not(.agy-floating-composer-pill)) {
+  padding-left: calc(var(--conversation-nav-reserve, 0px) + 8px) !important;
+  padding-right: 8px !important;
+}
+/* Fail-safe CSS fallback when Overview sibling panel is open (inline --overview-panel-reserve from main.js patch takes precedence) */
+[data-testid="overview-panel-host"]:has(> [data-testid="overview-panel-host-sibling"]:not([data-ending-style])) [data-testid="conversation-view"] {
+  --overview-panel-reserve: 336px;
 }
 [data-testid="conversation-view"] [data-testid="autoscroll-viewport"] {
   padding-top: 8px !important;
-  padding-left: 8px !important;
-  padding-right: 8px !important;
+  padding-left: calc(var(--conversation-nav-reserve, 0px) + 8px) !important;
+  padding-right: calc(var(--overview-panel-reserve, 0px) + 8px) !important;
 }
 /* Align plain text, tables & icon toolbars flush to conversation column edges, while keeping safe horizontal padding inside rounded pills & hover bars */
 [data-testid="planner-response-text"],
@@ -2364,6 +2411,13 @@ html.dark body[data-agy-theme] .agy-floating-composer-expanded .surface-composer
 [data-testid="browser-subagent-incoming-message-row"] button.w-full:hover :is(span, svg),
 [data-testid="autoscroll-viewport"] [data-testid="agent-response"] :is(button, div).group.flex.w-full.min-w-0.items-center.min-h-8.px-2:not(.border):not(.bg-card):not(.bg-muted):not(.bg-secondary):hover :is(span, svg) {
   color: var(--foreground) !important;
+}
+[data-testid="media-modal-stage"],
+[data-testid="media-modal-image"] {
+  touch-action: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 [data-testid="breadcrumb-segment"],
 [data-testid="mgy-convo-location-trigger"],
@@ -2689,6 +2743,7 @@ body [data-markdown-root] pre > .md-code-surface {
 }
 /* Unified 8px inset & vertical rhythm for Overview Popover / Gutter / Sibling Panel */
 [data-testid="overview-panel-host-overlay"],
+[data-testid="overview-panel-host-gutter"],
 [data-testid="overview-panel-host-sibling"] {
   top: 8px !important;
   right: 8px !important;
@@ -3045,6 +3100,10 @@ body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-main-content-body]
 body.dark .agy-inset-shell .agy-sheet[data-sheet-inset] [data-side-panel-body] {
   box-shadow: 0 8px 20px -10px rgba(4, 10, 22, 0.48) !important;
 }
+html:has(> body.theme-dark) [data-testid="overview-panel-host-gutter"],
+html[style*="color-scheme: dark"] [data-testid="overview-panel-host-gutter"],
+body.theme-dark [data-testid="overview-panel-host-gutter"],
+body.dark [data-testid="overview-panel-host-gutter"],
 html:has(> body.theme-dark) [data-testid="overview-panel-host-sibling"],
 html[style*="color-scheme: dark"] [data-testid="overview-panel-host-sibling"],
 body.theme-dark [data-testid="overview-panel-host-sibling"],

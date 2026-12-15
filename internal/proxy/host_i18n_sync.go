@@ -652,6 +652,19 @@ func builtinSwarmExact(lang string) map[string]string {
 			"Could not load earlier posts":                        "无法加载更早的消息",
 			"Click a link in the view to open it.":                "点击视图中的链接即可打开。",
 			"Opening files needs the app.":                        "打开本地文件需要使用客户端应用。",
+			"Search members":                                      "搜索成员",
+			"Active":                                              "活跃中",
+			"Standing by":                                         "待命中",
+			"Retired":                                             "已退役",
+			"Resting":                                             "休息中",
+			"In review":                                           "审核中",
+			"Moving":                                              "推进中",
+			"Not started":                                         "未开始",
+			"Hide compare":                                        "隐藏对比",
+			"Swarm stalled — no agents working":                   "蜂群已停滞 — 当前无成员运行",
+			"No one is on this thread yet.":                       "当前工作线暂无成员。",
+			"seen just now":                                       "刚刚在线",
+			"all channels":                                        "全部频道",
 		}
 	case i18n.LangZhHant:
 		return map[string]string{
@@ -818,6 +831,13 @@ func builtinSwarmPatterns(lang string) []hostI18nPattern {
 			{Source: `^Exporting\s+(\d+%)$`, Replace: `正在导出 $1`},
 			{Source: `^Exported\s+(.+)$`, Replace: `已导出 $1`},
 			{Source: `^Go to #(\d+) on the Board$`, Replace: `跳转到消息板 #$1`},
+			{Source: `^Up next\s*·\s*(\d+)$`, Replace: `接下来 · $1`},
+			{Source: `^(\d+)\s+active$`, Replace: `$1 个活跃`},
+			{Source: `^(\d+)\s+in review$`, Replace: `$1 个审核中`},
+			{Source: `^(\d+)\s+stuck$`, Replace: `$1 个已卡住`},
+			{Source: `^(\d+)\s+needs?\s+you$`, Replace: `$1 项需您处理`},
+			{Source: `^last seen (\d+)([mhd]) ago$`, Replace: `$1$2 前在线`},
+			{Source: `^(\d+)\s+bees?$`, Replace: `$1 只工蜂`},
 		}
 	case i18n.LangZhHant:
 		return []hostI18nPattern{

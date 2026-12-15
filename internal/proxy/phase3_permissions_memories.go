@@ -758,14 +758,88 @@ func (p *Proxy) HandlePermissions(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, http.StatusOK, state)
 }
 
-// MemoryEntry represents a unified rule, GEMINI.md instruction, or cascade memory item.
+// MemoryEntry represents a unified rule, GEMINI.md instruction, or Antigravity 2.40+ native memory item.
 type MemoryEntry struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Scope    string `json:"scope"` // "global", "workspace", "memory"
-	Path     string `json:"path"`
-	Content  string `json:"content"`
-	Editable bool   `json:"editable"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Scope       string `json:"scope"` // "global", "workspace", "memory", or native memory scope ("user", "project", etc.)
+	Path        string `json:"path"`
+	Content     string `json:"content"`
+	Editable    bool   `json:"editable"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type,omitempty"`
+	ETag        string `json:"etag,omitempty"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
+	Source      string `json:"source,omitempty"` // "native" | "rule" | "local"
+}
+
+type nativeMemoryFilePayload struct {
+	Scope       string `json:"scope"`
+	Path        string `json:"path"`
+	Content     string `json:"content"`
+	ETag        string `json:"etag"`
+	Description string `json:"description"`
+	Type        string `json:"type"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+func nativeMemoryToEntry(f nativeMemoryFilePayload) MemoryEntry {
+	scope := strings.TrimSpace(f.Scope)
+	if scope == "" {
+		scope = "user"
+	}
+	relPath := strings.TrimSpace(f.Path)
+	title := strings.TrimSpace(f.Description)
+	if title == "" && relPath != "" {
+		base := filepath.Base(relPath)
+		title = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	if title == "" {
+		title = "Native Memory"
+	}
+	return MemoryEntry{
+		ID:          "native:" + scope + ":" + relPath,
+		Title:       title,
+		Scope:       scope,
+		Path:        relPath,
+		Content:     f.Content,
+		Editable:    true,
+		Description: strings.TrimSpace(f.Description),
+		Type:        strings.TrimSpace(f.Type),
+		ETag:        strings.TrimSpace(f.ETag),
+		UpdatedAt:   strings.TrimSpace(f.UpdatedAt),
+		Source:      "native",
+	}
+}
+
+func (p *Proxy) fetchNativeMemories(ctx context.Context, scope string) ([]MemoryEntry, []string, string, bool) {
+	if !p.supportsUpstreamLSRPC("ListNativeMemories") {
+		return nil, nil, "", false
+	}
+	payload := map[string]interface{}{
+		"includeContent": true,
+	}
+	if s := strings.TrimSpace(scope); s != "" {
+		payload["scope"] = s
+	}
+	body, status, err := p.callUpstreamRPC(ctx, "ListNativeMemories", payload)
+	if err != nil || status != http.StatusOK {
+		return nil, nil, "", false
+	}
+	var resp struct {
+		Scopes     []string                  `json:"scopes"`
+		Files      []nativeMemoryFilePayload `json:"files"`
+		MemoryRoot string                    `json:"memoryRoot"`
+		Enabled    bool                      `json:"enabled"`
+	}
+	if json.Unmarshal(body, &resp) != nil {
+		return nil, nil, "", false
+	}
+	entries := make([]MemoryEntry, 0, len(resp.Files))
+	for _, f := range resp.Files {
+		entries = append(entries, nativeMemoryToEntry(f))
+	}
+	return entries, resp.Scopes, strings.TrimSpace(resp.MemoryRoot), resp.Enabled || len(resp.Files) > 0 || len(resp.Scopes) > 0
 }
 
 func allowedMemoryRoots(workspacePath string) []string {
@@ -841,8 +915,71 @@ func (p *Proxy) HandleMemories(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
+		// On-demand single Native Memory refresh via GetNativeMemory (fresh content + ETag).
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("action")), "get") {
+			reqScope := strings.TrimSpace(r.URL.Query().Get("scope"))
+			reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+			if reqPath == "" {
+				writeRPCError(w, http.StatusBadRequest, "path is required")
+				return
+			}
+			if !p.supportsUpstreamLSRPC("GetNativeMemory") {
+				writeJSONStatus(w, http.StatusOK, map[string]interface{}{"ok": false, "unsupported": true})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			body, status, err := p.callUpstreamRPC(ctx, "GetNativeMemory", map[string]interface{}{
+				"scope": reqScope,
+				"path":  reqPath,
+			})
+			cancel()
+			if err != nil {
+				writeRPCError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			if status != http.StatusOK {
+				writeRPCError(w, status, extractConnectErrorMessage(body, "读取原生记忆失败"))
+				return
+			}
+			var got struct {
+				File *nativeMemoryFilePayload `json:"file"`
+			}
+			if json.Unmarshal(body, &got) != nil || got.File == nil {
+				writeRPCError(w, http.StatusNotFound, "未找到该原生记忆")
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]interface{}{
+				"ok":   true,
+				"item": nativeMemoryToEntry(*got.File),
+			})
+			return
+		}
+
 		memRoots := allowedMemoryRoots(workspacePath)
-		items := collectLocalMemories(home, workspacePath)
+		localItems := collectLocalMemories(home, workspacePath)
+		for i := range localItems {
+			if localItems[i].Source == "" {
+				localItems[i].Source = "local"
+			}
+		}
+
+		var items []MemoryEntry
+		var nativeScopes []string
+		var memoryRoot string
+		nativeEnabled := false
+		if port, _ := p.ActiveUpstream(); port > 0 {
+			ctxN, cancelN := context.WithTimeout(r.Context(), 3*time.Second)
+			nativeEntries, scopes, root, enabled := p.fetchNativeMemories(ctxN, r.URL.Query().Get("scope"))
+			cancelN()
+			nativeScopes = scopes
+			memoryRoot = root
+			nativeEnabled = enabled
+			if len(nativeEntries) > 0 {
+				items = append(items, nativeEntries...)
+			}
+		}
+		items = append(items, localItems...)
+
 		// Merge any upstream GetAllRules entries not yet in local list.
 		if port, _ := p.ActiveUpstream(); port > 0 {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -860,7 +997,9 @@ func (p *Proxy) HandleMemories(w http.ResponseWriter, r *http.Request) {
 				if json.Unmarshal(body, &up) == nil {
 					seen := make(map[string]bool)
 					for _, it := range items {
-						seen[it.Path] = true
+						if it.Source != "native" {
+							seen[it.Path] = true
+						}
 					}
 					for _, rl := range up.Rules {
 						if rl.Path != "" && seen[rl.Path] {
@@ -874,20 +1013,25 @@ func (p *Proxy) HandleMemories(w http.ResponseWriter, r *http.Request) {
 							}
 						}
 						items = append(items, MemoryEntry{
-							ID:       firstNonEmpty(rl.Path, rl.Name),
-							Title:    firstNonEmpty(rl.Name, filepath.Base(rl.Path), "Rule"),
-							Scope:    "global",
-							Path:     rl.Path,
-							Content:  content,
-							Editable: editable,
+							ID:          firstNonEmpty(rl.Path, rl.Name),
+							Title:       firstNonEmpty(rl.Name, filepath.Base(rl.Path), "Rule"),
+							Scope:       "global",
+							Path:        rl.Path,
+							Content:     content,
+							Editable:    editable,
+							Description: strings.TrimSpace(rl.Description),
+							Source:      "rule",
 						})
 					}
 				}
 			}
 		}
 		writeJSONStatus(w, http.StatusOK, map[string]interface{}{
-			"ok":    true,
-			"items": items,
+			"ok":            true,
+			"items":         items,
+			"nativeEnabled": nativeEnabled,
+			"nativeScopes":  nativeScopes,
+			"memoryRoot":    memoryRoot,
 		})
 		return
 	}
@@ -898,16 +1042,137 @@ func (p *Proxy) HandleMemories(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Action        string `json:"action"` // "upsert" | "delete"
-		Scope         string `json:"scope"`  // "global" | "workspace" | "memory"
+		Action        string `json:"action"` // "upsert" | "delete" | "clear_scope"
+		Source        string `json:"source"` // "native" | "local" | "rule"
+		Scope         string `json:"scope"`  // "global" | "workspace" | "memory" | native scope
 		WorkspacePath string `json:"workspacePath"`
 		Path          string `json:"path"`
 		Title         string `json:"title"`
 		Content       string `json:"content"`
+		ExpectedETag  string `json:"expectedEtag"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req); err != nil {
 		writeRPCError(w, http.StatusBadRequest, "无效的请求体")
 		return
+	}
+
+	// Antigravity 2.40.0+ Native Memory write/delete/clear_scope operations via ConnectRPC.
+	isNativeAction := strings.EqualFold(strings.TrimSpace(req.Source), "native") || strings.EqualFold(strings.TrimSpace(req.Action), "clear_scope")
+	if isNativeAction {
+		if port, _ := p.ActiveUpstream(); port == 0 {
+			writeRPCError(w, http.StatusServiceUnavailable, "Antigravity 未连接")
+			return
+		}
+		action := strings.ToLower(strings.TrimSpace(req.Action))
+		scope := strings.TrimSpace(req.Scope)
+		switch action {
+		case "clear_scope":
+			if !p.supportsUpstreamLSRPC("ClearNativeMemories") {
+				writeJSONStatus(w, http.StatusOK, map[string]interface{}{"ok": false, "unsupported": true})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			body, status, err := p.callUpstreamRPC(ctx, "ClearNativeMemories", map[string]interface{}{
+				"scope": scope,
+			})
+			cancel()
+			if err != nil {
+				writeRPCError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			if status != http.StatusOK {
+				writeRPCError(w, status, extractConnectErrorMessage(body, "清空原生记忆失败"))
+				return
+			}
+			var cleared struct {
+				DeletedCount int `json:"deletedCount"`
+			}
+			_ = json.Unmarshal(body, &cleared)
+			writeJSONStatus(w, http.StatusOK, map[string]interface{}{
+				"ok":           true,
+				"deletedCount": cleared.DeletedCount,
+			})
+			return
+
+		case "delete":
+			if !p.supportsUpstreamLSRPC("DeleteNativeMemory") {
+				writeJSONStatus(w, http.StatusOK, map[string]interface{}{"ok": false, "unsupported": true})
+				return
+			}
+			memPath := strings.TrimSpace(req.Path)
+			if memPath == "" {
+				writeRPCError(w, http.StatusBadRequest, "path is required")
+				return
+			}
+			rpcReq := map[string]interface{}{
+				"scope": scope,
+				"path":  memPath,
+			}
+			if et := strings.TrimSpace(req.ExpectedETag); et != "" {
+				rpcReq["expectedEtag"] = et
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			body, status, err := p.callUpstreamRPC(ctx, "DeleteNativeMemory", rpcReq)
+			cancel()
+			if err != nil {
+				writeRPCError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			if status != http.StatusOK {
+				writeRPCError(w, status, extractConnectErrorMessage(body, "删除原生记忆失败"))
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]interface{}{
+				"ok": true,
+			})
+			return
+
+		default: // "upsert"
+			if !p.supportsUpstreamLSRPC("PutNativeMemory") {
+				writeJSONStatus(w, http.StatusOK, map[string]interface{}{"ok": false, "unsupported": true})
+				return
+			}
+			memPath := strings.TrimSpace(req.Path)
+			if memPath == "" {
+				slug := sanitizeFileSlug(req.Title)
+				if slug == "" {
+					slug = "memory"
+				}
+				memPath = slug + ".md"
+			}
+			rpcReq := map[string]interface{}{
+				"scope":   scope,
+				"path":    memPath,
+				"content": req.Content,
+			}
+			if et := strings.TrimSpace(req.ExpectedETag); et != "" {
+				rpcReq["expectedEtag"] = et
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			body, status, err := p.callUpstreamRPC(ctx, "PutNativeMemory", rpcReq)
+			cancel()
+			if err != nil {
+				writeRPCError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			if status != http.StatusOK {
+				writeRPCError(w, status, extractConnectErrorMessage(body, "保存原生记忆失败"))
+				return
+			}
+			var saved struct {
+				File *nativeMemoryFilePayload `json:"file"`
+			}
+			_ = json.Unmarshal(body, &saved)
+			respMap := map[string]interface{}{
+				"ok":   true,
+				"path": memPath,
+			}
+			if saved.File != nil {
+				respMap["item"] = nativeMemoryToEntry(*saved.File)
+			}
+			writeJSONStatus(w, http.StatusOK, respMap)
+			return
+		}
 	}
 	if req.WorkspacePath != "" {
 		validWS, wsErr := validateWorkspaceDir(req.WorkspacePath, false)

@@ -1,26 +1,26 @@
-# AnGe-Antigravity v1.4.0
+# AnGe-Antigravity v1.5.0
 
 ## 主要更新（中文）
 
-### 统一工作台架构
-- **移除旧版独立 PWA 前端**：PC、手机、平板全部统一接入增强版 Antigravity 工作台，不再维护多套前端版本，二进制体积更精简。
-- **统一桌面应用名称**：所有多语言 Manifest 与 Web App 元信息统一命名为 **`AnGe-Gravity`**（`start_url: "/"`），旧 `/pwa` 快捷方式自动 302 跳转至 `/`，旧 `/manifest-desktop*.json` 自动平滑兼容。
+### 全新 iOS & Android 原生 PWA 壳客户端
+- **100% 统一桌面端增强工作台**：彻底移除旧版双端手写原生 UI 及冗余依赖，iOS（`WKWebView` + SwiftUI，零第三方依赖）与 Android（Chromium `WebView` + Jetpack Compose）全面封装当前 Desktop PWA 工作台，竖屏单栏 / 横屏双栏与电脑端完全一致。
+- **原生扫码与相册离线识图**：iOS 接入原生 `AVCaptureSession` 扫码与 `PHPicker` + CoreImage `CIDetector` 相册识图；Android 接入 ZXing 相机扫码与 `MultiFormatReader` 相册离线解图，支持扫码直填自动登录与跨主机自动切换。
+- **多主机管理与线路容错**：支持保存多台电脑网关、LAN 与公网/中继备用地址自动回退、局域网自签证书自动放行、原生文件下载、Android 返回键优先关弹窗/回列表及状态栏明暗背景实时联动。
+- **统一品牌标识与图标精修**：iOS 与 Android Direct 渠道统一包名为 `com.ange.gravity`、应用名为 **`AnGe-Gravity`**，全套自适应/传统/iOS 图标重绘并留足四周安全内边距。
 
-### 全屏沉浸模式与交互体验
-- **主对话区全屏切换**：主会话标题栏新增全屏/恢复按钮，支持全视口沉浸式阅读与单行悬浮输入胶囊（工作态实时显示 `[动态图标] 工作中... | 输入任意内容`，联动实时 DOM、会话元数据与侧栏运行态）。
-- **悬浮输入框精修**：四周统一 `8px` 内边距、移除外层双包边、展开时按实际高度动态计算底部滚动安全边距，确保最后一条回复与操作栏不被遮挡；文件/侧栏全屏时自动隐藏原生悬浮框，代码与文档阅读零遮挡。
-- **侧栏全屏顶部防重叠**：修复侧栏全屏且收起左侧导航栏时，顶部标签栏与左上角按钮重叠的问题。
+### 配对界面重构（常驻扫码）
+- **常驻二维码配对入口**：直连配对页与 E2EE 中继配对页均升级为常驻「扫描配对二维码」「从相册识别二维码」操作区，并内置输入框一键「粘贴」与原生壳内「切换主机」快捷入口；浏览器端同步支持内置相机实时扫码与图库识码。
 
-### 智能辅助与细节增强
-- **产物文档（Artifact）智能自动翻译**：打开非目标语言文档时自动翻译；整篇主体已是目标语言（如简体中文技术清单夹带英文括注/代码标识符）时翻译按钮自动置灰禁用且不误触发翻译。
-- **移动端轮次导航与跳转高亮**：窄屏紧凑展示 `^ 当前/总计 v` 轮次导航；轮次跳转高亮升级为半透明设计系统底色 + 虚线描边 + 跟随全局圆角。
-- **跨端草稿与大文件直连**：优化跨端草稿箱同步、斜杠指令、产物批注 ProtoJSON 规范化，以及私网直连无限制文件预览与流式下载。
+### Antigravity 2.40.0 全面适配与体验增强
+- **完整接入 Antigravity 2.40.0**：同步补齐 19 个新增 Language Server RPC 接口（共 397 个接口全覆盖），修复全部 5 处上游 `DesktopConvOrder` 注入签名漂移，支持 `model_availabilities` 可用性展示。
+- **控制中心与提示词缓存保活（Prompt Cache Keep-Alive）**：按项目统一视觉系统重写控制中心分页与缓存保活配置界面。
+- **交互与多媒体精修**：音视频与 SVG 等媒体统一固定为单次播放；修复竖屏顶栏「跨端草稿箱」内联定位导致的闪烁问题；完善附件拖拽排序、Swarm 侧栏与斜杠指令智能翻译。
 
 ---
 
 ## Highlights (English)
 
-- **Unified Single Workbench**: Removed the legacy standalone PWA frontend; desktop, tablet, and mobile browsers now share one unified enhanced workbench with the standardized Home Screen app name **`AnGe-Gravity`**.
-- **Main Pane Fullscreen & Floating Composer**: Added native-style fullscreen/restore toggle to the main conversation pane, paired with a uniform-8px single-row floating composer pill (`[live indicator] Working... | Ask anything`), dynamic bottom scroll clearance when expanded, and unobstructed file/side-panel fullscreen viewing.
-- **Document-Level Smart Artifact Translation**: Automatically translates non-target-language artifacts on open while accurately detecting whole-document language to keep the translate button disabled when the document is already in the target language.
-- **Mobile & Quality Polish**: Compact `^ cur/total v` mobile turn navigation, rounded dashed translucent turn-jump highlight, maximized side-panel header overlap fix, unlimited direct LAN media preview/download, and improved slash commands & roaming drafts.
+- **All-New Native iOS & Android PWA Shell Apps**: Replaced the legacy hand-coded native clients with ultra-lean native `WKWebView` (SwiftUI, zero third-party deps) and Chromium `WebView` (Jetpack Compose) shells running the full Desktop PWA workbench in portrait and landscape, unified under bundle/application ID `com.ange.gravity` and display name **`AnGe-Gravity`** with freshly calibrated safe-padded icons.
+- **Redesigned Pairing Screen with Persistent QR Scan**: Both direct and E2EE relay pairing screens now permanently feature primary **Scan Pairing QR Code** and **Decode QR from Photos** actions, one-tap clipboard paste, and native **Switch Host** access—backed by native iOS (`AVCaptureSession` + `CIDetector`), Android (ZXing camera + offline image decoder), and web camera/photo QR decoding.
+- **Antigravity 2.40.0 Full Compatibility**: Ported all 19 new Language Server RPCs (`397` total), repaired all 5 drifted `DesktopConvOrder` injection signatures, and delivered redesigned Control Center tabs, Prompt Cache Keep-Alive controls, and model availability badges.
+- **Quality & Polish**: Single-play media playback across audio/video/SVG, flicker-free portrait header mounting for the cross-device drafts inbox button, attachment reordering, and enhanced Swarm/slash-command translation.

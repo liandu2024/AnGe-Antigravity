@@ -21,6 +21,7 @@ type ProjectItem struct {
 	URI          string     `json:"uri"`
 	Path         string     `json:"path"`
 	IsWorkspace  bool       `json:"isWorkspace"`
+	Archived     bool       `json:"archived,omitempty"`
 	SessionCount int        `json:"sessionCount"`
 	LastActive   *time.Time `json:"lastActive,omitempty"`
 }
@@ -226,6 +227,9 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 				if prj.IsWorkspace {
 					existing.IsWorkspace = true
 				}
+				if prj.Archived {
+					existing.Archived = true
+				}
 				if prj.Path != "" && (existing.Path == "" || !filepath.IsAbs(existing.Path)) {
 					existing.Path = prj.Path
 				}
@@ -245,6 +249,9 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 				}
 				if prj.IsWorkspace {
 					existing.IsWorkspace = true
+				}
+				if prj.Archived {
+					existing.Archived = true
 				}
 				if prj.Path != "" && (existing.Path == "" || !filepath.IsAbs(existing.Path)) {
 					existing.Path = prj.Path
@@ -297,6 +304,9 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 				existing := existingList[0]
 				if prj.IsWorkspace {
 					existing.IsWorkspace = true
+				}
+				if prj.Archived {
+					existing.Archived = true
 				}
 				if prj.Path != "" && (existing.Path == "" || !filepath.IsAbs(existing.Path)) {
 					existing.Path = prj.Path

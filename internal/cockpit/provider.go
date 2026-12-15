@@ -61,23 +61,32 @@ type BankedQuotaReset struct {
 	BucketIDs        []string `json:"bucket_ids,omitempty"`
 }
 
+// ModelAvailability reports per-model availability state and human-readable explanation
+// from Antigravity 2.40.0+ GetUserQuotaSummary / RetrieveUserQuotaSummary.
+type ModelAvailability struct {
+	ModelID     string `json:"model_id"`
+	State       string `json:"state"`
+	Explanation string `json:"explanation,omitempty"`
+}
+
 // AccountQuota represents an Antigravity account and its quota dimensions.
 type AccountQuota struct {
-	ID                  string             `json:"id"`
-	Email               string             `json:"email"`
-	Name                string             `json:"name"`
-	SubscriptionTier    string             `json:"subscription_tier,omitempty"`
-	OrganizationName    string             `json:"organization_name,omitempty"`
-	LicenseType         string             `json:"license_type,omitempty"`
-	IsCurrent           bool               `json:"is_current"`
-	Claude5h            *QuotaMetric       `json:"claude_5h"`
-	ClaudeWeekly        *QuotaMetric       `json:"claude_weekly"`
-	Gemini5h            *QuotaMetric       `json:"gemini_5h"`
-	GeminiWeekly        *QuotaMetric       `json:"gemini_weekly"`
-	Gemini4Argon        *QuotaMetric       `json:"gemini_4_argon,omitempty"`
-	BankedResets        []BankedQuotaReset `json:"banked_resets,omitempty"`
-	UpdatedAt           int64              `json:"updated_at"`
-	hasLiveBankedResets bool               `json:"-"`
+	ID                  string              `json:"id"`
+	Email               string              `json:"email"`
+	Name                string              `json:"name"`
+	SubscriptionTier    string              `json:"subscription_tier,omitempty"`
+	OrganizationName    string              `json:"organization_name,omitempty"`
+	LicenseType         string              `json:"license_type,omitempty"`
+	IsCurrent           bool                `json:"is_current"`
+	Claude5h            *QuotaMetric        `json:"claude_5h"`
+	ClaudeWeekly        *QuotaMetric        `json:"claude_weekly"`
+	Gemini5h            *QuotaMetric        `json:"gemini_5h"`
+	GeminiWeekly        *QuotaMetric        `json:"gemini_weekly"`
+	Gemini4Argon        *QuotaMetric        `json:"gemini_4_argon,omitempty"`
+	BankedResets        []BankedQuotaReset  `json:"banked_resets,omitempty"`
+	ModelAvailabilities []ModelAvailability `json:"model_availabilities,omitempty"`
+	UpdatedAt           int64               `json:"updated_at"`
+	hasLiveBankedResets bool                `json:"-"`
 }
 
 // CockpitQuotaResponse is the payload returned to mobile clients.

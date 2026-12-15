@@ -494,3 +494,59 @@ func TestFetchLiveQuotaHasAuthTokenOrgAndPlanManagerOnly(t *testing.T) {
 		t.Fatalf("expected live overlay to propagate org & license, got %+v", resp.CurrentAccount)
 	}
 }
+
+func TestFetchLiveQuotaV240PrefersGetUserQuotaSummaryAndModelAvailabilities(t *testing.T) {
+	const v240Summary = `{"summary":{
+		"groups":[
+			{"buckets":[{"bucketId":"gemini-weekly","remainingFraction":0.82,"resetTime":"2030-01-02T00:00:00Z"},{"bucketId":"gemini-5h","remainingFraction":0.71,"resetTime":"2030-01-01T00:00:00Z"}]},
+			{"buckets":[{"bucketId":"3p-weekly","remainingFraction":0.91,"resetTime":"2030-01-02T00:00:00Z"},{"bucketId":"3p-5h","remainingFraction":0.88,"resetTime":"2030-01-01T00:00:00Z"}]}
+		],
+		"modelAvailabilities":{
+			"gemini-3-pro":{"state":"MODEL_AVAILABILITY_STATE_AVAILABLE","explanation":"Ready"},
+			"claude-opus-4-6":{"state":"MODEL_AVAILABILITY_STATE_RESTRICTED","explanation":"Requires Ultra tier"}
+		},
+		"bankedResets":[
+			{"resetId":"rst-v240","displayLabel":"Weekly Boost","claimable":true,"remainingCount":1,"bucketIds":["gemini-5h"]}
+		]
+	}}`
+
+	var calledGet, calledRetrieve bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/GetUserStatus"):
+			_, _ = w.Write([]byte(fakeUserStatus))
+		case strings.HasSuffix(r.URL.Path, "/GetUserQuotaSummary"):
+			calledGet = true
+			_, _ = w.Write([]byte(v240Summary))
+		case strings.HasSuffix(r.URL.Path, "/RetrieveUserQuotaSummary"):
+			calledRetrieve = true
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	acc, err := FetchLiveQuota(srv.Client(), srv.URL, "tok")
+	if err != nil {
+		t.Fatalf("FetchLiveQuota failed: %v", err)
+	}
+	if !calledGet || calledRetrieve {
+		t.Fatalf("expected GetUserQuotaSummary preferred without fallback, calledGet=%v calledRetrieve=%v", calledGet, calledRetrieve)
+	}
+	if acc.Gemini5h == nil || acc.Gemini5h.RemainingPercent != 71 || acc.Claude5h == nil || acc.Claude5h.RemainingPercent != 88 {
+		t.Fatalf("unexpected v240 buckets: gemini=%+v claude=%+v", acc.Gemini5h, acc.Claude5h)
+	}
+	if len(acc.ModelAvailabilities) != 2 {
+		t.Fatalf("expected 2 model availabilities, got %+v", acc.ModelAvailabilities)
+	}
+	if acc.ModelAvailabilities[0].ModelID != "claude-opus-4-6" || acc.ModelAvailabilities[0].State != "RESTRICTED" || acc.ModelAvailabilities[0].Explanation != "Requires Ultra tier" {
+		t.Fatalf("unexpected first model availability (sorted): %+v", acc.ModelAvailabilities[0])
+	}
+	if acc.ModelAvailabilities[1].ModelID != "gemini-3-pro" || acc.ModelAvailabilities[1].State != "AVAILABLE" {
+		t.Fatalf("unexpected second model availability: %+v", acc.ModelAvailabilities[1])
+	}
+	if len(acc.BankedResets) != 1 || acc.BankedResets[0].ResetID != "rst-v240" {
+		t.Fatalf("expected read-only banked reset preserved, got %+v", acc.BankedResets)
+	}
+}

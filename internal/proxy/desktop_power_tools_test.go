@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -286,10 +287,34 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		`parent.title = orig;`,
 		`blk.title = origPlainText;`,
 		`trBody.title = L.peekTip;`,
+		`trEl.title =`,
 	} {
 		if strings.Contains(ai, forbidden) {
 			t.Fatalf("desktop_ai_assist.js must not set native .title: %q", forbidden)
 		}
+	}
+
+	// 14b. Slash command / skill visual-only description translation option & overlay contract
+	for _, needle := range []string{
+		`slashCommandTranslateEnabled`,
+		`["slashCommandTranslateEnabled", L.tSlash, L.tSlashSub]`,
+		`installPassiveSlashFetchTap()`,
+		`function scanSlashCommandMenus(nearView)`,
+		`function restoreSlashDescOverlays()`,
+		`data-mgy-slash-tr`,
+		`desktop.slash_menu`,
+		`slash_desc`,
+		`SLASH_DESC_MAX_BATCH_CHARS`,
+		`isSelfOnlyChildListMutation`,
+		`slashInFlightRescan`,
+		`c.translatedLang`,
+	} {
+		if !strings.Contains(ai, needle) {
+			t.Fatalf("desktop_ai_assist.js missing slash description translation contract: %q", needle)
+		}
+	}
+	if strings.Contains(ai, "mutatingSlashOverlay") {
+		t.Fatalf("desktop_ai_assist.js must not rely on dead synchronous mutatingSlashOverlay flag")
 	}
 
 	// 15. Pruned Control Center: dead/fake-sync roaming tab, custom-build update card/dot, and duplicate native mounts stay removed
@@ -440,5 +465,433 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 	}
 	if strings.Contains(pt, "0 0 0 4px var(--onyx-frame") || strings.Contains(pt, "0 0 0 5px rgb(") {
 		t.Fatalf("desktop_power_tools.js must not render double-bezel outer frame rings on floating composer")
+	}
+}
+
+func TestDesktopAIAssistSlashOverlayBehavior(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	const marker = `  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
+  }`
+	if !strings.Contains(desktopAIAssistScriptRaw, marker) {
+		t.Fatalf("desktop_ai_assist.js boot marker not found")
+	}
+	instrumented := strings.Replace(desktopAIAssistScriptRaw, marker, `
+  globalThis.__SLASH_TEST__ = {
+    state,
+    ingestSlashPayload,
+    ensureSlashCatalog,
+    scanSlashCommandMenus,
+    reconcileSlashOverlays,
+    restoreSlashDescOverlays,
+    flushSlashDescQueue,
+    queueSlashDescOverlay,
+    applySlashDescOverlay,
+    getCacheKey,
+    effectiveTargetLang,
+    start
+  };
+`, 1)
+
+	harness := `
+const assert = require("assert");
+
+class FakeNode {
+  constructor(nodeType, tagName = "") {
+    this.nodeType = nodeType;
+    this.tagName = tagName.toUpperCase();
+    this.parentNode = null;
+    this.childNodes = [];
+    this.attrs = new Map();
+    this.style = { display: "", cssText: "" };
+    this.className = "";
+    this.id = "";
+    this.nodeValue = "";
+  }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentNode.childNodes.length ? this.parentNode.childNodes[idx + 1] : null;
+  }
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === docRoot) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  get textContent() {
+    if (this.nodeType === 3) return this.nodeValue;
+    return this.childNodes.map((c) => c.textContent).join("");
+  }
+  set textContent(v) {
+    if (this.nodeType === 3) { this.nodeValue = String(v); return; }
+    this.childNodes = [];
+    if (v !== "" && v !== null && v !== undefined) {
+      const t = new FakeNode(3);
+      t.nodeValue = String(v);
+      t.parentNode = this;
+      this.childNodes.push(t);
+    }
+  }
+  setAttribute(k, v) {
+    this.attrs.set(k, String(v));
+    if (k === "id") this.id = String(v);
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  removeAttribute(k) { this.attrs.delete(k); }
+  appendChild(ch) {
+    if (ch.parentNode) ch.remove();
+    ch.parentNode = this;
+    this.childNodes.push(ch);
+    notifyObservers({ type: "childList", target: this, addedNodes: [ch], removedNodes: [] });
+    return ch;
+  }
+  insertBefore(ch, ref) {
+    if (ch.parentNode) ch.remove();
+    ch.parentNode = this;
+    const idx = ref ? this.childNodes.indexOf(ref) : -1;
+    if (idx >= 0) this.childNodes.splice(idx, 0, ch);
+    else this.childNodes.push(ch);
+    notifyObservers({ type: "childList", target: this, addedNodes: [ch], removedNodes: [] });
+    return ch;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const p = this.parentNode;
+    const idx = p.childNodes.indexOf(this);
+    if (idx >= 0) p.childNodes.splice(idx, 1);
+    this.parentNode = null;
+    notifyObservers({ type: "childList", target: p, addedNodes: [], removedNodes: [this] });
+  }
+  matches(sel) {
+    return sel.split(",").map((s) => s.trim()).some((part) => {
+      if (!part) return false;
+      const attrRe = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/;
+      const m = part.match(attrRe);
+      if (m) {
+        const val = this.getAttribute(m[1]);
+        return m[2] === undefined ? val !== null : val === m[2];
+      }
+      return this.tagName === part.toUpperCase();
+    });
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur && cur.nodeType === 1) {
+      if (cur.matches(sel)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (n) => {
+      for (const ch of n.children) {
+        if (ch.matches(sel)) out.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  getBoundingClientRect() { return { width: 420, height: 120, top: 100, left: 100, bottom: 220, right: 520 }; }
+  addEventListener() {}
+  contains(other) {
+    let cur = other;
+    while (cur) { if (cur === this) return true; cur = cur.parentNode; }
+    return false;
+  }
+}
+
+const observers = [];
+const queuedMutations = [];
+function notifyObservers(rec) { queuedMutations.push(rec); }
+function flushObservers() {
+  const batch = queuedMutations.splice(0, queuedMutations.length);
+  if (!batch.length) return;
+  for (const obs of observers) {
+    if (obs.active) obs.cb(batch);
+  }
+}
+
+const docRoot = new FakeNode(1, "html");
+const body = new FakeNode(1, "body");
+const head = new FakeNode(1, "head");
+docRoot.appendChild(head);
+docRoot.appendChild(body);
+queuedMutations.length = 0;
+
+const fetchCalls = [];
+let pendingResolve = null;
+global.fetch = (url, init) => {
+  fetchCalls.push({ url: String(url), init });
+  if (String(url).startsWith("/gateway/slash-commands")) {
+    return Promise.resolve({
+      ok: true,
+      headers: { get: () => "application/json" },
+      json: () => Promise.resolve({
+        commands: [
+          { name: "modern-web-guidance", description: "Covers modern animations, parallax/reveals, forms, validation, and accessibility.", translatedDescription: "涵盖现代动画、视差展示、表单校验与无障碍能力。", translatedLang: "zh-Hans" },
+          { name: "wrong-lang-cmd", description: "Should ignore Japanese translation when zh-Hans is active.", translatedDescription: "日本語訳を無視する", translatedLang: "ja" }
+        ]
+      })
+    });
+  }
+  if (String(url).startsWith("/gateway/ai-assist/translate")) {
+    const bodyObj = JSON.parse(init.body);
+    if (bodyObj.items.some((i) => i.text.includes("HOLD_IN_FLIGHT"))) {
+      return new Promise((resolve) => {
+        pendingResolve = () => resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            translations: Object.fromEntries(bodyObj.items.map((it) => [it.id, "在途译文结果"]))
+          })
+        });
+      });
+    }
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        translations: Object.fromEntries(bodyObj.items.map((it) => [it.id, "译:" + it.id]))
+      })
+    });
+  }
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ available: true, prefs: { slashCommandTranslateEnabled: true, titleTranslateLang: "zh-Hans" } }) });
+};
+
+global.window = global;
+global.__MGY_DESKTOP_LANG__ = "zh";
+global.location = { pathname: "/c/test-1", href: "http://127.0.0.1/" };
+global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+global.navigator = { language: "zh-CN" };
+global.getComputedStyle = () => ({ display: "flex" });
+global.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+global.MutationObserver = class {
+  constructor(cb) { this.cb = cb; this.active = false; observers.push(this); }
+  observe() { this.active = true; }
+  disconnect() { this.active = false; }
+};
+global.document = {
+  readyState: "complete",
+  visibilityState: "visible",
+  documentElement: docRoot,
+  head,
+  body,
+  createElement: (tag) => new FakeNode(1, tag),
+  getElementById: (id) => docRoot.querySelectorAll("*").find((n) => n.id === id) || null,
+  querySelector: (sel) => docRoot.querySelector(sel),
+  querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+  addEventListener: () => {}
+};
+global.addEventListener = () => {};
+
+` + instrumented + `
+
+(async () => {
+  const T = globalThis.__SLASH_TEST__;
+  T.state.loaded = true;
+  T.state.available = true;
+  T.state.prefs.slashCommandTranslateEnabled = true;
+  T.state.prefs.titleTranslateLang = "zh-Hans";
+
+  // 1. Catalog hydration uses ?targetLang=zh-Hans, stores plain string in slashCatalog, and rejects mismatched translatedLang.
+  T.ensureSlashCatalog();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(
+    fetchCalls.some((c) => c.url === "/gateway/slash-commands?targetLang=zh-Hans"),
+    "expected /gateway/slash-commands?targetLang=zh-Hans fetch, got: " + JSON.stringify(fetchCalls.map((c) => c.url))
+  );
+  assert.strictEqual(typeof T.state.slashCatalog.get("modern-web-guidance"), "string");
+  assert.strictEqual(
+    T.state.cache.get(T.getCacheKey("slash_desc", "zh-Hans", "Covers modern animations, parallax/reveals, forms, validation, and accessibility.")),
+    "涵盖现代动画、视差展示、表单校验与无障碍能力。"
+  );
+  assert.strictEqual(
+    T.state.cache.has(T.getCacheKey("slash_desc", "zh-Hans", "Should ignore Japanese translation when zh-Hans is active.")),
+    false,
+    "mismatched translatedLang must not poison state.cache"
+  );
+
+  // 2. Truncated snippet ("...en animations...") resolves full description from slashCatalog & renders sibling overlay without native .title.
+  const listbox = new FakeNode(1, "div");
+  listbox.setAttribute("role", "listbox");
+  const row1 = new FakeNode(1, "div");
+  row1.setAttribute("role", "option");
+  const name1 = new FakeNode(1, "span");
+  name1.textContent = "modern-web-guidance";
+  const desc1 = new FakeNode(1, "span");
+  desc1.className = "truncate text-muted";
+  desc1.textContent = "...en animations, parallax/reveals...";
+  row1.appendChild(name1);
+  row1.appendChild(desc1);
+  listbox.appendChild(row1);
+  body.appendChild(listbox);
+  queuedMutations.length = 0;
+
+  T.scanSlashCommandMenus(() => true);
+  assert.strictEqual(desc1.style.display, "none");
+  assert.strictEqual(desc1.getAttribute("data-mgy-slash-orig"), "1");
+  const tr1 = desc1.nextSibling;
+  assert.ok(tr1 && tr1.getAttribute("data-mgy-slash-tr") === "1");
+  assert.strictEqual(tr1.textContent, "涵盖现代动画、视差展示、表单校验与无障碍能力。");
+  assert.strictEqual(tr1.title, undefined, "overlay must not set native .title");
+  assert.ok(tr1.getAttribute("data-mgy-tip").includes("Covers modern animations"));
+
+  // 2b. Verify MutationObserver childList record produced by inserting tr1 is exclusively a self AI-UI overlay node
+  // so translationObs ignores it without self-triggering a re-scan loop.
+  assert.ok(queuedMutations.length > 0, "expected childList mutation on overlay insert");
+  for (const m of queuedMutations) {
+    assert.strictEqual(m.type, "childList");
+    for (const n of m.addedNodes) {
+      assert.strictEqual(n.getAttribute("data-mgy-ai-ui"), "1");
+      assert.strictEqual(n.getAttribute("data-mgy-slash-tr"), "1");
+    }
+  }
+  // Start observers and verify flushing self-only childList mutations does NOT invoke scheduleDomScan/fetch.
+  const fetchCountBeforeObs = fetchCalls.length;
+  const origSetTimeout = global.setTimeout;
+  let scheduledTimersDuringSelfMut = 0;
+  T.start();
+  await new Promise((r) => origSetTimeout(r, 15));
+  queuedMutations.length = 0;
+  // Re-apply / restore emits only data-mgy-ai-ui="1" childList records.
+  T.restoreSlashDescOverlays();
+  global.setTimeout = (fn, ms) => { scheduledTimersDuringSelfMut++; return origSetTimeout(fn, ms); };
+  flushObservers();
+  global.setTimeout = origSetTimeout;
+  assert.strictEqual(scheduledTimersDuringSelfMut, 0, "self-only slash overlay childList mutations must not trigger MutationObserver re-scans");
+  assert.strictEqual(fetchCalls.length >= fetchCountBeforeObs, true);
+
+  // Re-apply overlay on row1 for recycling check.
+  T.scanSlashCommandMenus(() => true);
+  assert.strictEqual(desc1.style.display, "none");
+
+  // 3. React DOM recycling into an unmatched/short row restores original descEl and removes stale overlay cleanly.
+  desc1.textContent = "short";
+  T.reconcileSlashOverlays();
+  assert.strictEqual(desc1.style.display, "");
+  assert.strictEqual(desc1.getAttribute("data-mgy-slash-orig"), null);
+  assert.strictEqual(desc1.nextSibling, null);
+
+  // 4. Stale async overwrite protection & in-flight reopen recovery.
+  const row2 = new FakeNode(1, "div");
+  row2.setAttribute("role", "option");
+  const name2 = new FakeNode(1, "span");
+  name2.textContent = "plan";
+  const desc2 = new FakeNode(1, "span");
+  desc2.textContent = "HOLD_IN_FLIGHT original command description text.";
+  row2.appendChild(name2);
+  row2.appendChild(desc2);
+  listbox.appendChild(row2);
+
+  T.queueSlashDescOverlay(desc2, "plan", "HOLD_IN_FLIGHT original command description text.");
+  T.flushSlashDescQueue();
+
+  // Simulate React recycling desc2 while request is in flight + a reopened row hitting inFlight dedup.
+  desc2.textContent = "Recycled into a completely different row text.";
+  const reopenedDesc = new FakeNode(1, "span");
+  reopenedDesc.textContent = "HOLD_IN_FLIGHT original command description text.";
+  listbox.appendChild(reopenedDesc);
+  T.queueSlashDescOverlay(reopenedDesc, "plan", "HOLD_IN_FLIGHT original command description text.");
+  assert.strictEqual(T.state.slashInFlightRescan.size, 1, "reopened row hitting inFlight must register rescan");
+
+  pendingResolve();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.strictEqual(desc2.style.display, "", "stale recycled desc2 must NOT be hidden by old async response");
+  assert.strictEqual(desc2.nextSibling, null, "stale recycled desc2 must NOT get old overlay");
+  assert.strictEqual(T.state.slashInFlightRescan.size, 0, "inFlight rescan set must clear after resolution");
+
+  // 5. Character budget (6500 chars) chunks 20 x 500-char descriptions instead of one oversized request.
+  const translateCallsBefore = fetchCalls.filter((c) => c.url.startsWith("/gateway/ai-assist/translate")).length;
+  for (let i = 0; i < 20; i++) {
+    const d = new FakeNode(1, "span");
+    const txt = "Skill description " + i + " " + "x".repeat(480);
+    d.textContent = txt;
+    listbox.appendChild(d);
+    T.queueSlashDescOverlay(d, "skill-" + i, txt);
+  }
+  T.flushSlashDescQueue();
+  await new Promise((r) => setTimeout(r, 200));
+  const translateCallsAfter = fetchCalls.filter((c) => c.url.startsWith("/gateway/ai-assist/translate")).slice(translateCallsBefore);
+  assert.ok(translateCallsAfter.length >= 2, "expected 20x500-char items to split into >= 2 budgeted batches, got " + translateCallsAfter.length);
+  for (const c of translateCallsAfter) {
+    const parsed = JSON.parse(c.init.body);
+    const totalChars = parsed.items.reduce((acc, it) => acc + it.text.length, 0);
+    assert.ok(totalChars <= 6500, "each Desktop batch must stay <= 6500 chars, got " + totalChars);
+    assert.ok(parsed.items.length <= 16, "each Desktop batch must stay <= 16 items, got " + parsed.items.length);
+  }
+
+  // 6. Toggling OFF / restoreSlashDescOverlays cleans up all overlays immediately.
+  T.restoreSlashDescOverlays();
+  assert.strictEqual(docRoot.querySelectorAll('[data-mgy-slash-tr="1"]').length, 0);
+  assert.strictEqual(docRoot.querySelectorAll('[data-mgy-slash-orig="1"]').length, 0);
+
+  console.log("SLASH_OVERLAY_BEHAVIOR_OK");
+  process.exit(0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("desktop_ai_assist.js slash overlay behavioral test failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "SLASH_OVERLAY_BEHAVIOR_OK") {
+		t.Fatalf("unexpected node output: %s", string(out))
+	}
+}
+
+func TestV240_DesktopUIWarmPrecisionAndGlobalRadius(t *testing.T) {
+	pt := desktopPowerToolsScriptRaw
+	tasks := desktopTasksTabJS(i18n.LangZh)
+
+	for _, needle := range []string{
+		`id: "memories"`,
+		`id: "projects_archive"`,
+		`id: "remote_agents"`,
+		`id: "remote_plugins"`,
+		`function renderModelAvailabilitiesRow(acc)`,
+		`function triggerPromptCachePing(isAuto)`,
+		`function renderV240MemoriesTabHtml(pick)`,
+		`function renderV240ProjectsArchiveTabHtml(pick)`,
+		`function renderV240RemoteAgentsTabHtml(pick)`,
+		`function renderV240RemotePluginsTabHtml(pick)`,
+		`/gateway/prompt-cache/ping`,
+		`/gateway/projects/archive`,
+		`/gateway/remote-agents`,
+		`/gateway/remote-plugins`,
+		`expectedEtag`,
+	} {
+		if !strings.Contains(pt, needle) {
+			t.Fatalf("desktop_power_tools.js missing 2.40.0 UI feature: %q", needle)
+		}
+	}
+
+	for _, sel := range []string{
+		"#mgy-ctx-popover .mgy-ctx-cache-card,",
+		"#mgy-ctx-popover .mgy-ctx-cache-btn,",
+		"#mgy-pt-modal .mgy-v240-split,",
+		"#mgy-pt-modal .mgy-v240-seg-group,",
+		"#mgy-pt-modal .mgy-v240-input,",
+		"#mgy-pt-modal .mgy-v240-textarea,",
+	} {
+		if !strings.Contains(tasks, sel) {
+			t.Fatalf("desktop_tasks_tab_script.go missing 2.40.0 global corner radius selector: %q", sel)
+		}
 	}
 }

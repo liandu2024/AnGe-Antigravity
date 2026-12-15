@@ -98,6 +98,27 @@ var Features = []Feature{
 	{ID: "ai_assist_stream", RPCs: []string{"StreamModelResponse"}},
 	{ID: "gemini_api_key", RPCs: []string{"GetGeminiApiKeyStatus", "SetGeminiApiKey"}},
 	{ID: "admin_controls", RPCs: []string{"FetchAdminControls"}},
+	{ID: "native_memories", RPCs: []string{"ListNativeMemories", "GetNativeMemory", "PutNativeMemory", "DeleteNativeMemory", "ClearNativeMemories"}},
+	{ID: "project_archive", RPCs: []string{"SetProjectArchived"}},
+	{ID: "prompt_cache", RPCs: []string{"PingPromptCache"}},
+	{ID: "user_quota_summary", RPCs: []string{"GetUserQuotaSummary"}},
+	{ID: "remote_agent_collab", RPCs: []string{
+		"ListRemoteAgents",
+		"CancelAgentRemoteSessionMessage",
+		"GetAgentRemoteSessionPresence",
+		"ReportAgentRemoteSessionPresence",
+		"GetAgentRemoteSessionUnreadStates",
+		"ListAgentInvitations",
+		"ManageAgentMembership",
+		"GenerateAgentAvatars",
+		"RequestAgentQuota",
+	}},
+	{ID: "remote_plugin_auth", RPCs: []string{
+		"ListRemotePlugins",
+		"GetRemotePluginAccessToken",
+		"SetDefaultRemotePlugin",
+		"ValidateRemotePluginSession",
+	}},
 }
 
 // Compatibility is the result of comparing the running language_server with what the gateway needs.

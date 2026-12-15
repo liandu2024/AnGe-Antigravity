@@ -1159,4 +1159,7 @@ func TestAuthMiddleware_McpAppFrameTicketAndSecurityHeaders(t *testing.T) {
 	if got := mainRR.Header().Get("Content-Security-Policy"); !strings.Contains(got, "frame-src 'self' https://*.scf.usercontent.goog") {
 		t.Fatalf("main route CSP must allow Google MCP App / Stitch sandbox iframes, got %q", got)
 	}
+	if got := mainRR.Header().Get("Content-Security-Policy"); !strings.Contains(got, "connect-src 'self' https: ws: wss: blob: data:") {
+		t.Fatalf("main route CSP must allow blob:/data: fetch for file/media downloads, got %q", got)
+	}
 }

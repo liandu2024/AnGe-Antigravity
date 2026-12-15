@@ -74,9 +74,10 @@ func getGeminiConfigProjectsDirs() []string {
 }
 
 type geminiProjectConfigFile struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	IsWorkspaceOnly  bool   `json:"isWorkspaceOnly"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	IsWorkspaceOnly bool   `json:"isWorkspaceOnly"`
+	Archived        bool   `json:"archived"`
 	ProjectResources *struct {
 		Resources []struct {
 			FolderURI string `json:"folderUri"`
@@ -465,6 +466,7 @@ func fetchProjectsFromGeminiConfig() []ProjectItem {
 				URI:         norm,
 				Path:        parsedPath,
 				IsWorkspace: prj.IsWorkspaceOnly,
+				Archived:    prj.Archived,
 				LastActive:  &modTime,
 			})
 		}
@@ -777,6 +779,7 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 						ID               string `json:"id"`
 						Name             string `json:"name"`
 						IsWorkspaceOnly  bool   `json:"isWorkspaceOnly"`
+						Archived         bool   `json:"archived"`
 						ProjectResources *struct {
 							Resources []struct {
 								FolderURI string `json:"folderUri"`
@@ -790,10 +793,11 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 
 				if err := json.NewDecoder(reader).Decode(&readResp); err == nil && len(readResp.Projects) > 0 {
 					projMap := make(map[string]struct {
-						id   string
-						name string
-						uri  string
-						isWs bool
+						id       string
+						name     string
+						uri      string
+						isWs     bool
+						archived bool
 					})
 
 					var allLocalResourceURIs []string
@@ -820,15 +824,17 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 							}
 						}
 						projMap[prj.ID] = struct {
-							id   string
-							name string
-							uri  string
-							isWs bool
+							id       string
+							name     string
+							uri      string
+							isWs     bool
+							archived bool
 						}{
-							id:   prj.ID,
-							name: prj.Name,
-							uri:  uri,
-							isWs: prj.IsWorkspaceOnly,
+							id:       prj.ID,
+							name:     prj.Name,
+							uri:      uri,
+							isWs:     prj.IsWorkspaceOnly,
+							archived: prj.Archived,
 						}
 					}
 					syncDiscoveredWorkspaceRoots(allLocalResourceURIs)
@@ -850,6 +856,7 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 								URI:         norm,
 								Path:        path,
 								IsWorkspace: pInfo.isWs,
+								Archived:    pInfo.archived,
 							})
 						}
 					}

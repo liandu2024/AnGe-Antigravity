@@ -40,6 +40,7 @@ type AIAssistPrefs struct {
 	FocusTranslateEnabled        bool   `json:"focusTranslateEnabled"`
 	StepDetailTranslateEnabled   bool   `json:"stepDetailTranslateEnabled"`
 	SwarmTranslateEnabled        bool   `json:"swarmTranslateEnabled"`
+	SlashCommandTranslateEnabled bool   `json:"slashCommandTranslateEnabled"`
 	NextPromptEnabled            bool   `json:"nextPromptEnabled"`
 	PostCompactRehydrateEnabled  bool   `json:"postCompactRehydrateEnabled"`
 
@@ -62,6 +63,7 @@ type AIAssistPrefsPatch struct {
 	FocusTranslateEnabled        *bool   `json:"focusTranslateEnabled,omitempty"`
 	StepDetailTranslateEnabled   *bool   `json:"stepDetailTranslateEnabled,omitempty"`
 	SwarmTranslateEnabled        *bool   `json:"swarmTranslateEnabled,omitempty"`
+	SlashCommandTranslateEnabled *bool   `json:"slashCommandTranslateEnabled,omitempty"`
 	NextPromptEnabled            *bool   `json:"nextPromptEnabled,omitempty"`
 	PostCompactRehydrateEnabled  *bool   `json:"postCompactRehydrateEnabled,omitempty"`
 
@@ -300,6 +302,7 @@ func defaultAIAssistPrefs() AIAssistPrefs {
 		FocusTranslateEnabled:        envBoolDefaultFalse("MGY_AI_FOCUS_TRANSLATE"),
 		StepDetailTranslateEnabled:   envBoolDefaultFalse("MGY_AI_STEP_DETAIL_TRANSLATE"),
 		SwarmTranslateEnabled:        envBoolDefaultFalse("MGY_AI_SWARM_TRANSLATE"),
+		SlashCommandTranslateEnabled: envBoolDefaultFalse("MGY_AI_SLASH_COMMAND_TRANSLATE"),
 		NextPromptEnabled:            envBoolDefaultFalse("MGY_AI_NEXT_PROMPT"),
 		PostCompactRehydrateEnabled:  envBoolDefaultFalse("MGY_POST_COMPACT_REHYDRATE"),
 		EngineMode:                   mode,
@@ -608,6 +611,9 @@ func applyAIAssistPrefsPatch(dst *AIAssistPrefs, keys map[string]string, profile
 	}
 	if patch.SwarmTranslateEnabled != nil {
 		dst.SwarmTranslateEnabled = *patch.SwarmTranslateEnabled
+	}
+	if patch.SlashCommandTranslateEnabled != nil {
+		dst.SlashCommandTranslateEnabled = *patch.SlashCommandTranslateEnabled
 	}
 	if patch.NextPromptEnabled != nil {
 		dst.NextPromptEnabled = *patch.NextPromptEnabled
@@ -1091,6 +1097,9 @@ func (p *Proxy) HandleAIAssistPrefs(w http.ResponseWriter, r *http.Request) {
 		if prev.TitleTranslateLang != updated.TitleTranslateLang || (engineChanged && testPassed) {
 			p.clearTitleTranslateBackoff()
 			p.clearLiveTextTranslateBackoff()
+			p.clearSlashDescTranslateBackoff()
+		} else if !prev.SlashCommandTranslateEnabled && updated.SlashCommandTranslateEnabled {
+			p.clearSlashDescTranslateBackoff()
 		}
 		if prev.StepPlanTranslateEnabled != updated.StepPlanTranslateEnabled ||
 			prev.FocusTranslateEnabled != updated.FocusTranslateEnabled ||

@@ -848,6 +848,7 @@ func rewriteSidecarHTMLWithLang(body []byte, prefix, lang string) []byte {
 	// Sync localization with Desktop Workbench language for Swarm Board and other non-self-localized sidecars.
 	normLang := i18n.NormalizeLang(lang)
 	isUsageMonitor := strings.Contains(strings.ToLower(prefix), "usage-monitor") || reUsageMonitorSignature.MatchString(s)
+	isSwarm := strings.Contains(strings.ToLower(prefix), "swarm") || reSwarmBoardSignature.MatchString(s)
 	if normLang != i18n.LangEn && !isUsageMonitor {
 		if !strings.Contains(s, "/gateway/host-native-i18n.js") {
 			if ptTag := powertoolsNativeI18nScriptTag(normLang); ptTag != "" {
@@ -859,7 +860,6 @@ func rewriteSidecarHTMLWithLang(body []byte, prefix, lang string) []byte {
 			}
 		}
 		if !strings.Contains(s, "window.__MGY_SIDECAR_L10N__") {
-			isSwarm := strings.Contains(strings.ToLower(prefix), "swarm") || reSwarmBoardSignature.MatchString(s)
 			if l10nShim := sidecarHostI18nScript(normLang, isSwarm); l10nShim != "" {
 				if loc := reSidecarHeadTag.FindStringIndex(s); loc != nil {
 					s = s[:loc[1]] + "\n  " + l10nShim + s[loc[1]:]
@@ -867,6 +867,16 @@ func rewriteSidecarHTMLWithLang(body []byte, prefix, lang string) []byte {
 					s = l10nShim + s
 				}
 			}
+		}
+	}
+	// Inject Swarm Sidecar AI translation bridge independently of workbench UI lang so
+	// swarmTranslateEnabled works whenever the user configures a non-English target language.
+	if isSwarm && !strings.Contains(s, "/gateway/swarm-ai-translate.js") {
+		aiTag := swarmSidecarAITranslateScriptTag()
+		if loc := reSidecarHeadTag.FindStringIndex(s); loc != nil {
+			s = s[:loc[1]] + "\n  " + aiTag + s[loc[1]:]
+		} else {
+			s = aiTag + s
 		}
 	}
 	return []byte(s)

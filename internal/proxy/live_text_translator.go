@@ -224,14 +224,13 @@ func extractRequestLangHint(r *http.Request) string {
 	return extractRequestNativeLocaleHint(r)
 }
 
-// resolveLiveTranslateTargetLang resolves the effective non-English target language for live
-// step-plan and focus translation. Returns ok=false when the caller/device is explicitly English
-// or when the resolved target language is English.
+// resolveLiveTranslateTargetLang resolves the effective target language for live
+// step-plan, focus, chapter, and swarm translation.
+// When the caller/device explicitly requests English, target resolves to ("en", "English", true)
+// so English source text is skipped with zero model calls while non-English source text translates to English.
 func resolveLiveTranslateTargetLang(prefs AIAssistPrefs, fallbackLang string) (string, string, bool) {
-	// Explicit English client/device ALWAYS suppresses live translation even if another device
-	// enabled a non-English translation target on the gateway.
 	if fb := strings.TrimSpace(fallbackLang); fb != "" && isEnglishLangTag(fb) {
-		return "", "", false
+		return "en", "English", true
 	}
 	rawCode := strings.TrimSpace(prefs.TitleTranslateLang)
 	rawName := strings.TrimSpace(prefs.TitleTranslateLangName)
@@ -244,7 +243,7 @@ func resolveLiveTranslateTargetLang(prefs AIAssistPrefs, fallbackLang string) (s
 		rawName = ""
 	}
 	targetLang, targetLangName := normalizeTitleTargetLang(rawCode, rawName)
-	if isEnglishLangTag(targetLang) {
+	if targetLang == "" {
 		return "", "", false
 	}
 	return targetLang, targetLangName, true
@@ -314,7 +313,14 @@ func liveTextNeedsTranslation(raw, targetLang string) bool {
 
 	switch baseLang {
 	case "en":
-		return false
+		nonLatin := hanCount + kanaCount + hangulCount + cyrillicCount + arabicCount + thaiCount + hebrewCount
+		if nonLatin == 0 {
+			return false
+		}
+		if latinCount > 0 && nonLatin*4 < (latinCount+nonLatin) {
+			return false
+		}
+		return true
 	case "zh":
 		if kanaCount > 0 {
 			return true
@@ -395,7 +401,7 @@ func buildStepPlanBatchTranslatePrompt(items []string, targetLang, targetLangNam
 	rawJSON, _ := json.Marshal(arr)
 	return fmt.Sprintf(`You are a precise UI translator. Translate EVERY short task checklist item in the Input JSON into concise, natural %s (%s) imperative phrasing for a mobile progress card.
 Rules:
-- You MUST translate all non-%s words into %s. Do NOT leave English items untranslated.
+- You MUST translate all non-%s words into %s. Do NOT leave source-language items untranslated.
 - Keep only specific proper nouns, code identifiers, filenames, model names, device/host names, acronyms, and technical terms as-is (e.g. iOS, Android, Web, HUD, API, RPC, Git, Xcode, Docker, mgy).
 - Only return an item unchanged if it is ALREADY written in %s.
 - Keep each item concise and clean (no numbering, no bullet prefix, no quotes, no trailing period).
@@ -408,7 +414,7 @@ Input JSON:
 func buildFocusTranslatePrompt(focus, targetLang, targetLangName string) string {
 	return fmt.Sprintf(`You are a precise UI translator. Translate this short live progress status phrase into concise, natural %s (%s) for a mobile status bar and Dynamic Island.
 Rules:
-- You MUST translate all non-%s words into %s. Do NOT leave English phrases untranslated.
+- You MUST translate all non-%s words into %s. Do NOT leave source-language phrases untranslated.
 - Keep only specific proper nouns, code identifiers, filenames, model names, device/host names, acronyms, and technical terms as-is (e.g. iOS, Android, Web, HUD, API, RPC, Git, Xcode, mgy).
 - Only return the phrase unchanged if it is ALREADY written in %s.
 - Output ONLY the translated status phrase with no quotes, no markdown, no trailing period, and no commentary.
@@ -1303,7 +1309,7 @@ func buildChapterTitleBatchTranslatePrompt(items []string, targetLang, targetLan
 	rawJSON, _ := json.Marshal(arr)
 	return fmt.Sprintf(`You are a precise UI translator. Translate EVERY conversation outline chapter title in the Input JSON into concise, natural %s (%s) for a mobile outline navigator.
 Rules:
-- You MUST translate all non-%s words into %s. Do NOT leave English titles untranslated.
+- You MUST translate all non-%s words into %s. Do NOT leave source-language titles untranslated.
 - Keep only specific proper nouns, code identifiers, filenames, model names, product/project names, acronyms, and technical terms as-is (e.g. Antigravity, Multigravity, iOS, Android, Web, API, RPC, Git, Xcode, Docker, mgy).
 - Only return a title unchanged if it is ALREADY written in %s.
 - Keep each translated title concise and clean (no numbering, no quotes, no trailing period).

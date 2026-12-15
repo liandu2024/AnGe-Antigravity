@@ -1261,6 +1261,21 @@ var l10nSafe = map[string]string{
 	"Gemini API key status is unavailable.":                                                               "无法获取 Gemini API 密钥状态。",
 	"Runs on this machine":                                                                                "在本机运行",
 	"Runs in a cloud environment":                                                                         "在云端环境中运行",
+	// Antigravity 2.40.0 additions:
+	"Archive project":                                                                                     "归档项目",
+	"Archive Workspace":                                                                                   "归档工作区",
+	"Project archived":                                                                                    "项目已归档",
+	"Workspace archived":                                                                                  "工作区已归档",
+	"Projects (Archived)":                                                                                 "项目（已归档）",
+	"Workspaces (Archived)":                                                                               "工作区（已归档）",
+	"Failed to archive project":                                                                           "归档项目失败",
+	"Failed to archive workspace":                                                                         "归档工作区失败",
+	"Failed to unarchive local project":                                                                   "取消归档本地项目失败",
+	"View archived in the sidebar (Customize Sidebar).":                                                   "可在侧边栏中查看已归档项（自定义侧边栏）。",
+	"View archived in the sidebar (Display options menu).":                                                "可在侧边栏中查看已归档项（显示选项菜单）。",
+	"Accept an invitation to add the project to your sidebar.":                                            "接受邀请后会将该项目添加到侧边栏。",
+	"Close project invitations popover":                                                                   "关闭项目邀请浮层",
+	"Each run continues this automation\\u2019s latest unarchived conversation, or starts one if there is none.": "每次运行会继续此自动化任务最近一次未归档的会话；若无则新建会话。",
 }
 
 // l10nTern: short labels that may double as values elsewhere; translated only as a UI property

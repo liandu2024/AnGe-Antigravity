@@ -440,7 +440,14 @@ func stepDetailNeedsTranslation(raw, targetLang string) bool {
 
 	switch baseLang {
 	case "en":
-		return false
+		nonLatin := c.han + c.kana + c.hangul + c.cyrillic + c.arabic + c.thai + c.hebrew
+		if nonLatin == 0 {
+			return false
+		}
+		if c.latin > 0 && nonLatin*4 < (c.latin+nonLatin) {
+			return false
+		}
+		return true
 	case "zh":
 		// Check Japanese kana & other foreign scripts BEFORE the Han ratio check so
 		// Japanese text containing Kanji (e.g. "設定ファイルを確認します") is translated.
@@ -480,11 +487,8 @@ func stepDetailNeedsTranslation(raw, targetLang string) bool {
 // poisoning each other's cache, falling back to gateway prefs / Accept-Language when omitted.
 func resolveStepDetailTargetLang(prefs AIAssistPrefs, reqTargetLang, headerHint string) (string, string, bool) {
 	if explicit := strings.TrimSpace(reqTargetLang); explicit != "" {
-		if isEnglishLangTag(explicit) {
-			return "", "", false
-		}
 		lang, name := normalizeTitleTargetLang(explicit, "")
-		if isEnglishLangTag(lang) {
+		if lang == "" {
 			return "", "", false
 		}
 		return lang, name, true
@@ -738,7 +742,73 @@ func (p *Proxy) HandleAIAssistTranslate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if kindSummary == "slash_desc" {
+		p.handleSlashDescTranslate(w, r, req, startedAt, clientTag, sourceModule, kindSummary)
+		return
+	}
+
 	prefs := p.AIAssistPrefs()
+	if _, hasSlashDesc := kindSet["slash_desc"]; hasSlashDesc {
+		// Strict server-side gate for any batch containing slash_desc (no settings_test bypass):
+		// when disabled, issue zero model calls; when enabled, partition slash_desc items into
+		// slashDescTranslator so slash_command_translations.json stays strictly isolated from
+		// step_detail_translations.json.
+		if !prefs.SlashCommandTranslateEnabled {
+			p.recordTranslationLog(TranslationLogEntry{
+				Client:     clientTag,
+				Module:     sourceModule,
+				Category:   "slash_command",
+				Kind:       kindSummary,
+				CascadeID:  req.CascadeID,
+				TargetLang: strings.TrimSpace(req.TargetLang),
+				Status:     "skipped",
+				Requested:  len(req.Items),
+				DurationMs: time.Since(startedAt).Milliseconds(),
+				Error:      "slashCommandTranslateEnabled=false",
+			})
+			writeJSONOK(w, result)
+			return
+		}
+		var slashItems []AIAssistTranslateItem
+		var otherItems []AIAssistTranslateItem
+		for _, it := range req.Items {
+			if strings.TrimSpace(it.Kind) == "slash_desc" {
+				slashItems = append(slashItems, it)
+			} else {
+				otherItems = append(otherItems, it)
+			}
+		}
+		slashReq := req
+		slashReq.Items = slashItems
+		slashResp, canceled := p.translateSlashDescBatch(r.Context(), slashReq, extractRequestLangHint(r), startedAt, clientTag, sourceModule, "slash_desc")
+		if canceled {
+			return
+		}
+		if slashResp.TargetLang != "" {
+			result.TargetLang = slashResp.TargetLang
+		}
+		for id, tr := range slashResp.Translations {
+			result.Translations[id] = tr
+		}
+		if len(otherItems) == 0 {
+			writeJSONOK(w, result)
+			return
+		}
+		req.Items = otherItems
+		kinds = kinds[:0]
+		kindSet = make(map[string]struct{}, len(otherItems))
+		for _, it := range req.Items {
+			k := strings.TrimSpace(it.Kind)
+			if k == "" {
+				k = "detail"
+			}
+			if _, exists := kindSet[k]; !exists {
+				kindSet[k] = struct{}{}
+				kinds = append(kinds, k)
+			}
+		}
+		kindSummary = strings.Join(kinds, ",")
+	}
 	anyTranslateOn := prefs.StepDetailTranslateEnabled || prefs.FocusTranslateEnabled || prefs.StepPlanTranslateEnabled
 	logCategory := "step_detail"
 	featureEnabled := prefs.StepDetailTranslateEnabled

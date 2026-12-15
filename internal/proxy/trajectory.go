@@ -235,7 +235,7 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if isMetaOnly {
-		sugResponses, sugSource := p.ResolveOrScheduleNextPrompt(cascadeID, &details, rawResp, false)
+		sugResponses, sugSource := p.ResolveOrScheduleNextPrompt(cascadeID, &details, rawResp, true)
 		lastMod := lastActivityAt
 		if lastMod == "" {
 			lastMod = details.StartedAt

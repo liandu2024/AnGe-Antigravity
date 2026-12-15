@@ -212,6 +212,10 @@ type Proxy struct {
 	projectsFlights      flightGroup[[]ProjectItem]
 	projectHeal          projectHealController
 
+	// Antigravity 2.40.0 Prompt Cache Keep-Alive per-cascade cooldown guard
+	promptCachePingMu   sync.Mutex
+	promptCacheLastPing map[string]time.Time
+
 	cloneJobsMu        sync.Mutex
 	cloneJobs          map[string]*cloneRepoJob
 	activeCloneTargets map[string]string // canonical targetDir -> active jobID
@@ -252,6 +256,7 @@ type Proxy struct {
 	titleTranslator      titleTranslatorState
 	liveTextTranslator   liveTextTranslatorState
 	stepDetailTranslator stepDetailTranslatorState
+	slashDescTranslator  slashDescTranslatorState
 	translationLogs      translationLogStore
 	nextPrompt           nextPromptEngine
 	lsModelResponseHook func(ctx context.Context, prompt, modelEnum string) (string, error)
@@ -1158,6 +1163,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.HandleHostNativeI18nJS(w, r)
 		return
 	}
+	if r.URL.Path == "/gateway/swarm-ai-translate.js" {
+		p.HandleSwarmSidecarAITranslateJS(w, r)
+		return
+	}
 	if r.URL.Path == "/gateway/cascade/changes" {
 		p.HandleCascadeChanges(w, r)
 		return
@@ -1324,6 +1333,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.URL.Path == "/gateway/projects/trust":
 		p.HandleProjectTrust(w, r)
+		return
+	case r.URL.Path == "/gateway/projects/archive":
+		p.HandleProjectArchive(w, r)
+		return
+	case r.URL.Path == "/gateway/prompt-cache/ping":
+		p.HandlePromptCachePing(w, r)
+		return
+	case r.URL.Path == "/gateway/remote-agents":
+		p.HandleRemoteAgents(w, r)
+		return
+	case r.URL.Path == "/gateway/remote-plugins":
+		p.HandleRemotePlugins(w, r)
 		return
 	case r.URL.Path == "/gateway/github/pull-requests":
 		p.HandleGitHubPullRequests(w, r)

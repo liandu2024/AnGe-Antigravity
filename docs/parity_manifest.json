@@ -814,11 +814,11 @@
     },
     "/gateway/memories": {
       "category": "memories",
-      "desktop_web": "native_upstream",
+      "desktop_web": "supported",
       "web_pwa": "supported",
       "ios": "supported",
       "android": "supported",
-      "note": "Desktop Web uses native Memories UI."
+      "note": "Unified Antigravity 2.40.0+ Native Memories (ETag-protected) and local rules workbench across Desktop Control Center, PWA, iOS, and Android."
     },
     "/gateway/model-preferences": {
       "category": "models",
@@ -916,6 +916,14 @@
       "android": "supported",
       "note": "Custom workspace alias synced across PWA, iOS, and Android."
     },
+    "/gateway/projects/archive": {
+      "category": "workspace",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Antigravity 2.40.0+ SetProjectArchived archive/unarchive bridge with Warm Precision archived-projects UI."
+    },
     "/gateway/projects/clone": {
       "category": "workspace",
       "desktop_web": "native_upstream",
@@ -955,6 +963,30 @@
       "ios": "supported",
       "android": "supported",
       "note": "Desktop Web has native Workspace Trust prompt."
+    },
+    "/gateway/prompt-cache/ping": {
+      "category": "context",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Antigravity 2.40.0+ PingPromptCache keep-alive with server cooldown and bounded client auto-keepalive."
+    },
+    "/gateway/remote-agents": {
+      "category": "agents",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Antigravity 2.40.0+ remote agent unread states, presence, invitations, membership, avatars, and quota requests."
+    },
+    "/gateway/remote-plugins": {
+      "category": "plugins",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Antigravity 2.40.0+ remote plugin listing, default selection, session validation, and redacted token health checks."
     },
     "/gateway/remotes": {
       "category": "workspace",
@@ -1210,6 +1242,14 @@
       "ios": "exempt",
       "android": "exempt",
       "note": "Desktop Web sidecar/powertools native i18n bridge script (AnGe-Gravity custom)."
+    },
+    "/gateway/swarm-ai-translate.js": {
+      "category": "desktop_web",
+      "desktop_web": "supported",
+      "web_pwa": "exempt",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Swarm sidecar automatic AI translation bridge script (AnGe-Gravity custom)."
     },
     "/gateway/ui-prefs": {
       "category": "preferences",

@@ -644,9 +644,6 @@ func (p *Proxy) maybeAutoTranslateSummaries(summaries map[string]map[string]inte
 		return
 	}
 	targetLang, targetLangName := normalizeTitleTargetLang(prefs.TitleTranslateLang, prefs.TitleTranslateLangName)
-	if isEnglishLangTag(targetLang) {
-		return
-	}
 	if !p.IsAIAssistAvailable() {
 		return
 	}
@@ -739,9 +736,7 @@ func (p *Proxy) drainAutoTitleQueue(targetLang, targetLangName string) {
 			prefs := p.AIAssistPrefs()
 			if prefs.TitleTranslateEnabled {
 				l, n := normalizeTitleTargetLang(prefs.TitleTranslateLang, prefs.TitleTranslateLangName)
-				if !isEnglishLangTag(l) {
-					go p.drainAutoTitleQueue(l, n)
-				}
+				go p.drainAutoTitleQueue(l, n)
 			}
 		}
 	}()
@@ -774,7 +769,7 @@ func buildBatchTitleTranslatePrompt(items []titleCandidate, targetLang, targetLa
 	rawJSON, _ := json.Marshal(arr)
 	return fmt.Sprintf(`You are a precise UI translator. Translate EVERY conversation title in the Input JSON into concise, natural %s (%s).
 Rules:
-- You MUST translate all non-%s words into %s. Do NOT leave English titles untranslated.
+- You MUST translate all non-%s words into %s. Do NOT leave source-language titles untranslated.
 - Keep only specific proper nouns, product/project names, acronyms, and technical terms as-is (e.g. Antigravity, Multigravity, iOS, Android, Xcode, Git, Docker, RPC, API, CLI).
 - Only return a title unchanged if it is ALREADY written in %s.
 - Keep each translated title concise and clean for a chat sidebar list (no trailing period, no quotes).
@@ -787,7 +782,7 @@ Input JSON:
 func buildSingleTitleTranslatePrompt(title, targetLang, targetLangName string) string {
 	return fmt.Sprintf(`You are a precise UI translator. Translate this conversation title into concise, natural %s (%s).
 Rules:
-- You MUST translate all non-%s words into %s. Do NOT leave English titles untranslated.
+- You MUST translate all non-%s words into %s. Do NOT leave source-language titles untranslated.
 - Keep only specific proper nouns, product/project names, acronyms, and technical terms as-is (e.g. Antigravity, Multigravity, iOS, Android, Xcode, Git, RPC, API).
 - Only return the title unchanged if it is ALREADY written in %s.
 - Output ONLY the translated title with no quotes, no markdown, no trailing period, and no explanation.

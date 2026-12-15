@@ -16,17 +16,19 @@
     tabLogs: "Translation Logs",
     secToggles: "Translation & Assist Toggles",
     tTitle: "Auto-translate new conversation titles",
-    tTitleSub: "Translates newly created English conversation titles in the background (existing history stays untouched).",
+    tTitleSub: "Translates newly created non-target-language conversation titles in the background (existing history stays untouched).",
     tStepPlan: "Live Step Plan translation",
-    tStepPlanSub: "Automatically translates English checklist steps in the conversation view.",
+    tStepPlanSub: "Automatically translates checklist steps into the target language.",
     tFocus: "Live Focus / status translation",
-    tFocusSub: "Translates real-time agent activity status text.",
+    tFocusSub: "Translates real-time agent activity status text into the target language.",
     tDetail: "Lazy Thinking & Tool Summary translation",
     tDetailSub: "Translates thinking blocks only when expanded and tool group headers. Tool output results are NEVER auto-translated.",
     tChapter: "Outline chapter title translation",
     tChapterSub: "Generates and translates section chapter titles in the Conversation Outline drawer.",
     tSwarm: "Swarm board translation",
-    tSwarmSub: "Translates English Swarm titles, goals, threads, statuses, and board posts across mobile & web dashboards.",
+    tSwarmSub: "Translates Swarm titles, goals, threads, statuses, and board posts into the target language.",
+    tSlash: "Slash command & skill descriptions",
+    tSlashSub: "Visually translates command, skill, and MCP prompt descriptions in the / menu while keeping English search.",
     tNextPrompt: "Next-prompt suggestion chips",
     tNextPromptSub: "Shows AI-predicted follow-up prompt chips above the input box after a turn completes.",
     tRehydrate: "Post-compact context rehydration",
@@ -90,17 +92,19 @@
     tabLogs: "Çeviri Günlükleri",
     secToggles: "Çeviri ve Yardım Anahtarları",
     tTitle: "Yeni sohbet başlıklarını otomatik çevir",
-    tTitleSub: "Yeni oluşturulan İngilizce sohbet başlıklarını arka planda çevirir (mevcut geçmişe dokunulmaz).",
+    tTitleSub: "Yeni oluşturulan hedef dil dışındaki sohbet başlıklarını arka planda hedef dile çevirir (mevcut geçmişe dokunulmaz).",
     tStepPlan: "Canlı Adım Planı çevirisi",
-    tStepPlanSub: "Sohbet görünümündeki İngilizce kontrol listesi adımlarını otomatik çevirir.",
+    tStepPlanSub: "Sohbet görünümündeki kontrol listesi adımlarını hedef dile otomatik çevirir.",
     tFocus: "Canlı Odak / durum çevirisi",
-    tFocusSub: "Gerçek zamanlı ajan etkinlik durumu metnini çevirir.",
+    tFocusSub: "Gerçek zamanlı ajan etkinlik durumu metnini hedef dile çevirir.",
     tDetail: "Düşünce ve Araç Özeti isteğe bağlı çeviri",
     tDetailSub: "Düşünce bloklarını yalnızca açıldığında ve araç grubu başlıklarını çevirir. Araç çıktıları ASLA otomatik çevrilmez.",
     tChapter: "Anahat bölüm başlığı çevirisi",
     tChapterSub: "Sohbet Anahattı çekmecesinde bölüm başlıklarını otomatik oluşturur ve çevirir.",
     tSwarm: "Swarm arayüzü çevirisi",
-    tSwarmSub: "Swarm panosundaki İngilizce başlıkları, hedefleri, akışları, durumları ve pano mesajlarını çevirir.",
+    tSwarmSub: "Swarm panosundaki başlıkları, hedefleri, akışları, durumları ve pano mesajlarını hedef dile çevirir.",
+    tSlash: "Eğik çizgi komut ve beceri açıklamaları",
+    tSlashSub: "/ menüsündeki komut, beceri ve MCP istemi açıklamalarını görsel olarak çevirir (İngilizce arama korunur).",
     tNextPrompt: "Sonraki istem öneri çipleri",
     tNextPromptSub: "Bir tur tamamlandıktan sonra giriş kutusunun üstünde AI destekli takip önerileri gösterir.",
     tRehydrate: "Sıkıştırma sonrası bağlam yenileme",
@@ -164,17 +168,19 @@
     tabLogs: "翻訳ログ・モジュール診断",
     secToggles: "翻訳スイッチ",
     tTitle: "新規会話タイトル自動翻訳",
-    tTitleSub: "新規作成された英語の会話タイトルを自動翻訳します（既存の履歴は変更しません）。",
+    tTitleSub: "新規作成された会話タイトルを翻訳先言語へ自動翻訳します（既存の履歴は変更しません）。",
     tStepPlan: "ステップ計画のリアルタイム翻訳",
-    tStepPlanSub: "会話内の英語チェックリストステップを自動翻訳します。",
+    tStepPlanSub: "会話内のチェックリストステップを翻訳先言語へ自動翻訳します。",
     tFocus: "実行中ステータスの翻訳",
-    tFocusSub: "エージェントの現在の作業ステータスを自動翻訳します。",
+    tFocusSub: "エージェントの現在の作業ステータスを翻訳先言語へ自動翻訳します。",
     tDetail: "思考・ツール見出しの展開時翻訳",
     tDetailSub: "思考ブロックは展開時のみ翻訳。ツール実行結果は自動翻訳しません。",
     tChapter: "アウトライン章タイトル自動翻訳",
     tChapterSub: "会話アウトラインドロワーのセクション見出しを自動生成・翻訳します。",
     tSwarm: "スウォーム画面の翻訳",
-    tSwarmSub: "スウォームボードの英語タイトル・目標・スレッド・状況・ボード投稿を翻訳します。",
+    tSwarmSub: "スウォームボードのタイトル・目標・スレッド・状況・ボード投稿を翻訳先言語へ翻訳します。",
+    tSlash: "スラッシュコマンド・スキル説明の翻訳",
+    tSlashSub: "/ メニューのコマンド・スキル・MCP プロンプト説明を視覚的に翻訳します（英語検索は維持）。",
     tNextPrompt: "次のプロンプト提案チップ",
     tNextPromptSub: "応答完了後に入力欄の上に次の質問・指示候補を表示します。",
     tRehydrate: "圧縮後のコンテキスト再注入",
@@ -238,17 +244,19 @@
     tabLogs: "翻譯日誌與觸發模組",
     secToggles: "翻譯開關",
     tTitle: "自動翻譯新對話標題",
-    tTitleSub: "僅翻譯開啟後新建的英文對話標題，不改寫既有歷史標題。",
+    tTitleSub: "僅將開啟後新建的非目標語言對話標題自動翻譯為目標語言，不改寫既有歷史標題。",
     tStepPlan: "步驟計畫即時翻譯",
-    tStepPlanSub: "自動翻譯對話中顯示的英文步驟計畫清單。",
+    tStepPlanSub: "自動將對話中顯示的步驟計畫清單翻譯為目標語言。",
     tFocus: "即時焦點與狀態翻譯",
-    tFocusSub: "即時翻譯智慧體目前正在執行的英文狀態文案。",
+    tFocusSub: "即時將智慧體目前正在執行的狀態文案翻譯為目標語言。",
     tDetail: "展開思考過程時自動翻譯",
     tDetailSub: "僅在手動展開思考過程時按需翻譯，並翻譯工具步驟標題；命令輸出與檔案內容永不翻譯。",
     tChapter: "大綱章節標題自動翻譯",
     tChapterSub: "在右側對話大綱抽屜中自動產生並翻譯階段章節標題。",
     tSwarm: "蜂群介面翻譯",
-    tSwarmSub: "開啟蜂群看板時將英文標題、目標、工作流主題、狀態與協作板訊息翻譯為繁體中文。",
+    tSwarmSub: "開啟蜂群看板時將標題、目標、工作流主題、狀態與協作板訊息自動翻譯為目標語言。",
+    tSlash: "斜線指令與技能描述翻譯",
+    tSlashSub: "輸入 / 彈出選單時，將技能、系統指令與 MCP 提示詞的描述視覺翻譯為目標語言（保留英文關鍵字檢索）。",
     tNextPrompt: "下一步提示詞建議氣泡",
     tNextPromptSub: "每輪對話完成後在輸入框上方顯示快捷後續指令建議。",
     tRehydrate: "壓縮後自動補回關鍵記憶",
@@ -312,17 +320,19 @@
     tabLogs: "翻译日志与触发模块",
     secToggles: "翻译与智能辅助",
     tTitle: "自动翻译新对话标题",
-    tTitleSub: "仅翻译开启后新建的英文对话标题，不改写已有历史标题。",
+    tTitleSub: "仅将开启后新建的非目标语言对话标题自动翻译为目标语言，不改写已有历史标题。",
     tStepPlan: "步骤计划实时翻译",
-    tStepPlanSub: "自动翻译对话视图中的英文步骤计划列表。",
+    tStepPlanSub: "自动将对话视图中的步骤计划列表翻译为目标语言。",
     tFocus: "实时焦点 / 执行状态翻译",
-    tFocusSub: "实时翻译智能体当前正在运行的英文状态文案。",
+    tFocusSub: "实时将智能体当前正在运行的状态文案翻译为目标语言。",
     tDetail: "展开思考过程时自动翻译",
     tDetailSub: "仅在手动展开思考过程时按需翻译，并翻译工具步骤标题；命令输出与文件内容永不翻译。",
     tChapter: "对话大纲章节标题翻译",
     tChapterSub: "在右侧「第 X/Y 轮」大纲抽屉中自动生成并翻译阶段章节标题。",
     tSwarm: "蜂群界面翻译",
-    tSwarmSub: "打开蜂群看板时将英文标题、目标、工作流主题、状态与协作板消息翻译为简体中文。",
+    tSwarmSub: "打开蜂群看板时将标题、目标、工作流主题、状态与协作板消息自动翻译为目标语言。",
+    tSlash: "斜杠命令与技能描述翻译",
+    tSlashSub: "输入 / 弹出命令菜单时，将技能、系统命令与 MCP 提示词的描述视觉翻译为目标语言（保留英文关键词检索）。",
     tNextPrompt: "下一步提示词建议气泡",
     tNextPromptSub: "每轮对话完成后在输入框上方挂载快捷追问与后续指令建议。",
     tRehydrate: "压缩后自动补回关键记忆",
@@ -392,6 +402,7 @@
       stepDetailTranslateEnabled: false,
       chapterTitleTranslateEnabled: false,
       swarmTranslateEnabled: false,
+      slashCommandTranslateEnabled: false,
       nextPromptEnabled: false,
       postCompactRehydrateEnabled: false,
       engineMode: "",
@@ -428,6 +439,15 @@
     translatedTextNodes: new Set(), // iterable Set of translated text nodes for instant restore on toggle OFF
     blockOrigMap: new WeakMap(),  // Element -> { origNodes, origSerialized, tr, kind, hadTitle, prevTitle, origPlainText, appliedTextContent }
     translatedBlocks: new Set(),  // iterable Set of placeholder-translated prose blocks
+    slashCatalog: new Map(),      // normalizedCmdName -> normalizedDesc
+    slashCatalogLoadedAt: 0,
+    slashCatalogLang: "",
+    slashCatalogLoading: null,
+    slashDescEntries: new Set(),  // hidden original description Elements
+    slashOverlayMap: new WeakMap(), // origDescEl -> { trEl, origDisplay, cmdName, origDesc, rawVisibleDesc, tr, lang }
+    slashDescQueue: new Map(),    // normDesc -> Set({ descEl, cmdName, origDesc, rawVisibleDesc })
+    slashInFlightRescan: new Set(), // cache keys hit by a second scan while already inFlight
+    slashDescTimer: null,
     userExpandedTriggers: new WeakSet(), // thinking triggers explicitly clicked by the user
     lastUserActivityAt: Date.now(),
     modalOpen: false,
@@ -450,6 +470,9 @@
     if (UI_LANG === "zh") return "zh-Hans";
     return UI_LANG;
   }
+
+  window.__MGY_GET_AI_TARGET_LANG__ = effectiveTargetLang;
+  window.__MGY_GET_AI_PREFS__ = () => state.prefs;
 
   function isEnglishTarget(lang) {
     const l = String(lang || "").toLowerCase();
@@ -545,8 +568,7 @@
 
   function needsTranslation(raw, targetLang) {
     const t = String(raw || "").trim();
-    if (!t || t.length < 4 || t.length > 2400) return false;
-    if (isEnglishTarget(targetLang)) return false;
+    if (!t || t.length < 2 || t.length > 2400) return false;
     if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) return false;
     if (!t.includes(" ") && !RE_PROSE_LABEL_WORD.test(t) && (t.startsWith("/") || t.includes("/Users/") || t.includes("C:\\") || /[._/:\\-]/.test(t))) return false;
     if (looksLikeShellCommand(t)) return false;
@@ -554,25 +576,43 @@
     const prose = stripNonProseTokens(t);
     if (!prose) return false;
 
-    let han = 0, kana = 0, latin = 0;
+    let han = 0, kana = 0, hangul = 0, latin = 0, cyrillic = 0, arabic = 0, thai = 0, hebrew = 0;
     for (let i = 0; i < prose.length; i++) {
       const c = prose.charCodeAt(i);
       if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)) han++;
       else if (c >= 0x3040 && c <= 0x30ff) kana++;
+      else if ((c >= 0xac00 && c <= 0xd7af) || (c >= 0x1100 && c <= 0x11ff)) hangul++;
       else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) latin++;
+      else if (c >= 0x0400 && c <= 0x04ff) cyrillic++;
+      else if (c >= 0x0600 && c <= 0x06ff) arabic++;
+      else if (c >= 0x0e00 && c <= 0x0e7f) thai++;
+      else if (c >= 0x0590 && c <= 0x05ff) hebrew++;
     }
     const base = String(targetLang || "").toLowerCase().split("-")[0];
+    if (base === "en") {
+      const nonLatin = han + kana + hangul + cyrillic + arabic + thai + hebrew;
+      if (nonLatin === 0) return false;
+      if (latin > 0 && nonLatin * 4 < (latin + nonLatin)) return false;
+      return true;
+    }
+    if (t.length < 4 && han < 2 && kana < 2 && hangul < 2) return false;
     if (base === "zh") {
-      if (kana >= 2) return true;
+      if (kana >= 2 || hangul >= 2 || cyrillic >= 3 || arabic >= 3 || thai >= 3 || hebrew >= 3) return true;
       if (han > 0 && han * 3 >= (han + latin)) return false;
       if (han >= 2 && !RE_GLUE_WORDS.test(prose)) return false;
       return latin >= 4;
     }
     if (base === "ja") {
+      if (hangul >= 2 || cyrillic >= 3 || arabic >= 3 || thai >= 3 || hebrew >= 3) return true;
       if (kana >= 2 && (kana + han) * 3 >= (kana + han + latin)) return false;
       return latin >= 4 || han >= 2;
     }
-    return latin >= 4 || han >= 2 || kana >= 2;
+    if (base === "ko") {
+      if (kana >= 2 || cyrillic >= 3 || arabic >= 3 || thai >= 3 || hebrew >= 3) return true;
+      if (hangul >= 2 && hangul * 3 >= (hangul + latin)) return false;
+      return latin >= 4 || han >= 2;
+    }
+    return latin >= 4 || han >= 2 || kana >= 2 || hangul >= 2 || cyrillic >= 3 || arabic >= 3 || thai >= 3 || hebrew >= 3;
   }
 
   function isInsideProtectedTag(node) {
@@ -619,13 +659,14 @@
 
   function isDomTranslationActive() {
     if (!state.loaded) return false;
-    if (isEnglishTarget(effectiveTargetLang())) return false;
-    return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepPlanTranslateEnabled);
+    if (!effectiveTargetLang()) return false;
+    return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.slashCommandTranslateEnabled);
   }
 
   function isKindEnabled(kind) {
-    if (!state.loaded || isEnglishTarget(effectiveTargetLang())) return false;
+    if (!state.loaded || !effectiveTargetLang()) return false;
     const k = String(kind || "").toLowerCase().trim();
+    if (k === "slash_desc") return !!state.prefs.slashCommandTranslateEnabled;
     if (k === "step_plan") return !!state.prefs.stepPlanTranslateEnabled;
     if (k === "focus") return !!(state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled);
     if (k === "tool_title") return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled);
@@ -715,6 +756,14 @@
         if (trBody) {
           trBody.style.display = "none";
         }
+      }
+    }
+
+    // 3b. Restore slash-command / skill menu overlays when slashCommandTranslateEnabled turns off or language changes
+    if (forceAll || !isKindEnabled("slash_desc")) {
+      restoreSlashDescOverlays();
+      if (forceAll) {
+        state.slashCatalogLoadedAt = 0;
       }
     }
 
@@ -1073,6 +1122,15 @@
       Analyzing: "İnceleniyor", Analyzed: "İncelendi", Checking: "Kontrol ediliyor", Checked: "Kontrol edildi",
       "Running command": "Komut çalıştırılıyor", "Exploring": "Keşfediliyor", "Explored": "Keşfedildi",
       "Working": "Çalışıyor", "Thinking": "Düşünüyor", "Compacting": "Sıkıştırılıyor"
+    },
+    "ko": {
+      Reading: "읽는 중", Read: "읽음", Editing: "편집 중", Edited: "편집됨",
+      Writing: "작성 중", Wrote: "작성됨", Creating: "생성 중", Created: "생성됨",
+      Deleting: "삭제 중", Deleted: "삭제됨", Viewing: "보는 중", Viewed: "확인됨",
+      Listing: "목록 조회 중", Listed: "목록 조회됨", Searching: "검색 중", Searched: "검색됨",
+      Analyzing: "분석 중", Analyzed: "분석됨", Checking: "확인 중", Checked: "확인됨",
+      "Running command": "명령 실행 중", "Exploring": "탐색 중", "Explored": "탐색 완료",
+      "Working": "작업 중", "Thinking": "생각 중", "Compacting": "압축 중"
     }
   };
 
@@ -1082,7 +1140,7 @@
     const lowerLang = String(targetLang || "").toLowerCase();
     const mapKey = lowerLang.startsWith("zh-hant") || lowerLang.startsWith("zh-tw") || lowerLang.startsWith("zh-hk")
       ? "zh-hant"
-      : (lowerLang.startsWith("zh") ? "zh" : (lowerLang.startsWith("ja") ? "ja" : (lowerLang.startsWith("tr") ? "tr" : "")));
+      : (lowerLang.startsWith("zh") ? "zh" : (lowerLang.startsWith("ja") ? "ja" : (lowerLang.startsWith("tr") ? "tr" : (lowerLang.startsWith("ko") ? "ko" : ""))));
     if (!mapKey) return null;
     const dict = LOCAL_VERB_MAPS[mapKey];
     if (dict[t]) return dict[t];
@@ -1180,7 +1238,7 @@
     state.inlineTimer = null;
     if (!state.loaded) return;
     const lang = effectiveTargetLang();
-    if (isEnglishTarget(lang)) {
+    if (!lang) {
       state.inlineQueues.clear();
       state.blockQueues.clear();
       return;
@@ -1553,7 +1611,7 @@
     if (!isDomTranslationActive()) return;
     if (document.visibilityState !== "visible") return;
     const lang = effectiveTargetLang();
-    if (isEnglishTarget(lang)) return;
+    if (!lang) return;
 
     const userRecentlyActive = (Date.now() - state.lastUserActivityAt) < 120000;
     const vh = window.innerHeight || document.documentElement.clientHeight || 900;
@@ -1751,6 +1809,512 @@
       const t = thoughtTasks[i];
       ensureThoughtUI(t[0], t[1], t[2]);
     }
+    if (state.prefs.slashCommandTranslateEnabled) {
+      scanSlashCommandMenus(nearView);
+    }
+  }
+
+  // ---- Slash Command / Skill / MCP Prompt Visual-Only Description Translation ----
+
+  const SLASH_CMD_NAME_RE = /^\/?(?:mcp:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.:-]+|[a-zA-Z][a-zA-Z0-9_.-]{1,63})$/;
+  const KNOWN_BUILTIN_SLASH_NAMES = new Set([
+    "plan", "goal", "compact", "boost", "teamwork", "grill-me", "learn", "swarm",
+    "schedule", "browser", "automation", "workflow", "btw", "plugin", "mcp"
+  ]);
+  const SLASH_CATALOG_TTL_MS = 2 * 60 * 1000;
+  const SLASH_DESC_MAX_BATCH = 16;
+  const SLASH_DESC_MAX_BATCH_CHARS = 6500;
+
+  function normalizeSlashCmdName(raw) {
+    return String(raw || "").trim().replace(/^\/+/, "").toLowerCase();
+  }
+
+  function normalizeSlashDesc(raw) {
+    return String(raw || "").replace(/\s+/g, " ").trim();
+  }
+
+  function normalizeLangTagForCompare(raw) {
+    return String(raw || "").trim().toLowerCase().replace(/_/g, "-");
+  }
+
+  function upsertSlashCatalogEntry(rawName, rawDesc, rawTranslated, trLang, expectedLang) {
+    const key = normalizeSlashCmdName(rawName);
+    const desc = normalizeSlashDesc(rawDesc);
+    if (!key || !desc) return;
+    state.slashCatalog.set(key, desc);
+    const tr = normalizeSlashDesc(rawTranslated);
+    const normTrLang = normalizeLangTagForCompare(trLang);
+    const normExpLang = normalizeLangTagForCompare(expectedLang);
+    if (tr && normTrLang && normExpLang && normTrLang === normExpLang) {
+      setCache(getCacheKey("slash_desc", expectedLang, desc), tr);
+    }
+  }
+
+  function ingestSlashPayload(data, expectedLang) {
+    if (!data || typeof data !== "object") return;
+    const cmds = Array.isArray(data.commands) ? data.commands : null;
+    if (cmds) {
+      for (let i = 0; i < cmds.length; i++) {
+        const c = cmds[i];
+        if (!c || typeof c !== "object") continue;
+        const name = (c.info && c.info.name) || c.name || "";
+        const desc = c.description || "";
+        const tr = c.translatedDescription || "";
+        const trLang = c.translatedLang || "";
+        if (name && desc) upsertSlashCatalogEntry(name, desc, tr, trLang, expectedLang);
+      }
+    }
+    const prompts = Array.isArray(data.prompts)
+      ? data.prompts
+      : (Array.isArray(data.mcpPrompts) ? data.mcpPrompts : (Array.isArray(data.items) ? data.items : null));
+    if (prompts) {
+      for (let i = 0; i < prompts.length; i++) {
+        const pr = prompts[i];
+        if (!pr || typeof pr !== "object") continue;
+        const desc = pr.description || "";
+        if (!desc) continue;
+        const rawName = pr.name || pr.promptName || "";
+        const srv = pr.serverName || pr.server || "";
+        if (rawName) {
+          upsertSlashCatalogEntry(rawName, desc, "", "", expectedLang);
+          if (srv && !String(rawName).startsWith("mcp:")) {
+            upsertSlashCatalogEntry("mcp:" + srv + ":" + rawName, desc, "", "", expectedLang);
+          }
+        }
+      }
+    }
+  }
+
+  let passiveSlashFetchInstalled = false;
+  function installPassiveSlashFetchTap() {
+    if (passiveSlashFetchInstalled || typeof window.fetch !== "function") return;
+    passiveSlashFetchInstalled = true;
+    const prevFetch = window.fetch;
+    window.fetch = function (input, init) {
+      const promise = prevFetch.apply(this, arguments);
+      try {
+        const rawUrl = typeof input === "string" ? input : (input && input.url ? input.url : "");
+        if (rawUrl && (rawUrl.indexOf("/GetSlashCommands") !== -1 || rawUrl.indexOf("/ListMcpPrompts") !== -1)) {
+          promise.then((resp) => {
+            if (!resp || !resp.ok || typeof resp.clone !== "function") return;
+            const ct = (resp.headers && resp.headers.get && resp.headers.get("content-type")) || "";
+            if (ct.toLowerCase().indexOf("json") === -1) return;
+            resp.clone().json().then((data) => {
+              ingestSlashPayload(data, "");
+              if (isKindEnabled("slash_desc")) scheduleDomScan();
+            }).catch(() => {});
+          }).catch(() => {});
+        }
+      } catch (_) {}
+      return promise;
+    };
+  }
+
+  function ensureSlashCatalog() {
+    if (!isKindEnabled("slash_desc")) return;
+    const lang = effectiveTargetLang();
+    const now = Date.now();
+    if (state.slashCatalogLoading) return;
+    if (state.slashCatalogLoadedAt && state.slashCatalogLang === lang && (now - state.slashCatalogLoadedAt) < SLASH_CATALOG_TTL_MS) {
+      return;
+    }
+    const url = lang
+      ? "/gateway/slash-commands?targetLang=" + encodeURIComponent(lang)
+      : "/gateway/slash-commands";
+    state.slashCatalogLoading = fetch(url, { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          ingestSlashPayload(data, lang);
+          state.slashCatalogLoadedAt = Date.now();
+          state.slashCatalogLang = lang;
+          if (isKindEnabled("slash_desc")) scheduleDomScan();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        state.slashCatalogLoading = null;
+      });
+  }
+
+  function restoreSingleSlashOverlay(descEl) {
+    if (!descEl) return;
+    const rec = state.slashOverlayMap.get(descEl);
+    if (rec) {
+      if (rec.trEl && rec.trEl.parentNode) {
+        rec.trEl.remove();
+      }
+      if (descEl.isConnected) {
+        descEl.style.display = rec.origDisplay || "";
+        descEl.removeAttribute("data-mgy-slash-orig");
+      }
+      state.slashOverlayMap.delete(descEl);
+    } else if (descEl.isConnected && descEl.getAttribute("data-mgy-slash-orig") === "1") {
+      descEl.style.display = "";
+      descEl.removeAttribute("data-mgy-slash-orig");
+    }
+    state.slashDescEntries.delete(descEl);
+  }
+
+  function restoreSlashDescOverlays() {
+    for (const descEl of Array.from(state.slashDescEntries)) {
+      restoreSingleSlashOverlay(descEl);
+    }
+    document.querySelectorAll('[data-mgy-slash-tr="1"]').forEach((el) => el.remove());
+    document.querySelectorAll('[data-mgy-slash-orig="1"]').forEach((el) => {
+      el.style.display = "";
+      el.removeAttribute("data-mgy-slash-orig");
+    });
+    state.slashDescEntries.clear();
+    state.slashDescQueue.clear();
+    state.slashInFlightRescan.clear();
+    if (state.slashDescTimer) {
+      clearTimeout(state.slashDescTimer);
+      state.slashDescTimer = null;
+    }
+  }
+
+  function applySlashDescOverlay(descEl, cmdName, origDesc, tr, lang, rawVisibleDesc) {
+    if (!descEl || !descEl.isConnected || !descEl.parentNode || !isKindEnabled("slash_desc")) return;
+    const observedRaw = rawVisibleDesc !== undefined ? rawVisibleDesc : normalizeSlashDesc(descEl.textContent);
+    const existing = state.slashOverlayMap.get(descEl);
+    if (
+      existing &&
+      existing.trEl &&
+      existing.trEl.isConnected &&
+      existing.trEl.parentNode === descEl.parentNode &&
+      descEl.nextSibling === existing.trEl
+    ) {
+      if (existing.cmdName === cmdName && existing.tr === tr && existing.lang === lang && existing.rawVisibleDesc === observedRaw) {
+        return;
+      }
+      existing.trEl.textContent = tr;
+      existing.trEl.setAttribute("data-mgy-tip", origDesc);
+      existing.trEl.setAttribute("data-mgy-slash-cmd", cmdName);
+      existing.cmdName = cmdName;
+      existing.origDesc = origDesc;
+      existing.rawVisibleDesc = observedRaw;
+      existing.tr = tr;
+      existing.lang = lang;
+      return;
+    }
+    if (existing) {
+      restoreSingleSlashOverlay(descEl);
+    }
+    const origDisplay = descEl.style.display || "";
+    const trEl = document.createElement("span");
+    trEl.setAttribute("data-mgy-ai-ui", "1");
+    trEl.setAttribute("data-mgy-slash-tr", "1");
+    trEl.setAttribute("data-mgy-slash-cmd", cmdName);
+    trEl.setAttribute("data-mgy-tip", origDesc);
+    if (descEl.className && typeof descEl.className === "string") {
+      trEl.className = descEl.className;
+    } else {
+      trEl.style.cssText = "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    }
+    trEl.textContent = tr;
+    descEl.setAttribute("data-mgy-slash-orig", "1");
+    descEl.style.display = "none";
+    descEl.parentNode.insertBefore(trEl, descEl.nextSibling);
+    state.slashOverlayMap.set(descEl, {
+      trEl: trEl,
+      origDisplay: origDisplay,
+      cmdName: cmdName,
+      origDesc: origDesc,
+      rawVisibleDesc: observedRaw,
+      tr: tr,
+      lang: lang
+    });
+    state.slashDescEntries.add(descEl);
+  }
+
+  function flushSlashDescQueue() {
+    state.slashDescTimer = null;
+    if (!isKindEnabled("slash_desc")) {
+      state.slashDescQueue.clear();
+      return;
+    }
+    const lang = effectiveTargetLang();
+    if (!lang) {
+      state.slashDescQueue.clear();
+      return;
+    }
+    const snapshot = Array.from(state.slashDescQueue.entries());
+    state.slashDescQueue.clear();
+
+    const batchItems = [];
+    const byId = new Map();
+    let idx = 0;
+    let batchChars = 0;
+    for (let i = 0; i < snapshot.length; i++) {
+      const [normDesc, entrySet] = snapshot[i];
+      const live = Array.from(entrySet).filter((e) =>
+        e && e.descEl && e.descEl.isConnected && normalizeSlashDesc(e.descEl.textContent) === e.rawVisibleDesc
+      );
+      if (!live.length) continue;
+      const ck = getCacheKey("slash_desc", lang, normDesc);
+      if (state.cache.has(ck)) {
+        const cached = state.cache.get(ck);
+        live.forEach((e) => applySlashDescOverlay(e.descEl, e.cmdName, e.origDesc, cached, lang, e.rawVisibleDesc));
+        continue;
+      }
+      if (state.inFlight.has(ck)) {
+        state.slashInFlightRescan.add(ck);
+        continue;
+      }
+      const failUntil = state.failedUntil.get(ck) || 0;
+      if (Date.now() < failUntil) continue;
+      if (
+        batchItems.length >= SLASH_DESC_MAX_BATCH ||
+        (batchItems.length > 0 && batchChars + normDesc.length > SLASH_DESC_MAX_BATCH_CHARS)
+      ) {
+        state.slashDescQueue.set(normDesc, new Set(live));
+        continue;
+      }
+      state.inFlight.add(ck);
+      batchChars += normDesc.length;
+      const id = "sd" + (idx++);
+      batchItems.push({ id: id, text: normDesc, ck: ck });
+      byId.set(id, { ck: ck, normDesc: normDesc, entries: live });
+    }
+    if (state.slashDescQueue.size > 0 && !state.slashDescTimer) {
+      state.slashDescTimer = setTimeout(flushSlashDescQueue, 120);
+    }
+    if (!batchItems.length) return;
+
+    callTranslateAPI("desktop.slash_menu", "slash_desc", batchItems, false)
+      .then((translations) => {
+        const stillActive = isKindEnabled("slash_desc") && effectiveTargetLang() === lang;
+        let needsRescan = false;
+        for (let i = 0; i < batchItems.length; i++) {
+          const it = batchItems[i];
+          state.inFlight.delete(it.ck);
+          const hadWaiter = state.slashInFlightRescan.delete(it.ck);
+          const tr = translations && translations[it.id];
+          if (tr && tr.trim()) {
+            const cleanTr = tr.trim();
+            setCache(it.ck, cleanTr);
+            const info = byId.get(it.id);
+            let appliedAny = false;
+            if (info) {
+              info.entries.forEach((e) => {
+                if (
+                  stillActive &&
+                  e.descEl &&
+                  e.descEl.isConnected &&
+                  normalizeSlashDesc(e.descEl.textContent) === e.rawVisibleDesc
+                ) {
+                  applySlashDescOverlay(e.descEl, e.cmdName, e.origDesc, cleanTr, lang, e.rawVisibleDesc);
+                  appliedAny = true;
+                }
+              });
+            }
+            if (stillActive && (!appliedAny || hadWaiter)) {
+              needsRescan = true;
+            }
+          } else {
+            state.failedUntil.set(it.ck, Date.now() + 60000);
+          }
+        }
+        if (stillActive && needsRescan) {
+          scheduleDomScan();
+        }
+      })
+      .catch(() => {
+        for (let i = 0; i < batchItems.length; i++) {
+          const it = batchItems[i];
+          state.inFlight.delete(it.ck);
+          state.slashInFlightRescan.delete(it.ck);
+          state.failedUntil.set(it.ck, Date.now() + 30000);
+        }
+      });
+  }
+
+  function queueSlashDescOverlay(descEl, cmdName, origDesc) {
+    if (!descEl || !descEl.isConnected || !isKindEnabled("slash_desc")) return;
+    const lang = effectiveTargetLang();
+    const normDesc = normalizeSlashDesc(origDesc);
+    const rawVisibleDesc = normalizeSlashDesc(descEl.textContent);
+    if (!normDesc || !needsTranslation(normDesc, lang)) {
+      if (state.slashOverlayMap.has(descEl)) restoreSingleSlashOverlay(descEl);
+      return;
+    }
+    const ck = getCacheKey("slash_desc", lang, normDesc);
+    if (state.cache.has(ck)) {
+      applySlashDescOverlay(descEl, cmdName, normDesc, state.cache.get(ck), lang, rawVisibleDesc);
+      return;
+    }
+    if (state.inFlight.has(ck)) {
+      state.slashInFlightRescan.add(ck);
+      return;
+    }
+    const failUntil = state.failedUntil.get(ck) || 0;
+    if (Date.now() < failUntil) return;
+
+    let set = state.slashDescQueue.get(normDesc);
+    if (!set) {
+      set = new Set();
+      state.slashDescQueue.set(normDesc, set);
+    }
+    set.add({ descEl: descEl, cmdName: cmdName, origDesc: normDesc, rawVisibleDesc: rawVisibleDesc });
+    if (!state.slashDescTimer) {
+      state.slashDescTimer = setTimeout(flushSlashDescQueue, 90);
+    }
+  }
+
+  function extractRowTextSlots(row) {
+    const slots = [];
+    function collectFrom(el, depth) {
+      if (!el || el.nodeType !== 1 || depth > 3) return;
+      const children = el.children;
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (!ch || ch.nodeType !== 1) continue;
+        if (ch.getAttribute("data-mgy-ai-ui") === "1" || ch.getAttribute("data-mgy-slash-tr") === "1") continue;
+        if (ch.getAttribute("aria-hidden") === "true") continue;
+        const tn = ch.tagName;
+        if (tn === "SVG" || tn === "IMG" || tn === "KBD" || tn === "STYLE" || tn === "SCRIPT") continue;
+        const txt = (ch.textContent || "").trim();
+        if (!txt) continue;
+        let textChildCount = 0;
+        let hasDirectNonWsText = false;
+        for (let k = 0; k < ch.childNodes.length; k++) {
+          const n = ch.childNodes[k];
+          if (n.nodeType === 3 && n.nodeValue && n.nodeValue.trim()) {
+            hasDirectNonWsText = true;
+          } else if (n.nodeType === 1 && n.tagName !== "SVG" && n.getAttribute("data-mgy-ai-ui") !== "1" && (n.textContent || "").trim()) {
+            textChildCount++;
+          }
+        }
+        const cs = typeof window.getComputedStyle === "function" ? window.getComputedStyle(ch) : null;
+        const isContainerLayout = cs && (cs.display === "flex" || cs.display === "inline-flex" || cs.display === "grid");
+        if (!hasDirectNonWsText && textChildCount >= 2 && isContainerLayout && depth < 2) {
+          collectFrom(ch, depth + 1);
+        } else {
+          slots.push({ el: ch, text: txt });
+        }
+      }
+    }
+    collectFrom(row, 0);
+    return slots;
+  }
+
+  function parseSlashRow(row) {
+    if (!row || !row.isConnected) return null;
+    if (row.closest('[data-mgy-ai-ui="1"], [data-testid="agent-response"], [data-testid="user-message"], [data-testid="conversation-list-sidebar"], [data-testid="overview-panel"], [data-testid="artifact-view"], [role="dialog"]')) {
+      return null;
+    }
+    if (row.tagName === "DIV" && row.querySelector('[role="option"], [role="menuitem"], button, li')) {
+      return null;
+    }
+    const slots = extractRowTextSlots(row);
+    if (slots.length < 2 || slots.length > 4) return null;
+    const rawName = slots[0].text;
+    if (!SLASH_CMD_NAME_RE.test(rawName)) return null;
+    const cmdName = normalizeSlashCmdName(rawName);
+    const descSlot = slots[1];
+    if (!descSlot || !descSlot.el || !descSlot.text) return null;
+    if (descSlot.text === rawName || (!/\s/.test(descSlot.text) && descSlot.text.length < 12)) return null;
+    const isKnown = state.slashCatalog.has(cmdName) || cmdName.startsWith("mcp:") || KNOWN_BUILTIN_SLASH_NAMES.has(cmdName);
+    return { row: row, cmdName: cmdName, descEl: descSlot.el, visibleDesc: descSlot.text, isKnown: isKnown };
+  }
+
+  function findSlashMenuCandidates() {
+    const containers = new Set();
+    document.querySelectorAll('[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]').forEach((el) => {
+      if (el && el.isConnected && !el.closest('[data-mgy-ai-ui="1"], [role="dialog"]')) {
+        containers.add(el);
+      }
+    });
+    const composer = document.querySelector('[data-testid="agent-input-box"], [data-testid="chat-composer"]');
+    if (composer) {
+      let host = composer.parentElement;
+      for (let d = 0; d < 3 && host && host !== document.body; d++) {
+        host.querySelectorAll(":scope > div").forEach((sib) => {
+          if (!sib || sib === composer || sib.contains(composer)) return;
+          if (sib.getAttribute("data-mgy-ai-ui") === "1") return;
+          const r = sib.getBoundingClientRect();
+          if (r.width >= 240 && r.height >= 36 && r.height <= 640) {
+            containers.add(sib);
+          }
+        });
+        host = host.parentElement;
+      }
+    }
+    return Array.from(containers);
+  }
+
+  function reconcileSlashOverlays() {
+    for (const descEl of Array.from(state.slashDescEntries)) {
+      if (!descEl || !descEl.isConnected) {
+        restoreSingleSlashOverlay(descEl);
+        continue;
+      }
+      const rec = state.slashOverlayMap.get(descEl);
+      if (
+        !rec ||
+        !rec.trEl ||
+        !rec.trEl.isConnected ||
+        rec.trEl.parentNode !== descEl.parentNode ||
+        descEl.nextSibling !== rec.trEl
+      ) {
+        restoreSingleSlashOverlay(descEl);
+        continue;
+      }
+      if (rec.lang !== effectiveTargetLang()) {
+        restoreSingleSlashOverlay(descEl);
+        continue;
+      }
+      if (normalizeSlashDesc(descEl.textContent) !== rec.rawVisibleDesc) {
+        restoreSingleSlashOverlay(descEl);
+      }
+    }
+  }
+
+  function scanSlashCommandMenus(nearView) {
+    if (!isKindEnabled("slash_desc")) return;
+    ensureSlashCatalog();
+    reconcileSlashOverlays();
+
+    const candidates = findSlashMenuCandidates();
+    if (!candidates.length) return;
+
+    const seenRows = new Set();
+    for (let c = 0; c < candidates.length; c++) {
+      const box = candidates[c];
+      if (!box || !box.isConnected || !nearView(box)) continue;
+      const rawRows = box.querySelectorAll('[role="option"], [role="menuitem"], button, li');
+      const parsed = [];
+      let knownCount = 0;
+      const inspectList = rawRows.length > 0 ? rawRows : box.querySelectorAll("div");
+      for (let i = 0; i < inspectList.length; i++) {
+        const el = inspectList[i];
+        if (!el || seenRows.has(el) || !nearView(el)) continue;
+        const p = parseSlashRow(el);
+        if (!p) continue;
+        seenRows.add(el);
+        parsed.push(p);
+        if (p.isKnown) knownCount++;
+      }
+      if (knownCount === 0 || !parsed.length) continue;
+
+      for (let i = 0; i < parsed.length; i++) {
+        const item = parsed[i];
+        const existing = state.slashOverlayMap.get(item.descEl);
+        if (existing && existing.cmdName !== item.cmdName) {
+          restoreSingleSlashOverlay(item.descEl);
+        }
+        let fullDesc = state.slashCatalog.get(item.cmdName) || "";
+        if (!fullDesc) {
+          if (/^(?:\.\.\.|…)/.test(item.visibleDesc)) {
+            if (state.slashOverlayMap.has(item.descEl)) restoreSingleSlashOverlay(item.descEl);
+            continue;
+          }
+          fullDesc = item.visibleDesc;
+        }
+        queueSlashDescOverlay(item.descEl, item.cmdName, fullDesc);
+      }
+    }
   }
 
   // ---- Artifact Document View Manual Translate / Original Toggle ([data-testid="artifact-view"]) ----
@@ -1848,13 +2412,14 @@
         transform: none;
       }
       .mgy-art-tr-btn.is-active {
-        color: var(--primary, var(--mgy-accent, #0f766e));
-        border-color: color-mix(in srgb, var(--primary, var(--mgy-accent, #0f766e)) 34%, transparent);
-        background: color-mix(in srgb, var(--primary, var(--mgy-accent, #0f766e)) 10%, transparent);
+        color: var(--foreground, var(--mgy-ink, inherit));
+        border-color: transparent;
+        background: transparent;
       }
       .mgy-art-tr-btn.is-loading {
         color: var(--foreground, inherit);
-        background: var(--secondary, rgba(148, 163, 184, 0.14));
+        border-color: transparent;
+        background: transparent;
       }
       .mgy-art-tr-spin {
         width: 12px;
@@ -2024,11 +2589,11 @@
   function updateArtifactTranslateButtonUI(st) {
     const btn = st && st.btn;
     if (!btn || !btn.isConnected) return;
-    const hideForEn = isEnglishTarget(effectiveTargetLang());
-    const wantDisp = hideForEn ? "none" : "inline-flex";
+    const hideNoLang = !effectiveTargetLang();
+    const wantDisp = hideNoLang ? "none" : "inline-flex";
     if (btn.style.display !== wantDisp) btn.style.display = wantDisp;
     if (st.fallbackBar && st.fallbackBar.isConnected) {
-      const fbDisp = hideForEn ? "none" : "flex";
+      const fbDisp = hideNoLang ? "none" : "flex";
       if (st.fallbackBar.style.display !== fbDisp) st.fallbackBar.style.display = fbDisp;
     }
     const isLoading = st.mode === "translating";
@@ -2242,9 +2807,8 @@
 
   function isArtifactDocAlreadyTargetLang(contentRoot, targetLang) {
     if (!contentRoot || !contentRoot.isConnected) return false;
-    if (isEnglishTarget(targetLang)) return true;
 
-    let han = 0, kana = 0, hangul = 0, latin = 0, trSpecial = 0, trWords = 0;
+    let han = 0, kana = 0, hangul = 0, latin = 0, cyrillic = 0, arabic = 0, trSpecial = 0, trWords = 0;
     const textNodes = collectLeafTextNodes(contentRoot);
     for (let idx = 0; idx < textNodes.length; idx++) {
       const node = textNodes[idx];
@@ -2258,6 +2822,8 @@
         if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)) han++;
         else if (c >= 0x3040 && c <= 0x30ff) kana++;
         else if ((c >= 0xac00 && c <= 0xd7af) || (c >= 0x1100 && c <= 0x11ff)) hangul++;
+        else if (c >= 0x0400 && c <= 0x04ff) cyrillic++;
+        else if (c >= 0x0600 && c <= 0x06ff) arabic++;
         else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) latin++;
         else if (c >= 0x00c0 && c <= 0x024f) {
           latin++;
@@ -2273,6 +2839,11 @@
     }
 
     const base = String(targetLang || "").toLowerCase().split("-")[0];
+    if (base === "en") {
+      const nonLatin = han + kana + hangul + cyrillic + arabic;
+      if (nonLatin === 0) return true;
+      return nonLatin < 4 && latin >= nonLatin * 4;
+    }
     if (base === "zh") {
       if ((kana >= 6 && kana * 5 >= han) || (kana >= 4 && han < 20)) return false;
       if (han >= 2 && latin < 4 && kana < 2 && hangul < 2) return true;
@@ -2415,7 +2986,7 @@
       updateArtifactTranslateButtonUI(st);
     }
     const lang = effectiveTargetLang();
-    if (isEnglishTarget(lang)) {
+    if (!lang) {
       updateArtifactTranslateButtonUI(st);
       return;
     }
@@ -2776,7 +3347,7 @@
   function syncArtifactViewTranslatableAndAutoTranslate(viewEl, st, contentRoot) {
     if (!viewEl || !st || !contentRoot || !contentRoot.isConnected) return;
     const lang = effectiveTargetLang();
-    if (isEnglishTarget(lang)) {
+    if (!lang) {
       st.hasTranslatable = false;
       st.checkedSig = "";
       st.checkedLang = lang;
@@ -3068,7 +3639,7 @@
   };
 
   function shortEngineTag() {
-    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.nextPromptEnabled);
+    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.slashCommandTranslateEnabled || state.prefs.nextPromptEnabled);
     if (!anyOn) return QL.engineOff;
     if (!state.usingCustomEngine) {
       return String(state.prefs.engineMode || "").toLowerCase() === "builtin" ? QL.engineBuiltin : QL.engineUnset;
@@ -3097,7 +3668,7 @@
       if (tag) tag.textContent = "";
       return;
     }
-    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.nextPromptEnabled);
+    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.slashCommandTranslateEnabled || state.prefs.nextPromptEnabled);
     const isBuiltin = String(state.prefs.engineMode || "").toLowerCase() === "builtin";
     if (rightWrap) {
       rightWrap.style.display = anyOn ? "inline-flex" : "none";
@@ -4116,6 +4687,7 @@
       ["stepDetailTranslateEnabled", L.tDetail, L.tDetailSub],
       ["chapterTitleTranslateEnabled", L.tChapter, L.tChapterSub],
       ["swarmTranslateEnabled", L.tSwarm, L.tSwarmSub],
+      ["slashCommandTranslateEnabled", L.tSlash, L.tSlashSub],
       ["nextPromptEnabled", L.tNextPrompt, L.tNextPromptSub],
       ["postCompactRehydrateEnabled", L.tRehydrate, L.tRehydrateSub]
     ];
@@ -4771,6 +5343,13 @@
     const sub = document.getElementById("mgy-ai-active-engine-sub");
     if (sub) sub.textContent = effectiveEngineDisplayLabel(false) + " · " + effectiveTargetLang();
     try { window.dispatchEvent(new CustomEvent("mgy-ai-prefs-updated", { detail: state.prefs })); } catch (_) {}
+    try {
+      if (typeof BroadcastChannel === "function") {
+        const bc = new BroadcastChannel("mgy-ai-prefs");
+        bc.postMessage({ prefs: state.prefs });
+        bc.close();
+      }
+    } catch (_) {}
   }
 
   function renderLogsTab(body) {
@@ -5401,6 +5980,7 @@
   // ---- Boot & Observers ----
 
   function start() {
+    installPassiveSlashFetchTap();
     loadPrefs();
     const mountedInitially = mountFooterButton();
     mountNewFolderEnhancements();
@@ -5474,6 +6054,23 @@
     // OPT-07: Heavy root translation observer (childList + characterData + aria-expanded) is ONLY
     // connected when at least one DOM translation feature toggle is enabled and targetLang != en.
     let translationObsActive = false;
+    const isAiUiOverlayNode = (n) =>
+      !!(n && n.nodeType === 1 && n.getAttribute && (n.getAttribute("data-mgy-ai-ui") === "1" || n.getAttribute("data-mgy-slash-tr") === "1"));
+
+    const isSelfOnlyChildListMutation = (mut) => {
+      if (!mut || mut.type !== "childList") return false;
+      const added = mut.addedNodes || [];
+      const removed = mut.removedNodes || [];
+      if (added.length === 0 && removed.length === 0) return false;
+      for (let k = 0; k < added.length; k++) {
+        if (!isAiUiOverlayNode(added[k])) return false;
+      }
+      for (let k = 0; k < removed.length; k++) {
+        if (!isAiUiOverlayNode(removed[k])) return false;
+      }
+      return true;
+    };
+
     const translationObs = new MutationObserver((mutations) => {
       if (!isDomTranslationActive()) {
         syncTranslationObserver();
@@ -5483,6 +6080,7 @@
       let sawChildList = false;
       for (let i = 0; i < mutations.length; i++) {
         const mut = mutations[i];
+        if (isSelfOnlyChildListMutation(mut)) continue;
         const t = mut.target;
         if (t && t.nodeType === 3) {
           const rec = state.textOrigMap.get(t);

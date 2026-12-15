@@ -48,13 +48,15 @@ var hiddenSlashCommands = map[string]bool{
 // SlashCommandOption is one entry of the phone's "/" menu. modelFacingText is deliberately omitted
 // (it can be 15 KB); the gateway re-attaches the authoritative info when the message is sent.
 type SlashCommandOption struct {
-	Name           string `json:"name"`
-	Title          string `json:"title"`
-	Description    string `json:"description"`
-	Icon           string `json:"icon,omitempty"`
-	Kind           string `json:"kind"` // "system" | "skill"
-	DefinitionPath string `json:"definitionPath,omitempty"`
-	UsageCount     int    `json:"usageCount,omitempty"`
+	Name                  string `json:"name"`
+	Title                 string `json:"title"`
+	Description           string `json:"description"`
+	TranslatedDescription string `json:"translatedDescription,omitempty"`
+	TranslatedLang        string `json:"translatedLang,omitempty"`
+	Icon                  string `json:"icon,omitempty"`
+	Kind                  string `json:"kind"` // "system" | "skill"
+	DefinitionPath        string `json:"definitionPath,omitempty"`
+	UsageCount            int    `json:"usageCount,omitempty"`
 }
 
 // SlashCommandsResponse is the response of /gateway/slash-commands.
@@ -386,7 +388,28 @@ func (p *Proxy) HandleSlashCommands(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, err.Error(), status)
 		return
 	}
+	explicitTargetLang := strings.TrimSpace(r.URL.Query().Get("targetLang"))
+	if explicitTargetLang == "" && r.Method == http.MethodPost && r.Body != nil {
+		if bodyBytes, readErr := io.ReadAll(io.LimitReader(r.Body, 64*1024)); readErr == nil && len(bodyBytes) > 0 {
+			var bodyReq struct {
+				TargetLang string `json:"targetLang"`
+			}
+			if json.Unmarshal(bodyBytes, &bodyReq) == nil {
+				explicitTargetLang = strings.TrimSpace(bodyReq.TargetLang)
+			}
+		}
+	}
 	localized := localizeSlashCommandsForLang(options, uiLang)
+	if prefs := p.AIAssistPrefs(); prefs.SlashCommandTranslateEnabled && p.IsAIAssistAvailable() {
+		if targetLang, _, ok := resolveStepDetailTargetLang(prefs, explicitTargetLang, extractRequestLangHint(r)); ok {
+			for i := range localized {
+				if tr, hit := p.lookupSlashDescTranslation(targetLang, localized[i].Description); hit {
+					localized[i].TranslatedDescription = tr
+					localized[i].TranslatedLang = targetLang
+				}
+			}
+		}
+	}
 	if usage := cockpit.GetSlashCommandUsageStats(); len(usage) > 0 {
 		for i := range localized {
 			if cnt := usage[strings.ToLower(strings.TrimSpace(localized[i].Name))]; cnt > 0 {

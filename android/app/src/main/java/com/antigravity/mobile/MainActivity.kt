@@ -3,1559 +3,402 @@ package com.antigravity.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
-import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import androidx.navigation.NavHostController
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
-import com.antigravity.mobile.data.model.PairingInfo
-import com.antigravity.mobile.data.service.ApiClient
-import com.antigravity.mobile.data.service.AppReviewManager
-import com.antigravity.mobile.data.service.CacheManager
-import com.antigravity.mobile.data.service.ConnectionManager
-import com.antigravity.mobile.data.service.GatewayProfileStore
-import com.antigravity.mobile.data.service.GatewaySwitcher
-import com.antigravity.mobile.data.service.NotificationActionReceiver
-import com.antigravity.mobile.data.service.PreferencesManager
-import com.antigravity.mobile.data.service.StreamWebSocketClient
-import com.antigravity.mobile.ui.viewmodel.resetSession
-import com.antigravity.mobile.ui.screen.ChatScreen
-import com.antigravity.mobile.ui.screen.ConversationListScreen
-import com.antigravity.mobile.ui.screen.ManualPairingBottomSheet
-import com.antigravity.mobile.ui.screen.PairingScreen
-import com.antigravity.mobile.ui.screen.SwarmScreen
-import com.antigravity.mobile.ui.components.isCameraUnavailableOrRestricted
-import com.antigravity.mobile.ui.theme.AntigravityTheme
-import com.antigravity.mobile.ui.theme.LocalOnyxRadius
-import com.antigravity.mobile.ui.util.loc
-import com.antigravity.mobile.ui.viewmodel.ChatViewModel
-import com.antigravity.mobile.ui.viewmodel.ConversationListViewModel
-import com.antigravity.mobile.ui.viewmodel.PairingViewModel
+import androidx.core.view.WindowCompat
+import com.antigravity.mobile.data.GatewayStore
+import com.antigravity.mobile.data.PairingLinkParser
+import com.antigravity.mobile.ui.AnGeGravityTheme
+import com.antigravity.mobile.ui.AndroidWebThemeUpdate
+import com.antigravity.mobile.ui.GatewaySetupScreen
+import com.antigravity.mobile.ui.WarmPrecisionColors
+import com.antigravity.mobile.ui.WebWorkbenchView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import java.net.URLDecoder
-import java.net.URLEncoder
-import com.antigravity.mobile.ui.viewmodel.prepareSession
-import com.antigravity.mobile.ui.viewmodel.refresh
-import com.antigravity.mobile.ui.viewmodel.switchDraftProject
-import com.antigravity.mobile.ui.viewmodel.addAttachmentsFromUris
-import com.antigravity.mobile.data.service.ShareInbox
-import com.antigravity.mobile.data.model.ConversationStatus
-import com.antigravity.mobile.ui.components.ShareTargetSheet
-import androidx.core.content.IntentCompat
-import androidx.lifecycle.lifecycleScope
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import android.net.Uri
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.URI
 
 class MainActivity : ComponentActivity() {
+    private lateinit var store: GatewayStore
 
-    private lateinit var prefs: PreferencesManager
-    private lateinit var connectionManager: ConnectionManager
-    private lateinit var apiClient: ApiClient
-    private lateinit var wsClient: StreamWebSocketClient
+    private var showHostManager by mutableStateOf(false)
+    private var webTheme by mutableStateOf<AndroidWebThemeUpdate?>(null)
+    private var activeWebView: WebView? = null
 
-    private lateinit var pairingViewModel: PairingViewModel
-    private lateinit var conversationListViewModel: ConversationListViewModel
-    private lateinit var chatViewModel: ChatViewModel
-    private lateinit var liveActivityManager: com.antigravity.mobile.data.service.LiveActivityNotificationManager
-    private lateinit var cacheManager: CacheManager
-    private lateinit var gatewayProfileStore: GatewayProfileStore
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
 
-    private lateinit var qrScanLauncher: ActivityResultLauncher<ScanOptions>
-    private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
-    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
-    private var activeNavController: NavHostController? = null
-    private var pendingCascadeId: String? = null
-    private var pendingOpenQuota: Boolean = false
-    private data class SplitSelectedSession(
-        val cascadeId: String,
-        val title: String,
-        val isNew: Boolean = false,
-        val isUnread: Boolean = false,
-        val status: ConversationStatus = ConversationStatus.IDLE
-    )
+    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val raw = result.contents?.trim() ?: return@registerForActivityResult
+        handleScannedQrPayload(raw)
+    }
 
-    private val dismissModalsTriggerFlow = MutableStateFlow(0)
-    private val openQuotaRequestedFlow = MutableStateFlow(false)
-    private val showAddGatewayManualSheetFlow = MutableStateFlow(false)
-    private val openUnpairedManualSignalFlow = MutableStateFlow(0)
-    private val splitSelectedSessionFlow = MutableStateFlow<SplitSelectedSession?>(null)
-    private val pendingDeepLinkPairFlow = MutableStateFlow<PairingInfo?>(null)
+    private val qrPhotoPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            decodeQrFromUriAsync(uri)
+        }
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = pendingFileCallback ?: return@registerForActivityResult
+            pendingFileCallback = null
+            if (result.resultCode != RESULT_OK) {
+                callback.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+            val data = result.data
+            val uris = buildList {
+                data?.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i).uri?.let(::add)
+                    }
+                }
+                if (isEmpty()) {
+                    data?.data?.let(::add)
+                }
+            }
+            callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        }
+
+    private val mediaPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            val req = pendingWebPermissionRequest ?: return@registerForActivityResult
+            pendingWebPermissionRequest = null
+            val grantedResources = req.resources.filter { resource ->
+                when (resource) {
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                        grants[Manifest.permission.RECORD_AUDIO] == true ||
+                            hasPermission(Manifest.permission.RECORD_AUDIO)
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                        grants[Manifest.permission.CAMERA] == true ||
+                            hasPermission(Manifest.permission.CAMERA)
+                    else -> true
+                }
+            }
+            if (grantedResources.isNotEmpty()) {
+                req.grant(grantedResources.toTypedArray())
+            } else {
+                req.deny()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        com.antigravity.mobile.data.service.DiagnosticLogStore.installCrashHandler(applicationContext)
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
-        // Initialize Services
-        prefs = PreferencesManager(applicationContext)
-        gatewayProfileStore = GatewayProfileStore.getOrCreate(applicationContext, prefs)
-        connectionManager = ConnectionManager(applicationContext)
-        connectionManager.startMonitoring(prefs)
-        apiClient = ApiClient(applicationContext, prefs, connectionManager)
-        wsClient = StreamWebSocketClient(prefs, connectionManager)
-        cacheManager = CacheManager(applicationContext)
-        val documentCacheManager = com.antigravity.mobile.data.service.DocumentCacheManager(applicationContext)
-        gatewayProfileStore.attachRuntimeDependencies(
-            cacheManager = cacheManager,
-            documentCacheManager = documentCacheManager,
-            connectionManager = connectionManager,
-            apiClient = apiClient,
-            wsClient = wsClient
-        )
-        // Refresh notification channels with current system locale on every activity creation
-        com.antigravity.mobile.data.service.NotificationChannelManager.createNotificationChannels(applicationContext)
-        liveActivityManager = com.antigravity.mobile.data.service.LiveActivityNotificationManager.getOrCreate(
-            context = applicationContext,
-            prefs = prefs,
-            apiClient = apiClient
-        )
-
-        // Initialize Coil SVG and Gateway Auth Header interceptor globally (sharing core connection pool)
-        val coilOkHttpClient = apiClient.okHttpClient.newBuilder()
-            .addInterceptor { chain ->
-                val request = chain.request()
-                val token = prefs.deviceToken
-                val path = request.url.encodedPath
-                val isGatewayPath = path.startsWith("/api/v1/files/raw") ||
-                    path.startsWith("/api/v1/files/zip-entry") ||
-                    path.startsWith("/static/")
-                val isTrustedGatewayOrigin = ApiClient.isConfiguredGatewayOrigin(request.url, prefs)
-                if (!token.isNullOrBlank() && isGatewayPath && isTrustedGatewayOrigin && request.header("Authorization") == null) {
-                    val newRequest = request.newBuilder()
-                        .header("Authorization", "Bearer $token")
-                        .header("x-device-token", token)
-                        .build()
-                    chain.proceed(newRequest)
-                } else {
-                    chain.proceed(request)
-                }
-            }
-            .addNetworkInterceptor { chain ->
-                val netReq = chain.request()
-                if (!ApiClient.isConfiguredGatewayOrigin(netReq.url, prefs) &&
-                    (netReq.header("Authorization") != null || netReq.header("x-device-token") != null)
-                ) {
-                    chain.proceed(
-                        netReq.newBuilder()
-                            .removeHeader("Authorization")
-                            .removeHeader("x-device-token")
-                            .build()
-                    )
-                } else {
-                    chain.proceed(netReq)
-                }
-            }
-            .build()
-
-        coil.Coil.setImageLoader(
-            coil.ImageLoader.Builder(this)
-                .okHttpClient(coilOkHttpClient)
-                .respectCacheHeaders(false)
-                .memoryCache {
-                    coil.memory.MemoryCache.Builder(this)
-                        .maxSizePercent(0.20)
-                        .build()
-                }
-                .diskCache {
-                    coil.disk.DiskCache.Builder()
-                        .directory(cacheDir.resolve("image_cache"))
-                        .maxSizeBytes(100L * 1024L * 1024L)
-                        .build()
-                }
-                .components {
-                    add(coil.decode.SvgDecoder.Factory())
-                }
-                .build()
-        )
-
-        // Initialize ViewModels
-        pairingViewModel = PairingViewModel(apiClient, prefs)
-        conversationListViewModel = ConversationListViewModel(
-            apiClient = apiClient,
-            prefs = prefs,
-            cacheManager = cacheManager,
-            liveActivityManager = liveActivityManager,
-            connectionManager = connectionManager
-        )
-        pairingViewModel.setPreheatAction {
-            conversationListViewModel.loadInitialData()
-        }
-        chatViewModel = ChatViewModel(apiClient, wsClient, prefs, documentCacheManager, liveActivityManager, cacheManager).apply {
-            onConversationUpdated = { item ->
-                conversationListViewModel.upsertConversation(item)
-            }
-        }
-        liveActivityManager.onBackgroundTaskEnded = { cid, _ ->
-            lifecycleScope.launch(Dispatchers.Main) {
-                if (chatViewModel.uiState.value.cascadeId == cid) {
-                    chatViewModel.refresh()
-                }
-            }
-        }
-
-        // Register ZXing Scanner
-        qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
-            if (result.contents != null) {
-                val scannedContent = result.contents
-                if (prefs.isPaired()) {
-                    val info = PairingInfo.parseFromUri(scannedContent)
-                    if (info == null) {
-                        Toast.makeText(this, "无法识别配对链接，请扫描正确的 agy://pair 二维码".loc, Toast.LENGTH_LONG).show()
-                    } else {
-                        pairAdditionalGateway(info)
-                    }
-                } else {
-                    pairingViewModel.pairWithUri(scannedContent)
-                }
-            } else {
-                Toast.makeText(this, "已取消扫码".loc, Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        // Camera permission gate: fall back directly to manual/paste pairing when denied or restricted.
-        cameraPermissionLauncher = registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { isGranted ->
-            if (isGranted) {
-                launchScanner()
-            } else {
-                openManualPairingFallback()
-            }
-        }
-
-        // Observe atomic multi-gateway switches triggered by Hero picker, adding a host, or unpairing one host.
-        lifecycleScope.launch {
-            GatewaySwitcher.switchEvents.collect { event ->
-                if (!event.preserveNavigation) {
-                    dismissAllModals()
-                    val nav = activeNavController
-                    val curRoute = nav?.currentDestination?.route
-                    if (curRoute?.startsWith("chat/") == true || curRoute?.startsWith("swarm/") == true) {
-                        nav.popBackStack("conversations", false)
-                    }
-                    wsClient.disconnect(intentional = true)
-                    chatViewModel.resetSession()
-                    conversationListViewModel.resetForGatewaySwitch()
-                }
-            }
-        }
-
-        // Register Notification Permission Launcher
-        notificationPermissionLauncher = registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { isGranted ->
-            if (!isGranted) {
-                Log.d("MainActivity", "POST_NOTIFICATIONS permission not granted by user")
-            }
-        }
-        checkNotificationPermission()
-
-        // Re-sync cached FCM token & current device language with the paired gateway on launch
-        // so system locale switches take effect for server-generated push notifications.
-        val cachedFcmToken = prefs.fcmPushToken
-        if (prefs.isPaired() && !cachedFcmToken.isNullOrBlank()) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                apiClient.registerPushToken(cachedFcmToken)
-            }
-        }
-
-        // Handle DeepLink if opened from URL
-        handleDeepLink(intent)
-
-        // Files shared from other apps; skipped on recreation so the same intent is not staged twice.
-        if (savedInstanceState == null) {
-            ShareInbox.cleanupStale(applicationContext)
-            handleShareIntent(intent)
-        }
+        store = GatewayStore(applicationContext)
+        handleIntent(intent)
 
         setContent {
-            val themeMode by prefs.themeModeFlow.collectAsState()
-            val globalCornerRadius by prefs.globalCornerRadiusFlow.collectAsState()
-            val appLanguage by prefs.appLanguageFlow.collectAsState()
-            androidx.compose.runtime.key(appLanguage) {
-                AntigravityTheme(
-                    themeMode = themeMode,
-                    cornerRadius = globalCornerRadius
+            val state by store.state.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = webTheme?.isDark ?: systemDark
+            val backdrop = webTheme?.backgroundColor
+                ?: if (effectiveDark) WarmPrecisionColors.DarkBgBase else WarmPrecisionColors.LightBgBase
+
+            LaunchedEffect(effectiveDark) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !effectiveDark
+                controller.isAppearanceLightNavigationBars = !effectiveDark
+            }
+
+            AnGeGravityTheme(darkTheme = effectiveDark) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(backdrop)
                 ) {
-                val navController = rememberNavController()
-                activeNavController = navController
-                val dismissModalsTrigger by dismissModalsTriggerFlow.collectAsState()
-                val openQuotaRequested by openQuotaRequestedFlow.collectAsState()
-                val showAddGatewayManualSheet by showAddGatewayManualSheetFlow.collectAsState()
-                val openUnpairedManualSignal by openUnpairedManualSignalFlow.collectAsState()
-                val pendingDeepLinkPair by pendingDeepLinkPairFlow.collectAsState()
-
-                LaunchedEffect(navController) {
-                    pendingCascadeId?.let { cid ->
-                        pendingCascadeId = null
-                        navigateToCascade(cid)
-                    }
-                    if (pendingOpenQuota) {
-                        pendingOpenQuota = false
-                        navigateToQuota()
-                    }
-                }
-
-                val startDestination = if (prefs.isPaired()) "conversations" else "pair"
-                var isPairedUiState by remember { mutableStateOf(prefs.isPaired()) }
-                val splitSelectedSession by splitSelectedSessionFlow.collectAsState()
-                var showSplitSidebar by remember { mutableStateOf(true) }
-                var splitSwarmPage by remember { mutableStateOf<Pair<String, String>?>(null) }
-                var chatQuotaSheetTab by remember { mutableStateOf<Int?>(null) }
-                var showChatWorkspaceSwitcher by remember { mutableStateOf(false) }
-
-                LaunchedEffect(dismissModalsTrigger) {
-                    if (dismissModalsTrigger > 0) {
-                        splitSwarmPage = null
-                    }
-                }
-
-                val openSessionInSplit: (String, String, Boolean, Boolean, ConversationStatus, String?) -> Unit =
-                    { cascadeId, title, isNew, isUnread, status, lastModifiedTime ->
-                        splitSwarmPage = null
-                        conversationListViewModel.notifySessionFocus(cascadeId)
-                        val wsName = conversationListViewModel.getWorkspaceName(cascadeId)
-                        val draftProject = conversationListViewModel.getDraftProject(cascadeId)
-                        val convScheduled = conversationListViewModel.getConversation(cascadeId)?.isScheduledTask == true
-                        chatViewModel.prepareSession(
-                            cascadeId = cascadeId,
-                            initialTitle = title,
-                            isNewConversation = isNew,
-                            workspaceName = wsName,
-                            isUnread = isUnread,
-                            conversationStatus = status,
-                            draftProject = draftProject,
-                            lastModifiedTime = lastModifiedTime,
-                            isScheduledTask = convScheduled
+                    val launchUrl = state.buildLaunchUrl()
+                    if (launchUrl != null) {
+                        WebWorkbenchView(
+                            launchUrl = launchUrl,
+                            reloadNonce = state.reloadNonce,
+                            allowedHosts = state.allowedHosts,
+                            fallbackEndpoint = state.nextFallbackEndpoint(),
+                            onThemeChanged = { update -> webTheme = update },
+                            onOpenHostManager = { showHostManager = true },
+                            onOpenQrScanner = { launchQrScanner() },
+                            onPickQrPhoto = { launchQrPhotoPicker() },
+                            onPairCodeConsumed = { store.consumePairCode() },
+                            onSwitchEndpoint = { endpoint -> store.switchEndpoint(endpoint) },
+                            onReloadRequested = { store.triggerReload() },
+                            onRequestFileChooser = { callback, params ->
+                                openFileChooser(callback, params)
+                            },
+                            onRequestMediaPermission = { request ->
+                                handleWebMediaPermission(request)
+                            },
+                            onWebViewReady = { wv -> activeWebView = wv },
+                            onExitApp = { finish() }
                         )
-                        conversationListViewModel.markConversationAsRead(cascadeId)
-                        splitSelectedSessionFlow.value = SplitSelectedSession(
-                            cascadeId = cascadeId,
-                            title = title,
-                            isNew = isNew,
-                            isUnread = isUnread,
-                            status = status
-                        )
-                    }
 
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                val isSplitWorkbench = isPairedUiState && maxWidth >= 768.dp
-                if (isSplitWorkbench) {
-                    val colors = AntigravityTheme.colors
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.background)
-                    ) {
-                        if (showSplitSidebar) {
-                            Box(
-                                modifier = Modifier
-                                    .width(276.dp)
-                                    .fillMaxHeight()
-                            ) {
-                                ConversationListScreen(
-                                    viewModel = conversationListViewModel,
-                                    onSelectConversation = { cascadeId, title, isNew, isUnread, status, lastModifiedTime ->
-                                        openSessionInSplit(cascadeId, title, isNew, isUnread, status, lastModifiedTime)
-                                    },
-                                    onNavigateToPair = {
-                                        wsClient.disconnect(intentional = true)
-                                        pairingViewModel.resetState()
-                                        splitSelectedSessionFlow.value = null
-                                        conversationListViewModel.unpairActiveGateway {
-                                            isPairedUiState = false
-                                            navController.navigate("pair") {
-                                                popUpTo(0) { inclusive = true }
-                                            }
-                                        }
-                                    },
-                                    onAddGateway = { launchScannerOrFallback() },
-                                    dismissModalsTrigger = dismissModalsTrigger,
-                                    openQuotaRequested = openQuotaRequested,
-                                    onConsumeOpenQuota = { openQuotaRequestedFlow.value = false },
-                                    onSelectSideQuestionFromSearch = { _, sideId, sideTitle, lastModifiedTime ->
-                                        val sideConv = conversationListViewModel.getConversation(sideId)
-                                        openSessionInSplit(
-                                            sideId,
-                                            sideTitle,
-                                            false,
-                                            sideConv?.isUnread ?: false,
-                                            sideConv?.status ?: ConversationStatus.UNKNOWN,
-                                            lastModifiedTime
-                                        )
-                                    },
-                                    isSidebarMode = true,
-                                    selectedConversationId = splitSelectedSession?.cascadeId
-                                )
-                            }
-                        }
-
-                        // Right Onyx Inset Elevated Main Workspace Card (1:1 Antigravity 2.37.0 Tablet/Desktop)
-                        val onyxRadius = LocalOnyxRadius.current
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .statusBarsPadding()
-                                .padding(
-                                    start = if (showSplitSidebar) 2.dp else 10.dp,
-                                    top = 8.dp,
-                                    end = 10.dp,
-                                    bottom = 8.dp
-                                ),
-                            shape = onyxRadius.panelShape,
-                            color = colors.surface,
-                            shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
-                            border = androidx.compose.foundation.BorderStroke(0.8.dp, colors.border)
-                        ) {
-                            val activeSwarm = splitSwarmPage
-                            val activeSession = splitSelectedSession
-                            if (activeSwarm != null) {
-                                SwarmScreen(
-                                    cascadeId = activeSwarm.first,
-                                    initialTitle = activeSwarm.second,
-                                    apiClient = apiClient,
-                                    onNavigateBack = { splitSwarmPage = null },
-                                    onSelectConversation = { targetId, targetTitle ->
-                                        val cleanId = targetId.trim()
-                                        splitSwarmPage = null
-                                        if (cleanId.isNotEmpty()) {
-                                            val existing = conversationListViewModel.getConversation(cleanId)
-                                            val resolvedTitle = targetTitle.ifBlank { existing?.displayTitle ?: "会话详情".loc }
-                                            val resolvedStatus = existing?.status ?: ConversationStatus.IDLE
-                                            openSessionInSplit(cleanId, resolvedTitle, false, false, resolvedStatus, existing?.lastModifiedTime)
-                                        }
-                                    },
-                                    applyStatusBarPadding = false
-                                )
-                            } else if (activeSession != null) {
-                                androidx.compose.runtime.key(activeSession.cascadeId) {
-                                    ChatScreen(
-                                        cascadeId = activeSession.cascadeId,
-                                        initialTitle = activeSession.title,
-                                        isNewConversation = activeSession.isNew,
-                                        isUnreadOnEntry = activeSession.isUnread,
-                                        initialStatus = activeSession.status,
-                                        viewModel = chatViewModel,
-                                        onNavigateBack = {
-                                            conversationListViewModel.reloadFromCache()
-                                            splitSelectedSessionFlow.value = null
-                                        },
-                                        onOpenSubagent = { sub ->
-                                            val subStatus = if (sub.isRunning) ConversationStatus.RUNNING else ConversationStatus.IDLE
-                                            openSessionInSplit(sub.conversationId, sub.displayName, false, false, subStatus, null)
-                                        },
-                                        onOpenConversation = { targetId, targetTitle ->
-                                            val cleanId = targetId.trim()
-                                            if (cleanId.isNotEmpty() && cleanId != activeSession.cascadeId) {
-                                                val existing = conversationListViewModel.getConversation(cleanId)
-                                                val resolvedTitle = targetTitle.ifBlank { existing?.displayTitle ?: "会话详情".loc }
-                                                val resolvedStatus = existing?.status ?: ConversationStatus.IDLE
-                                                openSessionInSplit(cleanId, resolvedTitle, false, false, resolvedStatus, existing?.lastModifiedTime)
-                                            }
-                                        },
-                                        onOpenSwarm = { targetId, targetTitle ->
-                                            splitSwarmPage = targetId to targetTitle
-                                        },
-                                        onStartNewSession = {
-                                            val currentWs = chatViewModel.uiState.value.workspaceName
-                                            val project = conversationListViewModel.projects.value.firstOrNull {
-                                                !it.isPureChat && (it.name == currentWs || it.displayName == currentWs)
-                                            } ?: com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT
-                                            val draft = conversationListViewModel.createLocalDraftSession(project)
-                                            val draftTitle = if (project.isPureChat) "新对话".loc else project.displayName
-                                            openSessionInSplit(draft.id, draftTitle, true, false, ConversationStatus.IDLE, null)
-                                        },
-                                        onCreateAutomationWithPrompt = {
-                                            val automationCmd = com.antigravity.mobile.data.model.SlashCommandOption(
-                                                name = "automation",
-                                                title = "automation",
-                                                description = "交互式创建定时自动化任务".loc,
-                                                icon = "schedule",
-                                                kind = "skill"
-                                            )
-                                            val draft = conversationListViewModel.createLocalDraftSession(
-                                                project = com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT,
-                                                draftText = "引导我创建一个定时自动化任务".loc,
-                                                draftSlashCommands = listOf(automationCmd)
-                                            )
-                                            openSessionInSplit(draft.id, "新对话".loc, true, false, ConversationStatus.IDLE, null)
-                                        },
-                                        onOpenAccountQuota = { tab ->
-                                            chatQuotaSheetTab = tab
-                                            conversationListViewModel.loadQuotas()
-                                            if (tab == 1) {
-                                                conversationListViewModel.loadTokenHistory(false)
-                                            }
-                                        },
-                                        onSwitchDraftWorkspace = {
-                                            showChatWorkspaceSwitcher = true
-                                            conversationListViewModel.loadProjects()
-                                        },
-                                        onPrefetchTokenHistory = {
-                                            conversationListViewModel.loadTokenHistory(false)
-                                        },
-                                        dismissModalsTrigger = dismissModalsTrigger,
-                                        isEmbeddedInSplitPane = true,
-                                        onToggleSidebar = { showSplitSidebar = !showSplitSidebar }
-                                    )
-                                }
-                            } else {
-                                // Empty Onyx Inset Welcome Canvas
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    if (!showSplitSidebar) {
-                                        IconButton(
-                                            onClick = { showSplitSidebar = true },
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .padding(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Menu,
-                                                contentDescription = "展开侧边栏".loc,
-                                                tint = colors.textSecondary
-                                            )
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .padding(32.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Text(
-                                            text = "AnGe-Gravity",
-                                            fontSize = 20.sp,
-                                            lineHeight = 28.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textPrimary
-                                        )
-                                        Text(
-                                            text = "从左侧选择项目或历史对话，或立即开启新会话".loc,
-                                            fontSize = 14.sp,
-                                            color = colors.textMuted
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        val btnBg = if (colors.isDark) Color(0xFFF4F4F5) else Color(0xFF0A0A0C)
-                                        val btnFg = if (colors.isDark) Color(0xFF0A0A0C) else Color.White
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(onyxRadius.fieldShape)
-                                                .background(btnBg)
-                                                .clickable {
-                                                    val draft = conversationListViewModel.createLocalDraftSession(
-                                                        com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT
-                                                    )
-                                                    openSessionInSplit(draft.id, "新对话".loc, true, false, ConversationStatus.IDLE, null)
-                                                }
-                                                .padding(horizontal = 18.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = null,
-                                                tint = btnFg,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Text(
-                                                text = "新建会话".loc,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = btnFg
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                NavHost(
-                    navController = navController,
-                    startDestination = startDestination,
-                    enterTransition = {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                    },
-                    exitTransition = {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                    },
-                    popEnterTransition = {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = spring(
-                                dampingRatio = 0.82f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
-                    }
-                ) {
-                    composable("pair") {
-                        PairingScreen(
-                            viewModel = pairingViewModel,
-                            onLaunchScanner = { launchScannerOrFallback() },
-                            openManualInputSignal = openUnpairedManualSignal,
-                            onPairedSuccess = {
-                                isPairedUiState = true
-                                AppReviewManager.recordActiveDayIfEligible(this@MainActivity, prefs)
-                                conversationListViewModel.startAutoRefresh()
-                                navController.navigate("conversations") {
-                                    popUpTo("pair") { inclusive = true }
-                                }
-                            }
-                        )
-                    }
-
-                    composable("conversations") {
-                        ConversationListScreen(
-                            viewModel = conversationListViewModel,
-                            onSelectConversation = { cascadeId, title, isNew, isUnread, status, lastModifiedTime ->
-                                conversationListViewModel.notifySessionFocus(cascadeId)
-                                val wsName = conversationListViewModel.getWorkspaceName(cascadeId)
-                                val draftProject = conversationListViewModel.getDraftProject(cascadeId)
-                                val convScheduled = conversationListViewModel.getConversation(cascadeId)?.isScheduledTask == true
-                                chatViewModel.prepareSession(
-                                    cascadeId = cascadeId,
-                                    initialTitle = title,
-                                    isNewConversation = isNew,
-                                    workspaceName = wsName,
-                                    isUnread = isUnread,
-                                    conversationStatus = status,
-                                    draftProject = draftProject,
-                                    lastModifiedTime = lastModifiedTime,
-                                    isScheduledTask = convScheduled
-                                )
-                                conversationListViewModel.markConversationAsRead(cascadeId)
-                                splitSelectedSessionFlow.value = SplitSelectedSession(
-                                    cascadeId = cascadeId,
-                                    title = title,
-                                    isNew = isNew,
-                                    isUnread = isUnread,
-                                    status = status
-                                )
-                                val encodedTitle = URLEncoder.encode(title, "UTF-8")
-                                navController.navigate("chat/$cascadeId/$encodedTitle?isNew=$isNew&isUnread=$isUnread&status=${status.name}")
-                            },
-                            onNavigateToPair = {
-                                wsClient.disconnect(intentional = true)
-                                pairingViewModel.resetState()
-                                splitSelectedSessionFlow.value = null
-                                conversationListViewModel.unpairActiveGateway {
-                                    isPairedUiState = false
-                                    navController.navigate("pair") {
-                                        popUpTo(0) { inclusive = true }
-                                    }
-                                }
-                            },
-                            onAddGateway = { launchScannerOrFallback() },
-                            dismissModalsTrigger = dismissModalsTrigger,
-                            openQuotaRequested = openQuotaRequested,
-                            onConsumeOpenQuota = { openQuotaRequestedFlow.value = false },
-                            onSelectSideQuestionFromSearch = { parentId, sideId, sideTitle, lastModifiedTime ->
-                                val parentConv = conversationListViewModel.getConversation(parentId)
-                                val parentTitle = parentConv?.displayTitle ?: "会话详情".loc
-                                val parentStatus = parentConv?.status ?: ConversationStatus.IDLE
-                                val encodedParentTitle = URLEncoder.encode(parentTitle, "UTF-8")
-                                navController.navigate("chat/$parentId/$encodedParentTitle?isNew=false&isUnread=false&status=${parentStatus.name}")
-
-                                conversationListViewModel.notifySessionFocus(sideId)
-                                val wsName = (conversationListViewModel.getWorkspaceName(sideId) ?: "")
-                                    .ifBlank { parentConv?.workspaceName ?: "" }
-                                val sideConv = conversationListViewModel.getConversation(sideId)
-                                val sideStatus = sideConv?.status ?: ConversationStatus.UNKNOWN
-                                chatViewModel.prepareSession(
-                                    cascadeId = sideId,
-                                    initialTitle = sideTitle,
-                                    isNewConversation = false,
-                                    workspaceName = wsName,
-                                    isUnread = sideConv?.isUnread ?: false,
-                                    conversationStatus = sideStatus,
-                                    draftProject = null,
-                                    lastModifiedTime = lastModifiedTime
-                                )
-                                conversationListViewModel.markConversationAsRead(sideId)
-                                val encodedSideTitle = URLEncoder.encode(sideTitle, "UTF-8")
-                                navController.navigate("chat/$sideId/$encodedSideTitle?isNew=false&isUnread=false&status=${sideStatus.name}")
-                            }
-                        )
-                    }
-
-                    composable(
-                        route = "chat/{cascadeId}/{title}?isNew={isNew}&isUnread={isUnread}&status={status}",
-                        arguments = listOf(
-                            navArgument("cascadeId") { type = NavType.StringType },
-                            navArgument("title") { type = NavType.StringType },
-                            navArgument("isNew") {
-                                type = NavType.BoolType
-                                defaultValue = false
-                            },
-                            navArgument("isUnread") {
-                                type = NavType.BoolType
-                                defaultValue = false
-                            },
-                            navArgument("status") {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            }
-                        )
-                    ) { backStackEntry ->
-                        val cascadeId = backStackEntry.arguments?.getString("cascadeId") ?: ""
-                        val rawTitle = backStackEntry.arguments?.getString("title") ?: ""
-                        val isNew = backStackEntry.arguments?.getBoolean("isNew") ?: false
-                        val isUnread = backStackEntry.arguments?.getBoolean("isUnread") ?: false
-                        val statusRaw = backStackEntry.arguments?.getString("status") ?: ""
-                        val status = try {
-                            if (statusRaw.isNotBlank()) com.antigravity.mobile.data.model.ConversationStatus.valueOf(statusRaw) else null
-                        } catch (_: Exception) { null }
-                        val title = URLDecoder.decode(rawTitle, "UTF-8")
-
-                        ChatScreen(
-                            cascadeId = cascadeId,
-                            initialTitle = title,
-                            isNewConversation = isNew,
-                            isUnreadOnEntry = isUnread,
-                            initialStatus = status,
-                            viewModel = chatViewModel,
-                            onNavigateBack = {
-                                conversationListViewModel.reloadFromCache()
-                                navController.popBackStack()
-                            },
-                            onOpenSubagent = { sub ->
-                                val subTitle = URLEncoder.encode(sub.displayName, "UTF-8")
-                                val subStatus = if (sub.isRunning) "RUNNING" else "IDLE"
-                                navController.navigate("chat/${sub.conversationId}/$subTitle?isNew=false&isUnread=false&status=$subStatus")
-                            },
-                            onOpenConversation = { targetId, targetTitle ->
-                                val cleanId = targetId.trim()
-                                if (cleanId.isNotEmpty() && cleanId != cascadeId) {
-                                    val prevId = navController.previousBackStackEntry?.arguments?.getString("cascadeId")
-                                    if (prevId == cleanId) {
-                                        navController.popBackStack()
-                                    } else {
-                                        val existing = conversationListViewModel.getConversation(cleanId)
-                                        val resolvedTitle = targetTitle.ifBlank { existing?.displayTitle ?: "会话详情".loc }
-                                        val resolvedWs = existing?.workspaceName ?: chatViewModel.uiState.value.workspaceName
-                                        val resolvedStatus = existing?.status ?: ConversationStatus.IDLE
-                                        chatViewModel.prepareSession(
-                                            cascadeId = cleanId,
-                                            initialTitle = resolvedTitle,
-                                            isNewConversation = false,
-                                            workspaceName = resolvedWs,
-                                            isUnread = false,
-                                            conversationStatus = resolvedStatus,
-                                            draftProject = null,
-                                            lastModifiedTime = existing?.lastModifiedTime,
-                                            isScheduledTask = existing?.isScheduledTask == true
-                                        )
-                                        val encoded = URLEncoder.encode(resolvedTitle, "UTF-8")
-                                        navController.navigate("chat/$cleanId/$encoded?isNew=false&isUnread=false&status=${resolvedStatus.raw}")
-                                    }
-                                }
-                            },
-                            onOpenSwarm = { targetCascadeId, targetTitle ->
-                                val cleanId = targetCascadeId.trim()
-                                if (cleanId.isNotEmpty()) {
-                                    val encoded = URLEncoder.encode(targetTitle.ifBlank { "蜂群协同".loc }, "UTF-8")
-                                    navController.navigate("swarm/$cleanId?title=$encoded") {
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
-                            onStartNewSession = {
-                                val currentWs = chatViewModel.uiState.value.workspaceName
-                                val project = conversationListViewModel.projects.value.firstOrNull {
-                                    !it.isPureChat && (it.name == currentWs || it.displayName == currentWs)
-                                } ?: com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT
-                                val draft = conversationListViewModel.createLocalDraftSession(project)
-                                val draftTitle = if (project.isPureChat) "新对话".loc else project.displayName
-                                chatViewModel.prepareSession(
-                                    cascadeId = draft.id,
-                                    initialTitle = draftTitle,
-                                    isNewConversation = true,
-                                    workspaceName = if (project.isPureChat) "Chat" else project.name,
-                                    isUnread = false,
-                                    conversationStatus = ConversationStatus.IDLE,
-                                    draftProject = project,
-                                    lastModifiedTime = null
-                                )
-                                val encodedDraftTitle = URLEncoder.encode(draftTitle, "UTF-8")
-                                navController.navigate("chat/${draft.id}/$encodedDraftTitle?isNew=true&isUnread=false&status=IDLE") {
-                                    popUpTo("conversations")
-                                }
-                            },
-                            onCreateAutomationWithPrompt = {
-                                val automationCmd = com.antigravity.mobile.data.model.SlashCommandOption(
-                                    name = "automation",
-                                    title = "automation",
-                                    description = "交互式创建定时自动化任务".loc,
-                                    icon = "schedule",
-                                    kind = "skill"
-                                )
-                                val draft = conversationListViewModel.createLocalDraftSession(
-                                    project = com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT,
-                                    draftText = "引导我创建一个定时自动化任务".loc,
-                                    draftSlashCommands = listOf(automationCmd)
-                                )
-                                val draftTitle = "新对话".loc
-                                chatViewModel.prepareSession(
-                                    cascadeId = draft.id,
-                                    initialTitle = draftTitle,
-                                    isNewConversation = true,
-                                    workspaceName = "Chat",
-                                    isUnread = false,
-                                    conversationStatus = ConversationStatus.IDLE,
-                                    draftProject = com.antigravity.mobile.data.model.ProjectItem.PURE_CHAT,
-                                    lastModifiedTime = null
-                                )
-                                val encodedDraftTitle = URLEncoder.encode(draftTitle, "UTF-8")
-                                navController.navigate("chat/${draft.id}/$encodedDraftTitle?isNew=true&isUnread=false&status=IDLE") {
-                                    popUpTo("conversations")
-                                }
-                            },
-                            onOpenAccountQuota = { tab ->
-                                chatQuotaSheetTab = tab
-                                conversationListViewModel.loadQuotas()
-                                if (tab == 1) {
-                                    conversationListViewModel.loadTokenHistory(false)
-                                }
-                            },
-                            onSwitchDraftWorkspace = {
-                                showChatWorkspaceSwitcher = true
-                                conversationListViewModel.loadProjects()
-                            },
-                            onPrefetchTokenHistory = {
-                                conversationListViewModel.loadTokenHistory(false)
-                            },
-                            dismissModalsTrigger = dismissModalsTrigger
-                        )
-                    }
-
-                    composable(
-                        route = "swarm/{cascadeId}?title={title}",
-                        arguments = listOf(
-                            navArgument("cascadeId") { type = NavType.StringType },
-                            navArgument("title") {
-                                type = NavType.StringType
-                                defaultValue = ""
-                            }
-                        )
-                    ) { backStackEntry ->
-                        val swarmCascadeId = backStackEntry.arguments?.getString("cascadeId") ?: ""
-                        val rawSwarmTitle = backStackEntry.arguments?.getString("title") ?: ""
-                        val decodedSwarmTitle = try {
-                            URLDecoder.decode(rawSwarmTitle, "UTF-8")
-                        } catch (_: Exception) {
-                            rawSwarmTitle
-                        }
-
-                        SwarmScreen(
-                            cascadeId = swarmCascadeId,
-                            initialTitle = decodedSwarmTitle,
-                            apiClient = apiClient,
-                            onNavigateBack = { navController.popBackStack() },
-                            onSelectConversation = { targetId, targetTitle ->
-                                val cleanId = targetId.trim()
-                                if (cleanId.isNotEmpty()) {
-                                    val prevId = navController.previousBackStackEntry?.arguments?.getString("cascadeId")
-                                    if (prevId == cleanId) {
-                                        navController.popBackStack()
-                                    } else {
-                                        val existing = conversationListViewModel.getConversation(cleanId)
-                                        val resolvedTitle = targetTitle.ifBlank { existing?.displayTitle ?: "会话详情".loc }
-                                        val resolvedWs = existing?.workspaceName ?: chatViewModel.uiState.value.workspaceName
-                                        val resolvedStatus = existing?.status ?: ConversationStatus.IDLE
-                                        chatViewModel.prepareSession(
-                                            cascadeId = cleanId,
-                                            initialTitle = resolvedTitle,
-                                            isNewConversation = false,
-                                            workspaceName = resolvedWs,
-                                            isUnread = false,
-                                            conversationStatus = resolvedStatus,
-                                            draftProject = null,
-                                            lastModifiedTime = existing?.lastModifiedTime,
-                                            isScheduledTask = existing?.isScheduledTask == true
-                                        )
-                                        val encoded = URLEncoder.encode(resolvedTitle, "UTF-8")
-                                        navController.navigate("chat/$cleanId/$encoded?isNew=false&isUnread=false&status=${resolvedStatus.raw}")
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-                }
-                ShareOverlay(navController)
-
-                chatQuotaSheetTab?.let { initialTab ->
-                    val quotaData by conversationListViewModel.quotaData.collectAsState()
-                    val isRefreshingQuota by conversationListViewModel.isRefreshingQuota.collectAsState()
-                    val tokenHistory by conversationListViewModel.tokenHistory.collectAsState()
-                    val isLoadingTokenHistory by conversationListViewModel.isLoadingTokenHistory.collectAsState()
-                    val showWeeklyPaceCursor by prefs.weeklyPaceCursorFlow.collectAsState()
-                    val selectedQuotaBucket by prefs.selectedQuotaBucketFlow.collectAsState()
-                    val isEmailMasked by prefs.cockpitEmailMaskedFlow.collectAsState()
-                    com.antigravity.mobile.ui.components.AccountQuotaSheet(
-                        quotaData = quotaData,
-                        isRefreshing = isRefreshingQuota,
-                        showWeeklyPaceCursor = showWeeklyPaceCursor,
-                        selectedQuotaBucket = selectedQuotaBucket,
-                        onSelectQuotaBucket = { prefs.selectedQuotaBucket = it },
-                        isMasked = isEmailMasked,
-                        onToggleMask = { prefs.cockpitEmailMasked = !isEmailMasked },
-                        tokenHistory = tokenHistory,
-                        isLoadingTokenHistory = isLoadingTokenHistory,
-                        onLoadTokenHistory = { force -> conversationListViewModel.loadTokenHistory(force) },
-                        onLazyRefresh = { conversationListViewModel.refreshQuotas(lazy = true) },
-                        onRefresh = { conversationListViewModel.refreshQuotas(lazy = false) },
-                        onSwitchAccount = { conversationListViewModel.switchCockpitAccount(it) },
-                        onDismiss = { chatQuotaSheetTab = null },
-                        initialTab = initialTab
-                    )
-                }
-
-                if (showChatWorkspaceSwitcher) {
-                    val projects by conversationListViewModel.projects.collectAsState()
-                    val isLoadingProjects by conversationListViewModel.isLoadingProjects.collectAsState()
-                    val projectsError by conversationListViewModel.projectsError.collectAsState()
-                    com.antigravity.mobile.ui.components.NewConversationSheet(
-                        projects = projects,
-                        isLoading = isLoadingProjects,
-                        errorMessage = projectsError,
-                        onRefreshProjects = { conversationListViewModel.loadProjects() },
-                        onSelectProject = { project ->
-                            showChatWorkspaceSwitcher = false
-                            chatViewModel.switchDraftProject(project)
-                        },
-                        onDismiss = { showChatWorkspaceSwitcher = false }
-                    )
-                }
-
-                if (showAddGatewayManualSheet) {
-                    ManualPairingBottomSheet(
-                        onDismiss = { showAddGatewayManualSheetFlow.value = false },
-                        onPairInfo = { info ->
-                            showAddGatewayManualSheetFlow.value = false
-                            pairAdditionalGateway(info)
-                        },
-                        onPairHostAndCode = { rawHost, port, rawCode, ssl ->
-                            showAddGatewayManualSheetFlow.value = false
-                            pairAdditionalGateway(
-                                PairingInfo.fromManualInput(
-                                    rawHost = rawHost,
-                                    rawPort = port,
-                                    rawCode = rawCode,
-                                    ssl = ssl
-                                )
-                            )
-                        }
-                    )
-                }
-
-                pendingDeepLinkPair?.let { info ->
-                    val schemeLabel = if (info.ssl) "HTTPS" else "HTTP"
-                    val gatewayName = info.gatewayDisplayName
-                    val dialogColors = AntigravityTheme.colors
-                    val dialogRadius = AntigravityTheme.radius
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { pendingDeepLinkPairFlow.value = null },
-                        title = {
-                            androidx.compose.material3.Text(
-                                text = "确认配对网关".loc,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                color = dialogColors.textPrimary
-                            )
-                        },
-                        text = {
-                            androidx.compose.material3.Text(
-                                text = "目标 %1\$s:%2\$d（%3\$s）。请确认这是你自己的 %4\$s，不要配对来历不明的链接。".loc(
-                                    info.host,
-                                    info.port,
-                                    schemeLabel,
-                                    gatewayName
-                                ),
-                                color = dialogColors.textSecondary
-                            )
-                        },
-                        confirmButton = {
-                            androidx.compose.material3.TextButton(
-                                onClick = {
-                                    pendingDeepLinkPairFlow.value = null
-                                    pairAdditionalGateway(info)
+                        if (showHostManager) {
+                            GatewaySetupScreen(
+                                state = state,
+                                isModal = true,
+                                onOpenScanner = { launchQrScanner() },
+                                onPickQrPhoto = { launchQrPhotoPicker() },
+                                onConnectParsed = { parsed ->
+                                    store.connect(parsed)
+                                    showHostManager = false
                                 },
-                                shape = dialogRadius.fieldShape
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = "配对".loc,
-                                    color = dialogColors.accentIndigo,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                                )
-                            }
-                        },
-                        dismissButton = {
-                            androidx.compose.material3.TextButton(
-                                onClick = { pendingDeepLinkPairFlow.value = null },
-                                shape = dialogRadius.fieldShape
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = "取消".loc,
-                                    color = dialogColors.textSecondary
-                                )
-                            }
-                        },
-                        containerColor = dialogColors.surface,
-                        tonalElevation = 0.dp,
-                        shape = dialogRadius.panelShape
-                    )
-                }
-                }
-            }
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent?) {
-        super.onNewIntent(intent)
-        intent?.let {
-            handleDeepLink(it)
-            handleShareIntent(it)
-        }
-    }
-
-    /** Stages files received through SEND / SEND_MULTIPLE / VIEW and opens the destination sheet. */
-    private fun handleShareIntent(intent: Intent?) {
-        intent ?: return
-        val uris = mutableListOf<Uri>()
-        when (intent.action) {
-            Intent.ACTION_SEND ->
-                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.add(it) }
-            Intent.ACTION_SEND_MULTIPLE ->
-                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { uris.addAll(it) }
-            Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
-            else -> return
-        }
-        if (uris.isEmpty()) {
-            intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) } }
-        }
-        // Only content:// is accepted; file:// could point into this app's own private storage.
-        val safe = uris.filter { it.scheme == "content" }
-        val sharedText = if (intent.action == Intent.ACTION_SEND) {
-            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        } else null
-        // Handled: do not re-process this intent on configuration change.
-        setIntent(Intent(this, MainActivity::class.java))
-        if (safe.isEmpty() && sharedText == null) {
-            if (intent.action != Intent.ACTION_VIEW) {
-                Toast.makeText(this, "暂未识别到可接收的文件或文本".loc, Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        if (!prefs.isPaired()) {
-            Toast.makeText(this, "请先完成配对，再分享内容到 AnGe-Gravity".loc, Toast.LENGTH_LONG).show()
-            return
-        }
-        if (sharedText != null) {
-            ShareInbox.stageText(sharedText)
-        }
-        if (safe.isNotEmpty()) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                val staged = ShareInbox.stage(applicationContext, safe)
-                if (staged == 0 && sharedText == null) withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "无法读取分享的文件".loc, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun deliverStagedTextToInput(text: String?) {
-        val trimmed = text?.trim().orEmpty()
-        if (trimmed.isEmpty()) return
-        val existing = chatViewModel.inputText.value.trim()
-        val combined = if (existing.isEmpty()) trimmed else "$existing\n$trimmed"
-        chatViewModel.onInputTextChanged(combined)
-    }
-
-    /** Destination sheet while files are staged; a small pill on the list when the sheet was dismissed. */
-    @androidx.compose.runtime.Composable
-    private fun ShareOverlay(navController: NavHostController) {
-        val files by ShareInbox.files.collectAsState()
-        val sharedText by ShareInbox.sharedText.collectAsState()
-        val sheetVisible by ShareInbox.sheetVisible.collectAsState()
-        val projects by conversationListViewModel.projects.collectAsState()
-        val chatState by chatViewModel.uiState.collectAsState()
-        val backStack by navController.currentBackStackEntryAsState()
-        val route = backStack?.destination?.route
-        if ((files.isEmpty() && sharedText.isNullOrBlank()) || !prefs.isPaired()) return
-        val inChat = route?.startsWith("chat/") == true
-
-        if (sheetVisible) {
-            ShareTargetSheet(
-                files = files,
-                sharedText = sharedText,
-                projects = projects,
-                conversations = conversationListViewModel.allConversations(),
-                currentConversationId = if (inChat) chatState.cascadeId.takeIf { it.isNotBlank() } else null,
-                onRefreshProjects = { conversationListViewModel.loadProjects() },
-                onRemoveFile = { ShareInbox.remove(applicationContext, it) },
-                onRemoveText = { ShareInbox.clearText() },
-                onSelectProject = { project ->
-                    val draft = conversationListViewModel.createLocalDraftSession(project)
-                    val title = if (project.isPureChat) "新对话".loc else project.displayName
-                    openChatForShare(draft.id, title, true, ConversationStatus.IDLE, null)
-                },
-                onSelectConversation = { item ->
-                    openChatForShare(item.id, item.displayTitle, false, item.status, item.lastModifiedTime)
-                },
-                onSelectCurrent = {
-                    val uris = ShareInbox.deliverableUris(this@MainActivity)
-                    if (uris.isNotEmpty()) {
-                        chatViewModel.addAttachmentsFromUris(this@MainActivity, uris)
-                    }
-                    deliverStagedTextToInput(sharedText)
-                    ShareInbox.release()
-                },
-                onDiscard = { ShareInbox.clear(applicationContext) },
-                onDismiss = { ShareInbox.hideSheet() }
-            )
-        } else if (route == "conversations") {
-            val pillLabel = when {
-                files.isNotEmpty() && !sharedText.isNullOrBlank() -> "文本与 %d 个文件待投递 · 选择去向".loc(files.size)
-                !sharedText.isNullOrBlank() -> "分享文本待投递 · 选择去向".loc
-                else -> "${files.size} 个文件待投递 · 选择去向".loc
-            }
-            androidx.compose.foundation.layout.Box(
-                modifier = androidx.compose.ui.Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(bottom = 20.dp),
-                contentAlignment = androidx.compose.ui.Alignment.BottomCenter
-            ) {
-                val pillRadius = AntigravityTheme.radius
-                androidx.compose.material3.Surface(
-                    onClick = { ShareInbox.showSheet() },
-                    shape = pillRadius.panelShape,
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 6.dp
-                ) {
-                    androidx.compose.material3.Text(
-                        pillLabel,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary,
-                        modifier = androidx.compose.ui.Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
-                }
-            }
-        }
-    }
-
-    /** Opens a conversation (leaving any chat that is currently open) and drops the staged files into its input bar. */
-    private fun openChatForShare(
-        cascadeId: String,
-        title: String,
-        isNew: Boolean,
-        status: ConversationStatus,
-        lastModifiedTime: String?
-    ) {
-        val navController = activeNavController ?: return
-        val uris = ShareInbox.deliverableUris(this)
-        val pendingText = ShareInbox.sharedText.value
-        if (uris.isEmpty() && pendingText.isNullOrBlank()) return
-        if (navController.currentDestination?.route?.startsWith("chat/") == true) {
-            navController.popBackStack("conversations", false)
-        }
-        conversationListViewModel.notifySessionFocus(cascadeId)
-        chatViewModel.prepareSession(
-            cascadeId = cascadeId,
-            initialTitle = title,
-            isNewConversation = isNew,
-            workspaceName = conversationListViewModel.getWorkspaceName(cascadeId),
-            isUnread = false,
-            conversationStatus = status,
-            draftProject = conversationListViewModel.getDraftProject(cascadeId),
-            lastModifiedTime = lastModifiedTime
-        )
-        conversationListViewModel.markConversationAsRead(cascadeId)
-        splitSelectedSessionFlow.value = SplitSelectedSession(
-            cascadeId = cascadeId,
-            title = title,
-            isNew = isNew,
-            isUnread = false,
-            status = status
-        )
-        val encodedTitle = URLEncoder.encode(title, "UTF-8")
-        if (navController.currentDestination != null) {
-            try {
-                navController.navigate("chat/$cascadeId/$encodedTitle?isNew=$isNew&isUnread=false&status=${status.name}")
-            } catch (e: Exception) {
-                Log.w("MainActivity", "Failed to open $cascadeId for shared files: ${e.message}")
-            }
-        }
-        if (uris.isNotEmpty()) {
-            chatViewModel.addAttachmentsFromUris(this, uris)
-        }
-        deliverStagedTextToInput(pendingText)
-        ShareInbox.release()
-    }
-
-    private fun openManualPairingFallback() {
-        if (prefs.isPaired()) {
-            showAddGatewayManualSheetFlow.value = true
-        } else {
-            openUnpairedManualSignalFlow.value = openUnpairedManualSignalFlow.value + 1
-        }
-    }
-
-    private fun launchScannerOrFallback() {
-        if (isCameraUnavailableOrRestricted(this)) {
-            openManualPairingFallback()
-            return
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            launchScanner()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    private fun pairAdditionalGateway(info: PairingInfo) {
-        Toast.makeText(this, "正在连接并配对新主机...".loc, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val pairRes = apiClient.pair(info)
-            pairRes.onFailure { err ->
-                Toast.makeText(
-                    this@MainActivity,
-                    "配对失败: %s".loc(err.message ?: "请检查网络和网关".loc),
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    private fun launchScanner() {
-        val options = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("将镜头对准电脑终端的配对二维码".loc)
-            setCameraId(0)
-            setBeepEnabled(true)
-            setBarcodeImageEnabled(false)
-            setOrientationLocked(false)
-        }
-        qrScanLauncher.launch(options)
-    }
-
-    fun checkNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-    }
-
-    private fun switchGatewayIfNeeded(gatewayId: String?, fallbackCascadeId: String? = null) {
-        val store = GatewayProfileStore.sharedOrNull() ?: return
-        val targetProfileId = when {
-            !gatewayId.isNullOrBlank() -> store.profileMatchingGatewayId(gatewayId)?.id
-            !fallbackCascadeId.isNullOrBlank() && store.hasMultipleGateways ->
-                store.profileIdContainingCachedCascade(fallbackCascadeId)
-            else -> null
-        }
-        if (targetProfileId != null && targetProfileId != store.activeProfileId) {
-            val currentConvs = (conversationListViewModel.uiState.value as? com.antigravity.mobile.ui.viewmodel.ConversationListUiState.Success)?.conversations
-            val switched = GatewaySwitcher.switchTo(
-                profileId = targetProfileId,
-                currentConversations = currentConvs,
-                showToast = true,
-                preserveNavigation = true
-            )
-            if (switched) {
-                wsClient.disconnect(intentional = true)
-                chatViewModel.resetSession()
-                conversationListViewModel.resetForGatewaySwitch()
-            }
-        }
-    }
-
-    private fun handleDeepLink(intent: Intent) {
-        val uri = intent.data ?: return
-        val scheme = uri.scheme?.lowercase() ?: return
-        val host = uri.host?.lowercase() ?: return
-        val gwParam = uri.getQueryParameter("gw")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: uri.getQueryParameter("gatewayId")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: intent.getStringExtra(NotificationActionReceiver.EXTRA_GATEWAY_ID)?.trim()?.takeIf { it.isNotEmpty() }
-
-        if ((scheme == "agy" || scheme == "multigravity" || scheme == "antigravity") && host == "pair") {
-            val info = PairingInfo.parseFromUri(uri.toString())
-            if (prefs.isPaired()) {
-                // Require explicit confirmation before adding/re-pairing via external BROWSABLE links.
-                if (info != null) {
-                    pendingDeepLinkPairFlow.value = info
-                } else {
-                    Toast.makeText(this, "无法识别配对链接，请扫描正确的 agy://pair 二维码".loc, Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            pairingViewModel.pairWithUri(uri.toString())
-            return
-        }
-
-        if (scheme == "antigravity" || scheme == "multigravity" || scheme == "agy") {
-            if (host == "quota") {
-                switchGatewayIfNeeded(gwParam)
-                navigateToQuota()
-                return
-            }
-            if (host == "conversations" || host == "home") {
-                switchGatewayIfNeeded(gwParam)
-                dismissAllModals()
-                val navController = activeNavController
-                if (navController?.currentDestination?.route?.startsWith("chat/") == true) {
-                    navController.popBackStack("conversations", false)
-                }
-                return
-            }
-
-            val cascadeId = when (host) {
-                "cascade", "session" -> {
-                    uri.pathSegments.firstOrNull() ?: uri.path?.trim('/')
-                }
-                else -> {
-                    if (uri.pathSegments.isNotEmpty()) {
-                        uri.pathSegments.firstOrNull()
+                                onSelectProfile = { id ->
+                                    store.selectProfile(id)
+                                    showHostManager = false
+                                },
+                                onRemoveProfile = { id -> store.removeProfile(id) },
+                                onReload = {
+                                    store.triggerReload()
+                                    showHostManager = false
+                                },
+                                onSwitchFallback = { fb ->
+                                    store.switchEndpoint(fb)
+                                    showHostManager = false
+                                },
+                                onClearCache = {
+                                    activeWebView?.clearCache(true)
+                                    store.triggerReload()
+                                },
+                                onDismiss = { showHostManager = false }
+                            )
+                        }
                     } else {
-                        host
-                    }
-                }
-            }?.trim('/')
-
-            if (!cascadeId.isNullOrBlank() && CacheManager.isValidCascadeId(cascadeId)) {
-                switchGatewayIfNeeded(gwParam, fallbackCascadeId = cascadeId)
-                navigateToCascade(cascadeId)
-            }
-        }
-    }
-
-    private fun dismissAllModals() {
-        ShareInbox.hideSheet()
-        showAddGatewayManualSheetFlow.value = false
-        pendingDeepLinkPairFlow.value = null
-        dismissModalsTriggerFlow.value = dismissModalsTriggerFlow.value + 1
-    }
-
-    private fun navigateToQuota() {
-        val navController = activeNavController
-        if (navController == null || !prefs.isPaired()) {
-            pendingOpenQuota = true
-            return
-        }
-        ShareInbox.hideSheet()
-        if (navController.currentDestination?.route?.startsWith("chat/") == true) {
-            dismissModalsTriggerFlow.value = dismissModalsTriggerFlow.value + 1
-            navController.popBackStack("conversations", false)
-        }
-        openQuotaRequestedFlow.value = true
-    }
-
-    private fun navigateToCascade(cascadeId: String) {
-        val navController = activeNavController
-        if (navController == null || !prefs.isPaired()) {
-            pendingCascadeId = cascadeId
-            return
-        }
-
-        dismissAllModals()
-
-        val currentRoute = navController.currentDestination?.route
-        val currentCascadeId = navController.currentBackStackEntry?.arguments?.getString("cascadeId")
-        if (currentRoute?.startsWith("chat/") == true && currentCascadeId == cascadeId) {
-            conversationListViewModel.markConversationAsRead(cascadeId)
-            chatViewModel.refresh()
-            return
-        }
-        if (currentRoute?.startsWith("chat/") == true) {
-            navController.popBackStack("conversations", false)
-        }
-
-        val existing = conversationListViewModel.getConversation(cascadeId)
-        val title = existing?.title ?: "会话".loc
-        val isNew = false
-        val isUnread = false
-        val status = existing?.status ?: com.antigravity.mobile.data.model.ConversationStatus.RUNNING
-        val lastModified = existing?.lastModifiedTime
-        val wsName = conversationListViewModel.getWorkspaceName(cascadeId)
-        val draftProject = conversationListViewModel.getDraftProject(cascadeId)
-
-        conversationListViewModel.notifySessionFocus(cascadeId)
-        chatViewModel.prepareSession(
-            cascadeId = cascadeId,
-            initialTitle = title,
-            isNewConversation = isNew,
-            workspaceName = wsName,
-            isUnread = isUnread,
-            conversationStatus = status,
-            draftProject = draftProject,
-            lastModifiedTime = lastModified
-        )
-        conversationListViewModel.markConversationAsRead(cascadeId)
-        splitSelectedSessionFlow.value = SplitSelectedSession(
-            cascadeId = cascadeId,
-            title = title,
-            isNew = isNew,
-            isUnread = false,
-            status = status
-        )
-        val encodedTitle = URLEncoder.encode(title, "UTF-8")
-        try {
-            navController.navigate("chat/$cascadeId/$encodedTitle?isNew=$isNew&isUnread=$isUnread&status=${status.name}")
-        } catch (e: Exception) {
-            Log.w("MainActivity", "Failed to navigate to cascade $cascadeId: ${e.message}")
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::prefs.isInitialized) {
-            AppReviewManager.attachActivity(this, prefs)
-            if (prefs.isPaired()) {
-                AppReviewManager.recordActiveDayIfEligible(this, prefs)
-                val onListRoute = activeNavController?.currentBackStackEntry?.destination?.route == "conversations"
-                if (onListRoute) {
-                    AppReviewManager.flushBackgroundDelightIfReady()
-                }
-            }
-        }
-        if (::liveActivityManager.isInitialized) {
-            liveActivityManager.refreshActiveActivitiesNow()
-            liveActivityManager.cleanUpOrphanedActivities()
-        }
-        if (::connectionManager.isInitialized && ::prefs.isInitialized && prefs.isPaired()) {
-            connectionManager.noteForegroundResume()
-            lifecycleScope.launch(Dispatchers.IO) {
-                com.antigravity.mobile.data.service.AIAssistCache.refresh(apiClient)
-            }
-            val lastProbe = connectionManager.lastProbeTime.value ?: 0L
-            val probeStale = System.currentTimeMillis() - lastProbe > 15_000L
-            val hasUnselectedLan = !prefs.lanServerUrl.isNullOrBlank() &&
-                !ConnectionManager.isSameEndpoint(prefs.gatewayBaseUrl, prefs.lanServerUrl)
-            val needsLanCheck = connectionManager.isDirectWifi && hasUnselectedLan
-            val needsVpnLanCheck = connectionManager.isVpnActive && !connectionManager.isDirectWifi && hasUnselectedLan
-            val needsRecovery = ::conversationListViewModel.isInitialized && (
-                conversationListViewModel.quotaData.value == null ||
-                    !conversationListViewModel.linkSnapshot.value.connected
-                )
-            if (needsLanCheck || needsVpnLanCheck || probeStale || needsRecovery) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    if (needsLanCheck) {
-                        val switched = connectionManager.probeLanFastIfNeeded(prefs, force = true)
-                        if (switched) return@launch
-                    }
-                    if (needsVpnLanCheck || probeStale || needsRecovery) {
-                        connectionManager.probeEndpoints(prefs)
+                        GatewaySetupScreen(
+                            state = state,
+                            isModal = false,
+                            onOpenScanner = { launchQrScanner() },
+                            onPickQrPhoto = { launchQrPhotoPicker() },
+                            onConnectParsed = { parsed -> store.connect(parsed) },
+                            onSelectProfile = { id -> store.selectProfile(id) },
+                            onRemoveProfile = { id -> store.removeProfile(id) },
+                            onReload = { store.triggerReload() },
+                            onSwitchFallback = { fb -> store.switchEndpoint(fb) },
+                            onClearCache = { activeWebView?.clearCache(true) },
+                            onDismiss = null
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
     }
 
     override fun onPause() {
-        AppReviewManager.detachActivity(this)
         super.onPause()
+        CookieManager.getInstance().flush()
     }
 
-    override fun onStop() {
-        super.onStop()
-        // Session snapshots are written to disk in batches; persist the latest before the process may be killed.
-        if (::cacheManager.isInitialized) {
-            cacheManager.flushPendingSessionWrites()
+    private fun handleIntent(intent: Intent?) {
+        val dataString = intent?.dataString ?: return
+        if (store.handleIncomingUri(dataString)) {
+            showHostManager = false
         }
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (::cacheManager.isInitialized) {
-            cacheManager.trimMemory(level)
+    private fun launchQrScanner() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("扫描电脑端 agy pair 配对二维码")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+        qrLauncher.launch(options)
+    }
+
+    private fun launchQrPhotoPicker() {
+        runCatching {
+            qrPhotoPickerLauncher.launch("image/*")
+        }.onFailure {
+            Toast.makeText(this, "无法打开系统相册", Toast.LENGTH_SHORT).show()
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        connectionManager.stopMonitoring()
+    private fun handleScannedQrPayload(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+
+        val parsed = PairingLinkParser.parse(trimmed)
+        val currentState = store.state.value
+        val wv = activeWebView
+
+        if (parsed != null) {
+            val scannedHost = runCatching { URI(parsed.primaryUrl).host?.lowercase() }.getOrNull()
+            if (currentState.activeProfile != null && wv != null && scannedHost != null && scannedHost in currentState.allowedHosts && !showHostManager) {
+                deliverQrToWebView(wv, trimmed)
+                return
+            }
+            store.connect(parsed)
+            showHostManager = false
+            return
+        }
+
+        if (currentState.activeProfile != null && wv != null && !showHostManager) {
+            deliverQrToWebView(wv, trimmed)
+        } else {
+            Toast.makeText(this, "无法识别该配对二维码", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun deliverQrToWebView(webView: WebView, raw: String) {
+        val quoted = JSONObject.quote(raw)
+        webView.evaluateJavascript(
+            "(function(){try{if(window.__agyReceiveQRCode){window.__agyReceiveQRCode($quoted);}}catch(_){}})();",
+            null
+        )
+    }
+
+    private fun deliverQrErrorToWebView(message: String) {
+        val wv = activeWebView
+        if (wv != null && store.state.value.activeProfile != null && !showHostManager) {
+            val quoted = JSONObject.quote(message)
+            wv.evaluateJavascript(
+                "(function(){try{if(window.__agyReceiveQRError){window.__agyReceiveQRError($quoted);}}catch(_){}})();",
+                null
+            )
+        } else {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun decodeQrFromUriAsync(uri: Uri) {
+        Thread {
+            val decoded = runCatching {
+                val bmp = decodeScaledBitmap(uri, 1600) ?: return@runCatching null
+                try {
+                    val width = bmp.width
+                    val height = bmp.height
+                    val pixels = IntArray(width * height)
+                    bmp.getPixels(pixels, 0, width, 0, 0, width, height)
+                    val source = RGBLuminanceSource(width, height, pixels)
+                    val bitmap = BinaryBitmap(HybridBinarizer(source))
+                    val hints = mapOf(
+                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                        DecodeHintType.TRY_HARDER to true
+                    )
+                    MultiFormatReader().decode(bitmap, hints)?.text?.trim()
+                } finally {
+                    bmp.recycle()
+                }
+            }.getOrNull()
+
+            runOnUiThread {
+                if (!decoded.isNullOrEmpty()) {
+                    handleScannedQrPayload(decoded)
+                } else {
+                    deliverQrErrorToWebView("未在图片中识别到有效配对二维码")
+                }
+            }
+        }.start()
+    }
+
+    private fun decodeScaledBitmap(uri: Uri, maxDim: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+
+        var sampleSize = 1
+        val largest = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (largest / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+    }
+
+    private fun openFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams
+    ) {
+        pendingFileCallback?.onReceiveValue(null)
+        pendingFileCallback = callback
+
+        val acceptTypes = params.acceptTypes
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+            when {
+                acceptTypes.isEmpty() -> type = "*/*"
+                acceptTypes.size == 1 && acceptTypes[0].contains('/') -> type = acceptTypes[0]
+                else -> {
+                    type = "*/*"
+                    val mimeList = acceptTypes.filter { it.contains('/') }.toTypedArray()
+                    if (mimeList.isNotEmpty()) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, mimeList)
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            fileChooserLauncher.launch(Intent.createChooser(intent, "选择文件"))
+        }.onFailure {
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
+        }
+    }
+
+    private fun handleWebMediaPermission(request: PermissionRequest) {
+        val needed = mutableListOf<String>()
+        for (res in request.resources) {
+            if (res == PermissionRequest.RESOURCE_AUDIO_CAPTURE && !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                needed.add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (res == PermissionRequest.RESOURCE_VIDEO_CAPTURE && !hasPermission(Manifest.permission.CAMERA)) {
+                needed.add(Manifest.permission.CAMERA)
+            }
+        }
+        if (needed.isEmpty()) {
+            request.grant(request.resources)
+        } else {
+            pendingWebPermissionRequest?.deny()
+            pendingWebPermissionRequest = request
+            mediaPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 }

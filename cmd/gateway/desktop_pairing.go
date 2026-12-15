@@ -12,18 +12,30 @@ import (
 )
 
 type desktopPairingCopy struct {
-	htmlLang      string
-	pageTitle     string
-	heading       string
-	desc          string
-	placeholder   string
-	submit        string
-	hint          string
-	errEmpty      string
-	errHttpPrefix string
-	errExpired    string
-	autoLangLabel string
-	langAriaLabel string
+	htmlLang         string
+	pageTitle        string
+	heading          string
+	desc             string
+	scanTitle        string
+	scanSub          string
+	pickPhoto        string
+	dividerOr        string
+	placeholder      string
+	pasteLabel       string
+	submit           string
+	hint             string
+	switchHosts      string
+	errEmpty         string
+	errHttpPrefix    string
+	errExpired       string
+	errCameraDenied  string
+	errQrUnsupported string
+	errQrNotFound    string
+	scannerTitle     string
+	scannerHint      string
+	scannerClose     string
+	autoLangLabel    string
+	langAriaLabel    string
 }
 
 type desktopPairingRenderState struct {
@@ -37,78 +49,138 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 	switch i18n.NormalizeLang(lang) {
 	case i18n.LangZh:
 		return desktopPairingCopy{
-			htmlLang:      "zh-CN",
-			pageTitle:     "AnGe-Gravity - 设备配对",
-			heading:       "需要配对此设备",
-			desc:          `网关已开启局域网 / 公网访问验证。请输入配对码或配对链接（<code>agy://pair?...&amp;code=...</code>）后继续使用桌面工作台。`,
-			placeholder:   "配对码 / 配对链接",
-			submit:        "配对并进入",
-			hint:          "配对码可在运行网关的电脑终端查看（二维码下方），或在已配对的手机客户端中生成。",
-			errEmpty:      "请输入有效的配对码或配对链接",
-			errHttpPrefix: "配对失败 (HTTP ",
-			errExpired:    "配对失败，请检查配对码是否过期",
-			autoLangLabel: "自动",
-			langAriaLabel: "切换语言",
+			htmlLang:         "zh-CN",
+			pageTitle:        "AnGe-Gravity - 设备配对",
+			heading:          "需要配对此设备",
+			desc:             `网关已开启局域网 / 公网访问验证。扫码即可自动完成设备验证，或手动输入配对码与链接。`,
+			scanTitle:        "扫描配对二维码",
+			scanSub:          "识别电脑端 agy pair 二维码",
+			pickPhoto:        "从相册识别二维码",
+			dividerOr:        "或手动输入",
+			placeholder:      "输入配对码或 agy://pair 链接",
+			pasteLabel:       "粘贴",
+			submit:           "配对并进入",
+			hint:             "在电脑终端运行 <code>agy pair</code> 显示二维码与配对码",
+			switchHosts:      "切换主机",
+			errEmpty:         "请输入有效的配对码或配对链接",
+			errHttpPrefix:    "配对失败 (HTTP ",
+			errExpired:       "配对失败，请检查配对码是否过期",
+			errCameraDenied:  "无法打开相机，请检查浏览器相机权限，或改用手动输入配对码",
+			errQrUnsupported: "当前浏览器暂不支持网页端直接识码，请使用系统相机扫描、App 扫码或粘贴配对链接",
+			errQrNotFound:    "未在图片中识别到有效配对二维码",
+			scannerTitle:     "扫描配对二维码",
+			scannerHint:      "将电脑终端或管理页中的二维码置于框内",
+			scannerClose:     "关闭",
+			autoLangLabel:    "自动",
+			langAriaLabel:    "切换语言",
 		}
 	case i18n.LangZhHant:
 		return desktopPairingCopy{
-			htmlLang:      "zh-Hant",
-			pageTitle:     "AnGe-Gravity - 裝置配對",
-			heading:       "需要配對此裝置",
-			desc:          `閘道已開啟區域網路 / 公網存取驗證。請輸入配對碼或配對連結（<code>agy://pair?...&amp;code=...</code>）後繼續使用桌面工作台。`,
-			placeholder:   "配對碼 / 配對連結",
-			submit:        "配對並進入",
-			hint:          "配對碼可在執行閘道的電腦終端機檢視（QR Code 下方），或在已配對的手機用戶端中產生。",
-			errEmpty:      "請輸入有效的配對碼或配對連結",
-			errHttpPrefix: "配對失敗 (HTTP ",
-			errExpired:    "配對失敗，請檢查配對碼是否過期",
-			autoLangLabel: "自動",
-			langAriaLabel: "切換語言",
+			htmlLang:         "zh-Hant",
+			pageTitle:        "AnGe-Gravity - 裝置配對",
+			heading:          "需要配對此裝置",
+			desc:             `閘道已開啟區域網路 / 公網存取驗證。掃描 QR Code 即可自動完成裝置驗證，或手動輸入配對碼與連結。`,
+			scanTitle:        "掃描配對 QR Code",
+			scanSub:          "辨識電腦端 agy pair 二維碼",
+			pickPhoto:        "從相簿辨識 QR Code",
+			dividerOr:        "或手動輸入",
+			placeholder:      "輸入配對碼或 agy://pair 連結",
+			pasteLabel:       "貼上",
+			submit:           "配對並進入",
+			hint:             "在電腦終端機執行 <code>agy pair</code> 顯示 QR Code 與配對碼",
+			switchHosts:      "切換主機",
+			errEmpty:         "請輸入有效的配對碼或配對連結",
+			errHttpPrefix:    "配對失敗 (HTTP ",
+			errExpired:       "配對失敗，請檢查配對碼是否過期",
+			errCameraDenied:  "無法開啟相機，請檢查相機權限，或改用手動輸入配對碼",
+			errQrUnsupported: "目前瀏覽器不支援網頁端直接辨識，請改用 App 掃碼或貼上配對連結",
+			errQrNotFound:    "未在圖片中辨識到有效配對 QR Code",
+			scannerTitle:     "掃描配對 QR Code",
+			scannerHint:      "將電腦終端機或管理頁中的 QR Code 置於框內",
+			scannerClose:     "關閉",
+			autoLangLabel:    "自動",
+			langAriaLabel:    "切換語言",
 		}
 	case i18n.LangJa:
 		return desktopPairingCopy{
-			htmlLang:      "ja",
-			pageTitle:     "AnGe-Gravity - デバイスのペアリング",
-			heading:       "このデバイスをペアリング",
-			desc:          `ゲートウェイで LAN / リモート認証が有効です。ペアリングコードまたはリンク（<code>agy://pair?...&amp;code=...</code>）を入力して続行してください。`,
-			placeholder:   "ペアリングコード / リンク",
-			submit:        "ペアリングして開始",
-			hint:          "ペアリングコードはゲートウェイを起動した PC のターミナル（QR コード下）、またはペアリング済みスマホアプリから確認できます。",
-			errEmpty:      "有効なペアリングコードまたはリンクを入力してください",
-			errHttpPrefix: "ペアリングに失敗しました (HTTP ",
-			errExpired:    "ペアリングに失敗しました。コードの有効期限を確認してください。",
-			autoLangLabel: "自動",
-			langAriaLabel: "言語を切り替え",
+			htmlLang:         "ja",
+			pageTitle:        "AnGe-Gravity - デバイスのペアリング",
+			heading:          "このデバイスをペアリング",
+			desc:             `ゲートウェイで LAN / リモート認証が有効です。QR コードをスキャンするか、ペアリングコードを入力してください。`,
+			scanTitle:        "QR コードをスキャン",
+			scanSub:          "PC の agy pair QR コードを読み取り",
+			pickPhoto:        "写真から QR コードを読み取り",
+			dividerOr:        "または手動入力",
+			placeholder:      "ペアリングコードまたは agy://pair リンク",
+			pasteLabel:       "貼り付け",
+			submit:           "ペアリングして開始",
+			hint:             "PC のターミナルで <code>agy pair</code> を実行して QR コードを表示",
+			switchHosts:      "ホスト切替",
+			errEmpty:         "有効なペアリングコードまたはリンクを入力してください",
+			errHttpPrefix:    "ペアリングに失敗しました (HTTP ",
+			errExpired:       "ペアリングに失敗しました。コードの有効期限を確認してください。",
+			errCameraDenied:  "カメラを起動できません。権限を確認するか手動入力をご利用ください。",
+			errQrUnsupported: "このブラウザは Web QR 読み取りに未対応です。アプリのスキャンまたはリンク貼り付けをご利用ください。",
+			errQrNotFound:    "画像から有効なペアリング QR コードを検出できませんでした",
+			scannerTitle:     "QR コードをスキャン",
+			scannerHint:      "PC に表示された QR コードを枠内に合わせてください",
+			scannerClose:     "閉じる",
+			autoLangLabel:    "自動",
+			langAriaLabel:    "言語を切り替え",
 		}
 	case i18n.LangTr:
 		return desktopPairingCopy{
-			htmlLang:      "tr",
-			pageTitle:     "AnGe-Gravity - Cihaz Eşleştirme",
-			heading:       "Bu Cihazı Eşleştir",
-			desc:          `Gateway yerel ağ / uzak erişim doğrulaması etkin. Masaüstü çalışma alanına devam etmek için eşleştirme kodunu veya bağlantısını (<code>agy://pair?...&amp;code=...</code>) girin.`,
-			placeholder:   "Eşleştirme kodu / bağlantısı",
-			submit:        "Eşleştir ve Devam Et",
-			hint:          "Eşleştirme kodunu agy'nin çalıştığı terminalde (QR kodun altında) görebilir veya eşleştirilmiş mobil uygulamadan oluşturabilirsiniz.",
-			errEmpty:      "Lütfen geçerli bir eşleştirme kodu veya bağlantısı girin",
-			errHttpPrefix: "Eşleştirme başarısız (HTTP ",
-			errExpired:    "Eşleştirme başarısız. Kodun süresinin dolup dolmadığını kontrol edin.",
-			autoLangLabel: "Otomatik",
-			langAriaLabel: "Dili değiştir",
+			htmlLang:         "tr",
+			pageTitle:        "AnGe-Gravity - Cihaz Eşleştirme",
+			heading:          "Bu Cihazı Eşleştir",
+			desc:             `Gateway yerel ağ / uzak erişim doğrulaması etkin. QR kodu tarayarak veya eşleştirme kodunu girerek devam edin.`,
+			scanTitle:        "Eşleştirme QR Kodunu Tara",
+			scanSub:          "Bilgisayardaki agy pair QR kodunu okutun",
+			pickPhoto:        "Fotoğraflardan QR Kod Seç",
+			dividerOr:        "veya manuel girin",
+			placeholder:      "Eşleştirme kodu veya agy://pair bağlantısı",
+			pasteLabel:       "Yapıştır",
+			submit:           "Eşleştir ve Devam Et",
+			hint:             "QR kodu görmek için bilgisayar terminalinde <code>agy pair</code> çalıştırın",
+			switchHosts:      "Sunucu Değiştir",
+			errEmpty:         "Lütfen geçerli bir eşleştirme kodu veya bağlantısı girin",
+			errHttpPrefix:    "Eşleştirme başarısız (HTTP ",
+			errExpired:       "Eşleştirme başarısız. Kodun süresinin dolup dolmadığını kontrol edin.",
+			errCameraDenied:  "Kamera açılamadı. Lütfen kamera iznini kontrol edin veya kodu manuel girin.",
+			errQrUnsupported: "Bu tarayıcı yerleşik QR taramayı desteklemiyor. Uygulama tarayıcısını kullanın veya bağlantıyı yapıştırın.",
+			errQrNotFound:    "Seçilen görselde geçerli bir QR kodu bulunamadı",
+			scannerTitle:     "QR Kodu Tara",
+			scannerHint:      "Bilgisayardaki QR kodu çerçevenin içine hizalayın",
+			scannerClose:     "Kapat",
+			autoLangLabel:    "Otomatik",
+			langAriaLabel:    "Dili değiştir",
 		}
 	default:
 		return desktopPairingCopy{
-			htmlLang:      "en",
-			pageTitle:     "AnGe-Gravity - Device Pairing",
-			heading:       "Pair This Device",
-			desc:          `Gateway LAN / remote authentication is enabled. Enter a pairing code or link (<code>agy://pair?...&amp;code=...</code>) to continue to the desktop workbench.`,
-			placeholder:   "Pairing code / link",
-			submit:        "Pair & Continue",
-			hint:          "Find the pairing code in the terminal running agy (below the QR code) or generate one from a paired mobile app.",
-			errEmpty:      "Please enter a valid pairing code or link",
-			errHttpPrefix: "Pairing failed (HTTP ",
-			errExpired:    "Pairing failed. Check whether the code has expired.",
-			autoLangLabel: "Auto",
-			langAriaLabel: "Switch language",
+			htmlLang:         "en",
+			pageTitle:        "AnGe-Gravity - Device Pairing",
+			heading:          "Pair This Device",
+			desc:             `Gateway authentication is enabled. Scan the pairing QR code to sign in automatically, or enter a code manually.`,
+			scanTitle:        "Scan Pairing QR Code",
+			scanSub:          "Read the agy pair QR code on your computer",
+			pickPhoto:        "Decode QR from Photos",
+			dividerOr:        "or enter manually",
+			placeholder:      "Pairing code or agy://pair link",
+			pasteLabel:       "Paste",
+			submit:           "Pair & Continue",
+			hint:             "Run <code>agy pair</code> on your computer terminal to show the QR code",
+			switchHosts:      "Switch Host",
+			errEmpty:         "Please enter a valid pairing code or link",
+			errHttpPrefix:    "Pairing failed (HTTP ",
+			errExpired:       "Pairing failed. Check whether the code has expired.",
+			errCameraDenied:  "Unable to access camera. Check camera permissions or enter the pairing code manually.",
+			errQrUnsupported: "This browser does not support built-in QR decoding. Use the native app scanner or paste the pairing link.",
+			errQrNotFound:    "No valid pairing QR code found in the selected image",
+			scannerTitle:     "Scan Pairing QR Code",
+			scannerHint:      "Align the QR code shown in your computer terminal inside the frame",
+			scannerClose:     "Close",
+			autoLangLabel:    "Auto",
+			langAriaLabel:    "Switch language",
 		}
 	}
 }
@@ -286,6 +358,82 @@ func desktopPairingLangDropdownHTML(selectedPref string, c desktopPairingCopy) s
 	return b.String()
 }
 
+func desktopPairingFormBodyHTML(c desktopPairingCopy) string {
+	return fmt.Sprintf(`
+  <h1>%s</h1>
+  <p class="subtitle">%s</p>
+
+  <div class="qr-actions">
+    <button type="button" class="qr-hero-btn" id="scanQrBtn">
+      <span class="qr-hero-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="4" height="4" rx="0.6"/><rect x="13" y="7" width="4" height="4" rx="0.6"/><rect x="7" y="13" width="4" height="4" rx="0.6"/><path d="M13 13h2v2h-2z"/><path d="M17 15v2h-2"/></svg>
+      </span>
+      <span class="qr-hero-copy">
+        <span class="qr-hero-title">%s</span>
+        <span class="qr-hero-sub">%s</span>
+      </span>
+      <svg class="qr-hero-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
+
+    <button type="button" class="qr-photo-btn" id="pickQrImgBtn">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.12 0L6 19"/></svg>
+      <span>%s</span>
+    </button>
+    <input type="file" id="qrFileInput" accept="image/*" class="hidden" aria-hidden="true" tabindex="-1">
+  </div>
+
+  <div class="divider" role="separator"><span>%s</span></div>
+
+  <div class="input-wrap">
+    <input id="code" placeholder="%s" spellcheck="false" autocomplete="off">
+    <button type="button" class="paste-btn" id="pasteBtn">%s</button>
+  </div>
+  <button class="primary" id="btn" type="submit">%s</button>
+  <div id="err" role="alert"></div>
+
+  <div class="card-footer">
+    <div class="hint">%s</div>
+    <button type="button" class="hosts-btn is-native-only" id="switchHostsBtn">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="1.5"/><rect x="2" y="14" width="20" height="7" rx="1.5"/><circle cx="6" cy="6.5" r="0.8" fill="currentColor"/><circle cx="6" cy="17.5" r="0.8" fill="currentColor"/></svg>
+      <span>%s</span>
+    </button>
+  </div>`,
+		c.heading,
+		c.desc,
+		c.scanTitle,
+		c.scanSub,
+		c.pickPhoto,
+		c.dividerOr,
+		c.placeholder,
+		c.pasteLabel,
+		c.submit,
+		c.hint,
+		c.switchHosts,
+	)
+}
+
+func desktopPairingScannerModalHTML(c desktopPairingCopy) string {
+	return fmt.Sprintf(`
+<div class="qr-modal hidden" id="qrModal" role="dialog" aria-modal="true" aria-label="%s">
+  <div class="qr-modal-sheet">
+    <div class="qr-modal-head">
+      <span class="qr-modal-title">%s</span>
+      <button type="button" class="qr-modal-close" id="qrModalClose">%s</button>
+    </div>
+    <div class="qr-stage">
+      <video id="qrVideo" playsinline autoplay muted></video>
+      <div class="qr-reticle" aria-hidden="true"></div>
+    </div>
+    <div class="qr-modal-hint" id="qrModalStatus">%s</div>
+  </div>
+</div>`,
+		c.scannerTitle,
+		c.scannerTitle,
+		c.scannerClose,
+		c.scannerHint,
+	)
+}
+
 func desktopPairingSharedCSS() string {
 	return `
   :root {
@@ -304,6 +452,11 @@ func desktopPairingSharedCSS() string {
     --accent: #0f766e;
     --accent-hover: #0d6861;
     --accent-fg: #ffffff;
+    --qr-cta-bg: #18181b;
+    --qr-cta-hover: #27272a;
+    --qr-cta-fg: #ffffff;
+    --qr-cta-sub: rgba(255, 255, 255, 0.72);
+    --qr-cta-well: rgba(255, 255, 255, 0.12);
     --ring: rgba(15, 118, 110, 0.22);
     --hover-bg: rgba(24, 24, 27, 0.055);
     --selected-bg: rgba(24, 24, 27, 0.075);
@@ -325,6 +478,11 @@ func desktopPairingSharedCSS() string {
       --accent: #2dd4bf;
       --accent-hover: #5eead4;
       --accent-fg: #0f172a;
+      --qr-cta-bg: #f4f4f5;
+      --qr-cta-hover: #ffffff;
+      --qr-cta-fg: #0f172a;
+      --qr-cta-sub: rgba(15, 23, 42, 0.68);
+      --qr-cta-well: rgba(15, 23, 42, 0.09);
       --ring: rgba(45, 212, 191, 0.28);
       --hover-bg: rgba(148, 179, 218, 0.12);
       --selected-bg: rgba(74, 93, 128, 0.38);
@@ -347,6 +505,11 @@ func desktopPairingSharedCSS() string {
     --accent: #2dd4bf;
     --accent-hover: #5eead4;
     --accent-fg: #0f172a;
+    --qr-cta-bg: #f4f4f5;
+    --qr-cta-hover: #ffffff;
+    --qr-cta-fg: #0f172a;
+    --qr-cta-sub: rgba(15, 23, 42, 0.68);
+    --qr-cta-well: rgba(15, 23, 42, 0.09);
     --ring: rgba(45, 212, 191, 0.28);
     --hover-bg: rgba(148, 179, 218, 0.12);
     --selected-bg: rgba(74, 93, 128, 0.38);
@@ -361,22 +524,23 @@ func desktopPairingSharedCSS() string {
   body {
     margin: 0;
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 20px;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
     background: var(--bg);
     color: var(--fg);
     font-family: var(--agy-font-sans);
     -webkit-font-smoothing: antialiased;
   }
   .card {
-    width: min(444px, 100%);
+    width: min(420px, 100%);
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: var(--agy-radius-panel, 21px);
     box-shadow: var(--card-shadow);
-    padding: 28px;
+    padding: 24px;
     position: relative;
   }
   .card-top {
@@ -384,43 +548,43 @@ func desktopPairingSharedCSS() string {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin: 0 0 18px;
+    margin: 0 0 20px;
   }
   .brand-mark {
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    font-size: 14.5px;
+    font-size: 15px;
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
     color: var(--fg);
     white-space: nowrap;
     flex-shrink: 0;
   }
   .brand-badge {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: var(--agy-radius-micro, 8px);
     border: 1px solid var(--line);
-    background: var(--field-bg);
+    background: #ffffff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
-  .brand-badge img { width: 18px; height: 18px; display: block; }
+  .brand-badge img { width: 20px; height: 20px; display: block; }
   .lang-select { position: relative; flex-shrink: 0; }
   .lang-trigger {
     appearance: none;
     -webkit-appearance: none;
-    height: 32px;
-    padding: 0 10px;
+    height: 34px;
+    padding: 0 11px;
     border-radius: var(--agy-radius-field, 18px);
     border: 1px solid var(--line);
     background: var(--field-bg);
     color: var(--fg);
     font-family: inherit;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 500;
     line-height: 1;
     display: inline-flex;
@@ -477,7 +641,7 @@ func desktopPairingSharedCSS() string {
     border: none;
     margin: 0;
     width: 100%;
-    min-height: 32px;
+    min-height: 34px;
     padding: 6px 10px;
     border-radius: var(--agy-radius-field, 18px);
     background: transparent;
@@ -499,8 +663,104 @@ func desktopPairingSharedCSS() string {
   .lang-option.is-selected { font-weight: 500; background: var(--selected-bg); }
   .lang-check { opacity: 0; color: var(--accent); flex-shrink: 0; }
   .lang-option.is-selected .lang-check { opacity: 1; }
-  h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 8px; color: var(--fg); }
-  p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.58; color: var(--sub); }
+  h1 { font-size: 21px; font-weight: 600; letter-spacing: -0.025em; margin: 0 0 6px; color: var(--fg); line-height: 1.3; }
+  p, .subtitle { margin: 0 0 18px; font-size: 13.5px; line-height: 1.55; color: var(--sub); }
+  .qr-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .qr-hero-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    min-height: 62px;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: var(--agy-radius-card, 19px);
+    background: var(--qr-cta-bg);
+    color: var(--qr-cta-fg);
+    font-family: inherit;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .qr-hero-btn:hover { background: var(--qr-cta-hover); }
+  .qr-hero-btn:active { transform: scale(0.99); }
+  .qr-hero-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+  .qr-hero-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--agy-radius-micro, 8px);
+    background: var(--qr-cta-well);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .qr-hero-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .qr-hero-title {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  .qr-hero-sub {
+    font-size: 12.5px;
+    line-height: 1.3;
+    color: var(--qr-cta-sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qr-hero-arrow { flex-shrink: 0; opacity: 0.72; }
+  .qr-photo-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--agy-radius-field, 18px);
+    background: var(--card);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+  }
+  .qr-photo-btn:hover { background: var(--hover-bg); border-color: var(--line-strong); }
+  .qr-photo-btn:active { transform: scale(0.99); }
+  .qr-photo-btn:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 18px 0 16px;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--line);
+  }
   .spinner {
     width: 26px;
     height: 26px;
@@ -512,10 +772,15 @@ func desktopPairingSharedCSS() string {
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   .hidden { display: none !important; }
-  input {
+  .input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  input#code {
     width: 100%;
-    height: 44px;
-    padding: 0 14px;
+    height: 46px;
+    padding: 0 64px 0 14px;
     font-size: 14.5px;
     border: 1px solid var(--line-strong);
     border-radius: var(--agy-radius-field, 18px);
@@ -524,15 +789,31 @@ func desktopPairingSharedCSS() string {
     font-family: var(--agy-font-mono);
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
   }
-  input::placeholder { color: var(--muted); font-family: var(--agy-font-sans); }
-  input:focus {
+  input#code::placeholder { color: var(--muted); font-family: var(--agy-font-sans); font-size: 13.5px; }
+  input#code:focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
   }
+  .paste-btn {
+    position: absolute;
+    right: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--agy-radius-micro, 8px);
+    background: transparent;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 130ms ease;
+  }
+  .paste-btn:hover { background: var(--hover-bg); }
   button.primary {
     width: 100%;
-    height: 44px;
+    height: 46px;
     margin-top: 12px;
     padding: 0 16px;
     font-family: inherit;
@@ -566,7 +847,39 @@ func desktopPairingSharedCSS() string {
   button.secondary:hover { background: var(--hover-bg); }
   #err, #bootErr { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--err); word-break: break-word; }
   #err:empty, #bootErr:empty { display: none; }
-  .hint { margin-top: 16px; font-size: 12.5px; line-height: 1.55; color: var(--muted); }
+  .card-footer {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .hint { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); flex: 1 1 auto; }
+  .hosts-btn {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0;
+    padding: 6px 8px;
+    margin: -6px -8px -6px 0;
+    border-radius: var(--agy-radius-micro, 8px);
+    background: transparent;
+    color: var(--sub);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 130ms ease, color 130ms ease;
+  }
+  .hosts-btn:hover { background: var(--hover-bg); color: var(--fg); }
+  .is-native-only { display: none; }
+  html.is-native-app .is-native-only { display: inline-flex; }
   code {
     font-family: var(--agy-font-mono);
     font-size: 0.92em;
@@ -575,6 +888,74 @@ func desktopPairingSharedCSS() string {
     background: var(--field-bg);
     border: 1px solid var(--line);
     color: var(--fg);
+  }
+  .qr-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(9, 10, 14, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .qr-modal-sheet {
+    width: min(380px, 100%);
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--agy-radius-panel, 21px);
+    padding: 18px;
+    box-shadow: var(--pop-shadow);
+  }
+  .qr-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .qr-modal-title { font-size: 15px; font-weight: 600; color: var(--fg); }
+  .qr-modal-close {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--field-bg);
+    color: var(--fg);
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--agy-radius-micro, 8px);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .qr-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: var(--agy-radius-card, 16px);
+    overflow: hidden;
+    background: #090a0e;
+  }
+  .qr-stage video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .qr-reticle {
+    position: absolute;
+    inset: 16%;
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    border-radius: 16px;
+    box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.32);
+    pointer-events: none;
+  }
+  .qr-modal-hint {
+    margin-top: 12px;
+    font-size: 12.5px;
+    color: var(--sub);
+    text-align: center;
   }`
 }
 
@@ -684,6 +1065,218 @@ func desktopPairingLangDropdownJS(effectiveLang, selectedPref string) string {
   })();`, effectiveLang, selectedPref)
 }
 
+func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string {
+	return fmt.Sprintf(`  (function initPairingQRAndControls() {
+    var scanBtn = document.getElementById("scanQrBtn");
+    var pickBtn = document.getElementById("pickQrImgBtn");
+    var fileInput = document.getElementById("qrFileInput");
+    var pasteBtn = document.getElementById("pasteBtn");
+    var hostsBtn = document.getElementById("switchHostsBtn");
+    var modal = document.getElementById("qrModal");
+    var modalClose = document.getElementById("qrModalClose");
+    var video = document.getElementById("qrVideo");
+    var modalStatus = document.getElementById("qrModalStatus");
+
+    var errCamera = %q;
+    var errUnsupported = %q;
+    var errNotFound = %q;
+
+    function syncNativeClass() {
+      if (window.__AGY_NATIVE_APP__ || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) || window.AgyNative) {
+        document.documentElement.classList.add("is-native-app");
+      }
+    }
+    syncNativeClass();
+    setTimeout(syncNativeClass, 250);
+    setTimeout(syncNativeClass, 800);
+
+    function submitWithRaw(raw) {
+      var val = String(raw || "").trim();
+      if (!val) return;
+      input.value = val;
+      err.textContent = "";
+      var f = %s;
+      if (f && typeof f.requestSubmit === "function") {
+        f.requestSubmit(btn);
+      } else if (btn) {
+        btn.click();
+      }
+    }
+
+    window.__agyReceiveQRCode = function (raw) {
+      stopWebScanner();
+      submitWithRaw(raw);
+    };
+    window.__agyReceiveQRError = function (msg) {
+      stopWebScanner();
+      err.textContent = String(msg || errNotFound);
+    };
+
+    var activeStream = null;
+    var scanTimer = 0;
+
+    function stopWebScanner() {
+      if (scanTimer) { clearTimeout(scanTimer); scanTimer = 0; }
+      if (activeStream) {
+        try { activeStream.getTracks().forEach(function (t) { t.stop(); }); } catch (_) {}
+        activeStream = null;
+      }
+      if (video) {
+        try { video.srcObject = null; } catch (_) {}
+      }
+      if (modal) modal.classList.add("hidden");
+    }
+
+    async function openWebScanner() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        err.textContent = errCamera;
+        return;
+      }
+      if (typeof window.BarcodeDetector !== "function") {
+        err.textContent = errUnsupported;
+        return;
+      }
+      err.textContent = "";
+      try {
+        var detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        activeStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false
+        });
+        video.srcObject = activeStream;
+        modal.classList.remove("hidden");
+        await video.play();
+
+        var tick = async function () {
+          if (!activeStream) return;
+          try {
+            if (video.readyState >= 2) {
+              var codes = await detector.detect(video);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                stopWebScanner();
+                submitWithRaw(codes[0].rawValue);
+                return;
+              }
+            }
+          } catch (_) {}
+          scanTimer = setTimeout(tick, 180);
+        };
+        scanTimer = setTimeout(tick, 220);
+      } catch (_) {
+        stopWebScanner();
+        err.textContent = errCamera;
+      }
+    }
+
+    if (scanBtn) {
+      scanBtn.addEventListener("click", function () {
+        err.textContent = "";
+        if (typeof window.__AGY_NATIVE_SCAN_QR__ === "function") {
+          window.__AGY_NATIVE_SCAN_QR__();
+          return;
+        }
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
+          window.webkit.messageHandlers.agyNative.postMessage({ type: "scanQR" });
+          return;
+        }
+        if (window.AgyNative && typeof window.AgyNative.openQrScanner === "function") {
+          window.AgyNative.openQrScanner();
+          return;
+        }
+        openWebScanner();
+      });
+    }
+
+    if (pickBtn) {
+      pickBtn.addEventListener("click", function () {
+        err.textContent = "";
+        if (typeof window.__AGY_NATIVE_PICK_QR_PHOTO__ === "function") {
+          window.__AGY_NATIVE_PICK_QR_PHOTO__();
+          return;
+        }
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
+          window.webkit.messageHandlers.agyNative.postMessage({ type: "pickQRPhoto" });
+          return;
+        }
+        if (window.AgyNative && typeof window.AgyNative.openQrPhotoPicker === "function") {
+          window.AgyNative.openQrPhotoPicker();
+          return;
+        }
+        if (fileInput) {
+          fileInput.value = "";
+          fileInput.click();
+        }
+      });
+    }
+
+    if (fileInput) {
+      fileInput.addEventListener("change", async function () {
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        if (typeof window.BarcodeDetector !== "function") {
+          err.textContent = errUnsupported;
+          return;
+        }
+        try {
+          var bitmap = await createImageBitmap(file);
+          var detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          var codes = await detector.detect(bitmap);
+          if (bitmap && typeof bitmap.close === "function") bitmap.close();
+          if (codes && codes.length > 0 && codes[0].rawValue) {
+            submitWithRaw(codes[0].rawValue);
+          } else {
+            err.textContent = errNotFound;
+          }
+        } catch (_) {
+          err.textContent = errNotFound;
+        }
+      });
+    }
+
+    if (pasteBtn) {
+      pasteBtn.addEventListener("click", async function () {
+        err.textContent = "";
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            var txt = (await navigator.clipboard.readText() || "").trim();
+            if (txt) {
+              input.value = txt;
+              input.focus();
+              return;
+            }
+          }
+        } catch (_) {}
+        input.focus();
+      });
+    }
+
+    if (hostsBtn) {
+      hostsBtn.addEventListener("click", function () {
+        if (typeof window.__AGY_NATIVE_OPEN_HOSTS__ === "function") {
+          window.__AGY_NATIVE_OPEN_HOSTS__();
+        } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
+          window.webkit.messageHandlers.agyNative.postMessage({ type: "openHosts" });
+        } else if (window.AgyNative && typeof window.AgyNative.openHostManager === "function") {
+          window.AgyNative.openHostManager();
+        }
+      });
+    }
+
+    if (modalClose) modalClose.addEventListener("click", stopWebScanner);
+    if (modal) {
+      modal.addEventListener("click", function (ev) {
+        if (ev.target === modal) stopWebScanner();
+      });
+    }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && modal && !modal.classList.contains("hidden")) {
+        stopWebScanner();
+      }
+    });
+    if (modalStatus) { /* keep reference clean */ }
+  })();`, c.errCameraDenied, c.errQrUnsupported, c.errQrNotFound, formVar)
+}
+
 func desktopPairingHTMLTagAttrs(htmlLang, themeMode string, cornerRadius int) string {
 	themeAttr := ""
 	if themeMode == "dark" || themeMode == "light" {
@@ -743,16 +1336,13 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
     <div class="brand-mark"><span class="brand-badge" aria-hidden="true"><img src="/icons/icon.svg?v=6" alt="" /></span><span>AnGe-Gravity</span></div>
     %s
   </div>
-  <h1>%s</h1>
-  <p>%s</p>
-  <input id="code" placeholder="%s" autofocus spellcheck="false">
-  <button class="primary" id="btn" type="submit">%s</button>
-  <div id="err" role="alert"></div>
-  <div class="hint">%s</div>
+%s
 </form>
+%s
 <script>
 (function () {
 %s
+  var form = document.getElementById("f");
   var input = document.getElementById("code"), err = document.getElementById("err"), btn = document.getElementById("btn");
   var qs = new URLSearchParams(location.search);
   var pre = qs.get("pair_code") || qs.get("code");
@@ -770,13 +1360,13 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
   }
   function parse(raw) {
     raw = (raw || "").trim();
-    if (raw.indexOf("agy://") === 0) {
-      var m = raw.match(/[?&]code=([A-Za-z0-9_-]+)/);
+    if (/^(agy|multigravity|antigravity|https?):\/\//i.test(raw)) {
+      var m = raw.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
       if (m) return m[1];
     }
     return raw;
   }
-  document.getElementById("f").addEventListener("submit", function (e) {
+  form.addEventListener("submit", function (e) {
     e.preventDefault();
     var code = parse(input.value);
     if (!code) { err.textContent = %q; return; }
@@ -796,6 +1386,7 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
       btn.disabled = false;
     });
   });
+%s
 })();
 </script>
 </body>
@@ -806,15 +1397,13 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 		desktopPairingBootHeadScript(st.themeMode),
 		desktopPairingSharedCSS(),
 		desktopPairingLangDropdownHTML(selPref, c),
-		c.heading,
-		c.desc,
-		c.placeholder,
-		c.submit,
-		c.hint,
+		desktopPairingFormBodyHTML(c),
+		desktopPairingScannerModalHTML(c),
 		desktopPairingLangDropdownJS(curLang, selPref),
 		c.errEmpty,
 		c.errHttpPrefix,
 		c.errExpired,
+		desktopPairingQRAndControlsJS(c, "form"),
 	)
 }
 
@@ -921,14 +1510,10 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
   </div>
 
   <form id="pairForm" class="hidden" autocomplete="off">
-    <h1>%s</h1>
-    <p>%s</p>
-    <input id="code" placeholder="%s" autofocus spellcheck="false">
-    <button class="primary" id="btn" type="submit">%s</button>
-    <div id="err" role="alert"></div>
-    <div class="hint">%s</div>
+%s
   </form>
 </div>
+%s
 <script>
 (function () {
 %s
@@ -949,7 +1534,6 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
     pairForm.classList.remove("hidden");
     err.textContent = msg || "";
     btn.disabled = false;
-    try { input.focus(); } catch (_) {}
   }
 
   function showBoot() {
@@ -973,8 +1557,8 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 
   function parse(raw) {
     raw = (raw || "").trim();
-    if (raw.indexOf("agy://") === 0) {
-      var m = raw.match(/[?&]code=([A-Za-z0-9_-]+)/);
+    if (/^(agy|multigravity|antigravity|https?):\/\//i.test(raw)) {
+      var m = raw.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
       if (m) return m[1];
     }
     return raw;
@@ -1056,6 +1640,8 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
     });
   });
 
+%s
+
   if (window.__MGY_E2EE__ && window.__MGY_E2EE__.isPortalRedirecting && window.__MGY_E2EE__.isPortalRedirecting()) {
     showBoot();
   } else if (window.__MGY_E2EE__ && window.__MGY_E2EE__.getCreds && window.__MGY_E2EE__.getCreds()) {
@@ -1077,15 +1663,13 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 		loadingDesc,
 		retryLabel,
 		repairLabel,
-		c.heading,
-		c.desc,
-		c.placeholder,
-		c.submit,
-		c.hint,
+		desktopPairingFormBodyHTML(c),
+		desktopPairingScannerModalHTML(c),
 		desktopPairingLangDropdownJS(curLang, selPref),
 		c.errEmpty,
 		c.errHttpPrefix,
 		c.errExpired,
+		desktopPairingQRAndControlsJS(c, "pairForm"),
 	)
 }
 

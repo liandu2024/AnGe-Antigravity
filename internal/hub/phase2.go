@@ -1448,11 +1448,21 @@ func (h *Hub) handleHubSlashCommands(w http.ResponseWriter, r *http.Request, loc
 		}
 	}
 
-	// Clean query forwarded downstream: preserve only refresh=1 (strip Hub routing hints)
-	forwardQ := ""
-	if q.Get("refresh") == "1" {
-		forwardQ = "refresh=1"
+	// Clean query forwarded downstream: preserve refresh=1 and targetLang (strip Hub routing hints)
+	requestedTargetLang := strings.TrimSpace(q.Get("targetLang"))
+	if requestedTargetLang == "" && rawMap != nil {
+		if explicit, _ := rawMap["targetLang"].(string); strings.TrimSpace(explicit) != "" {
+			requestedTargetLang = strings.TrimSpace(explicit)
+		}
 	}
+	fwdValues := url.Values{}
+	if q.Get("refresh") == "1" {
+		fwdValues.Set("refresh", "1")
+	}
+	if requestedTargetLang != "" {
+		fwdValues.Set("targetLang", requestedTargetLang)
+	}
+	forwardQ := fwdValues.Encode()
 	var fwdBody []byte
 	if r.Method == http.MethodPost {
 		fwdBody = []byte("{}")
@@ -1586,6 +1596,13 @@ func (h *Hub) handleHubSlashCommands(w http.ResponseWriter, r *http.Request, loc
 			}
 			if existing.Description == "" && opt.Description != "" {
 				existing.Description = opt.Description
+			}
+			if opt.TranslatedDescription != "" {
+				if existing.TranslatedDescription == "" ||
+					(requestedTargetLang != "" && !strings.EqualFold(existing.TranslatedLang, requestedTargetLang) && strings.EqualFold(opt.TranslatedLang, requestedTargetLang)) {
+					existing.TranslatedDescription = opt.TranslatedDescription
+					existing.TranslatedLang = opt.TranslatedLang
+				}
 			}
 			if existing.Icon == "" && opt.Icon != "" {
 				existing.Icon = opt.Icon

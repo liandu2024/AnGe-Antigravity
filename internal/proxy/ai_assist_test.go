@@ -762,9 +762,10 @@ func TestLiveTextNeedsTranslation_MixedLanguageAndLocales(t *testing.T) {
 		// Paths & empty
 		{"/Users/demo/Projects/antigravity-mobile", "zh-Hans", false},
 		{"", "zh-Hans", false},
-		// English target -> never translate
+		// English target -> skip already-English (even with small CJK proper noun), translate non-English
 		{"Update iOS layout, trackpad cursor, and HUD", "en", false},
-		{"更新 iOS 布局", "en-US", false},
+		{"Install to 九仔 and restart mgy", "en", false},
+		{"更新 iOS 布局", "en-US", true},
 		// Japanese target
 		{"Update Android layout", "ja", true},
 		{"Androidレイアウトを更新", "ja", false},

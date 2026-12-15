@@ -58,6 +58,8 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 			return "等待新消息", true
 		case "ja":
 			return "投稿を待機中", true
+		case "ko":
+			return "새 메시지 대기 중", true
 		case "tr":
 			return "Yeni mesaj bekleniyor", true
 		}
@@ -74,6 +76,8 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 			return "查看协作板", true
 		case "ja":
 			return "ボードを確認中", true
+		case "ko":
+			return "협업 보드 읽는 중", true
 		case "tr":
 			return "Pano okunuyor", true
 		}
@@ -87,6 +91,8 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 			return "发送协作板消息", true
 		case "ja":
 			return "ボードに投稿中", true
+		case "ko":
+			return "협업 보드에 게시 중", true
 		case "tr":
 			return "Panoya yazılıyor", true
 		}
@@ -100,6 +106,8 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 			return "正在回复…", true
 		case "ja":
 			return "返信中…", true
+		case "ko":
+			return "답변 중…", true
 		case "tr":
 			return "Yanıtlanıyor…", true
 		}
@@ -111,13 +119,14 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 		zhHans string
 		zhHant string
 		ja     string
+		ko     string
 		tr     string
 	}
 	for _, pm := range []prefixMap{
-		{prefix: "Read ", zhHans: "读取 ", zhHant: "讀取 ", ja: "読み込み: ", tr: "Okunuyor: "},
-		{prefix: "Edit ", zhHans: "编辑 ", zhHant: "編輯 ", ja: "編集: ", tr: "Düzenleniyor: "},
-		{prefix: "Write ", zhHans: "写入 ", zhHant: "寫入 ", ja: "書き込み: ", tr: "Yazılıyor: "},
-		{prefix: "Search ", zhHans: "搜索 ", zhHant: "搜尋 ", ja: "検索: ", tr: "Aranıyor: "},
+		{prefix: "Read ", zhHans: "读取 ", zhHant: "讀取 ", ja: "読み込み: ", ko: "읽기: ", tr: "Okunuyor: "},
+		{prefix: "Edit ", zhHans: "编辑 ", zhHant: "編輯 ", ja: "編集: ", ko: "편집: ", tr: "Düzenleniyor: "},
+		{prefix: "Write ", zhHans: "写入 ", zhHant: "寫入 ", ja: "書き込み: ", ko: "쓰기: ", tr: "Yazılıyor: "},
+		{prefix: "Search ", zhHans: "搜索 ", zhHant: "搜尋 ", ja: "検索: ", ko: "검색: ", tr: "Aranıyor: "},
 	} {
 		if strings.HasPrefix(t, pm.prefix) {
 			rest := strings.TrimSpace(strings.TrimPrefix(t, pm.prefix))
@@ -132,6 +141,8 @@ func translateSwarmToolActivityFast(raw, targetLang string, preserveGenericWait 
 				return pm.zhHans + rest, true
 			case "ja":
 				return pm.ja + rest, true
+			case "ko":
+				return pm.ko + rest, true
 			case "tr":
 				return pm.tr + rest, true
 			}
@@ -172,7 +183,14 @@ func swarmTextNeedsTranslation(raw, targetLang string) bool {
 
 	switch baseLang {
 	case "en":
-		return false
+		nonLatin := c.han + c.kana + c.hangul + c.cyrillic + c.arabic + c.thai + c.hebrew
+		if nonLatin == 0 {
+			return false
+		}
+		if c.latin > 0 && nonLatin*4 < (c.latin+nonLatin) {
+			return false
+		}
+		return true
 	case "zh":
 		if c.kana >= 1 || c.hangul >= 2 || c.cyrillic >= 3 || c.arabic >= 3 || c.thai >= 3 || c.hebrew >= 3 {
 			return true
@@ -242,7 +260,7 @@ func buildSwarmBatchTranslatePrompt(items []string, targetLang, targetLangName s
 	rawJSON, _ := json.Marshal(arr)
 	return fmt.Sprintf(`You are a precise UI translator for a multi-agent Swarm collaboration dashboard. Translate EVERY item in the Input JSON into concise, natural %s (%s).
 Rules:
-- You MUST translate all non-%s prose words into %s. Do NOT leave English titles, goals, workstreams, or status lines untranslated.
+- You MUST translate all non-%s prose words into %s. Do NOT leave source-language titles, goals, workstreams, or status lines untranslated.
 - Keep code identifiers, filenames, @agent-names, CLI flags, API/RPC names, model names, product/platform names, and acronyms verbatim (e.g. iOS, Android, Web, UX, ETag, FCM, API, RPC, Git, Xcode, Docker, Markdown, @coordinator).
 - Only return an item unchanged if it is ALREADY written in %s.
 - Keep each translation clean and natural for a mobile dashboard card (no numbering, no bullet prefix, no surrounding quotes).

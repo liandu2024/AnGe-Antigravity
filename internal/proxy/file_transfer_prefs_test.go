@@ -84,19 +84,30 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 		}
 	}
 
-	// 3b. Verify patchDesktopFileLimits also matches Antigravity's newer String(...) concat + newline error_blocked_msg format
-	// and injects zero-RAM direct media streaming fast-path (__mgyResolveDirectMediaUrl).
-	concatSnippet := "if(g&&g.size>k)return{type:\"error\",error:\"File exceeds the \"+String(k/1048576)+\"MB display limit (\"+String(Math.ceil(g.size/\n1048576))+\"MB), so it can't be opened or downloaded here.\"};"
+	// 3b. Verify patchDesktopFileLimits also matches Antigravity's newer String(...) concat + newline error_blocked_msg format,
+	// newer stat_preview_limit (with intermediate iC() var & `;` reassignment), and header menu download (trigger_header_direct_download).
+	concatSnippet := strings.Join([]string{
+		`let h,k=iC(a.toString(),d),l=Feb.test(a.path.split("#")[0].split("?")[0]);d=l?209715200:20971520;try{h=g(await f(b.stat(k,{...c,maxContentBytes:l?0:20971520})))}catch(m){}`,
+		"if(h&&h.size>d)return{type:\"error\",error:\"File exceeds the \"+String(d/1048576)+\"MB display limit (\"+\nString(Math.ceil(h.size/1048576))+\"MB), so it can't be opened or downloaded here.\"};",
+		"if(K&&K.type===\"exists\"&&I){var Ga=\nNC(GC(I));if(K.data.kind===\"text\")Ha(await Ca(q.downloadText(K.data.contents,Ga)));else{var La=Ha(await Ca(fetch(K.data.blobUrl)));}}",
+	}, "\n")
 	patchedConcat := string(patchDesktopFileLimits([]byte(concatSnippet)))
 	for _, want := range []string{
-		"window.__mgyPreviewBlockedMsg(g.size,k)",
+		"let h,k=iC(a.toString(),d),l=Feb.test(a.path.split(\"#\")[0].split(\"?\")[0]);d=window.__mgyPreviewLimitBytes",
+		";let _mgyStatMax=Math.min(d,20971520);try{h=g(await f(b.stat(k,{...c,maxContentBytes:l?0:_mgyStatMax})))}",
+		"window.__mgyPreviewBlockedMsg(h.size,d)",
 		"mgyDownloadUri:a.toString()",
-		"mgyFileSize:g.size",
-		"window.__mgyResolveDirectMediaUrl(a,c?.conversationId,g)",
+		"mgyFileSize:h.size",
+		"window.__mgyResolveDirectMediaUrl(a,c?.conversationId,h)",
+		"if(window.__mgyTriggerDirectDownload&&window.__mgyTriggerDirectDownload(I,void 0,K?.version?.size))return;",
 	} {
 		if !strings.Contains(patchedConcat, want) {
-			t.Fatalf("expected %q in patched String(...) concat error_blocked_msg, got:\n%s", want, patchedConcat)
+			t.Fatalf("expected %q in patched newer upstream bundle, got:\n%s", want, patchedConcat)
 		}
+	}
+	// Strict idempotency on second pass
+	if again := string(patchDesktopFileLimits([]byte(patchedConcat))); again != patchedConcat {
+		t.Fatalf("patchDesktopFileLimits is not idempotent:\nfirst:  %s\nsecond: %s", patchedConcat, again)
 	}
 
 	// 4. Verify HandleFileRaw ?download=1 forces attachment disposition & X-File-Size
@@ -239,6 +250,7 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   if (maxPreviewMB != null) store.set("mgy_max_preview_mb", String(maxPreviewMB));
   if (maxDownloadMB != null) store.set("mgy_max_download_mb", String(maxDownloadMB));
   const headUrls = [];
+  const clickedAnchors = [];
   const sandbox = {
     console, Date, Math, Number, String, Boolean, Array, Object, Map, Set, RegExp, Error, URL, URLSearchParams,
     setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
@@ -273,7 +285,20 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
       querySelector: () => null,
       querySelectorAll: () => [],
       addEventListener() {},
-      createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {}, style: {}, classList: { add() {}, remove() {}, toggle() {} } }),
+      createElement: (tag) => {
+        const el = {
+          tagName: String(tag || "").toUpperCase(),
+          attrs: {},
+          setAttribute(k, v) { this.attrs[k] = v; },
+          appendChild() {},
+          addEventListener() {},
+          click() { clickedAnchors.push(this); },
+          remove() {},
+          style: {},
+          classList: { add() {}, remove() {}, toggle() {} },
+        };
+        return el;
+      },
     },
     fetch: async (url, init) => {
       if (init && init.method === "HEAD") {
@@ -289,6 +314,7 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   return {
     win: sandbox.window,
     headUrls,
+    clickedAnchors,
     normalBytes: sandbox.window.__mgyPreviewLimitBytes(false),
     mediaBytes: sandbox.window.__mgyPreviewLimitBytes(true),
   };
@@ -356,6 +382,20 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   const zipUri = { scheme: "file", authority: "", path: "/tmp/release.zip", toString: () => "file:///tmp/release.zip" };
   const zipUrl = await dLocal.win.__mgyResolveDirectMediaUrl(zipUri, "conv-1", { size: 900 * 1048576, mtime: 99 });
   assert.ok(zipUrl && zipUrl.includes("release.zip"), "archive binary should resolve via zero-RAM direct URL");
+
+  // 7. __mgyTriggerDirectDownload handles local file:/// (including %23 literal '#' & Windows drive) and falls back cleanly (false) on remote/virtual schemes
+  assert.strictEqual(dLocal.win.__mgyTriggerDirectDownload("vscode-remote://ssh-remote+box/tmp/release.zip", "conv-1", 1024), false);
+  assert.strictEqual(dLocal.win.__mgyTriggerDirectDownload("blob:https://example.com/uuid", "conv-1", 1024), false);
+  assert.strictEqual(dLocal.win.__mgyTriggerDirectDownload("untitled:Untitled-1", "conv-1", 1024), false);
+  assert.strictEqual(dLocal.clickedAnchors.length, 0);
+  assert.strictEqual(dLocal.win.__mgyTriggerDirectDownload("file:///tmp/Report%20%231.zip#L1", "conv-1", 1024), true);
+  assert.strictEqual(dLocal.clickedAnchors.length, 1);
+  assert.ok(dLocal.clickedAnchors[0].href.startsWith("/api/v1/files/raw?") && dLocal.clickedAnchors[0].href.includes("download=1"));
+  assert.ok(dLocal.clickedAnchors[0].href.includes("Report+%231.zip") || dLocal.clickedAnchors[0].href.includes("Report%20%231.zip"), "literal %23 must not be truncated");
+  assert.strictEqual(dLocal.clickedAnchors[0].attrs.download, "");
+  assert.strictEqual(dLocal.win.__mgyTriggerDirectDownload("file:///C:/Users/demo/release.zip", "conv-1", 1024), true);
+  assert.strictEqual(dLocal.clickedAnchors.length, 2);
+  assert.ok(dLocal.clickedAnchors[1].href.includes("%2FC%3A%2FUsers%2Fdemo%2Frelease.zip"));
 
   process.stdout.write("OK");
 })().catch((e) => { console.error(e); process.exit(1); });

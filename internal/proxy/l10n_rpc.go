@@ -28,7 +28,7 @@ import (
 // Only the quota summary is translated. GetUserStatus / GetCascadeModelConfigData feed the
 // workbench's userStatus state (account menu, model selector, auth redirect); rewriting
 // them broke the account button and the Models page, so they are passed through verbatim.
-var l10nRPCSuffixes = []string{"/RetrieveUserQuotaSummary"}
+var l10nRPCSuffixes = []string{"/RetrieveUserQuotaSummary", "/GetUserQuotaSummary"}
 
 // l10nDisabled reports whether the MGY_L10N_DISABLE kill switch covers part ("rpc" or
 // "bundle"); the value "all" (or any other non-empty value) disables both.

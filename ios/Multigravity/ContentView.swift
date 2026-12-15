@@ -1,0 +1,281 @@
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var store: GatewayStore
+    @Binding var showHostManager: Bool
+    @Binding var showQRScanner: Bool
+
+    @State private var webTheme: WebThemeUpdate?
+    @State private var loadProgress: Double = 0
+    @State private var isLoading = false
+    @State private var loadError: String?
+    @State private var didAttemptAutoFallback = false
+    @State private var showQRPhotoPicker = false
+    @State private var qrDelivery: WebQRDelivery?
+    @State private var scanErrorAlert: String?
+
+    private var effectiveColorScheme: ColorScheme? {
+        guard let webTheme else { return nil }
+        return webTheme.isDark ? .dark : .light
+    }
+
+    private var backdropColor: Color {
+        if let hex = webTheme?.backgroundHex, let parsed = Color(hex: hex) {
+            return parsed
+        }
+        if webTheme?.isDark == true {
+            return Color(red: 0.055, green: 0.059, blue: 0.071)
+        }
+        return Color(red: 0.98, green: 0.98, blue: 0.98)
+    }
+
+    var body: some View {
+        ZStack {
+            backdropColor.ignoresSafeArea()
+
+            if let launchURL = store.buildLaunchURL() {
+                DesktopWorkbenchWebView(
+                    url: launchURL,
+                    reloadToken: store.reloadToken,
+                    allowedHosts: store.currentAllowedHosts,
+                    qrDelivery: qrDelivery,
+                    onThemeChanged: { update in
+                        webTheme = update
+                    },
+                    onProgressChanged: { progress in
+                        loadProgress = progress
+                    },
+                    onLoadingChanged: { loading in
+                        isLoading = loading
+                        if loading {
+                            loadError = nil
+                        }
+                    },
+                    onLoadFailed: { message in
+                        if !didAttemptAutoFallback, let fallback = store.nextFallbackEndpoint() {
+                            didAttemptAutoFallback = true
+                            store.switchEndpoint(to: fallback)
+                        } else {
+                            loadError = message
+                        }
+                    },
+                    onOpenHostManager: {
+                        showHostManager = true
+                    },
+                    onOpenQRScanner: {
+                        showQRScanner = true
+                    },
+                    onPickQRPhoto: {
+                        showQRPhotoPicker = true
+                    },
+                    onPairCodeConsumed: {
+                        store.pendingPairCode = nil
+                    }
+                )
+                .ignoresSafeArea(.container)
+                .onChange(of: store.reloadToken) { _, _ in
+                    loadError = nil
+                }
+                .onChange(of: store.activeProfileID) { _, _ in
+                    didAttemptAutoFallback = false
+                    loadError = nil
+                }
+
+                if isLoading && loadProgress > 0 && loadProgress < 0.98 {
+                    VStack(spacing: 0) {
+                        GeometryReader { geo in
+                            Rectangle()
+                                .fill(Color(red: 0.059, green: 0.463, blue: 0.431))
+                                .frame(width: geo.size.width * max(0.08, loadProgress), height: 2)
+                                .animation(.easeOut(duration: 0.2), value: loadProgress)
+                        }
+                        .frame(height: 2)
+                        Spacer()
+                    }
+                }
+
+                if let loadError {
+                    offlineOverlay(message: loadError)
+                }
+            } else {
+                GatewaySetupView(
+                    store: store,
+                    isModal: false,
+                    onOpenScanner: { showQRScanner = true },
+                    onPickQRPhoto: { showQRPhotoPicker = true },
+                    onDismiss: nil
+                )
+            }
+        }
+        .preferredColorScheme(effectiveColorScheme)
+        .sheet(isPresented: $showHostManager) {
+            GatewaySetupView(
+                store: store,
+                isModal: true,
+                onOpenScanner: {
+                    showHostManager = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showQRScanner = true
+                    }
+                },
+                onPickQRPhoto: {
+                    showHostManager = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showQRPhotoPicker = true
+                    }
+                },
+                onDismiss: { showHostManager = false }
+            )
+            .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showQRScanner) {
+            QRScannerSheet { scanned in
+                handleScannedQR(scanned)
+            }
+        }
+        .sheet(isPresented: $showQRPhotoPicker) {
+            QRPhotoPickerSheet { result in
+                switch result {
+                case .success(let scanned):
+                    handleScannedQR(scanned)
+                case .failure(let error):
+                    let msg = error.localizedDescription
+                    if store.activeProfile != nil {
+                        qrDelivery = WebQRDelivery(code: nil, errorMessage: msg)
+                    } else {
+                        scanErrorAlert = msg
+                    }
+                }
+            }
+        }
+        .alert("二维码识别", isPresented: Binding(
+            get: { scanErrorAlert != nil },
+            set: { if !$0 { scanErrorAlert = nil } }
+        )) {
+            Button("确定", role: .cancel) { scanErrorAlert = nil }
+        } message: {
+            Text(scanErrorAlert ?? "")
+        }
+    }
+
+    private func handleScannedQR(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if let parsed = PairingLinkParser.parse(trimmed) {
+            let scannedHost = URL(string: parsed.primaryURL)?.host?.lowercased()
+            let currentHosts = store.currentAllowedHosts
+            if store.activeProfile != nil, let scannedHost, currentHosts.contains(scannedHost) {
+                qrDelivery = WebQRDelivery(code: trimmed, errorMessage: nil)
+                return
+            }
+            didAttemptAutoFallback = false
+            loadError = nil
+            store.connect(parsed: parsed)
+        } else if store.activeProfile != nil {
+            // Bare pairing code scanned while already on a gateway pairing page.
+            qrDelivery = WebQRDelivery(code: trimmed, errorMessage: nil)
+        } else {
+            scanErrorAlert = "无法识别该配对二维码，请扫描电脑端 agy pair 生成的二维码"
+        }
+    }
+
+    private func offlineOverlay(message: String) -> some View {
+        let isDark = webTheme?.isDark ?? false
+        let cardBg = isDark ? Color(red: 0.082, green: 0.09, blue: 0.11) : Color.white
+        let border = isDark ? Color.white.opacity(0.1) : Color(red: 0.894, green: 0.894, blue: 0.906)
+        let titleColor = isDark ? Color(red: 0.957, green: 0.957, blue: 0.961) : Color(red: 0.094, green: 0.094, blue: 0.106)
+        let subColor = isDark ? Color(red: 0.631, green: 0.631, blue: 0.667) : Color(red: 0.322, green: 0.322, blue: 0.357)
+        let teal = isDark ? Color(red: 0.176, green: 0.831, blue: 0.749) : Color(red: 0.059, green: 0.463, blue: 0.431)
+
+        return ZStack {
+            backdropColor.opacity(0.96).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(subColor)
+
+                VStack(spacing: 6) {
+                    Text("无法连接到桌面网关")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(titleColor)
+                    if let currentURL = store.currentBaseURLString {
+                        Text(currentURL)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(subColor)
+                    }
+                    Text(message)
+                        .font(.system(size: 13))
+                        .foregroundStyle(subColor)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 2)
+                }
+
+                VStack(spacing: 10) {
+                    Button {
+                        didAttemptAutoFallback = false
+                        loadError = nil
+                        store.triggerReload()
+                    } label: {
+                        Text("重新连接")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(teal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    if let fallback = store.nextFallbackEndpoint() {
+                        Button {
+                            loadError = nil
+                            store.switchEndpoint(to: fallback)
+                        } label: {
+                            Text("切换备用地址")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(titleColor)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 42)
+                                .background(cardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        showHostManager = true
+                    } label: {
+                        Text("切换主机 / 重新扫码")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(subColor)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .padding(24)
+            .frame(maxWidth: 340)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(border, lineWidth: 1))
+            .padding(.horizontal, 24)
+        }
+    }
+}
+
+private extension Color {
+    init?(hex: String) {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else {
+            return nil
+        }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b)
+    }
+}

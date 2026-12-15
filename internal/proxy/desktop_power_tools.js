@@ -42,7 +42,17 @@
     fullscreen: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9V5.75A.75.75 0 0 1 5.75 5H9"/><path d="M15 5h3.25a.75.75 0 0 1 .75.75V9"/><path d="M19 15v3.25a.75.75 0 0 1-.75.75H15"/><path d="M9 19H5.75a.75.75 0 0 1-.75-.75V15"/></svg>`,
     fullscreenExit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v3.25a.75.75 0 0 1-.75.75H5"/><path d="M19 9h-3.25a.75.75 0 0 1-.75-.75V5"/><path d="M15 19v-3.25a.75.75 0 0 1 .75-.75H19"/><path d="M5 15h3.25a.75.75 0 0 1 .75.75V19"/></svg>`,
     mic: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`,
-    attach: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`
+    attach: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
+    play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7Z"/></svg>`,
+    pause: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+    memory: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M8 7h8"/><path d="M8 11h6"/></svg>`,
+    archive: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>`,
+    bot: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>`,
+    plug: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`,
+    shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+    pulse: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+    plus: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
+    trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`
   };
 
   const T = IS_EN ? {
@@ -60,6 +70,8 @@
     workingStatus: "Working...",
     attachedCount: (n) => `${n} Attached`,
     recordAudio: "Record audio",
+    playAnim: "Play animation",
+    pauseAnim: "Pause animation",
     toolsUnit: (n) => `${n} tools`,
     noTurns: "No turns yet",
     ctxTitle: "Context Window & Token Usage",
@@ -180,6 +192,8 @@
     workingStatus: "Çalışıyor...",
     attachedCount: (n) => `${n} Ek`,
     recordAudio: "Ses kaydet",
+    playAnim: "Animasyonu oynat",
+    pauseAnim: "Animasyonu duraklat",
     toolsUnit: (n) => `${n} araç`,
     noTurns: "Henüz tur yok",
     ctxTitle: "Bağlam Penceresi ve Token Kullanımı",
@@ -300,6 +314,8 @@
     workingStatus: "作業中...",
     attachedCount: (n) => `${n} 件添付`,
     recordAudio: "音声を録音",
+    playAnim: "アニメーションを再生",
+    pauseAnim: "アニメーションを一時停止",
     toolsUnit: (n) => `ツール ${n}`,
     noTurns: "まだターンがありません",
     ctxTitle: "コンテキストとトークン詳細",
@@ -420,6 +436,8 @@
     workingStatus: "工作中...",
     attachedCount: (n) => `${n} 個附件`,
     recordAudio: "錄製音訊",
+    playAnim: "播放動畫",
+    pauseAnim: "暫停動畫",
     toolsUnit: (n) => `${n} 次工具`,
     noTurns: "暫無對話輪次",
     ctxTitle: "上下文視窗與 Token 明細",
@@ -540,6 +558,8 @@
     workingStatus: "工作中...",
     attachedCount: (n) => `${n} 个附件`,
     recordAudio: "录制音频",
+    playAnim: "播放动画",
+    pauseAnim: "暂停动画",
     toolsUnit: (n) => `${n} 次工具`,
     noTurns: "暂无对话轮次",
     ctxTitle: "上下文窗口与 Token 明细",
@@ -1444,6 +1464,73 @@
         background: var(--secondary, var(--mgy-surface-active));
       }
 
+      /* Animated image (GIF / animated WebP / APNG) click-to-play overlay — paused on frame 0 by default */
+      .mgy-anim-toggle-btn {
+        position: absolute;
+        z-index: 25;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(15, 23, 42, 0.72);
+        color: #ffffff;
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+        cursor: pointer;
+        outline: none;
+        user-select: none;
+        -webkit-user-select: none;
+        transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, opacity 150ms ease;
+      }
+      .mgy-anim-toggle-btn.is-paused {
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 48px;
+        height: 48px;
+        padding: 0;
+        border-radius: 9999px;
+      }
+      .mgy-anim-toggle-btn.is-paused svg {
+        margin-left: 2px;
+      }
+      .mgy-anim-toggle-btn.is-playing {
+        right: 12px;
+        bottom: 12px;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 9999px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+        opacity: 0.82;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .mgy-anim-toggle-btn.is-paused:hover {
+          background: rgba(15, 23, 42, 0.88);
+          transform: translate(-50%, -50%) scale(1.06);
+        }
+        .mgy-anim-toggle-btn.is-playing:hover {
+          background: rgba(15, 23, 42, 0.88);
+          opacity: 1;
+        }
+      }
+      .mgy-anim-toggle-btn.is-paused:active {
+        transform: translate(-50%, -50%) scale(0.96);
+      }
+      .mgy-anim-toggle-btn.is-playing:active {
+        transform: scale(0.96);
+      }
+      .mgy-anim-toggle-btn:focus-visible {
+        box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(15, 23, 42, 0.85);
+      }
+      .mgy-svg-inline-paused,
+      .mgy-svg-inline-paused * {
+        animation-play-state: paused !important;
+      }
+
       /* Composer footer context indicator — matches native agy-composer-footer controls with zero layout shift */
       @keyframes mgyCtxPulse {
         0%, 100% { opacity: 0.34; }
@@ -1939,6 +2026,253 @@
       }
       .mgy-ctx-compact-btn:active:not(:disabled) {
         transform: scale(0.985);
+      }
+      .mgy-ctx-cache-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--mgy-surface-card);
+        border: 1px solid var(--mgy-line);
+        font-size: var(--mgy-fs-sm);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .mgy-ctx-cache-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: calc(30px * var(--app-font-scale, 1));
+        padding: 4px 10px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid color-mix(in srgb, var(--mgy-accent) 42%, var(--mgy-line));
+        background: var(--mgy-accent-soft);
+        color: var(--mgy-accent);
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 140ms var(--mgy-ease), border-color 140ms var(--mgy-ease), transform 120ms var(--mgy-spring);
+      }
+      .mgy-ctx-cache-btn:hover:not(:disabled) {
+        border-color: var(--mgy-accent);
+        background: color-mix(in srgb, var(--mgy-accent) 18%, transparent);
+      }
+      .mgy-ctx-cache-btn:active:not(:disabled) {
+        transform: scale(0.98);
+      }
+      .mgy-ctx-cache-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .mgy-v240-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .mgy-v240-seg-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--border, var(--mgy-border));
+        background: var(--mgy-surface-hover);
+      }
+      .mgy-v240-seg-btn {
+        border: none;
+        background: transparent;
+        color: var(--mgy-ink-2);
+        font-family: inherit;
+        font-size: var(--mgy-fs-xs);
+        font-weight: 500;
+        padding: calc(4px * var(--app-font-scale, 1)) 10px;
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 2px));
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 140ms var(--mgy-ease), color 140ms var(--mgy-ease);
+      }
+      .mgy-v240-seg-btn:hover:not(.active) {
+        color: var(--mgy-ink);
+      }
+      .mgy-v240-seg-btn.active {
+        background: var(--background, var(--mgy-surface));
+        color: var(--mgy-ink);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+      .mgy-v240-input,
+      .mgy-v240-textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: calc(6px * var(--app-font-scale, 1)) 10px;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--background, var(--mgy-surface));
+        color: var(--mgy-ink);
+        font-family: inherit;
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.45;
+        outline: none;
+        transition: border-color 140ms var(--mgy-ease);
+      }
+      .mgy-v240-input:focus,
+      .mgy-v240-textarea:focus {
+        border-color: var(--mgy-accent);
+      }
+      .mgy-v240-textarea {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: var(--mgy-fs-xs);
+        line-height: 1.55;
+        min-height: 220px;
+        resize: vertical;
+        scrollbar-width: none !important;
+      }
+      .mgy-v240-textarea::-webkit-scrollbar {
+        display: none !important;
+      }
+      .mgy-v240-split {
+        display: grid;
+        grid-template-columns: minmax(210px, 38%) minmax(0, 1fr);
+        border: 1px solid var(--border, var(--mgy-border));
+        border-radius: var(--agy-radius-card, 19px);
+        overflow: hidden;
+        min-height: 360px;
+        background: transparent;
+      }
+      @media (max-width: 720px) {
+        .mgy-v240-split {
+          grid-template-columns: 1fr;
+        }
+        .mgy-v240-mem-list {
+          border-right: none !important;
+          border-bottom: 1px solid var(--border, var(--mgy-line));
+          max-height: 210px;
+        }
+      }
+      .mgy-v240-mem-list {
+        border-right: 1px solid var(--border, var(--mgy-line));
+        max-height: 440px;
+        overflow-y: auto;
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      .mgy-v240-mem-list::-webkit-scrollbar {
+        display: none !important;
+      }
+      .mgy-v240-mem-row {
+        width: 100%;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 10px 12px;
+        border: none;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+        background: transparent;
+        color: var(--mgy-ink);
+        text-align: left;
+        cursor: pointer;
+        font-family: inherit;
+        transition: background-color 120ms var(--mgy-ease);
+      }
+      .mgy-v240-mem-row:last-child {
+        border-bottom: none;
+      }
+      .mgy-v240-mem-row:hover:not(.active) {
+        background: var(--mgy-surface-hover);
+      }
+      .mgy-v240-mem-row.active {
+        background: var(--mgy-accent-soft);
+      }
+      .mgy-v240-mem-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px;
+        min-width: 0;
+      }
+      .mgy-v240-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: var(--mgy-fs-xs);
+        color: var(--mgy-ink-3);
+        word-break: break-all;
+      }
+      .mgy-v240-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: var(--agy-radius-field, 18px);
+        font-size: var(--mgy-fs-2xs, 11px);
+        font-weight: 500;
+        background: var(--mgy-surface-hover);
+        color: var(--mgy-ink-2);
+        border: 1px solid var(--border, var(--mgy-line));
+        white-space: nowrap;
+      }
+      .mgy-v240-badge.micro {
+        border-radius: var(--agy-radius-micro, 8px);
+        padding: 1px 6px;
+      }
+      .mgy-v240-badge.ok {
+        background: var(--mgy-green-soft);
+        color: var(--mgy-green-text);
+        border-color: color-mix(in srgb, var(--mgy-green) 28%, transparent);
+      }
+      .mgy-v240-badge.warn {
+        background: color-mix(in srgb, var(--mgy-orange) 12%, transparent);
+        color: var(--mgy-orange-text);
+        border-color: color-mix(in srgb, var(--mgy-orange) 28%, transparent);
+      }
+      .mgy-v240-badge.err {
+        background: var(--mgy-red-soft);
+        color: var(--mgy-red-text);
+        border-color: color-mix(in srgb, var(--mgy-red) 28%, transparent);
+      }
+      .mgy-v240-badge.accent {
+        background: var(--mgy-accent-soft);
+        color: var(--mgy-accent);
+        border-color: color-mix(in srgb, var(--mgy-accent) 30%, transparent);
+      }
+      .mgy-v240-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+        min-height: calc(44px * var(--app-font-scale, 1));
+        box-sizing: border-box;
+      }
+      .mgy-v240-row:last-child {
+        border-bottom: none;
+      }
+      .mgy-v240-avail-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-v240-avail-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: var(--mgy-fs-xs);
+      }
+      .mgy-v240-empty {
+        padding: 28px 16px;
+        text-align: center;
+        color: var(--mgy-ink-3);
+        font-size: var(--mgy-fs-sm);
+        line-height: 1.5;
       }
       .mgy-ghost-sm {
         display: inline-flex;
@@ -3447,6 +3781,11 @@
     hasRunningSubagents: false,
     title: "",
     turnOutline: [],
+    totalSteps: 0,
+    chapterGroups: [],
+    chaptersSig: "",
+    chaptersFetching: false,
+    chaptersAbortCtrl: null,
     contextMeter: null,
     suggestedResponses: [],
     dismissedSugKey: "",
@@ -3464,8 +3803,103 @@
     outlineFilter: "",
     fetching: false,
     lastFetchedAt: 0,
-    etag: ""
+    etag: "",
+    cachePingBusy: false,
+    cachePingResult: null,
+    cachePingError: "",
+    cacheAutoKeepAlive: false,
+    cacheAutoPingCount: 0,
+    cacheAutoMaxPings: 6,
+    cacheAutoForCid: "",
+    cacheAutoTimer: null
   };
+
+  function stopPromptCacheAutoKeepAlive() {
+    if (sessionState.cacheAutoTimer) {
+      clearInterval(sessionState.cacheAutoTimer);
+      sessionState.cacheAutoTimer = null;
+    }
+    sessionState.cacheAutoKeepAlive = false;
+    sessionState.cacheAutoPingCount = 0;
+    sessionState.cacheAutoForCid = "";
+  }
+
+  async function triggerPromptCachePing(isAuto) {
+    const cid = getActiveCascadeId();
+    if (!cid || sessionState.cachePingBusy) return false;
+    sessionState.cachePingBusy = true;
+    sessionState.cachePingError = "";
+    renderContextPopover();
+    try {
+      const res = await fetch("/gateway/prompt-cache/ping", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cascadeId: cid })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data && data.unsupported) {
+        sessionState.cachePingError = IS_EN ? "Requires Antigravity 2.40.0+" : (IS_JA ? "Antigravity 2.40.0+ が必要" : "需要 Antigravity 2.40.0+");
+        stopPromptCacheAutoKeepAlive();
+        return false;
+      }
+      if (res.status === 429 || (data && data.rateLimited)) {
+        const sec = Math.max(1, Math.ceil(Number((data && data.retryAfterMs) || 5000) / 1000));
+        sessionState.cachePingError = IS_EN ? `Cooldown: retry in ${sec}s` : (IS_JA ? `${sec}秒後に再試行してください` : `冷却中，请 ${sec} 秒后再试`);
+        return false;
+      }
+      if (!res.ok || !data || !data.ok) {
+        sessionState.cachePingError = (data && (data.error || data.message)) || (IS_EN ? "Keep-alive failed" : "缓存保活失败");
+        return false;
+      }
+      sessionState.cachePingResult = Object.assign({ cascadeId: cid }, data);
+      if (isAuto) {
+        sessionState.cacheAutoPingCount++;
+        if (sessionState.cacheAutoPingCount >= sessionState.cacheAutoMaxPings) {
+          if (sessionState.cacheAutoTimer) {
+            clearInterval(sessionState.cacheAutoTimer);
+            sessionState.cacheAutoTimer = null;
+          }
+          sessionState.cacheAutoKeepAlive = false;
+        }
+      }
+      return true;
+    } catch (_) {
+      sessionState.cachePingError = IS_EN ? "Network error" : "网络请求失败";
+      return false;
+    } finally {
+      sessionState.cachePingBusy = false;
+      renderContextPopover();
+    }
+  }
+
+  function setPromptCacheAutoKeepAlive(enabled) {
+    const cid = getActiveCascadeId();
+    if (!enabled || !cid) {
+      stopPromptCacheAutoKeepAlive();
+      renderContextPopover();
+      return;
+    }
+    stopPromptCacheAutoKeepAlive();
+    sessionState.cacheAutoKeepAlive = true;
+    sessionState.cacheAutoForCid = cid;
+    sessionState.cacheAutoPingCount = 0;
+    sessionState.cacheAutoTimer = setInterval(() => {
+      const curCid = getActiveCascadeId();
+      if (!sessionState.cacheAutoKeepAlive || !curCid || curCid !== sessionState.cacheAutoForCid) {
+        stopPromptCacheAutoKeepAlive();
+        return;
+      }
+      if (document.hidden || sessionState.hasRunningTasks) return;
+      if (sessionState.cacheAutoPingCount >= sessionState.cacheAutoMaxPings) {
+        stopPromptCacheAutoKeepAlive();
+        renderContextPopover();
+        return;
+      }
+      triggerPromptCachePing(true);
+    }, 240000);
+    renderContextPopover();
+  }
 
   async function fetchActiveSessionMeta(force) {
     const cid = getActiveCascadeId();
@@ -3477,6 +3911,9 @@
         sessionState.hasRunningTasks = false;
         sessionState.hasRunningSubagents = false;
         sessionState.turnOutline = [];
+        sessionState.totalSteps = 0;
+        sessionState.chapterGroups = [];
+        sessionState.chaptersSig = "";
         sessionState.contextMeter = null;
         sessionState.suggestedResponses = [];
         sessionState.outlineOpen = false;
@@ -3493,6 +3930,14 @@
       sessionState.hasRunningTasks = false;
       sessionState.hasRunningSubagents = false;
       sessionState.turnOutline = [];
+      sessionState.totalSteps = 0;
+      sessionState.chapterGroups = [];
+      sessionState.chaptersSig = "";
+      if (sessionState.chaptersAbortCtrl) {
+        try { sessionState.chaptersAbortCtrl.abort(); } catch (_) {}
+        sessionState.chaptersAbortCtrl = null;
+        sessionState.chaptersFetching = false;
+      }
       sessionState.contextMeter = null;
       sessionState.suggestedResponses = [];
       sessionState.ctxPopoverOpen = false;
@@ -3556,11 +4001,13 @@
       sessionState.hasRunningSubagents = Boolean(data.hasRunningSubagents);
       sessionState.title = data.title || "";
       sessionState.turnOutline = Array.isArray(data.turnOutline) ? data.turnOutline : [];
+      sessionState.totalSteps = Number(data.totalSteps || 0);
       sessionState.contextMeter = data.contextMeter || null;
       sessionState.suggestedResponses = Array.isArray(data.suggestedResponses) ? data.suggestedResponses : [];
       updateVisibleTurnFromDOM();
       syncConversationWidgets();
       if (sessionState.outlineOpen) {
+        fetchOutlineChapters(false);
         renderOutlinePopover();
       }
       if (sessionState.ctxPopoverOpen) {
@@ -4425,6 +4872,90 @@
     return el;
   }
 
+  function computeOutlineChapterRanges(turns, totalSteps) {
+    if (!Array.isArray(turns) || turns.length < 2) return [];
+    const groupSize = turns.length <= 6 ? 2 : (turns.length <= 16 ? 3 : Math.ceil(turns.length / 8));
+    const ranges = [];
+    for (let i = 0; i < turns.length; i += groupSize) {
+      const first = turns[i];
+      const lastIdx = Math.min(turns.length - 1, i + groupSize - 1);
+      const last = turns[lastIdx];
+      const start = Math.max(0, Number(first.startStepIndex || 0));
+      let end = 0;
+      if (lastIdx + 1 < turns.length) {
+        end = Number(turns[lastIdx + 1].startStepIndex || 0);
+      }
+      if (end <= start) {
+        const lastEnd = Number(last.endStepIndex || last.startStepIndex || start) + 1;
+        end = Math.max(totalSteps || 0, lastEnd);
+      }
+      if (end > start) {
+        ranges.push({ startStepIndex: start, endStepIndexExclusive: end });
+      }
+      if (ranges.length >= 16) break;
+    }
+    return ranges;
+  }
+
+  async function fetchOutlineChapters(force) {
+    const cid = sessionState.cascadeId;
+    const turns = sessionState.turnOutline;
+    if (!cid || !Array.isArray(turns) || turns.length < 2) return;
+    const aiPrefs = (typeof window.__MGY_GET_AI_PREFS__ === "function" ? window.__MGY_GET_AI_PREFS__() : null) || {};
+    const targetLang = (typeof window.__MGY_GET_AI_TARGET_LANG__ === "function" ? window.__MGY_GET_AI_TARGET_LANG__() : "") || "";
+    const sig = `${cid}:${sessionState.totalSteps}:${turns.length}:${targetLang}:${aiPrefs.chapterTitleTranslateEnabled ? 1 : 0}`;
+    if (!force && sessionState.chaptersSig === sig) return;
+    if (sessionState.chaptersFetching && !force) return;
+    const ranges = computeOutlineChapterRanges(turns, sessionState.totalSteps);
+    if (!ranges.length) return;
+    if (sessionState.chaptersAbortCtrl) {
+      try { sessionState.chaptersAbortCtrl.abort(); } catch (_) {}
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    sessionState.chaptersAbortCtrl = ctrl;
+    sessionState.chaptersFetching = true;
+    sessionState.chaptersSig = sig;
+    try {
+      const payload = { cascadeId: cid, ranges };
+      if (targetLang) payload.targetLang = targetLang;
+      const res = await fetch("/gateway/cascade/chapters", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!res.ok || sessionState.cascadeId !== cid) return;
+      const data = await res.json();
+      if (sessionState.cascadeId !== cid || sessionState.chaptersSig !== sig) return;
+      sessionState.chapterGroups = Array.isArray(data && data.chapters) ? data.chapters.filter((c) => c && c.title) : [];
+      if (sessionState.outlineOpen) {
+        renderOutlinePopover();
+      }
+    } catch (_) {
+      if (sessionState.chaptersSig === sig && !sessionState.chapterGroups.length) {
+        sessionState.chaptersSig = "";
+      }
+    } finally {
+      if (sessionState.chaptersAbortCtrl === ctrl) {
+        sessionState.chaptersAbortCtrl = null;
+        sessionState.chaptersFetching = false;
+      }
+    }
+  }
+
+  window.addEventListener("mgy-ai-prefs-updated", () => {
+    sessionState.chaptersSig = "";
+    sessionState.chapterGroups = [];
+    sessionState.etag = "";
+    if (sessionState.outlineOpen) {
+      fetchOutlineChapters(true);
+    }
+    if (sessionState.cascadeId) {
+      fetchActiveSessionMeta(true);
+    }
+  });
+
   function renderOutlinePopover() {
     ensureStyles();
     ensureCornerRadiusVars();
@@ -4512,15 +5043,56 @@
       filterInp.value = sessionState.outlineFilter || "";
     }
 
+    if (sessionState.turnOutline.length >= 2) {
+      fetchOutlineChapters(false);
+    }
+
     const q = (sessionState.outlineFilter || "").trim().toLowerCase();
     const qNum = q.replace(/^#/, "");
+    const chapters = Array.isArray(sessionState.chapterGroups) ? sessionState.chapterGroups : [];
+    const findChapterForTurn = (t) => {
+      if (!chapters.length) return null;
+      const s = Number(t.startStepIndex || 0);
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
+        if (s >= Number(ch.startStepIndex || 0) && s < Number(ch.endStepIndexExclusive || 0)) {
+          return ch;
+        }
+      }
+      return null;
+    };
     const filtered = q
-      ? turns.filter((t) => String(t.promptSummary || "").toLowerCase().includes(q) || String(t.turnIndex) === qNum)
+      ? turns.filter((t) => {
+          const ch = findChapterForTurn(t);
+          return (
+            String(t.promptSummary || "").toLowerCase().includes(q) ||
+            String(t.turnIndex) === qNum ||
+            (ch && String(ch.title || "").toLowerCase().includes(q))
+          );
+        })
       : turns;
 
     let listHtml = "";
     if (!filtered.length) {
       listHtml = `<div style="color:var(--mgy-ink-3);font-size:var(--mgy-fs-sm);padding:18px;text-align:center;">${esc(T.noTurns)}</div>`;
+    } else if (chapters.length > 0) {
+      let lastChapKey = "";
+      const parts = [];
+      for (let i = 0; i < filtered.length; i++) {
+        const t = filtered[i];
+        const ch = findChapterForTurn(t);
+        const chapKey = ch ? `${ch.startStepIndex}:${ch.endStepIndexExclusive}` : "";
+        if (ch && chapKey !== lastChapKey) {
+          lastChapKey = chapKey;
+          parts.push(
+            `<div class="mgy-outline-chapter-hdr" style="font-size:11px;font-weight:600;color:var(--mgy-ink-3);padding:${parts.length ? "8px" : "2px"} 6px 2px;letter-spacing:0.01em;display:flex;align-items:center;gap:6px;">` +
+            `<span style="width:5px;height:5px;border-radius:999px;background:var(--mgy-accent,#0f766e);opacity:0.7;flex-shrink:0;"></span>` +
+            `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(ch.title)}</span></div>`
+          );
+        }
+        parts.push(renderTurnRowHtml(t));
+      }
+      listHtml = parts.join("");
     } else {
       listHtml = filtered.map(renderTurnRowHtml).join("");
     }
@@ -4736,6 +5308,25 @@
     const mainCostStr = cm.mainSessionCostUsd > 0 ? ` · $${Number(cm.mainSessionCostUsd).toFixed(3)}` : "";
     const subCostStr = cm.subagentCostUsd > 0 ? ` · $${Number(cm.subagentCostUsd).toFixed(3)}` : "";
     const isCompacting = sessionState.compactingCid && sessionState.compactingCid === getActiveCascadeId();
+    const activeCid = getActiveCascadeId();
+    if (sessionState.cacheAutoForCid && sessionState.cacheAutoForCid !== activeCid) {
+      stopPromptCacheAutoKeepAlive();
+    }
+    const lastPing = sessionState.cachePingResult && sessionState.cachePingResult.cascadeId === activeCid ? sessionState.cachePingResult : null;
+    const pingTitle = IS_EN ? "Prompt Cache Keep-Alive" : (IS_JA ? "Prompt キャッシュ保温" : (IS_ZH_HANT ? "Prompt 快取保活" : "Prompt 缓存保活"));
+    const pingBtnLbl = sessionState.cachePingBusy
+      ? (IS_EN ? "Warming…" : (IS_JA ? "保温中…" : "保活中…"))
+      : (IS_EN ? "Keep Warm" : (IS_JA ? "キャッシュ保温" : (IS_ZH_HANT ? "保活快取" : "保活缓存")));
+    const autoLbl = IS_EN
+      ? `Auto keep-alive (${sessionState.cacheAutoPingCount}/${sessionState.cacheAutoMaxPings})`
+      : (IS_JA
+        ? `自動保温 (${sessionState.cacheAutoPingCount}/${sessionState.cacheAutoMaxPings})`
+        : `自动保活（${sessionState.cacheAutoPingCount}/${sessionState.cacheAutoMaxPings} 次）`);
+    const pingStatusText = lastPing
+      ? `${IS_EN ? "Read" : "已读"} ${fmtTok(lastPing.cacheReadTokens || 0)} · ${IS_EN ? "Write" : "写入"} ${fmtTok(lastPing.cacheWriteTokens || 0)}`
+      : (cm.cacheReadTokens > 0
+        ? `${IS_EN ? "Cached" : "当前缓存"} ${fmtTok(cm.cacheReadTokens)}`
+        : (IS_EN ? "Warm idle context cache" : "空闲时可主动保活前缀缓存"));
 
     pop.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">
@@ -4794,6 +5385,20 @@
           `).join("")}
         </div>
       ` : ""}
+      <div class="mgy-ctx-cache-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="font-weight:600;color:var(--mgy-ink);display:inline-flex;align-items:center;gap:6px;">${ICONS.pulse}<span>${esc(pingTitle)}</span></span>
+          <span class="mgy-v240-badge ${lastPing ? "ok" : ""}">${esc(lastPing ? (IS_EN ? "Warmed" : "已保活") : (sessionState.cacheAutoKeepAlive ? (IS_EN ? "Auto" : "守护中") : (IS_EN ? "Idle" : "空闲")))}</span>
+        </div>
+        <div style="font-size:var(--mgy-fs-xs);color:${sessionState.cachePingError ? "var(--mgy-red-text)" : "var(--mgy-ink-2)"};">${esc(sessionState.cachePingError || pingStatusText)}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button data-ctx-cache-ping type="button" class="mgy-ctx-cache-btn" ${sessionState.cachePingBusy ? "disabled" : ""}>${ICONS.pulse}<span>${esc(pingBtnLbl)}</span></button>
+          <div style="display:inline-flex;align-items:center;gap:6px;font-size:var(--mgy-fs-xs);color:var(--mgy-ink-2);">
+            <span>${esc(autoLbl)}</span>
+            <button type="button" role="switch" aria-checked="${sessionState.cacheAutoKeepAlive ? "true" : "false"}" class="mgy-switch" data-ctx-cache-auto="1"><span class="mgy-switch-thumb"></span></button>
+          </div>
+        </div>
+      </div>
       <button data-ctx-compact type="button" class="mgy-ctx-compact-btn" ${isCompacting ? "disabled" : ""}>
         ${ICONS.compress}<span>${esc(isCompacting ? T.compactSending : T.compactBtn)}</span>
       </button>
@@ -4815,6 +5420,23 @@
       renderComposerContextButton();
       renderContextPopover();
     });
+    const pingBtn = pop.querySelector("[data-ctx-cache-ping]");
+    if (pingBtn) {
+      pingBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        triggerPromptCachePing(false);
+      });
+    }
+    const autoSw = pop.querySelector("[data-ctx-cache-auto]");
+    if (autoSw) {
+      autoSw.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const nextVal = autoSw.getAttribute("aria-checked") !== "true";
+        setPromptCacheAutoKeepAlive(nextVal);
+      });
+    }
     pop.querySelector("[data-ctx-compact]").addEventListener("click", async (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -5790,25 +6412,32 @@
   function buildGatewayRawDownloadUrl(rawUri, convId) {
     let clean = String(rawUri || "").trim();
     if (!clean) return "";
+    // Only intercept local filesystem URIs (file:///) or plain local paths (POSIX / Windows drive);
+    // reject remote/virtual schemes (vscode-remote://, ssh://, blob:, data:, untitled:, http(s):) so upstream downloadBlob handles them.
+    const isFileTripleSlash = /^file:\/\/\//i.test(clean);
+    const isWinDrivePath = /^[a-z]:(?:[\\/]|$)/i.test(clean);
+    if (!isFileTripleSlash && !isWinDrivePath && /^[a-z][a-z0-9+.-]*:/i.test(clean)) {
+      return "";
+    }
+    // Strip raw URL fragment/query BEFORE percent-decoding so filenames containing %23 ('#') or %3F ('?') stay intact.
+    clean = clean.split("#")[0].split("?")[0];
     try {
-      if (clean.startsWith("file://")) {
+      if (isFileTripleSlash) {
         clean = decodeURIComponent(clean.slice(7));
-      } else if (/^[a-z0-9+.-]+:\/\//i.test(clean) && !clean.startsWith("http://") && !clean.startsWith("https://")) {
-        const u = new URL(clean);
-        clean = decodeURIComponent(u.pathname || "");
       }
     } catch (_) {}
-    clean = clean.split("#")[0].split("?")[0];
     if (!clean) return "";
     const params = new URLSearchParams();
     params.set("uri", clean);
-    const cid = convId || getActiveCascadeId() || "";
+    const cid = (typeof convId === "string" ? convId.trim() : "") || getActiveCascadeId() || "";
     if (cid) params.set("cascade_id", cid);
     params.set("download", "1");
     return `/api/v1/files/raw?${params.toString()}`;
   }
 
   window.__mgyTriggerDirectDownload = function(rawUri, convId, knownSizeBytes) {
+    const dlUrl = buildGatewayRawDownloadUrl(rawUri, convId);
+    if (!dlUrl) return false;
     const sizeBytes = Number(knownSizeBytes) || 0;
     const maxDlMB = Number(fileLimitPrefs.maxDownloadMB) || 0;
     const onRelay = isRelayOriginDesktop();
@@ -5828,10 +6457,9 @@
       showInAppToast("error", T.notifErrorTitle, T.downloadBlockedMsg(sizeMB, maxDlMB), "");
       return true;
     }
-    const dlUrl = buildGatewayRawDownloadUrl(rawUri, convId);
-    if (!dlUrl) return false;
     const a = document.createElement("a");
     a.href = dlUrl;
+    a.setAttribute("download", "");
     a.rel = "noopener";
     a.style.display = "none";
     document.body.appendChild(a);
@@ -5878,7 +6506,7 @@
   // ---- Feature 3: Unified AnGe-Gravity Control Center (Accounts, Tokens, AI, System) ----
 
   const cockpitState = {
-    tab: "accounts", // "accounts" | "tokens" | "ai" | "ai_logs" | "system"
+    tab: "accounts", // "accounts" | "tokens" | "ai" | "memories" | "ai_logs" | "remote_agents" | "remote_plugins" | "appearance" | "projects_archive" | "system"
     quotas: null,
     autoSwitch: null,
     tokenHistory: null,
@@ -5892,6 +6520,69 @@
     pendingPrefsPatches: 0,
     syncPillTimer: null,
     loadedTabs: Object.create(null),
+    memories: {
+      loading: false,
+      items: [],
+      nativeEnabled: false,
+      nativeScopes: [],
+      memoryRoot: "",
+      scopeFilter: "all",
+      query: "",
+      selectedId: "",
+      creating: false,
+      draftTitle: "",
+      draftScope: "user",
+      draftPath: "",
+      draftContent: "",
+      draftSource: "native",
+      draftEtag: "",
+      saving: false,
+      deleting: false,
+      confirmDeleteId: "",
+      confirmClearScope: "",
+      conflictMsg: "",
+      error: ""
+    },
+    projectsArchive: {
+      loading: false,
+      items: [],
+      busyId: "",
+      showArchived: true,
+      error: ""
+    },
+    remoteAgents: {
+      loading: false,
+      supported: true,
+      agents: [],
+      unreadStates: [],
+      invitations: [],
+      explicitMembershipEnabled: false,
+      busyKey: "",
+      presenceAgentId: "",
+      presenceSessionId: "",
+      presenceData: null,
+      avatarPrompt: "",
+      avatarColor: "#0F766E",
+      avatarIcons: [],
+      quotaAgentId: "",
+      quotaReason: "",
+      quotaResult: null,
+      cancelAgentId: "",
+      cancelSessionId: "",
+      cancelMessageId: "",
+      error: ""
+    },
+    remotePlugins: {
+      loading: false,
+      supported: true,
+      plugins: [],
+      sessionValid: false,
+      sessionError: "",
+      userScope: "",
+      busyKey: "",
+      tokenCheckMap: Object.create(null),
+      error: ""
+    },
     maskEmail: (() => {
       try { return localStorage.getItem("mgy_cockpit_mask_email") === "1"; } catch (_) { return false; }
     })()
@@ -6081,6 +6772,26 @@
       if (!cockpitState.loadedTabs.tokens) {
         cockpitState.loadedTabs.tokens = true;
         loadTokenHistory(false);
+      }
+    } else if (tab === "memories") {
+      if (!cockpitState.loadedTabs.memories) {
+        cockpitState.loadedTabs.memories = true;
+        loadV240Memories(false);
+      }
+    } else if (tab === "projects_archive") {
+      if (!cockpitState.loadedTabs.projects_archive) {
+        cockpitState.loadedTabs.projects_archive = true;
+        loadV240ProjectsArchive(false);
+      }
+    } else if (tab === "remote_agents") {
+      if (!cockpitState.loadedTabs.remote_agents) {
+        cockpitState.loadedTabs.remote_agents = true;
+        loadV240RemoteAgents(false);
+      }
+    } else if (tab === "remote_plugins") {
+      if (!cockpitState.loadedTabs.remote_plugins) {
+        cockpitState.loadedTabs.remote_plugins = true;
+        loadV240RemotePlugins(false);
       }
     } else if (tab === "system") {
       if (!cockpitState.loadedTabs.system) {
@@ -6668,9 +7379,9 @@
     closeCustomSelectPopover();
     hideGlobalTooltip();
     if (initialTab) {
-      const aliasMap = { notif: "system", roaming: "system", sync: "system", quota: "accounts", history: "tokens", logs: "ai_logs" };
+      const aliasMap = { notif: "system", roaming: "system", sync: "system", quota: "accounts", history: "tokens", logs: "ai_logs", memory: "memories", projects: "projects_archive", agents: "remote_agents", plugins: "remote_plugins" };
       const resolved = aliasMap[initialTab] || initialTab;
-      const validTabs = new Set(["accounts", "tokens", "ai", "ai_logs", "system"]);
+      const validTabs = new Set(["accounts", "tokens", "ai", "memories", "ai_logs", "remote_agents", "remote_plugins", "appearance", "projects_archive", "system"]);
       cockpitState.tab = validTabs.has(resolved) ? resolved : "accounts";
     }
     cockpitState.confirmSwitchId = "";
@@ -6737,6 +7448,1048 @@
         }).join("")}
       </div>
     `;
+  }
+
+  function renderModelAvailabilitiesRow(acc) {
+    const list = Array.isArray(acc && acc.model_availabilities) ? acc.model_availabilities.filter((m) => m && m.model_id) : [];
+    if (!list.length) return "";
+    const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+    const secLbl = pick("模型可用状态（2.40）", "模型可用狀態（2.40）", "Model Availability (2.40)", "モデル利用可否 (2.40)", "Model Kullanılabilirliği (2.40)");
+    return `
+      <div class="mgy-v240-avail-list">
+        <div style="font-size:var(--mgy-fs-xs);font-weight:600;color:var(--mgy-ink-2);">${esc(secLbl)}</div>
+        ${list.map((m) => {
+          const st = String(m.state || "").toUpperCase();
+          const isOk = st.includes("AVAILABLE") && !st.includes("UNAVAILABLE");
+          const isBad = st.includes("UNAVAILABLE") || st.includes("DENIED") || st.includes("BLOCKED");
+          const cls = isOk ? "ok" : (isBad ? "err" : "warn");
+          const stLbl = isOk
+            ? pick("可用", "可用", "Available", "利用可能", "Kullanılabilir")
+            : (isBad
+              ? pick("不可用", "不可用", "Unavailable", "利用不可", "Kullanılamaz")
+              : pick("受限", "受限", "Restricted", "制限あり", "Kısıtlı"));
+          return `
+            <div class="mgy-v240-avail-item">
+              <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+                <span class="mgy-v240-mono" style="color:var(--mgy-ink);font-weight:500;">${esc(m.model_id)}</span>
+                ${m.explanation ? `<span style="color:var(--mgy-ink-3);line-height:1.35;">${esc(m.explanation)}</span>` : ""}
+              </div>
+              <span class="mgy-v240-badge ${cls}">${esc(stLbl)}</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  // ---- Antigravity 2.40.0 Native Memories, Project Archive, Remote Agents & Remote Plugins ----
+
+  function syncSelectedMemoryDraft(item) {
+    const st = cockpitState.memories;
+    if (!item) {
+      st.selectedId = "";
+      st.draftTitle = "";
+      st.draftScope = "user";
+      st.draftPath = "";
+      st.draftContent = "";
+      st.draftSource = st.nativeEnabled ? "native" : "local";
+      st.draftEtag = "";
+      st.conflictMsg = "";
+      return;
+    }
+    st.creating = false;
+    st.selectedId = item.id || "";
+    st.draftTitle = item.title || "";
+    st.draftScope = item.scope || "user";
+    st.draftPath = item.path || "";
+    st.draftContent = item.content || "";
+    st.draftSource = item.source || "local";
+    st.draftEtag = item.etag || "";
+    st.conflictMsg = "";
+    st.confirmDeleteId = "";
+  }
+
+  async function loadV240Memories(forceRefreshSelected) {
+    const st = cockpitState.memories;
+    if (st.loading) return;
+    st.loading = true;
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "memories" && !st.items.length) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const res = await fetch("/gateway/memories", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      st.items = Array.isArray(data.items) ? data.items : [];
+      st.nativeEnabled = !!data.nativeEnabled;
+      st.nativeScopes = Array.isArray(data.nativeScopes) ? data.nativeScopes : [];
+      st.memoryRoot = String(data.memoryRoot || "");
+      const existing = st.items.find((it) => it && it.id === st.selectedId);
+      if (existing) {
+        if (forceRefreshSelected || !st.creating) syncSelectedMemoryDraft(existing);
+      } else if (!st.creating && st.items.length) {
+        syncSelectedMemoryDraft(st.items[0]);
+      } else if (!st.items.length) {
+        syncSelectedMemoryDraft(null);
+      }
+    } catch (e) {
+      st.error = String((e && e.message) || e || "加载失败");
+    } finally {
+      st.loading = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "memories") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function refreshSelectedNativeMemory() {
+    const st = cockpitState.memories;
+    if (st.draftSource !== "native" || !st.draftPath) return;
+    try {
+      const qs = new URLSearchParams({ action: "get", scope: st.draftScope || "", path: st.draftPath });
+      const res = await fetch("/gateway/memories?" + qs.toString(), { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.ok && data.item) {
+        const idx = st.items.findIndex((x) => x.id === data.item.id || (x.source === "native" && x.scope === data.item.scope && x.path === data.item.path));
+        if (idx >= 0) st.items[idx] = data.item;
+        syncSelectedMemoryDraft(data.item);
+        flashCockpitSyncPill(IS_EN ? "Refreshed" : "已刷新最新版本", false);
+        const modal = getLiveCockpitModal();
+        if (modal && cockpitState.tab === "memories") renderCockpitBody(modal, { resetScroll: false });
+      }
+    } catch (_) {}
+  }
+
+  async function saveV240Memory() {
+    const st = cockpitState.memories;
+    if (st.saving) return;
+    st.saving = true;
+    st.conflictMsg = "";
+    st.error = "";
+    const modal0 = getLiveCockpitModal();
+    if (modal0 && cockpitState.tab === "memories") renderCockpitBody(modal0, { resetScroll: false });
+    try {
+      const payload = {
+        action: "upsert",
+        source: st.draftSource || (st.nativeEnabled ? "native" : "local"),
+        scope: st.draftScope || "user",
+        path: st.draftPath || "",
+        title: st.draftTitle || "",
+        content: st.draftContent || "",
+        expectedEtag: st.draftEtag || ""
+      };
+      const res = await fetch("/gateway/memories", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 || res.status === 412 || /etag|conflict|precondition/i.test(String((data && data.error) || ""))) {
+        st.conflictMsg = IS_EN
+          ? "ETag conflict: this memory changed upstream. Refresh to merge latest content."
+          : "ETag 版本冲突：该记忆已在其他端更新，请先刷新最新版本后再保存。";
+        flashCockpitSyncPill(IS_EN ? "ETag conflict" : "ETag 冲突", true);
+        return;
+      }
+      if (!res.ok || (data && data.ok === false)) {
+        throw new Error((data && (data.error || data.message)) || ("HTTP " + res.status));
+      }
+      st.creating = false;
+      if (data && data.item) {
+        st.selectedId = data.item.id || st.selectedId;
+      }
+      await loadV240Memories(true);
+      flashCockpitSyncPill(IS_EN ? "Saved" : "记忆已保存", false);
+    } catch (e) {
+      st.error = String((e && e.message) || e || "保存失败");
+      flashCockpitSyncPill(IS_EN ? "Save failed" : "保存失败", true);
+    } finally {
+      st.saving = false;
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "memories") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  async function deleteV240Memory(item) {
+    const st = cockpitState.memories;
+    if (!item || st.deleting) return;
+    st.deleting = true;
+    st.error = "";
+    try {
+      const res = await fetch("/gateway/memories", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          source: item.source || "local",
+          scope: item.scope || "",
+          path: item.path || "",
+          expectedEtag: item.etag || ""
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (data && data.ok === false)) {
+        throw new Error((data && (data.error || data.message)) || ("HTTP " + res.status));
+      }
+      st.confirmDeleteId = "";
+      st.selectedId = "";
+      await loadV240Memories(true);
+      flashCockpitSyncPill(IS_EN ? "Deleted" : "已删除记忆", false);
+    } catch (e) {
+      st.error = String((e && e.message) || e || "删除失败");
+      flashCockpitSyncPill(IS_EN ? "Delete failed" : "删除失败", true);
+    } finally {
+      st.deleting = false;
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "memories") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  async function clearV240NativeScope(scope) {
+    const st = cockpitState.memories;
+    if (!scope || st.deleting) return;
+    st.deleting = true;
+    st.error = "";
+    try {
+      const res = await fetch("/gateway/memories", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear_scope", source: "native", scope: scope })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (data && data.ok === false)) {
+        throw new Error((data && (data.error || data.message)) || ("HTTP " + res.status));
+      }
+      st.confirmClearScope = "";
+      st.selectedId = "";
+      await loadV240Memories(true);
+      const cnt = Number((data && data.deletedCount) || 0);
+      flashCockpitSyncPill(IS_EN ? `Cleared ${cnt}` : `已清空 ${cnt} 条记忆`, false);
+    } catch (e) {
+      st.error = String((e && e.message) || e || "清空失败");
+      flashCockpitSyncPill(IS_EN ? "Clear failed" : "清空失败", true);
+    } finally {
+      st.deleting = false;
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "memories") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  async function loadV240ProjectsArchive() {
+    const st = cockpitState.projectsArchive;
+    if (st.loading) return;
+    st.loading = true;
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "projects_archive" && !st.items.length) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const res = await fetch("/gateway/projects", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      st.items = Array.isArray(data.projects) ? data.projects : (Array.isArray(data) ? data : []);
+    } catch (e) {
+      st.error = String((e && e.message) || e || "加载项目列表失败");
+    } finally {
+      st.loading = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "projects_archive") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function toggleV240ProjectArchive(projectId, archived) {
+    const st = cockpitState.projectsArchive;
+    if (!projectId || st.busyId) return;
+    st.busyId = projectId;
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0 && cockpitState.tab === "projects_archive") renderCockpitBody(m0, { resetScroll: false });
+    try {
+      const res = await fetch("/gateway/projects/archive", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: projectId, archived: !!archived })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data && data.unsupported) {
+        st.error = data.message || (IS_EN ? "Requires Antigravity 2.40.0+" : "需要 Antigravity 2.40.0+");
+        flashCockpitSyncPill(IS_EN ? "Unsupported" : "版本不支持", true);
+        return;
+      }
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && (data.error || data.message)) || ("HTTP " + res.status));
+      }
+      st.items = st.items.map((p) => (p && p.id === projectId ? Object.assign({}, p, { archived: !!archived }) : p));
+      flashCockpitSyncPill(archived ? (IS_EN ? "Project archived" : "项目已归档") : (IS_EN ? "Project restored" : "项目已恢复"), false);
+    } catch (e) {
+      st.error = String((e && e.message) || e || "操作失败");
+      flashCockpitSyncPill(IS_EN ? "Failed" : "操作失败", true);
+    } finally {
+      st.busyId = "";
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "projects_archive") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  async function loadV240RemoteAgents() {
+    const st = cockpitState.remoteAgents;
+    if (st.loading) return;
+    st.loading = true;
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "remote_agents" && !st.agents.length && !st.invitations.length) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const res = await fetch("/gateway/remote-agents", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      st.supported = data.supported !== false;
+      st.agents = Array.isArray(data.agents) ? data.agents : [];
+      st.unreadStates = Array.isArray(data.unreadStates) ? data.unreadStates : [];
+      st.invitations = Array.isArray(data.invitations) ? data.invitations : [];
+      st.explicitMembershipEnabled = !!data.explicitMembershipEnabled;
+    } catch (e) {
+      st.error = String((e && e.message) || e || "加载远程智能体失败");
+    } finally {
+      st.loading = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "remote_agents") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function postV240RemoteAgentAction(payload, busyKey, okMsg) {
+    const st = cockpitState.remoteAgents;
+    if (st.busyKey) return null;
+    st.busyKey = busyKey || "op";
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0 && cockpitState.tab === "remote_agents") renderCockpitBody(m0, { resetScroll: false });
+    try {
+      const res = await fetch("/gateway/remote-agents", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.error || data.message)) || (data && data.unsupported ? "当前版本不支持" : ("HTTP " + res.status)));
+      }
+      if (okMsg) flashCockpitSyncPill(okMsg, false);
+      return data;
+    } catch (e) {
+      st.error = String((e && e.message) || e || "操作失败");
+      flashCockpitSyncPill(IS_EN ? "Action failed" : "操作失败", true);
+      return null;
+    } finally {
+      st.busyKey = "";
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "remote_agents") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  async function loadV240RemotePlugins() {
+    const st = cockpitState.remotePlugins;
+    if (st.loading) return;
+    st.loading = true;
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0) {
+      updateCockpitChrome(m0);
+      if (cockpitState.tab === "remote_plugins" && !st.plugins.length) renderCockpitBody(m0, { resetScroll: false });
+    }
+    try {
+      const qs = st.userScope ? ("?userScope=" + encodeURIComponent(st.userScope)) : "";
+      const res = await fetch("/gateway/remote-plugins" + qs, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      st.supported = data.supported !== false;
+      st.plugins = Array.isArray(data.plugins) ? data.plugins : [];
+      st.sessionValid = !!data.sessionValid;
+      st.sessionError = String(data.sessionError || "");
+    } catch (e) {
+      st.error = String((e && e.message) || e || "加载远程插件失败");
+    } finally {
+      st.loading = false;
+      const modal = getLiveCockpitModal();
+      if (modal) {
+        updateCockpitChrome(modal);
+        if (cockpitState.tab === "remote_plugins") renderCockpitBody(modal, { resetScroll: false });
+      }
+    }
+  }
+
+  async function postV240RemotePluginAction(payload, busyKey, okMsg) {
+    const st = cockpitState.remotePlugins;
+    if (st.busyKey) return null;
+    st.busyKey = busyKey || "op";
+    st.error = "";
+    const m0 = getLiveCockpitModal();
+    if (m0 && cockpitState.tab === "remote_plugins") renderCockpitBody(m0, { resetScroll: false });
+    try {
+      const res = await fetch("/gateway/remote-plugins", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok === false) {
+        throw new Error((data && (data.error || data.message)) || (data && data.unsupported ? "当前版本不支持" : ("HTTP " + res.status)));
+      }
+      if (okMsg) flashCockpitSyncPill(okMsg, false);
+      return data;
+    } catch (e) {
+      st.error = String((e && e.message) || e || "操作失败");
+      flashCockpitSyncPill(IS_EN ? "Action failed" : "操作失败", true);
+      return null;
+    } finally {
+      st.busyKey = "";
+      const modal = getLiveCockpitModal();
+      if (modal && cockpitState.tab === "remote_plugins") renderCockpitBody(modal, { resetScroll: false });
+    }
+  }
+
+  function filterV240Memories(st) {
+    const q = String(st.query || "").trim().toLowerCase();
+    const sf = String(st.scopeFilter || "all");
+    return (Array.isArray(st.items) ? st.items : []).filter((it) => {
+      if (!it) return false;
+      const scope = String(it.scope || "").toLowerCase();
+      const src = String(it.source || "local").toLowerCase();
+      if (sf === "user" && !(src === "native" && scope !== "workspace")) return false;
+      if (sf === "workspace" && scope !== "workspace") return false;
+      if (sf === "rules" && src === "native") return false;
+      if (q) {
+        const hay = `${it.title || ""} ${it.path || ""} ${it.description || ""} ${it.content || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderV240MemoriesTabHtml(pick) {
+    const st = cockpitState.memories;
+    if (st.loading && !st.items.length) return renderLoadingSkeletonHtml("accounts");
+    const filtered = filterV240Memories(st);
+    const activeItem = !st.creating ? (filtered.find((x) => x.id === st.selectedId) || st.items.find((x) => x.id === st.selectedId) || null) : null;
+    const scopes = [
+      { id: "all", label: pick("全部", "全部", "All", "すべて", "Tümü") },
+      { id: "user", label: pick("用户记忆", "使用者記憶", "User Memory", "ユーザー記憶", "Kullanıcı Belleği") },
+      { id: "workspace", label: pick("工作区记忆", "工作區記憶", "Workspace", "ワークスペース", "Çalışma Alanı") },
+      { id: "rules", label: pick("全局规则", "全域規則", "Rules", "ルール", "Kurallar") }
+    ];
+    const clearTargetScope = st.scopeFilter === "workspace" ? "workspace" : (st.nativeScopes[0] || "user");
+    const isConfirmingClear = st.confirmClearScope && st.confirmClearScope === clearTargetScope;
+
+    return `
+      <div class="mgy-v240-toolbar">
+        <div class="mgy-v240-seg-group" role="tablist">
+          ${scopes.map((sc) => `
+            <button type="button" role="tab" aria-selected="${st.scopeFilter === sc.id ? "true" : "false"}" data-mem-scope="${esc(sc.id)}" class="mgy-v240-seg-btn${st.scopeFilter === sc.id ? " active" : ""}">${esc(sc.label)}</button>
+          `).join("")}
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input type="search" data-mem-search class="mgy-v240-input" style="width:180px;" placeholder="${esc(pick("搜索路径或内容…", "搜尋路徑或內容…", "Search memories…", "パスや内容を検索…", "Belleklerde ara…"))}" value="${esc(st.query || "")}" />
+          <button type="button" data-mem-new class="mgy-sc-btn sm">${ICONS.plus}<span>${esc(pick("新建记忆", "新增記憶", "New Memory", "新規記憶", "Yeni Bellek"))}</span></button>
+          ${st.nativeEnabled ? (isConfirmingClear ? `
+            <button type="button" data-mem-clear-confirm="${esc(clearTargetScope)}" class="mgy-sc-btn danger sm" ${st.deleting ? "disabled" : ""}>${esc(pick("确认清空", "確認清空", "Confirm Clear", "消去を確定", "Temizlemeyi Onayla"))}</button>
+            <button type="button" data-mem-clear-cancel class="mgy-sc-btn sm">${esc(pick("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>
+          ` : `
+            <button type="button" data-mem-clear-ask="${esc(clearTargetScope)}" class="mgy-sc-btn sm" data-mgy-tip="${esc(pick("清空当前作用域下的全部原生记忆", "清空目前作用域下的全部原生記憶", "Clear all native memories in this scope", "このスコープのネイティブ記憶をすべて削除", "Bu kapsamdaki tüm yerel bellekleri temizle"))}">${ICONS.trash}<span>${esc(pick("清空作用域", "清空作用域", "Clear Scope", "スコープ消去", "Kapsamı Temizle"))}</span></button>
+          `) : ""}
+        </div>
+      </div>
+      ${st.memoryRoot ? `<div class="mgy-v240-mono" style="padding:0 4px;">${esc(pick("原生记忆根目录", "原生記憶根目錄", "Memory Root", "メモリルート", "Bellek Kökü"))}: ${esc(st.memoryRoot)}</div>` : ""}
+      ${st.error ? `<div class="mgy-sc-card mgy-sc-card-pad" style="border-color:var(--mgy-red);color:var(--mgy-red-text);font-size:var(--mgy-fs-xs);">${esc(st.error)}</div>` : ""}
+      <div class="mgy-v240-split">
+        <div class="mgy-v240-mem-list">
+          ${filtered.length ? filtered.map((it) => {
+            const isSel = !st.creating && it.id === st.selectedId;
+            const isNative = it.source === "native";
+            const scopeLbl = isNative ? (it.scope || "native") : (it.scope || it.source || "rule");
+            return `
+              <button type="button" data-mem-select="${esc(it.id)}" class="mgy-v240-mem-row${isSel ? " active" : ""}">
+                <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                  <span style="font-size:var(--mgy-fs-sm);font-weight:500;color:var(--mgy-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title || it.path || "Memory")}</span>
+                  <span class="mgy-v240-badge micro ${isNative ? "accent" : ""}">${esc(scopeLbl)}</span>
+                </div>
+                <span class="mgy-v240-mono" style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.path || "")}</span>
+                ${it.description ? `<span style="font-size:var(--mgy-fs-2xs, 11px);color:var(--mgy-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;">${esc(it.description)}</span>` : ""}
+              </button>
+            `;
+          }).join("") : `<div class="mgy-v240-empty">${esc(pick("当前筛选下暂无记忆或规则文件", "目前篩選下暫無記憶或規則檔案", "No memories or rules match the current filter.", "一致する記憶やルールがありません。", "Mevcut filtreyle eşleşen bellek veya kural yok."))}</div>`}
+        </div>
+        <div class="mgy-v240-mem-pane">
+          ${(st.creating || activeItem) ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="min-width:0;display:flex;flex-direction:column;gap:4px;">
+                <div style="font-weight:600;font-size:var(--mgy-fs-base);color:var(--mgy-ink);">${esc(st.creating ? pick("新建原生记忆", "新增原生記憶", "Create Memory", "記憶を新規作成", "Yeni Bellek Oluştur") : (activeItem.title || activeItem.path))}</div>
+                ${!st.creating && st.draftPath ? `<div class="mgy-v240-mono">${esc(st.draftPath)}</div>` : ""}
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${st.draftSource === "native" && st.draftEtag ? `<span class="mgy-v240-badge ok" data-mgy-tip="${esc("ETag: " + st.draftEtag)}">${ICONS.shield}<span>${esc(pick("ETag 校验已启用", "ETag 校驗已啟用", "ETag Protected", "ETag 保護有効", "ETag Korumalı"))}</span></span>` : ""}
+                ${!st.creating && st.draftSource === "native" ? `<button type="button" data-mem-get-fresh class="mgy-sc-btn sm" data-mgy-tip="${esc(pick("拉取上游最新内容与 ETag", "拉取上游最新內容與 ETag", "Fetch latest content & ETag", "最新内容と ETag を取得", "Son içerik ve ETag al"))}">${ICONS.refresh}</button>` : ""}
+              </div>
+            </div>
+            ${st.creating ? `
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <input type="text" data-mem-draft-title class="mgy-v240-input" placeholder="${esc(pick("记忆标题或文件名（如 style.md）", "記憶標題或檔名", "Title or path (e.g. style.md)", "タイトルまたはファイル名", "Başlık veya dosya adı"))}" value="${esc(st.draftTitle || "")}" />
+                <select data-mem-draft-scope class="mgy-sc-select">
+                  ${st.nativeEnabled ? `<option value="user"${st.draftScope === "user" ? " selected" : ""}>${esc(pick("原生 · 用户记忆", "原生 · 使用者記憶", "Native · User", "ネイティブ・ユーザー", "Yerel · Kullanıcı"))}</option>` : ""}
+                  <option value="workspace"${st.draftScope === "workspace" ? " selected" : ""}>${esc(pick("工作区记忆", "工作區記憶", "Workspace", "ワークスペース", "Çalışma Alanı"))}</option>
+                  <option value="global"${st.draftScope === "global" ? " selected" : ""}>${esc(pick("全局规则 (.agents/rules)", "全域規則 (.agents/rules)", "Global Rule", "グローバルルール", "Genel Kural"))}</option>
+                </select>
+              </div>
+            ` : ""}
+            ${st.conflictMsg ? `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:var(--agy-radius-field, 18px);background:var(--mgy-red-soft);color:var(--mgy-red-text);font-size:var(--mgy-fs-xs);">
+                <span>${esc(st.conflictMsg)}</span>
+                <button type="button" data-mem-get-fresh class="mgy-sc-btn sm">${esc(pick("刷新版本", "重新整理", "Reload Latest", "最新を読込", "Yenile"))}</button>
+              </div>
+            ` : ""}
+            <textarea data-mem-draft-content class="mgy-v240-textarea" placeholder="${esc(pick("输入 Markdown 格式的记忆或规则内容…", "輸入 Markdown 格式的記憶或規則內容…", "Write memory or rule instructions in Markdown…", "Markdown 形式で記憶やルールを入力…", "Markdown formatında bellek içeriği yazın…"))}" ${!st.creating && activeItem && activeItem.editable === false ? "readonly" : ""}>${esc(st.draftContent || "")}</textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:inline-flex;align-items:center;gap:6px;">
+                ${!st.creating && activeItem && activeItem.editable !== false ? (st.confirmDeleteId === activeItem.id ? `
+                  <button type="button" data-mem-del-confirm class="mgy-sc-btn danger sm" ${st.deleting ? "disabled" : ""}>${esc(pick("确认删除", "確認刪除", "Confirm Delete", "削除を確定", "Silmeyi Onayla"))}</button>
+                  <button type="button" data-mem-del-cancel class="mgy-sc-btn sm">${esc(pick("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>
+                ` : `
+                  <button type="button" data-mem-del-ask class="mgy-sc-btn sm">${ICONS.trash}<span>${esc(pick("删除", "刪除", "Delete", "削除", "Sil"))}</span></button>
+                `) : ""}
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:8px;">
+                ${st.creating ? `<button type="button" data-mem-create-cancel class="mgy-sc-btn sm">${esc(pick("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>` : ""}
+                ${(st.creating || (activeItem && activeItem.editable !== false)) ? `<button type="button" data-mem-save class="mgy-sc-btn primary sm" ${st.saving ? "disabled" : ""}>${esc(st.saving ? pick("保存中…", "儲存中…", "Saving…", "保存中…", "Kaydediliyor…") : pick("保存记忆", "儲存記憶", "Save Memory", "記憶を保存", "Belleği Kaydet"))}</button>` : `<span class="mgy-v240-badge">${esc(pick("只读规则", "唯讀規則", "Read-only", "読み取り専用", "Salt okunur"))}</span>`}
+              </div>
+            </div>
+          ` : `<div class="mgy-v240-empty">${esc(pick("从左侧选择一条记忆查看或编辑，或点击右上角新建。", "從左側選擇一條記憶檢視或編輯，或點擊右上角新增。", "Select a memory on the left to inspect or edit, or create a new one.", "左側から記憶を選択して編集するか、新規作成してください。", "Düzenlemek için soldan bir bellek seçin veya yeni oluşturun."))}</div>`}
+        </div>
+      </div>
+    `;
+  }
+
+  function bindV240MemoriesEvents(bodyEl, modal) {
+    const st = cockpitState.memories;
+    bodyEl.querySelectorAll("[data-mem-scope]").forEach((b) => {
+      b.addEventListener("click", () => {
+        st.scopeFilter = b.getAttribute("data-mem-scope") || "all";
+        st.confirmClearScope = "";
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    });
+    const searchEl = bodyEl.querySelector("[data-mem-search]");
+    if (searchEl) {
+      searchEl.addEventListener("input", () => {
+        st.query = searchEl.value;
+        renderCockpitBody(modal, { resetScroll: false });
+        const liveInput = modal.querySelector("[data-mem-search]");
+        if (liveInput) {
+          liveInput.focus();
+          liveInput.setSelectionRange(liveInput.value.length, liveInput.value.length);
+        }
+      });
+    }
+    const newBtn = bodyEl.querySelector("[data-mem-new]");
+    if (newBtn) {
+      newBtn.addEventListener("click", () => {
+        st.creating = true;
+        st.draftTitle = "";
+        st.draftPath = "";
+        st.draftContent = "";
+        st.draftScope = st.nativeEnabled ? "user" : "global";
+        st.draftSource = st.nativeEnabled ? "native" : "local";
+        st.draftEtag = "";
+        st.conflictMsg = "";
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    bodyEl.querySelectorAll("[data-mem-select]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-mem-select");
+        const found = st.items.find((x) => x && x.id === id);
+        if (found) {
+          syncSelectedMemoryDraft(found);
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    });
+    const titleEl = bodyEl.querySelector("[data-mem-draft-title]");
+    if (titleEl) {
+      titleEl.addEventListener("input", () => {
+        st.draftTitle = titleEl.value;
+        if (st.creating) st.draftPath = "";
+      });
+    }
+    const scopeSel = bodyEl.querySelector("[data-mem-draft-scope]");
+    if (scopeSel) {
+      scopeSel.addEventListener("change", () => {
+        st.draftScope = scopeSel.value;
+        st.draftSource = (st.nativeEnabled && (st.draftScope === "user" || st.draftScope === "workspace")) ? "native" : "local";
+      });
+    }
+    const contentEl = bodyEl.querySelector("[data-mem-draft-content]");
+    if (contentEl) {
+      contentEl.addEventListener("input", () => { st.draftContent = contentEl.value; });
+    }
+    const saveBtn = bodyEl.querySelector("[data-mem-save]");
+    if (saveBtn) saveBtn.addEventListener("click", () => saveV240Memory());
+    const cancelCreateBtn = bodyEl.querySelector("[data-mem-create-cancel]");
+    if (cancelCreateBtn) {
+      cancelCreateBtn.addEventListener("click", () => {
+        st.creating = false;
+        const fallback = st.items.find((x) => x && x.id === st.selectedId) || st.items[0] || null;
+        syncSelectedMemoryDraft(fallback);
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    bodyEl.querySelectorAll("[data-mem-get-fresh]").forEach((b) => {
+      b.addEventListener("click", () => refreshSelectedNativeMemory());
+    });
+    const delAsk = bodyEl.querySelector("[data-mem-del-ask]");
+    if (delAsk) {
+      delAsk.addEventListener("click", () => {
+        st.confirmDeleteId = st.selectedId;
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    const delCancel = bodyEl.querySelector("[data-mem-del-cancel]");
+    if (delCancel) {
+      delCancel.addEventListener("click", () => {
+        st.confirmDeleteId = "";
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    const delConfirm = bodyEl.querySelector("[data-mem-del-confirm]");
+    if (delConfirm) {
+      delConfirm.addEventListener("click", () => {
+        const cur = st.items.find((x) => x && x.id === st.selectedId);
+        if (cur) deleteV240Memory(cur);
+      });
+    }
+    const clearAsk = bodyEl.querySelector("[data-mem-clear-ask]");
+    if (clearAsk) {
+      clearAsk.addEventListener("click", () => {
+        st.confirmClearScope = clearAsk.getAttribute("data-mem-clear-ask") || "";
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    const clearCancel = bodyEl.querySelector("[data-mem-clear-cancel]");
+    if (clearCancel) {
+      clearCancel.addEventListener("click", () => {
+        st.confirmClearScope = "";
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    const clearConfirm = bodyEl.querySelector("[data-mem-clear-confirm]");
+    if (clearConfirm) {
+      clearConfirm.addEventListener("click", () => {
+        const sc = clearConfirm.getAttribute("data-mem-clear-confirm") || "";
+        if (sc) clearV240NativeScope(sc);
+      });
+    }
+  }
+
+  function renderV240ProjectsArchiveTabHtml(pick) {
+    const st = cockpitState.projectsArchive;
+    if (st.loading && !st.items.length) return renderLoadingSkeletonHtml("accounts");
+    const active = st.items.filter((p) => p && !p.archived);
+    const archived = st.items.filter((p) => p && !!p.archived);
+    const renderRow = (p, isArch) => {
+      const canToggle = Boolean(p.id);
+      const isBusy = st.busyId === p.id;
+      return `
+        <div class="mgy-v240-row">
+          <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:var(--mgy-fs-sm);font-weight:600;color:var(--mgy-ink);">${esc(p.alias || p.name || p.path || "Project")}</span>
+              ${Number(p.sessionCount || 0) > 0 ? `<span class="mgy-v240-badge micro">${Number(p.sessionCount)} ${esc(pick("会话", "會話", "chats", "会話", "sohbet"))}</span>` : ""}
+              ${isArch ? `<span class="mgy-v240-badge micro warn">${esc(pick("已归档", "已歸檔", "Archived", "アーカイブ済み", "Arşivlendi"))}</span>` : ""}
+            </div>
+            <div class="mgy-v240-mono">${esc(p.path || p.uri || "")}</div>
+          </div>
+          ${canToggle ? `
+            <button type="button" data-proj-archive="${esc(p.id)}" data-proj-next="${isArch ? "0" : "1"}" class="mgy-sc-btn sm" ${isBusy ? "disabled" : ""}>
+              ${esc(isBusy ? pick("处理中…", "處理中…", "Working…", "処理中…", "İşleniyor…") : (isArch ? pick("恢复项目", "恢復專案", "Restore", "復元", "Geri Yükle") : pick("归档", "歸檔", "Archive", "アーカイブ", "Arşivle")))}
+            </button>
+          ` : `<span class="mgy-v240-badge micro">${esc(pick("仅本地目录", "僅本地目錄", "Local only", "ローカルのみ", "Yalnızca yerel"))}</span>`}
+        </div>
+      `;
+    };
+    return `
+      ${st.error ? `<div class="mgy-sc-card mgy-sc-card-pad" style="border-color:var(--mgy-red);color:var(--mgy-red-text);font-size:var(--mgy-fs-xs);">${esc(st.error)}</div>` : ""}
+      <div class="mgy-sc-sec-title">${esc(pick("活跃项目", "活躍專案", "Active Projects", "アクティブなプロジェクト", "Etkin Projeler"))} (${active.length})</div>
+      <div class="mgy-sc-card">
+        ${active.length ? active.map((p) => renderRow(p, false)).join("") : `<div class="mgy-v240-empty">${esc(pick("暂无活跃项目", "暫無活躍專案", "No active projects", "アクティブなプロジェクトはありません", "Etkin proje yok"))}</div>`}
+      </div>
+      <div class="mgy-sc-sec-title" style="justify-content:space-between;">
+        <span>${esc(pick("已归档项目", "已歸檔專案", "Archived Projects", "アーカイブ済みプロジェクト", "Arşivlenen Projeler"))} (${archived.length})</span>
+        <button type="button" data-proj-toggle-archived class="mgy-ghost-sm">${esc(st.showArchived ? pick("收起", "收起", "Collapse", "折りたたむ", "Daralt") : pick("展开", "展開", "Expand", "展開", "Genişlet"))}</button>
+      </div>
+      ${st.showArchived ? `
+        <div class="mgy-sc-card">
+          ${archived.length ? archived.map((p) => renderRow(p, true)).join("") : `<div class="mgy-v240-empty">${esc(pick("暂无已归档项目", "暫無已歸檔專案", "No archived projects yet.", "アーカイブされたプロジェクトはありません。", "Henüz arşivlenen proje yok."))}</div>`}
+        </div>
+      ` : ""}
+    `;
+  }
+
+  function bindV240ProjectsArchiveEvents(bodyEl, modal) {
+    const st = cockpitState.projectsArchive;
+    const tog = bodyEl.querySelector("[data-proj-toggle-archived]");
+    if (tog) {
+      tog.addEventListener("click", () => {
+        st.showArchived = !st.showArchived;
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    }
+    bodyEl.querySelectorAll("[data-proj-archive]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-proj-archive");
+        const nextArch = b.getAttribute("data-proj-next") === "1";
+        if (id) toggleV240ProjectArchive(id, nextArch);
+      });
+    });
+  }
+
+  function renderV240RemoteAgentsTabHtml(pick) {
+    const st = cockpitState.remoteAgents;
+    if (st.loading && !st.agents.length && !st.invitations.length) return renderLoadingSkeletonHtml("accounts");
+    if (!st.supported) {
+      return `<div class="mgy-sc-card"><div class="mgy-v240-empty">${esc(pick("当前 Antigravity 实例未启用 2.40 远程智能体协作能力。", "目前 Antigravity 實例未啟用 2.40 遠端智能體協作能力。", "Remote agent collaboration requires Antigravity 2.40.0+.", "リモートエージェント連携には Antigravity 2.40.0+ が必要です。", "Uzak ajan iş birliği için Antigravity 2.40.0+ gerekir."))}</div></div>`;
+    }
+    const unreadByAgent = Object.create(null);
+    (st.unreadStates || []).forEach((u) => {
+      if (u && u.agentId) unreadByAgent[u.agentId] = u;
+    });
+    return `
+      ${st.error ? `<div class="mgy-sc-card mgy-sc-card-pad" style="border-color:var(--mgy-red);color:var(--mgy-red-text);font-size:var(--mgy-fs-xs);">${esc(st.error)}</div>` : ""}
+      <div class="mgy-sc-sec-title">${esc(pick("待处理邀请", "待處理邀請", "Pending Invitations", "保留中の招待", "Bekleyen Davetler"))} (${st.invitations.length})</div>
+      <div class="mgy-sc-card">
+        ${st.invitations.length ? st.invitations.map((inv) => {
+          const aid = inv.agentId || "";
+          return `
+            <div class="mgy-v240-row">
+              <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-weight:600;color:var(--mgy-ink);font-size:var(--mgy-fs-sm);">${esc(inv.displayName || aid || "Remote Agent")}</span>
+                  ${inv.role ? `<span class="mgy-v240-badge micro">${esc(inv.role)}</span>` : ""}
+                </div>
+                <div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);">${esc(inv.invitedByUsername ? (pick("邀请人", "邀請人", "Invited by", "招待者", "Davet eden") + ": " + inv.invitedByUsername) : aid)}</div>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+                <button type="button" data-ra-invite-act="ACCEPT" data-ra-id="${esc(aid)}" class="mgy-sc-btn primary sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("接受", "接受", "Accept", "承諾", "Kabul Et"))}</button>
+                <button type="button" data-ra-invite-act="DECLINE" data-ra-id="${esc(aid)}" class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("拒绝", "拒絕", "Decline", "辞退", "Reddet"))}</button>
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="mgy-v240-empty">${esc(pick("暂无待处理的智能体协作邀请", "暫無待處理的智能體協作邀請", "No pending agent invitations.", "保留中の招待はありません。", "Bekleyen ajan daveti yok."))}</div>`}
+      </div>
+
+      <div class="mgy-sc-sec-title">${esc(pick("远程智能体与未读汇总", "遠端智能體與未讀彙總", "Remote Agents & Unread States", "リモートエージェントと未読状態", "Uzak Ajanlar ve Okunmamışlar"))} (${st.agents.length})</div>
+      <div class="mgy-sc-card">
+        ${st.agents.length ? st.agents.map((ag) => {
+          const aid = ag.agentId || ag.id || ag.name || "";
+          const u = unreadByAgent[aid] || {};
+          const mentions = Number(u.unreadMentionCount || 0);
+          const cards = Number(u.pendingCardCount || 0);
+          const actionable = Number(u.actionableSessionCount || 0);
+          return `
+            <div class="mgy-v240-row">
+              <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
+                <span style="font-weight:600;color:var(--mgy-ink);font-size:var(--mgy-fs-sm);">${esc(ag.displayName || ag.name || aid)}</span>
+                <span class="mgy-v240-mono">${esc(aid)}</span>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                ${u.hasUnread ? `<span class="mgy-v240-badge accent">${esc(pick("有未读", "有未讀", "Unread", "未読あり", "Okunmamış"))}</span>` : `<span class="mgy-v240-badge">${esc(pick("已读", "已讀", "Caught up", "既読", "Güncel"))}</span>`}
+                ${mentions > 0 ? `<span class="mgy-v240-badge warn">@${mentions}</span>` : ""}
+                ${cards > 0 ? `<span class="mgy-v240-badge warn">${cards} ${esc(pick("待审批", "待審批", "pending", "保留カード", "bekleyen"))}</span>` : ""}
+                ${actionable > 0 ? `<span class="mgy-v240-badge">${actionable} ${esc(pick("待处理", "待處理", "actionable", "要対応", "işlem"))}</span>` : ""}
+                <button type="button" data-ra-pick-agent="${esc(aid)}" class="mgy-sc-btn sm">${esc(pick("协作工具", "協作工具", "Tools", "ツール", "Araçlar"))}</button>
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="mgy-v240-empty">${esc(pick("当前账号尚未加入任何远程智能体", "目前帳號尚未加入任何遠端智能體", "No remote agents configured for this account.", "リモートエージェントはまだ登録されていません。", "Bu hesap için yapılandırılmış uzak ajan yok."))}</div>`}
+      </div>
+
+      <div class="mgy-sc-sec-title">${esc(pick("协作操作（在线状态 / 取消消息 / 头像生成 / 配额申请）", "協作操作（在線狀態 / 取消訊息 / 頭像生成 / 配額申請）", "Collaboration Actions (Presence · Cancel · Avatars · Quota)", "連携アクション（プレゼンス・取消・アバター・クォータ）", "İş Birliği İşlemleri"))}</div>
+      <div class="mgy-sc-card mgy-sc-card-pad" style="gap:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:center;">
+          <input type="text" data-ra-pres-agent class="mgy-v240-input" placeholder="agentId" value="${esc(st.presenceAgentId || "")}" />
+          <input type="text" data-ra-pres-session class="mgy-v240-input" placeholder="sessionId" value="${esc(st.presenceSessionId || "")}" />
+          <button type="button" data-ra-pres-get class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("查在线", "查在線", "Presence", "在席確認", "Durum"))}</button>
+          <button type="button" data-ra-pres-report class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("上报在线", "上報在線", "Report Active", "在席報告", "Bildir"))}</button>
+        </div>
+        ${st.presenceData ? `<div class="mgy-v240-mono" style="padding:6px 8px;border-radius:var(--agy-radius-field, 18px);background:var(--mgy-surface-hover);">${esc(JSON.stringify(st.presenceData))}</div>` : ""}
+
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--border, var(--mgy-line));">
+          <input type="text" data-ra-cancel-agent class="mgy-v240-input" placeholder="agentId" value="${esc(st.cancelAgentId || st.presenceAgentId || "")}" />
+          <input type="text" data-ra-cancel-session class="mgy-v240-input" placeholder="sessionId" value="${esc(st.cancelSessionId || st.presenceSessionId || "")}" />
+          <input type="text" data-ra-cancel-msg class="mgy-v240-input" placeholder="messageId" value="${esc(st.cancelMessageId || "")}" />
+          <button type="button" data-ra-cancel-send class="mgy-sc-btn danger sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("取消消息", "取消訊息", "Cancel Msg", "送信取消", "İptal"))}</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 110px auto;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--border, var(--mgy-line));">
+          <input type="text" data-ra-avatar-prompt class="mgy-v240-input" placeholder="${esc(pick("输入智能体头像生成提示词…", "輸入智能體頭像生成提示詞…", "Describe agent avatar to generate…", "アバター生成プロンプト…", "Avatar açıklaması…"))}" value="${esc(st.avatarPrompt || "")}" />
+          <input type="text" data-ra-avatar-color class="mgy-v240-input" placeholder="#0F766E" value="${esc(st.avatarColor || "#0F766E")}" />
+          <button type="button" data-ra-avatar-gen class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("生成头像", "生成頭像", "Generate Avatars", "アバター生成", "Avatar Üret"))}</button>
+        </div>
+        ${Array.isArray(st.avatarIcons) && st.avatarIcons.length ? `
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${st.avatarIcons.slice(0, 6).map((ic) => {
+              const src = typeof ic === "string" ? (ic.startsWith("data:") || ic.startsWith("http") ? ic : ("data:image/png;base64," + ic)) : "";
+              return src ? `<img src="${esc(src)}" alt="Avatar" style="width:44px;height:44px;object-fit:cover;border-radius:var(--agy-radius-field, 18px);border:1px solid var(--border, var(--mgy-line));" />` : "";
+            }).join("")}
+          </div>
+        ` : ""}
+
+        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--border, var(--mgy-line));">
+          <input type="text" data-ra-quota-agent class="mgy-v240-input" placeholder="agentId" value="${esc(st.quotaAgentId || st.presenceAgentId || "")}" />
+          <input type="text" data-ra-quota-reason class="mgy-v240-input" placeholder="${esc(pick("配额申请说明…", "配額申請說明…", "Quota request reason…", "申請理由…", "Kota talep nedeni…"))}" value="${esc(st.quotaReason || "")}" />
+          <button type="button" data-ra-quota-send class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("申请配额", "申請配額", "Request Quota", "クォータ申請", "Kota İste"))}</button>
+        </div>
+        ${st.quotaResult ? `<div class="mgy-v240-mono" style="color:var(--mgy-green-text);">${esc((st.quotaResult.bugId ? ("#" + st.quotaResult.bugId + " · ") : "") + (st.quotaResult.bugUrl || st.quotaResult.normalizedTarget || "OK"))}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function bindV240RemoteAgentsEvents(bodyEl, modal) {
+    const st = cockpitState.remoteAgents;
+    bodyEl.querySelectorAll("[data-ra-invite-act]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const act = b.getAttribute("data-ra-invite-act");
+        const aid = b.getAttribute("data-ra-id");
+        if (!aid || !act) return;
+        const ok = await postV240RemoteAgentAction(
+          { action: "manage_membership", agentId: aid, membershipAction: act },
+          "inv:" + aid,
+          act === "ACCEPT" ? (IS_EN ? "Invitation accepted" : "已接受邀请") : (IS_EN ? "Invitation declined" : "已拒绝邀请")
+        );
+        if (ok) loadV240RemoteAgents();
+      });
+    });
+    bodyEl.querySelectorAll("[data-ra-pick-agent]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const aid = b.getAttribute("data-ra-pick-agent") || "";
+        st.presenceAgentId = aid;
+        st.cancelAgentId = aid;
+        st.quotaAgentId = aid;
+        renderCockpitBody(modal, { resetScroll: false });
+      });
+    });
+    const bindInput = (sel, prop) => {
+      const el = bodyEl.querySelector(sel);
+      if (el) el.addEventListener("input", () => { st[prop] = el.value; });
+    };
+    bindInput("[data-ra-pres-agent]", "presenceAgentId");
+    bindInput("[data-ra-pres-session]", "presenceSessionId");
+    bindInput("[data-ra-cancel-agent]", "cancelAgentId");
+    bindInput("[data-ra-cancel-session]", "cancelSessionId");
+    bindInput("[data-ra-cancel-msg]", "cancelMessageId");
+    bindInput("[data-ra-avatar-prompt]", "avatarPrompt");
+    bindInput("[data-ra-avatar-color]", "avatarColor");
+    bindInput("[data-ra-quota-agent]", "quotaAgentId");
+    bindInput("[data-ra-quota-reason]", "quotaReason");
+
+    const presGet = bodyEl.querySelector("[data-ra-pres-get]");
+    if (presGet) {
+      presGet.addEventListener("click", async () => {
+        if (!st.presenceAgentId || !st.presenceSessionId) return;
+        st.busyKey = "pres_get";
+        renderCockpitBody(modal, { resetScroll: false });
+        try {
+          const qs = new URLSearchParams({ action: "presence", agentId: st.presenceAgentId, sessionId: st.presenceSessionId });
+          const res = await fetch("/gateway/remote-agents?" + qs.toString(), { credentials: "same-origin" });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || data.ok === false) throw new Error((data && data.error) || "查询失败");
+          st.presenceData = data.presence || {};
+        } catch (e) {
+          st.error = String((e && e.message) || e);
+        } finally {
+          st.busyKey = "";
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    }
+    const presReport = bodyEl.querySelector("[data-ra-pres-report]");
+    if (presReport) {
+      presReport.addEventListener("click", async () => {
+        if (!st.presenceAgentId || !st.presenceSessionId) return;
+        const data = await postV240RemoteAgentAction(
+          { action: "report_presence", agentId: st.presenceAgentId, sessionId: st.presenceSessionId, tabId: "desktop-web", state: "ACTIVE" },
+          "pres_report",
+          IS_EN ? "Presence reported" : "已上报在线状态"
+        );
+        if (data && data.presence) {
+          st.presenceData = data.presence;
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    }
+    const cancelSend = bodyEl.querySelector("[data-ra-cancel-send]");
+    if (cancelSend) {
+      cancelSend.addEventListener("click", async () => {
+        const aid = st.cancelAgentId || st.presenceAgentId;
+        const sid = st.cancelSessionId || st.presenceSessionId;
+        if (!aid || !sid || !st.cancelMessageId) return;
+        await postV240RemoteAgentAction(
+          { action: "cancel_message", agentId: aid, sessionId: sid, messageId: st.cancelMessageId },
+          "cancel_msg",
+          IS_EN ? "Message cancelled" : "已取消消息"
+        );
+      });
+    }
+    const avGen = bodyEl.querySelector("[data-ra-avatar-gen]");
+    if (avGen) {
+      avGen.addEventListener("click", async () => {
+        if (!st.avatarPrompt.trim()) return;
+        const data = await postV240RemoteAgentAction(
+          { action: "generate_avatars", prompt: st.avatarPrompt.trim(), color: st.avatarColor.trim() },
+          "avatars",
+          IS_EN ? "Avatars generated" : "头像已生成"
+        );
+        if (data && Array.isArray(data.icons)) {
+          st.avatarIcons = data.icons;
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    }
+    const qSend = bodyEl.querySelector("[data-ra-quota-send]");
+    if (qSend) {
+      qSend.addEventListener("click", async () => {
+        const aid = st.quotaAgentId || st.presenceAgentId;
+        if (!aid) return;
+        const data = await postV240RemoteAgentAction(
+          { action: "request_quota", agentId: aid, reason: st.quotaReason.trim() },
+          "quota",
+          IS_EN ? "Quota requested" : "已提交配额申请"
+        );
+        if (data) {
+          st.quotaResult = data;
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    }
+  }
+
+  function renderV240RemotePluginsTabHtml(pick) {
+    const st = cockpitState.remotePlugins;
+    if (st.loading && !st.plugins.length) return renderLoadingSkeletonHtml("accounts");
+    if (!st.supported) {
+      return `<div class="mgy-sc-card"><div class="mgy-v240-empty">${esc(pick("当前 Antigravity 实例未启用 2.40 远程插件会话管理。", "目前 Antigravity 實例未啟用 2.40 遠端外掛會話管理。", "Remote plugin session management requires Antigravity 2.40.0+.", "リモートプラグインセッション管理には Antigravity 2.40.0+ が必要です。", "Uzak eklenti oturumu için Antigravity 2.40.0+ gerekir."))}</div></div>`;
+    }
+    return `
+      ${st.error ? `<div class="mgy-sc-card mgy-sc-card-pad" style="border-color:var(--mgy-red);color:var(--mgy-red-text);font-size:var(--mgy-fs-xs);">${esc(st.error)}</div>` : ""}
+      <div class="mgy-sc-card mgy-sc-card-pad">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-weight:600;color:var(--mgy-ink);font-size:var(--mgy-fs-sm);">${esc(pick("远程插件会话状态", "遠端外掛會話狀態", "Remote Plugin Session", "リモートプラグインセッション", "Uzak Eklenti Oturumu"))}</span>
+            <span class="mgy-v240-badge ${st.sessionValid ? "ok" : "warn"}">${esc(st.sessionValid ? pick("会话有效", "會話有效", "Valid", "有効", "Geçerli") : pick("未验证 / 已过期", "未驗證 / 已過期", "Needs Validation", "要再検証", "Doğrulama Gerekli"))}</span>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:8px;">
+            <input type="text" data-rp-scope class="mgy-v240-input" style="width:160px;" placeholder="${esc(pick("userScope（可选）", "userScope（可選）", "userScope (optional)", "userScope (任意)", "userScope (isteğe bağlı)"))}" value="${esc(st.userScope || "")}" />
+            <button type="button" data-rp-validate class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${ICONS.shield}<span>${esc(pick("验证会话", "驗證會話", "Validate", "セッション検証", "Doğrula"))}</span></button>
+          </div>
+        </div>
+        ${st.sessionError ? `<div style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);">${esc(st.sessionError)}</div>` : ""}
+      </div>
+
+      <div class="mgy-sc-sec-title">${esc(pick("远程插件列表", "遠端外掛清單", "Remote Plugins", "リモートプラグイン一覧", "Uzak Eklentiler"))} (${st.plugins.length})</div>
+      <div class="mgy-sc-card">
+        ${st.plugins.length ? st.plugins.map((pl) => {
+          const pid = pl.pluginId || pl.id || pl.name || "";
+          const backend = pl.backend || "";
+          const account = pl.account || "";
+          const tokInfo = st.tokenCheckMap[pid];
+          return `
+            <div class="mgy-v240-row">
+              <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-weight:600;color:var(--mgy-ink);font-size:var(--mgy-fs-sm);">${esc(pl.displayName || pl.name || pid)}</span>
+                  ${pl.isDefault ? `<span class="mgy-v240-badge accent micro">${esc(pick("默认", "預設", "Default", "既定", "Varsayılan"))}</span>` : ""}
+                  ${tokInfo ? `<span class="mgy-v240-badge micro ${tokInfo.hasToken ? "ok" : "warn"}">${esc(tokInfo.hasToken ? ((tokInfo.tokenType || "Token") + " · " + pick("凭据正常", "憑據正常", "Healthy", "正常", "Sağlıklı")) : pick("无凭据", "無憑據", "No Token", "未取得", "Token Yok"))}</span>` : ""}
+                </div>
+                <span class="mgy-v240-mono">${esc([pid, backend, account].filter(Boolean).join(" · "))}</span>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+                <button type="button" data-rp-default="${esc(pid)}" data-rp-backend="${esc(backend)}" data-rp-account="${esc(account)}" class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("设为默认", "設為預設", "Set Default", "既定にする", "Varsayılan Yap"))}</button>
+                <button type="button" data-rp-token="${esc(pid)}" data-rp-account="${esc(account)}" class="mgy-sc-btn sm" ${st.busyKey ? "disabled" : ""}>${esc(pick("检测凭据", "檢測憑據", "Check Token", "トークン確認", "Token Kontrol"))}</button>
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="mgy-v240-empty">${esc(pick("暂未发现远程插件，已配置时将自动显示在此处。", "暫未發現遠端外掛，已配置時將自動顯示在此處。", "No remote plugins discovered for this instance.", "リモートプラグインは見つかりませんでした。", "Uzak eklenti bulunamadı."))}</div>`}
+      </div>
+    `;
+  }
+
+  function bindV240RemotePluginsEvents(bodyEl, modal) {
+    const st = cockpitState.remotePlugins;
+    const scopeEl = bodyEl.querySelector("[data-rp-scope]");
+    if (scopeEl) scopeEl.addEventListener("input", () => { st.userScope = scopeEl.value; });
+    const valBtn = bodyEl.querySelector("[data-rp-validate]");
+    if (valBtn) {
+      valBtn.addEventListener("click", async () => {
+        const data = await postV240RemotePluginAction(
+          { action: "validate_session", userScope: st.userScope.trim() },
+          "validate",
+          IS_EN ? "Session checked" : "会话校验完成"
+        );
+        if (data) {
+          st.sessionValid = !!data.sessionValid;
+          st.sessionError = String(data.message || "");
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    }
+    bodyEl.querySelectorAll("[data-rp-default]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const pid = b.getAttribute("data-rp-default");
+        const backend = b.getAttribute("data-rp-backend") || "";
+        const account = b.getAttribute("data-rp-account") || "";
+        if (!pid) return;
+        const ok = await postV240RemotePluginAction(
+          { action: "set_default", pluginId: pid, backend: backend, account: account },
+          "def:" + pid,
+          IS_EN ? "Default plugin updated" : "已更新默认远程插件"
+        );
+        if (ok) loadV240RemotePlugins();
+      });
+    });
+    bodyEl.querySelectorAll("[data-rp-token]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const pid = b.getAttribute("data-rp-token");
+        const account = b.getAttribute("data-rp-account") || "";
+        if (!pid) return;
+        const data = await postV240RemotePluginAction(
+          { action: "access_token", pluginId: pid, account: account, userScope: st.userScope.trim(), forceRefresh: false },
+          "tok:" + pid,
+          IS_EN ? "Token health checked" : "凭据状态已校验"
+        );
+        if (data) {
+          st.tokenCheckMap[pid] = { hasToken: !!data.hasToken, tokenType: data.tokenType || "", expiry: data.expiry || "" };
+          renderCockpitBody(modal, { resetScroll: false });
+        }
+      });
+    });
   }
 
   function resolveDesktopBookEquiv(th) {
@@ -7000,10 +8753,33 @@
             icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>`
           },
           {
+            id: "memories",
+            label: pick("原生记忆与规则", "原生記憶與規則", "Memories & Rules", "ネイティブ記憶とルール", "Bellek ve Kurallar"),
+            sub: pick("Antigravity 2.40 原生记忆工作台（ETag 并发校验）与本地规则", "Antigravity 2.40 原生記憶工作台（ETag 並發校驗）與本地規則", "Antigravity 2.40 native memories with ETag guard & local rules", "Antigravity 2.40 ネイティブ記憶（ETag 保護）とローカルルール", "ETag korumalı yerel bellekler ve kurallar"),
+            icon: ICONS.memory
+          },
+          {
             id: "ai_logs",
             label: pick("翻译日志与诊断", "翻譯日誌與診斷", "Translation Logs", "翻訳ログと診断", "Çeviri Günlükleri"),
             sub: pick("按模块筛选近期翻译请求、缓存命中与耗时", "按模組篩選近期翻譯請求、快取命中與耗時", "Filter recent translation calls, cache hits & latency", "モジュール別の翻訳ログとキャッシュ状況", "Son çeviri çağrılarını, önbellek isabetini ve gecikmeyi filtrele"),
             icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
+          }
+        ]
+      },
+      {
+        group: pick("协作与插件", "協作與外掛", "Collaboration", "コラボ・プラグイン", "İş Birliği"),
+        items: [
+          {
+            id: "remote_agents",
+            label: pick("远程智能体", "遠端智能體", "Remote Agents", "リモートエージェント", "Uzak Ajanlar"),
+            sub: pick("待处理邀请、未读提醒、实时在线状态、头像生成与配额申请", "待處理邀請、未讀提醒、即時在線狀態、頭像生成與配額申請", "Invitations, unread counters, live presence, avatars & quota", "招待・未読・プレゼンス・アバター生成・クォータ申請", "Davetler, okunmamışlar, çevrimiçi durum, avatar ve kota"),
+            icon: ICONS.bot
+          },
+          {
+            id: "remote_plugins",
+            label: pick("远程插件会话", "遠端外掛會話", "Remote Plugins", "リモートプラグイン", "Uzak Eklentiler"),
+            sub: pick("远程插件列表、默认插件绑定、会话验证与脱敏凭据巡检", "遠端外掛清單、預設外掛綁定、會話驗證與脫敏憑據巡檢", "Remote plugins, default binding, session checks & token health", "リモートプラグイン一覧・デフォルト設定・セッション検証", "Uzak eklentiler, varsayılan bağlama ve oturum doğrulama"),
+            icon: ICONS.plug
           }
         ]
       },
@@ -7015,6 +8791,12 @@
             label: pick("外观与任务", "外觀與任務", "Appearance & Tasks", "外観とタスク", "Görünüm ve Görevler"),
             sub: pick("跨端同步任务列表与全局圆角偏好，修改后将在 PC、移动端与客户端实时生效", "跨端同步任務清單與全域圓角偏好，修改後將在 PC、行動端與客戶端即時生效", "Cross-device task retention and global corner radius preferences", "タスク保持時間と全体角丸設定を端末間でリアルタイム同期", "Görev saklama süresi ve genel köşe yarıçapı tercihlerini cihazlar arası eşitle"),
             icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M9 3v18"/><path d="M9 12h12"/></svg>`
+          },
+          {
+            id: "projects_archive",
+            label: pick("项目归档", "專案歸檔", "Archived Projects", "プロジェクトアーカイブ", "Arşivlenen Projeler"),
+            sub: pick("一键归档低频工作区或从已归档列表中快速恢复项目", "一鍵歸檔低頻工作區或從已歸檔清單中快速恢復專案", "Archive inactive workspaces or restore archived projects", "非アクティブなプロジェクトのアーカイブ・復元", "Pasif çalışma alanlarını arşivleyin veya geri yükleyin"),
+            icon: ICONS.archive
           },
           {
             id: "system",
@@ -7057,6 +8839,7 @@
         </div>
         <div class="mgy-sc-sidebar-foot">
           <span data-ck-ver>Gateway</span>
+          ${window.__AGY_NATIVE_APP__ ? `<button data-ck-native-hosts type="button" class="mgy-ghost-sm" style="padding:2px 8px;min-height:24px;">${esc(pick("切换主机", "切換主機", "Hosts", "ホスト切替", "Sunucular"))}</button>` : ""}
         </div>
       </aside>
       <section class="mgy-sc-main">
@@ -7079,9 +8862,28 @@
     modal.querySelector("[data-ck-close]").addEventListener("click", () => {
       closeCockpitModal();
     });
+    const nativeHostsBtn = modal.querySelector("[data-ck-native-hosts]");
+    if (nativeHostsBtn) {
+      nativeHostsBtn.addEventListener("click", () => {
+        closeCockpitModal();
+        try {
+          if (typeof window.__AGY_NATIVE_OPEN_HOSTS__ === "function") {
+            window.__AGY_NATIVE_OPEN_HOSTS__();
+          } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.agyNative) {
+            window.webkit.messageHandlers.agyNative.postMessage({ type: "openHosts" });
+          } else if (window.AgyNative && typeof window.AgyNative.openHostManager === "function") {
+            window.AgyNative.openHostManager();
+          }
+        } catch (_) {}
+      });
+    }
     modal.querySelector("[data-ck-refresh]").addEventListener("click", () => {
       if (cockpitState.tab === "accounts") loadCockpitQuotas(true);
       else if (cockpitState.tab === "tokens") loadTokenHistory(true);
+      else if (cockpitState.tab === "memories") loadV240Memories(true);
+      else if (cockpitState.tab === "projects_archive") loadV240ProjectsArchive(true);
+      else if (cockpitState.tab === "remote_agents") loadV240RemoteAgents(true);
+      else if (cockpitState.tab === "remote_plugins") loadV240RemotePlugins(true);
     });
     modal.querySelector("[data-ck-mask-btn]").addEventListener("click", () => {
       patchUIPreferences({ cockpitEmailMasked: !cockpitState.maskEmail }, { silentRender: false });
@@ -7108,7 +8910,12 @@
     const navMeta = getCockpitNavMeta();
     const flatItems = navMeta.flatMap((g) => g.items);
     const activeMeta = flatItems.find((it) => it.id === tab) || flatItems[0];
-    const busy = tab === "accounts" ? cockpitState.loadingQuotas : (tab === "tokens" ? cockpitState.loadingTokens : false);
+    const busy = tab === "accounts" ? cockpitState.loadingQuotas
+      : (tab === "tokens" ? cockpitState.loadingTokens
+      : (tab === "memories" ? cockpitState.memories.loading
+      : (tab === "projects_archive" ? cockpitState.projectsArchive.loading
+      : (tab === "remote_agents" ? cockpitState.remoteAgents.loading
+      : (tab === "remote_plugins" ? cockpitState.remotePlugins.loading : false)))));
 
     modal.querySelectorAll("[data-ck-tab]").forEach((b) => {
       const id = b.getAttribute("data-ck-tab");
@@ -7136,7 +8943,8 @@
     }
     const refBtn = modal.querySelector("[data-ck-refresh]");
     if (refBtn) {
-      refBtn.style.display = (tab === "accounts" || tab === "tokens") ? "inline-flex" : "none";
+      const showRef = tab === "accounts" || tab === "tokens" || tab === "memories" || tab === "projects_archive" || tab === "remote_agents" || tab === "remote_plugins";
+      refBtn.style.display = showRef ? "inline-flex" : "none";
       refBtn.disabled = !!busy;
       const lbl = refBtn.querySelector("[data-ck-refresh-lbl]");
       if (lbl) lbl.textContent = busy ? T.refreshing : T.refresh;
@@ -7184,7 +8992,12 @@
       bodyEl.classList.remove("is-entering");
     }
     const tab = (cockpitState.tab === "notif" || cockpitState.tab === "roaming") ? "system" : (cockpitState.tab || "accounts");
-    const busy = tab === "accounts" ? cockpitState.loadingQuotas : (tab === "tokens" ? cockpitState.loadingTokens : false);
+    const busy = tab === "accounts" ? cockpitState.loadingQuotas
+      : (tab === "tokens" ? cockpitState.loadingTokens
+      : (tab === "memories" ? cockpitState.memories.loading
+      : (tab === "projects_archive" ? cockpitState.projectsArchive.loading
+      : (tab === "remote_agents" ? cockpitState.remoteAgents.loading
+      : (tab === "remote_plugins" ? cockpitState.remotePlugins.loading : false)))));
     const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
 
     if (tab !== "appearance" && typeof window.__mgyUnmountAngeSettingsTab === "function") {
@@ -7259,10 +9072,19 @@
                 </div>
               ` : ""}
               ${renderBankedResetsRow(acc)}
+              ${renderModelAvailabilitiesRow(acc)}
             </div>
           `;
         }).join("") + renderAutoSwitchCardHtml(getOtherAccountsCount());
       }
+    } else if (tab === "memories") {
+      bodyHtml = renderV240MemoriesTabHtml(pick);
+    } else if (tab === "projects_archive") {
+      bodyHtml = renderV240ProjectsArchiveTabHtml(pick);
+    } else if (tab === "remote_agents") {
+      bodyHtml = renderV240RemoteAgentsTabHtml(pick);
+    } else if (tab === "remote_plugins") {
+      bodyHtml = renderV240RemotePluginsTabHtml(pick);
     } else {
       const th = cockpitState.tokenHistory;
       if (!th || !th.summary) {
@@ -7363,6 +9185,14 @@
     } else if (tab === "system") {
       bindNotificationControlEvents(bodyEl, () => renderCockpitBody(modal, { resetScroll: false }));
       bindFileLimitEvents(bodyEl);
+    } else if (tab === "memories") {
+      bindV240MemoriesEvents(bodyEl, modal);
+    } else if (tab === "projects_archive") {
+      bindV240ProjectsArchiveEvents(bodyEl, modal);
+    } else if (tab === "remote_agents") {
+      bindV240RemoteAgentsEvents(bodyEl, modal);
+    } else if (tab === "remote_plugins") {
+      bindV240RemotePluginsEvents(bodyEl, modal);
     } else if (tab === "accounts") {
       bodyEl.querySelectorAll("[data-acc-switch]").forEach((b) => {
         b.addEventListener("click", () => {
@@ -8392,6 +10222,1129 @@
     }
   }
 
+  // ---- Single-Play Media & Animated Image/SVG Click-to-Play Controller ----
+  // 1. Interactive <video controls> & <audio> players: enforce single-play (no looping) while
+  //    leaving non-interactive background/NUX/WebRTC <video> elements untouched.
+  // 2. Animated images (GIF / animated WebP / APNG) and animated SVGs (SMIL / CSS): freeze on
+  //    frame 0 by default and play strictly once when clicked, holding the final frame.
+
+  const INTERACTIVE_MEDIA_SELECTOR = [
+    "video[controls]",
+    "audio[controls]",
+    '[data-side-panel-body] audio',
+    '[data-testid="artifact-view"] audio',
+    '[data-testid="media-modal-stage"] audio',
+    '[data-testid="media-card-frame"] audio'
+  ].join(", ");
+  const singlePlayMediaBound = new WeakSet();
+
+  function enforceSinglePlayOnMediaEl(el) {
+    if (!el || !el.isConnected) return;
+    if (el.closest && el.closest('[data-mgy-ai-ui="1"]')) return;
+    if (el.tagName === "VIDEO" && !el.controls && !el.hasAttribute("controls")) return;
+    if (el.loop) el.loop = false;
+    if (el.hasAttribute("loop")) el.removeAttribute("loop");
+    if (!singlePlayMediaBound.has(el)) {
+      singlePlayMediaBound.add(el);
+      if (el.tagName === "AUDIO") {
+        if (el.autoplay) el.autoplay = false;
+        if (el.hasAttribute("autoplay")) el.removeAttribute("autoplay");
+      }
+      const stripLoop = () => {
+        if (el.loop) el.loop = false;
+        if (el.hasAttribute("loop")) el.removeAttribute("loop");
+      };
+      el.addEventListener("loadedmetadata", stripLoop);
+      el.addEventListener("play", stripLoop);
+    }
+  }
+
+  function syncInteractiveMediaSinglePlay() {
+    const els = document.querySelectorAll(INTERACTIVE_MEDIA_SELECTOR);
+    for (let i = 0; i < els.length; i++) {
+      enforceSinglePlayOnMediaEl(els[i]);
+    }
+  }
+
+  const ANIM_IMG_SELECTOR = [
+    '[data-testid="image-file-viewer"] img',
+    '[data-testid="media-modal-stage"] img[data-testid="media-modal-image"]',
+    '[data-testid="artifact-view"] img',
+    '[data-side-panel-body] img',
+    '[data-testid="media-card-frame"] img'
+  ].join(", ");
+  const ANIM_INLINE_SVG_SELECTOR = [
+    '[data-testid="image-file-viewer"] svg',
+    '[data-testid="media-modal-stage"] svg',
+    '[data-testid="artifact-view"] svg',
+    '[data-side-panel-body] svg'
+  ].join(", ");
+  const STATIC_EXT_RE = /\.(?:jpe?g|ico|bmp|tiff?)(?:[?#].*)?$/i;
+  const SVG_EXT_RE = /\.svg(?:[?#].*)?$/i;
+  const MAX_ANIM_REWRITE_BYTES = 16 * 1024 * 1024;
+  const MAX_SVG_INSPECT_BYTES = 2 * 1024 * 1024;
+  const animDetectCache = new Map();
+  const animImgStates = new WeakMap();
+  const trackedAnimImgs = new Set();
+  const inlineSvgStates = new WeakMap();
+  const trackedInlineSvgs = new Set();
+
+  function isAnimatedImageBytes(u8, truncated) {
+    if (!u8 || u8.length < 12) return false;
+    // 1. WebP: RIFF....WEBP -> VP8X animation flag (bit 1) or ANIM chunk
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+        u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) {
+      let off = 12;
+      while (off + 8 <= u8.length) {
+        const c0 = u8[off], c1 = u8[off + 1], c2 = u8[off + 2], c3 = u8[off + 3];
+        const size = (u8[off + 4] | (u8[off + 5] << 8) | (u8[off + 6] << 16) | (u8[off + 7] << 24)) >>> 0;
+        if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x58) {
+          return off + 8 < u8.length && (u8[off + 8] & 0x02) !== 0;
+        }
+        if (c0 === 0x41 && c1 === 0x4E && c2 === 0x49 && c3 === 0x4D) {
+          return true;
+        }
+        off += 8 + size + (size & 1);
+      }
+      return false;
+    }
+    // 2. GIF87a / GIF89a: >=2 image descriptors, or truncated stream with NETSCAPE2.0/ANIMEXTS1.0 loop ext
+    if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38 &&
+        (u8[4] === 0x37 || u8[4] === 0x39) && u8[5] === 0x61) {
+      if (u8.length < 13) return false;
+      const packed = u8[10];
+      let pos = 13 + ((packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
+      let frames = 0;
+      let hasLoopExt = false;
+      while (pos < u8.length) {
+        const b = u8[pos++];
+        if (b === 0x3B) break;
+        if (b === 0x2C) {
+          frames += 1;
+          if (frames >= 2) return true;
+          if (pos + 9 > u8.length) break;
+          const lp = u8[pos + 8];
+          pos += 9;
+          if (lp & 0x80) pos += 3 * (1 << ((lp & 0x07) + 1));
+          pos += 1; // LZW min code size
+          while (pos < u8.length && u8[pos] > 0) pos += 1 + u8[pos];
+          pos += 1;
+        } else if (b === 0x21) {
+          if (pos >= u8.length) break;
+          const label = u8[pos++];
+          if (label === 0xFF && pos + 12 <= u8.length && u8[pos] === 11) {
+            let appId = "";
+            for (let k = 0; k < 11; k++) appId += String.fromCharCode(u8[pos + 1 + k]);
+            if (appId === "NETSCAPE2.0" || appId === "ANIMEXTS1.0") hasLoopExt = true;
+          }
+          while (pos < u8.length && u8[pos] > 0) pos += 1 + u8[pos];
+          pos += 1;
+        } else {
+          break;
+        }
+      }
+      return frames >= 2 || (!!truncated && hasLoopExt);
+    }
+    // 3. APNG: PNG signature + acTL chunk with num_frames > 1 before IDAT
+    if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47 &&
+        u8[4] === 0x0D && u8[5] === 0x0A && u8[6] === 0x1A && u8[7] === 0x0A) {
+      let off = 8;
+      while (off + 12 <= u8.length) {
+        const len = ((u8[off] << 24) | (u8[off + 1] << 16) | (u8[off + 2] << 8) | u8[off + 3]) >>> 0;
+        const t0 = u8[off + 4], t1 = u8[off + 5], t2 = u8[off + 6], t3 = u8[off + 7];
+        if (t0 === 0x61 && t1 === 0x63 && t2 === 0x54 && t3 === 0x4C && len >= 4 && off + 12 <= u8.length) {
+          const numFrames = ((u8[off + 8] << 24) | (u8[off + 9] << 16) | (u8[off + 10] << 8) | u8[off + 11]) >>> 0;
+          return numFrames > 1;
+        }
+        if ((t0 === 0x49 && t1 === 0x44 && t2 === 0x41 && t3 === 0x54) ||
+            (t0 === 0x49 && t1 === 0x45 && t2 === 0x4E && t3 === 0x44)) {
+          return false;
+        }
+        off += 12 + len;
+      }
+    }
+    return false;
+  }
+
+  const MGY_CRC32_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      tbl[n] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function mgyCrc32(u8, start, len) {
+    let c = 0xFFFFFFFF;
+    for (let i = start; i < start + len; i++) {
+      c = MGY_CRC32_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function rewriteAnimatedImageBytesSinglePlay(u8) {
+    if (!u8 || u8.length < 12) return null;
+    // 1. GIF87a / GIF89a: strip NETSCAPE2.0 / ANIMEXTS1.0 loop extensions so browser plays strictly 1 cycle
+    if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38 &&
+        (u8[4] === 0x37 || u8[4] === 0x39) && u8[5] === 0x61) {
+      if (u8.length < 13) return null;
+      const packed = u8[10];
+      let pos = 13 + ((packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0);
+      if (pos > u8.length) return null;
+      const chunks = [u8.subarray(0, pos)];
+      let totalLen = pos;
+      let frames = 0;
+      let totalMs = 0;
+      let pendingDelayMs = null;
+      while (pos < u8.length) {
+        const blockStart = pos;
+        const b = u8[pos++];
+        if (b === 0x3B) {
+          chunks.push(u8.subarray(blockStart, pos));
+          totalLen += pos - blockStart;
+          break;
+        }
+        if (b === 0x2C) {
+          frames += 1;
+          totalMs += pendingDelayMs !== null ? pendingDelayMs : 100;
+          pendingDelayMs = null;
+          if (pos + 9 > u8.length) {
+            chunks.push(u8.subarray(blockStart));
+            totalLen += u8.length - blockStart;
+            break;
+          }
+          const lp = u8[pos + 8];
+          pos += 9;
+          if (lp & 0x80) pos += 3 * (1 << ((lp & 0x07) + 1));
+          if (pos < u8.length) pos += 1; // LZW min code size
+          while (pos < u8.length && u8[pos] > 0) pos += 1 + u8[pos];
+          if (pos < u8.length) pos += 1;
+          const end = Math.min(pos, u8.length);
+          chunks.push(u8.subarray(blockStart, end));
+          totalLen += end - blockStart;
+        } else if (b === 0x21) {
+          if (pos >= u8.length) {
+            chunks.push(u8.subarray(blockStart));
+            totalLen += u8.length - blockStart;
+            break;
+          }
+          const label = u8[pos++];
+          let skipBlock = false;
+          if (label === 0xF9 && pos + 4 < u8.length && u8[pos] >= 4) {
+            const cs = u8[pos + 2] | (u8[pos + 3] << 8);
+            pendingDelayMs = cs < 2 ? 100 : cs * 10;
+          } else if (label === 0xFF && pos + 12 <= u8.length && u8[pos] === 11) {
+            let appId = "";
+            for (let k = 0; k < 11; k++) appId += String.fromCharCode(u8[pos + 1 + k]);
+            if (appId === "NETSCAPE2.0" || appId === "ANIMEXTS1.0") skipBlock = true;
+          }
+          while (pos < u8.length && u8[pos] > 0) pos += 1 + u8[pos];
+          if (pos < u8.length) pos += 1;
+          const end = Math.min(pos, u8.length);
+          if (!skipBlock) {
+            chunks.push(u8.subarray(blockStart, end));
+            totalLen += end - blockStart;
+          }
+        } else {
+          chunks.push(u8.subarray(blockStart));
+          totalLen += u8.length - blockStart;
+          break;
+        }
+      }
+      if (frames < 2) return null;
+      const out = new Uint8Array(totalLen);
+      let cursor = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], cursor);
+        cursor += chunks[i].length;
+      }
+      return { bytes: out, durationMs: totalMs, frames: frames, mime: "image/gif" };
+    }
+    // 2. Animated WebP: set ANIM loop_count (uint16 LE at payload+4) to 1 and sum ANMF durations
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+        u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) {
+      const out = new Uint8Array(u8);
+      let off = 12;
+      let hasAnim = false;
+      let frames = 0;
+      let totalMs = 0;
+      while (off + 8 <= out.length) {
+        const c0 = out[off], c1 = out[off + 1], c2 = out[off + 2], c3 = out[off + 3];
+        const size = (out[off + 4] | (out[off + 5] << 8) | (out[off + 6] << 16) | (out[off + 7] << 24)) >>> 0;
+        const dataOff = off + 8;
+        if (c0 === 0x41 && c1 === 0x4E && c2 === 0x49 && c3 === 0x4D && size >= 6 && dataOff + 6 <= out.length) {
+          out[dataOff + 4] = 1;
+          out[dataOff + 5] = 0;
+          hasAnim = true;
+        } else if (c0 === 0x41 && c1 === 0x4E && c2 === 0x4D && c3 === 0x46 && size >= 16 && dataOff + 16 <= out.length) {
+          const dur = out[dataOff + 12] | (out[dataOff + 13] << 8) | (out[dataOff + 14] << 16);
+          totalMs += dur <= 10 ? 100 : dur;
+          frames += 1;
+        }
+        off = dataOff + size + (size & 1);
+      }
+      if (!hasAnim && frames < 2) return null;
+      return { bytes: out, durationMs: totalMs, frames: frames, mime: "image/webp" };
+    }
+    // 3. APNG: set acTL num_plays (uint32 BE at payload+4) to 1 + recompute CRC32, sum fcTL durations
+    if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47 &&
+        u8[4] === 0x0D && u8[5] === 0x0A && u8[6] === 0x1A && u8[7] === 0x0A) {
+      const out = new Uint8Array(u8);
+      let off = 8;
+      let hasActl = false;
+      let numFrames = 0;
+      let fctlFrames = 0;
+      let totalMs = 0;
+      while (off + 12 <= out.length) {
+        const len = ((out[off] << 24) | (out[off + 1] << 16) | (out[off + 2] << 8) | out[off + 3]) >>> 0;
+        const t0 = out[off + 4], t1 = out[off + 5], t2 = out[off + 6], t3 = out[off + 7];
+        const dataOff = off + 8;
+        const crcOff = dataOff + len;
+        if (crcOff + 4 > out.length) break;
+        if (t0 === 0x61 && t1 === 0x63 && t2 === 0x54 && t3 === 0x4C && len >= 8) {
+          numFrames = ((out[dataOff] << 24) | (out[dataOff + 1] << 16) | (out[dataOff + 2] << 8) | out[dataOff + 3]) >>> 0;
+          if (numFrames > 1) {
+            out[dataOff + 4] = 0;
+            out[dataOff + 5] = 0;
+            out[dataOff + 6] = 0;
+            out[dataOff + 7] = 1;
+            const crc = mgyCrc32(out, off + 4, 4 + len);
+            out[crcOff] = (crc >>> 24) & 0xFF;
+            out[crcOff + 1] = (crc >>> 16) & 0xFF;
+            out[crcOff + 2] = (crc >>> 8) & 0xFF;
+            out[crcOff + 3] = crc & 0xFF;
+            hasActl = true;
+          }
+        } else if (t0 === 0x66 && t1 === 0x63 && t2 === 0x54 && t3 === 0x4C && len >= 24) {
+          const delayNum = (out[dataOff + 20] << 8) | out[dataOff + 21];
+          const delayDen = ((out[dataOff + 22] << 8) | out[dataOff + 23]) || 100;
+          const ms = (delayNum * 1000) / delayDen;
+          totalMs += ms < 11 ? 100 : ms;
+          fctlFrames += 1;
+        } else if (t0 === 0x49 && t1 === 0x45 && t2 === 0x4E && t3 === 0x44) {
+          break;
+        }
+        off = crcOff + 4;
+      }
+      if (!hasActl) return null;
+      return { bytes: out, durationMs: Math.round(totalMs), frames: Math.max(numFrames, fctlFrames), mime: "image/png" };
+    }
+    return null;
+  }
+
+  function parseSvgClockMs(raw) {
+    if (!raw || typeof raw !== "string") return 0;
+    const s = raw.trim().toLowerCase();
+    if (!s || s === "indefinite" || s === "media") return 0;
+    const parts = s.split(";").map((p) => p.trim()).filter(Boolean);
+    let maxMs = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const v = parts[i];
+      let ms = 0;
+      let m;
+      if ((m = /^(-?\d+(?:\.\d+)?)ms$/.exec(v))) ms = parseFloat(m[1]);
+      else if ((m = /^(-?\d+(?:\.\d+)?)s$/.exec(v))) ms = parseFloat(m[1]) * 1000;
+      else if ((m = /^(-?\d+(?:\.\d+)?)min$/.exec(v))) ms = parseFloat(m[1]) * 60000;
+      else if ((m = /^(-?\d+(?:\.\d+)?)h$/.exec(v))) ms = parseFloat(m[1]) * 3600000;
+      else if ((m = /^(\d+):(\d{2})(?::(\d{2}(?:\.\d+)?))?$/.exec(v))) {
+        ms = m[3] !== undefined
+          ? (parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3])) * 1000
+          : (parseInt(m[1], 10) * 60 + parseFloat(m[2])) * 1000;
+      } else if ((m = /^(\d+(?:\.\d+)?)$/.exec(v))) {
+        ms = parseFloat(m[1]) * 1000;
+      }
+      if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+    }
+    return maxMs;
+  }
+
+  function rewriteCssAnimationDecls(cssText) {
+    if (!cssText || typeof cssText !== "string") return { css: cssText || "", animated: false, maxEndMs: 0 };
+    let animated = false;
+    let maxEndMs = 0;
+    const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+
+    // Collect animation-duration / animation-delay hints for longhand declarations
+    let longDurMs = 0;
+    let longDelayMs = 0;
+    stripped.replace(/(?:^|[;{\s])(?:-webkit-)?animation-duration\s*:\s*([^;}{]+)/gi, (_, val) => {
+      val.split(",").forEach((part) => {
+        const ms = parseSvgClockMs(part.trim());
+        if (ms > longDurMs) longDurMs = ms;
+      });
+      return "";
+    });
+    stripped.replace(/(?:^|[;{\s])(?:-webkit-)?animation-delay\s*:\s*([^;}{]+)/gi, (_, val) => {
+      val.split(",").forEach((part) => {
+        const ms = parseSvgClockMs(part.trim());
+        if (ms > longDelayMs) longDelayMs = ms;
+      });
+      return "";
+    });
+
+    // Check active animation-name (non-none)
+    stripped.replace(/(?:^|[;{\s])(?:-webkit-)?animation-name\s*:\s*([^;}{]+)/gi, (_, val) => {
+      const active = val.split(",").some((p) => {
+        const k = p.replace(/!important/gi, "").trim().toLowerCase();
+        return k && k !== "none" && k !== "initial" && k !== "inherit" && k !== "unset";
+      });
+      if (active) {
+        animated = true;
+        if (longDurMs > 0) maxEndMs = Math.max(maxEndMs, longDurMs + Math.max(0, longDelayMs));
+      }
+      return "";
+    });
+
+    // Rewrite shorthand `animation:` and `-webkit-animation:`
+    let out = cssText.replace(/((?:^|[;{\s])(?:-webkit-)?animation\s*:\s*)([^;}{]+)/gi, (full, prefix, rawVal) => {
+      const impMatch = /\s*!important\s*$/i.exec(rawVal);
+      const impSuffix = impMatch ? impMatch[0] : "";
+      const body = impMatch ? rawVal.slice(0, impMatch.index) : rawVal;
+      const items = [];
+      let cur = "";
+      let depth = 0;
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (ch === "(") depth += 1;
+        else if (ch === ")" && depth > 0) depth -= 1;
+        if (ch === "," && depth === 0) {
+          items.push(cur);
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      items.push(cur);
+
+      const nextItems = items.map((item) => {
+        const trimmed = item.trim();
+        if (!trimmed) return item;
+        const lowerTrim = trimmed.toLowerCase();
+        if (lowerTrim === "none" || lowerTrim === "initial" || lowerTrim === "inherit" || lowerTrim === "unset") {
+          return item;
+        }
+        animated = true;
+        // Mask parenthesized expressions (e.g. cubic-bezier(...), steps(...)) before tokenizing
+        const parens = [];
+        const masked = trimmed.replace(/\([^()]*\)/g, (m) => {
+          const idx = parens.length;
+          parens.push(m);
+          return `\u0000P${idx}\u0000`;
+        });
+        const tokens = masked.split(/\s+/);
+        let timeIdx = 0;
+        let durMs = 0;
+        let delayMs = 0;
+        let rewrote = false;
+        let hasFill = false;
+        const nextTokens = tokens.map((tok) => {
+          const lt = tok.toLowerCase();
+          if (lt === "forwards" || lt === "both") hasFill = true;
+          if (/^-?\d+(?:\.\d+)?(?:ms|s)$/.test(lt)) {
+            const ms = parseSvgClockMs(lt);
+            if (timeIdx === 0) durMs = ms;
+            else if (timeIdx === 1) delayMs = ms;
+            timeIdx += 1;
+            return tok;
+          }
+          if (lt === "infinite") {
+            rewrote = true;
+            return "1";
+          }
+          if (/^\d+(?:\.\d+)?$/.test(lt) && parseFloat(lt) > 1) {
+            rewrote = true;
+            return "1";
+          }
+          return tok;
+        });
+        if (durMs > 0) maxEndMs = Math.max(maxEndMs, durMs + Math.max(0, delayMs));
+        if (rewrote && !hasFill) nextTokens.push("forwards");
+        const restored = nextTokens.join(" ").replace(/\u0000P(\d+)\u0000/g, (_, idx) => parens[Number(idx)] || "");
+        return restored;
+      });
+      return prefix + nextItems.join(", ") + impSuffix;
+    });
+
+    // Rewrite longhand `animation-iteration-count:`
+    out = out.replace(/((?:^|[;{\s])(?:-webkit-)?animation-iteration-count\s*:\s*)([^;}{]+)/gi, (full, prefix, rawVal) => {
+      const impMatch = /\s*!important\s*$/i.exec(rawVal);
+      const impSuffix = impMatch ? impMatch[0] : "";
+      const body = impMatch ? rawVal.slice(0, impMatch.index) : rawVal;
+      let changed = false;
+      const parts = body.split(",").map((p) => {
+        const t = p.trim();
+        const lt = t.toLowerCase();
+        if (lt === "infinite" || (/^\d+(?:\.\d+)?$/.test(lt) && parseFloat(lt) > 1)) {
+          changed = true;
+          return "1";
+        }
+        return t;
+      });
+      if (!changed) return full;
+      const fillProp = prefix.toLowerCase().includes("-webkit-") ? "-webkit-animation-fill-mode" : "animation-fill-mode";
+      return `${prefix}${parts.join(", ")}${impSuffix}; ${fillProp}: forwards${impSuffix}`;
+    });
+
+    return { css: out, animated: animated, maxEndMs: Math.round(maxEndMs) };
+  }
+
+  function analyzeAndRewriteAnimatedSvg(svgText) {
+    if (!svgText || typeof svgText !== "string") return { animated: false, svg: svgText || "", durationMs: 0 };
+    if (!/<svg\b/i.test(svgText)) return { animated: false, svg: svgText, durationMs: 0 };
+
+    // Protect XML comments so commented-out animations are ignored
+    const comments = [];
+    let work = svgText.replace(/<!--[\s\S]*?-->/g, (m) => {
+      const idx = comments.length;
+      comments.push(m);
+      return `\u0000C${idx}\u0000`;
+    });
+
+    let animated = false;
+    let maxEndMs = 0;
+
+    // 1. SMIL animation elements (<animate>, <animateTransform>, <animateMotion>, <animateColor>, <set>)
+    work = work.replace(/<((?:[a-z0-9_-]+:)?(?:animate|animateTransform|animateMotion|animateColor|set))\b([^>]*?)(\/?)>/gi, (full, tag, attrs, selfClose) => {
+      animated = true;
+      let durMs = 0;
+      let beginMs = 0;
+      const durMatch = /\bdur\s*=\s*(["'])([^"']*)\1/i.exec(attrs);
+      if (durMatch) durMs = parseSvgClockMs(durMatch[2]);
+      const beginMatch = /\bbegin\s*=\s*(["'])([^"']*)\1/i.exec(attrs);
+      if (beginMatch) beginMs = parseSvgClockMs(beginMatch[2]);
+      if (durMs > 0) maxEndMs = Math.max(maxEndMs, Math.max(0, beginMs) + durMs);
+
+      let nextAttrs = attrs;
+      let rewroteRepeat = false;
+      nextAttrs = nextAttrs.replace(/(\brepeatCount\s*=\s*)(["'])([^"']*)\2/gi, (m, p, q, v) => {
+        const lv = v.trim().toLowerCase();
+        if (lv === "indefinite" || (/^\d+(?:\.\d+)?$/.test(lv) && parseFloat(lv) > 1)) {
+          rewroteRepeat = true;
+          return `${p}${q}1${q}`;
+        }
+        return m;
+      });
+      nextAttrs = nextAttrs.replace(/\s+\brepeatDur\s*=\s*(["'])indefinite\1/gi, () => {
+        rewroteRepeat = true;
+        return "";
+      });
+      if (rewroteRepeat) {
+        if (/\bfill\s*=\s*(["'])remove\1/i.test(nextAttrs)) {
+          nextAttrs = nextAttrs.replace(/\bfill\s*=\s*(["'])remove\1/i, 'fill="freeze"');
+        } else if (!/\bfill\s*=/i.test(nextAttrs)) {
+          nextAttrs += ' fill="freeze"';
+        }
+      }
+      return `<${tag}${nextAttrs}${selfClose}>`;
+    });
+
+    // 2. CSS <style> blocks inside SVG
+    work = work.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (full, openTag, cssBody, closeTag) => {
+      const cdataMatch = /^(\s*<!\[CDATA\[)([\s\S]*?)(\]\]>\s*)$/.exec(cssBody);
+      const rawCss = cdataMatch ? cdataMatch[2] : cssBody;
+      const res = rewriteCssAnimationDecls(rawCss);
+      if (res.animated) animated = true;
+      if (res.maxEndMs > maxEndMs) maxEndMs = res.maxEndMs;
+      const nextBody = cdataMatch ? `${cdataMatch[1]}${res.css}${cdataMatch[3]}` : res.css;
+      return openTag + nextBody + closeTag;
+    });
+
+    // 3. Inline style="..." attributes
+    work = work.replace(/(\bstyle\s*=\s*)(["'])([^"']*)\2/gi, (full, prefix, q, styleVal) => {
+      if (!/animation/i.test(styleVal)) return full;
+      const res = rewriteCssAnimationDecls(styleVal);
+      if (res.animated) animated = true;
+      if (res.maxEndMs > maxEndMs) maxEndMs = res.maxEndMs;
+      return `${prefix}${q}${res.css}${q}`;
+    });
+
+    const restored = work.replace(/\u0000C(\d+)\u0000/g, (_, idx) => comments[Number(idx)] || "");
+    return { animated: animated, svg: restored, durationMs: Math.round(maxEndMs) };
+  }
+
+  function isSameOriginOrLocalImageUrl(src) {
+    if (!src || typeof src !== "string") return false;
+    if (src.startsWith("blob:") || src.startsWith("data:")) return true;
+    try {
+      const u = new URL(src, location.href);
+      if (u.origin !== location.origin) return false;
+      const uriParam = u.searchParams.get("uri") || "";
+      if (uriParam && STATIC_EXT_RE.test(uriParam)) return false;
+      if (!uriParam && STATIC_EXT_RE.test(u.pathname)) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isLikelySvgUrl(src) {
+    if (!src || typeof src !== "string") return false;
+    if (src.startsWith("data:image/svg")) return true;
+    try {
+      const u = new URL(src, location.href);
+      const uriParam = u.searchParams.get("uri") || "";
+      if (uriParam && SVG_EXT_RE.test(uriParam)) return true;
+      if (!uriParam && SVG_EXT_RE.test(u.pathname)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function looksLikeSvgBytes(u8) {
+    if (!u8 || u8.length < 4) return false;
+    const limit = Math.min(u8.length, 512);
+    let str = "";
+    for (let i = 0; i < limit; i++) str += String.fromCharCode(u8[i]);
+    const trimmed = str.replace(/^\uFEFF/, "").trimStart().toLowerCase();
+    return trimmed.startsWith("<svg") || (trimmed.startsWith("<?xml") && trimmed.includes("<svg"));
+  }
+
+  async function detectAnimatedMediaUrl(src) {
+    if (animDetectCache.has(src)) return animDetectCache.get(src);
+    if (!isSameOriginOrLocalImageUrl(src)) {
+      const neg = { animated: false, kind: "static", durationMs: 0, playOnceBlob: null };
+      animDetectCache.set(src, neg);
+      return neg;
+    }
+    if (animDetectCache.size > 64) {
+      const firstKey = animDetectCache.keys().next().value;
+      if (firstKey !== undefined) animDetectCache.delete(firstKey);
+    }
+    const p = (async () => {
+      const neg = { animated: false, kind: "static", durationMs: 0, playOnceBlob: null };
+      try {
+        const isLocal = src.startsWith("blob:") || src.startsWith("data:");
+        const likelySvg = isLikelySvgUrl(src);
+        const probeRes = await fetch(src, (isLocal || likelySvg) ? {} : { headers: { Range: "bytes=0-131071" }, credentials: "same-origin" });
+        if (!probeRes || (!probeRes.ok && probeRes.status !== 206)) return neg;
+        const ct = String(probeRes.headers.get("content-type") || "").toLowerCase();
+        const clHeader = Number(probeRes.headers.get("content-length") || 0);
+        const crHeader = String(probeRes.headers.get("content-range") || "");
+        let totalSize = clHeader;
+        const crMatch = /\/(\d+)$/.exec(crHeader);
+        if (crMatch) totalSize = Number(crMatch[1]) || totalSize;
+
+        if (likelySvg || ct.includes("svg")) {
+          if (totalSize > MAX_SVG_INSPECT_BYTES) return neg;
+          const svgText = await probeRes.text();
+          if (svgText.length > MAX_SVG_INSPECT_BYTES) return neg;
+          const res = analyzeAndRewriteAnimatedSvg(svgText);
+          if (!res.animated) return neg;
+          const blob = new Blob([res.svg], { type: "image/svg+xml;charset=utf-8" });
+          return { animated: true, kind: "svg", durationMs: res.durationMs, playOnceBlob: blob };
+        }
+
+        const buf = await probeRes.arrayBuffer();
+        const u8 = new Uint8Array(buf);
+        if (looksLikeSvgBytes(u8)) {
+          if (u8.byteLength > MAX_SVG_INSPECT_BYTES) return neg;
+          const svgText = new TextDecoder("utf-8").decode(u8);
+          const res = analyzeAndRewriteAnimatedSvg(svgText);
+          if (!res.animated) return neg;
+          const blob = new Blob([res.svg], { type: "image/svg+xml;charset=utf-8" });
+          return { animated: true, kind: "svg", durationMs: res.durationMs, playOnceBlob: blob };
+        }
+
+        if (ct && !ct.includes("gif") && !ct.includes("webp") && !ct.includes("png") && !ct.includes("octet-stream")) {
+          return neg;
+        }
+        const truncated = probeRes.status === 206 || buf.byteLength >= 131072;
+        if (!isAnimatedImageBytes(u8, truncated)) return neg;
+
+        // Fetch full bytes (within memory cap) to rewrite into a strict single-play Blob
+        let fullU8 = u8;
+        if (truncated) {
+          if (totalSize > MAX_ANIM_REWRITE_BYTES) {
+            return { animated: true, kind: "raster", durationMs: 0, playOnceBlob: null };
+          }
+          const fullRes = await fetch(src, { credentials: "same-origin" });
+          if (!fullRes || !fullRes.ok) {
+            return { animated: true, kind: "raster", durationMs: 0, playOnceBlob: null };
+          }
+          const fullBuf = await fullRes.arrayBuffer();
+          if (fullBuf.byteLength > MAX_ANIM_REWRITE_BYTES) {
+            return { animated: true, kind: "raster", durationMs: 0, playOnceBlob: null };
+          }
+          fullU8 = new Uint8Array(fullBuf);
+        }
+        const rewritten = rewriteAnimatedImageBytesSinglePlay(fullU8);
+        if (!rewritten) {
+          return { animated: true, kind: "raster", durationMs: 0, playOnceBlob: null };
+        }
+        const blob = new Blob([rewritten.bytes], { type: rewritten.mime });
+        return { animated: true, kind: "raster", durationMs: rewritten.durationMs, playOnceBlob: blob };
+      } catch (_) {
+        return neg;
+      }
+    })();
+    animDetectCache.set(src, p);
+    const result = await p;
+    animDetectCache.set(src, result);
+    return result;
+  }
+
+  function resolveImgTargetSrc(img) {
+    if (!img) return "";
+    const attrSrc = img.getAttribute("src") || "";
+    if (!img.hasAttribute("srcset") && attrSrc) return img.src || attrSrc;
+    return img.currentSrc || attrSrc || "";
+  }
+
+  function clearAnimDoneTimer(st) {
+    if (st && st.doneTimer) {
+      clearTimeout(st.doneTimer);
+      st.doneTimer = 0;
+    }
+  }
+
+  function revokeAnimPlayUrl(st) {
+    if (st && st.activePlayUrl) {
+      try { URL.revokeObjectURL(st.activePlayUrl); } catch (_) {}
+      st.activePlayUrl = "";
+    }
+  }
+
+  function teardownAnimImgState(img) {
+    const st = animImgStates.get(img);
+    if (!st) return;
+    clearAnimDoneTimer(st);
+    animImgStates.delete(img);
+    trackedAnimImgs.delete(img);
+    if (img.dataset && img.dataset.mgyAnimLoadBound) {
+      delete img.dataset.mgyAnimLoadBound;
+    }
+    if (st.onLoad) {
+      try { img.removeEventListener("load", st.onLoad); } catch (_) {}
+    }
+    if (st.btn && st.btn.parentNode) st.btn.remove();
+    if (st.host && st.patchedHostPos) {
+      st.host.style.position = st.prevHostPos || "";
+    }
+    revokeAnimPlayUrl(st);
+    if (st.posterUrl) {
+      try { URL.revokeObjectURL(st.posterUrl); } catch (_) {}
+    }
+  }
+
+  function updateAnimToggleButton(st) {
+    if (!st || !st.btn) return;
+    const playing = !!st.playing;
+    st.btn.classList.toggle("is-playing", playing);
+    st.btn.classList.toggle("is-paused", !playing);
+    const label = playing ? T.pauseAnim : T.playAnim;
+    st.btn.setAttribute("aria-label", label);
+    st.btn.setAttribute("data-mgy-tip", label);
+    st.btn.setAttribute("aria-pressed", playing ? "true" : "false");
+    st.btn.innerHTML = playing ? `${ICONS.pause}<span>${esc(label)}</span>` : ICONS.play;
+  }
+
+  function isKnownAnimImgSrc(st, src) {
+    if (!st || !src) return false;
+    return src === st.posterUrl || src === st.origSrc || (st.activePlayUrl && src === st.activePlayUrl);
+  }
+
+  function setAnimImgPlaying(img, st, nextPlaying) {
+    if (!img || !st || !st.posterUrl || !st.origSrc) return;
+    const want = !!nextPlaying;
+    clearAnimDoneTimer(st);
+    if (!want) {
+      if (!st.playing && resolveImgTargetSrc(img) === st.posterUrl) return;
+      st.playing = false;
+      img.src = st.posterUrl;
+      revokeAnimPlayUrl(st);
+      updateAnimToggleButton(st);
+      return;
+    }
+    st.playing = true;
+    updateAnimToggleButton(st);
+    if (st.playOnceBlob) {
+      const prevUrl = st.activePlayUrl;
+      const freshUrl = URL.createObjectURL(st.playOnceBlob);
+      st.activePlayUrl = freshUrl;
+      img.src = freshUrl;
+      if (prevUrl) {
+        setTimeout(() => { try { URL.revokeObjectURL(prevUrl); } catch (_) {} }, 1000);
+      }
+      if (st.durationMs > 0) {
+        const clampedMs = Math.min(120000, Math.max(200, st.durationMs + 120));
+        st.doneTimer = setTimeout(() => {
+          if (animImgStates.get(img) !== st || !st.playing) return;
+          st.doneTimer = 0;
+          st.playing = false;
+          // Hold final frame rendered by single-play Blob; next click creates fresh URL to replay
+          updateAnimToggleButton(st);
+        }, clampedMs);
+      }
+    } else {
+      // Fallback for oversized (>16MB) animated images: bounce through poster to restart from frame 0
+      if (resolveImgTargetSrc(img) === st.origSrc) {
+        img.src = st.posterUrl;
+        requestAnimationFrame(() => {
+          if (animImgStates.get(img) === st && st.playing) img.src = st.origSrc;
+        });
+      } else {
+        img.src = st.origSrc;
+      }
+      if (st.durationMs > 0) {
+        const clampedMs = Math.min(120000, Math.max(200, st.durationMs + 80));
+        st.doneTimer = setTimeout(() => {
+          if (animImgStates.get(img) !== st || !st.playing) return;
+          st.doneTimer = 0;
+          setAnimImgPlaying(img, st, false);
+        }, clampedMs);
+      }
+    }
+  }
+
+  function captureFirstFramePoster(img) {
+    return new Promise((resolve) => {
+      try {
+        const nw = Math.max(img.naturalWidth || 0, Math.round(img.clientWidth || 0));
+        const nh = Math.max(img.naturalHeight || 0, Math.round(img.clientHeight || 0));
+        if (nw < 48 || nh < 48) { resolve(""); return; }
+        const maxSide = 2048;
+        const scale = Math.max(nw, nh) > maxSide ? (maxSide / Math.max(nw, nh)) : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(nw * scale));
+        canvas.height = Math.max(1, Math.round(nh * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { resolve(""); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          resolve(blob ? URL.createObjectURL(blob) : "");
+        }, "image/png");
+      } catch (_) {
+        resolve("");
+      }
+    });
+  }
+
+  function resolveAnimButtonHost(el) {
+    if (!el) return null;
+    if (el.matches && el.matches('[data-testid="media-modal-image"]')) {
+      return el.closest('[data-testid="media-modal-stage"]') || el.parentElement;
+    }
+    const card = el.closest && el.closest('[data-testid="media-card-frame"]');
+    if (card) return card;
+    return el.parentElement;
+  }
+
+  function inspectCandidateAnimImage(img) {
+    if (!img || !img.isConnected) return;
+    if (img.closest && img.closest('[data-mgy-ai-ui="1"]')) return;
+    const curSrc = resolveImgTargetSrc(img);
+    if (!curSrc) return;
+
+    const existing = animImgStates.get(img);
+    if (existing) {
+      if (isKnownAnimImgSrc(existing, curSrc)) return;
+      teardownAnimImgState(img);
+    }
+
+    if (!img.complete) {
+      if (img.dataset.mgyAnimLoadBound !== curSrc) {
+        img.dataset.mgyAnimLoadBound = curSrc;
+        img.addEventListener("load", () => {
+          if (img.dataset && img.dataset.mgyAnimLoadBound === curSrc) {
+            delete img.dataset.mgyAnimLoadBound;
+          }
+          inspectCandidateAnimImage(img);
+        }, { once: true });
+      }
+      return;
+    }
+    if (img.dataset && img.dataset.mgyAnimLoadBound) {
+      delete img.dataset.mgyAnimLoadBound;
+    }
+    const effW = Math.max(img.naturalWidth || 0, Math.round(img.clientWidth || 0));
+    const effH = Math.max(img.naturalHeight || 0, Math.round(img.clientHeight || 0));
+    if (effW < 48 || effH < 48) return;
+    if (!isSameOriginOrLocalImageUrl(curSrc)) return;
+
+    const st = {
+      origSrc: curSrc,
+      posterUrl: "",
+      playOnceBlob: null,
+      activePlayUrl: "",
+      durationMs: 0,
+      doneTimer: 0,
+      playing: false,
+      pending: true,
+      btn: null,
+      host: null,
+      patchedHostPos: false,
+      prevHostPos: "",
+      onLoad: null
+    };
+    st.onLoad = () => {
+      if (animImgStates.get(img) !== st) return;
+      const nowSrc = resolveImgTargetSrc(img);
+      if (nowSrc && !isKnownAnimImgSrc(st, nowSrc)) {
+        teardownAnimImgState(img);
+        inspectCandidateAnimImage(img);
+      }
+    };
+    img.addEventListener("load", st.onLoad);
+    animImgStates.set(img, st);
+    trackedAnimImgs.add(img);
+
+    detectAnimatedMediaUrl(curSrc).then(async (info) => {
+      if (animImgStates.get(img) !== st || !img.isConnected || resolveImgTargetSrc(img) !== st.origSrc) return;
+      if (!info || !info.animated) {
+        st.pending = false;
+        return;
+      }
+      st.playOnceBlob = info.playOnceBlob || null;
+      st.durationMs = Number(info.durationMs) || 0;
+      const posterUrl = await captureFirstFramePoster(img);
+      if (animImgStates.get(img) !== st || !img.isConnected || resolveImgTargetSrc(img) !== st.origSrc || !img.complete) {
+        if (posterUrl) { try { URL.revokeObjectURL(posterUrl); } catch (_) {} }
+        return;
+      }
+      if (!posterUrl) {
+        st.pending = false;
+        return;
+      }
+      const host = resolveAnimButtonHost(img);
+      if (!host) {
+        try { URL.revokeObjectURL(posterUrl); } catch (_) {}
+        st.pending = false;
+        return;
+      }
+      st.posterUrl = posterUrl;
+      st.pending = false;
+      st.host = host;
+      try {
+        const cs = window.getComputedStyle(host);
+        if (cs && cs.position === "static") {
+          st.prevHostPos = host.style.position || "";
+          host.style.position = "relative";
+          st.patchedHostPos = true;
+        }
+      } catch (_) {}
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mgy-anim-toggle-btn is-paused";
+      btn.setAttribute("data-mgy-ai-ui", "1");
+      btn.setAttribute("data-testid", "mgy-anim-play-toggle");
+      btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hideGlobalTooltip();
+        const liveSrc = resolveImgTargetSrc(img);
+        if (!isKnownAnimImgSrc(st, liveSrc)) {
+          teardownAnimImgState(img);
+          inspectCandidateAnimImage(img);
+          return;
+        }
+        setAnimImgPlaying(img, st, !st.playing);
+      });
+      st.btn = btn;
+      updateAnimToggleButton(st);
+      host.appendChild(btn);
+      img.src = posterUrl;
+    });
+  }
+
+  function teardownInlineSvgState(svg) {
+    const st = inlineSvgStates.get(svg);
+    if (!st) return;
+    clearAnimDoneTimer(st);
+    inlineSvgStates.delete(svg);
+    trackedInlineSvgs.delete(svg);
+    if (st.btn && st.btn.parentNode) st.btn.remove();
+    if (st.host && st.patchedHostPos) {
+      st.host.style.position = st.prevHostPos || "";
+    }
+    svg.classList.remove("mgy-svg-inline-paused");
+  }
+
+  function setInlineSvgPlaying(svg, st, nextPlaying) {
+    if (!svg || !st) return;
+    clearAnimDoneTimer(st);
+    const want = !!nextPlaying;
+    st.playing = want;
+    if (!want) {
+      svg.classList.add("mgy-svg-inline-paused");
+      try {
+        if (typeof svg.pauseAnimations === "function") svg.pauseAnimations();
+      } catch (_) {}
+      updateAnimToggleButton(st);
+      return;
+    }
+    svg.classList.remove("mgy-svg-inline-paused");
+    try {
+      if (typeof svg.setCurrentTime === "function") svg.setCurrentTime(0);
+      if (typeof svg.unpauseAnimations === "function") svg.unpauseAnimations();
+    } catch (_) {}
+    try {
+      if (typeof svg.getAnimations === "function") {
+        const anims = svg.getAnimations({ subtree: true });
+        for (let i = 0; i < anims.length; i++) {
+          anims[i].currentTime = 0;
+          anims[i].play();
+        }
+      }
+    } catch (_) {}
+    updateAnimToggleButton(st);
+    if (st.durationMs > 0) {
+      const clampedMs = Math.min(120000, Math.max(200, st.durationMs + 120));
+      st.doneTimer = setTimeout(() => {
+        if (inlineSvgStates.get(svg) !== st || !st.playing) return;
+        st.doneTimer = 0;
+        st.playing = false;
+        updateAnimToggleButton(st);
+      }, clampedMs);
+    }
+  }
+
+  function inspectCandidateInlineSvg(svg) {
+    if (!svg || !svg.isConnected || inlineSvgStates.has(svg)) return;
+    if (svg.closest && svg.closest('[data-mgy-ai-ui="1"], button, a, .mermaid')) return;
+    if (svg.parentElement && svg.parentElement.closest && svg.parentElement.closest("svg")) return;
+    let rect;
+    try { rect = svg.getBoundingClientRect(); } catch (_) { return; }
+    if (!rect || rect.width < 48 || rect.height < 48) return;
+
+    const smilEls = svg.querySelectorAll("animate, animateTransform, animateMotion, animateColor, set");
+    const styleEls = svg.querySelectorAll("style");
+    const styledEls = svg.querySelectorAll("[style]");
+    let hasAnim = smilEls.length > 0;
+    let maxEndMs = 0;
+
+    for (let i = 0; i < smilEls.length; i++) {
+      const el = smilEls[i];
+      const durMs = parseSvgClockMs(el.getAttribute("dur") || "");
+      const beginMs = parseSvgClockMs(el.getAttribute("begin") || "");
+      if (durMs > 0) maxEndMs = Math.max(maxEndMs, Math.max(0, beginMs) + durMs);
+      const rc = String(el.getAttribute("repeatCount") || "").trim().toLowerCase();
+      let rewrote = false;
+      if (rc === "indefinite" || (/^\d+(?:\.\d+)?$/.test(rc) && parseFloat(rc) > 1)) {
+        el.setAttribute("repeatCount", "1");
+        rewrote = true;
+      }
+      if (String(el.getAttribute("repeatDur") || "").trim().toLowerCase() === "indefinite") {
+        el.removeAttribute("repeatDur");
+        rewrote = true;
+      }
+      if (rewrote) {
+        const curFill = String(el.getAttribute("fill") || "").trim().toLowerCase();
+        if (!curFill || curFill === "remove") el.setAttribute("fill", "freeze");
+      }
+    }
+
+    for (let i = 0; i < styleEls.length; i++) {
+      const sEl = styleEls[i];
+      const res = rewriteCssAnimationDecls(sEl.textContent || "");
+      if (res.animated) {
+        hasAnim = true;
+        if (res.css !== sEl.textContent) sEl.textContent = res.css;
+        if (res.maxEndMs > maxEndMs) maxEndMs = res.maxEndMs;
+      }
+    }
+    for (let i = 0; i < styledEls.length; i++) {
+      const sAttr = styledEls[i].getAttribute("style") || "";
+      if (!/animation/i.test(sAttr)) continue;
+      const res = rewriteCssAnimationDecls(sAttr);
+      if (res.animated) {
+        hasAnim = true;
+        if (res.css !== sAttr) styledEls[i].setAttribute("style", res.css);
+        if (res.maxEndMs > maxEndMs) maxEndMs = res.maxEndMs;
+      }
+    }
+
+    if (!hasAnim) {
+      inlineSvgStates.set(svg, { static: true });
+      return;
+    }
+
+    const host = resolveAnimButtonHost(svg);
+    if (!host) return;
+    const st = { playing: false, durationMs: maxEndMs, doneTimer: 0, btn: null, host: host, patchedHostPos: false, prevHostPos: "" };
+    try {
+      const cs = window.getComputedStyle(host);
+      if (cs && cs.position === "static") {
+        st.prevHostPos = host.style.position || "";
+        host.style.position = "relative";
+        st.patchedHostPos = true;
+      }
+    } catch (_) {}
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mgy-anim-toggle-btn is-paused";
+    btn.setAttribute("data-mgy-ai-ui", "1");
+    btn.setAttribute("data-testid", "mgy-anim-play-toggle");
+    btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideGlobalTooltip();
+      setInlineSvgPlaying(svg, st, !st.playing);
+    });
+    st.btn = btn;
+    inlineSvgStates.set(svg, st);
+    trackedInlineSvgs.add(svg);
+    updateAnimToggleButton(st);
+    host.appendChild(btn);
+    svg.classList.add("mgy-svg-inline-paused");
+    try {
+      if (typeof svg.pauseAnimations === "function") {
+        svg.pauseAnimations();
+        if (typeof svg.setCurrentTime === "function") svg.setCurrentTime(0);
+      }
+    } catch (_) {}
+  }
+
+  function syncAnimatedImagePreviews() {
+    syncInteractiveMediaSinglePlay();
+    for (const img of Array.from(trackedAnimImgs)) {
+      const st = animImgStates.get(img);
+      if (!st || !img.isConnected) {
+        teardownAnimImgState(img);
+        continue;
+      }
+      const curSrc = resolveImgTargetSrc(img);
+      if (curSrc && !isKnownAnimImgSrc(st, curSrc)) {
+        teardownAnimImgState(img);
+        inspectCandidateAnimImage(img);
+        continue;
+      }
+      if (st.playing && img.offsetParent === null) {
+        try {
+          if (window.getComputedStyle(img).position !== "fixed") {
+            setAnimImgPlaying(img, st, false);
+          }
+        } catch (_) {}
+      }
+    }
+    for (const svg of Array.from(trackedInlineSvgs)) {
+      const st = inlineSvgStates.get(svg);
+      if (!st || !svg.isConnected) {
+        teardownInlineSvgState(svg);
+        continue;
+      }
+      if (st.playing && svg.offsetParent === null) {
+        try {
+          if (window.getComputedStyle(svg).position !== "fixed") {
+            setInlineSvgPlaying(svg, st, false);
+          }
+        } catch (_) {}
+      }
+    }
+    const imgs = document.querySelectorAll(ANIM_IMG_SELECTOR);
+    for (let i = 0; i < imgs.length; i++) {
+      inspectCandidateAnimImage(imgs[i]);
+    }
+    const svgs = document.querySelectorAll(ANIM_INLINE_SVG_SELECTOR);
+    for (let i = 0; i < svgs.length; i++) {
+      inspectCandidateInlineSvg(svgs[i]);
+    }
+  }
+
   // ---- Boot & Lifecycle ----
 
   let lastPath = "";
@@ -8406,6 +11359,7 @@
       mountSidebarButtons();
       renderSidebarStatusUI();
       renderMainFullscreenButton();
+      syncAnimatedImagePreviews();
       scrubNativeTitles(document);
       if (location.pathname !== lastPath) {
         lastPath = location.pathname;
@@ -8433,6 +11387,7 @@
     mountSidebarButtons();
     renderSidebarStatusUI();
     renderMainFullscreenButton();
+    syncAnimatedImagePreviews();
     lastPath = location.pathname;
     lastMetaPollAt = Date.now();
     fetchActiveSessionMeta(true);
@@ -8692,6 +11647,42 @@
         fetchActiveSessionMeta(false);
       }
     }, 8000);
+
+    // Native iOS/Android PWA Shell bridge: back navigation + live theme status-bar sync
+    window.__agyHandleBack = function () {
+      const selPop = document.getElementById("mgy-sc-select-popover");
+      if (selPop) { closeCustomSelectPopover(); return true; }
+      const bd = document.getElementById("mgy-pt-backdrop");
+      if (bd) { closeCockpitModal(); return true; }
+      if (sessionState.ctxPopoverOpen) {
+        sessionState.ctxPopoverOpen = false;
+        renderComposerContextButton();
+        renderContextPopover();
+        return true;
+      }
+      if (sessionState.outlineOpen) {
+        sessionState.outlineOpen = false;
+        renderOutlinePopover();
+        return true;
+      }
+      const draftsPop = document.getElementById("mgy-drafts-popover");
+      if (draftsPop && draftsPop.style.display !== "none") {
+        const btn = document.getElementById("mgy-drafts-inbox-btn");
+        if (btn) btn.click();
+        return true;
+      }
+      const openDialog = document.querySelector('[role="dialog"]:not(#mgy-pt-modal)');
+      if (openDialog) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+        return true;
+      }
+      const mobileBack = document.querySelector('[data-testid="mobile-layout"] button[aria-label*="Back"], [data-testid="mobile-layout"] button[aria-label*="返回"]');
+      if (mobileBack) {
+        mobileBack.click();
+        return true;
+      }
+      return false;
+    };
   }
 
   if (document.readyState === "loading") {

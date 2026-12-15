@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -390,10 +391,13 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 			`[data-testid="plugins-button"]`,
 			`[data-testid="automations-shortcut"]`,
 			`padding: 8px 7px 0 8px !important;`,
-			`[data-testid="overview-panel-host"]`,
-			`--overview-panel-reserve: 0px !important;`,
+			`[data-testid="overview-panel-host"]:has(> [data-testid="overview-panel-host-sibling"]:not([data-ending-style])) [data-testid="conversation-view"]`,
+			`--overview-panel-reserve: 336px;`,
 			`[data-testid="autoscroll-viewport"]`,
 			`padding-top: 8px !important;`,
+			`padding-left: calc(var(--conversation-nav-reserve, 0px) + 8px) !important;`,
+			`padding-right: calc(var(--overview-panel-reserve, 0px) + 8px) !important;`,
+			`[data-testid="overview-panel-host-gutter"]`,
 			`[data-testid="planner-response-text"]`,
 			`[data-testid="agent-response"] .px-2:has(> [data-markdown-root])`,
 			`padding: 8px 0 !important;`,
@@ -614,5 +618,332 @@ async function runCase(setup) {
 	cmd := exec.Command(nodeBin, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
 		t.Fatalf("Base UI TF animation-abort Node verification failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestPatchDesktopOverviewPanel(t *testing.T) {
+	p9bIn := `var G=d!=="off"&&b!=="dropdown"&&n!=="small"&&a!==void 0,I=G&&d!=="always",K=I&&q!==!1&&t===a,J=d!==void 0&&d!=="off";g=g(d==="always"||d==="whenOpen"&&G&&q!==!1?a:void 0);var M=J?g.hasContent:f,N=J?g.hydrated:!0,O=I&&q===!0||q!==!1&&(M||K),Q=b==="dropdown"?E:n==="small"?D:O,P=Q&&d!=="always"&&a!==void 0&&t===a;`
+	g6dIn := `function G6d(){var a=336,b=0;var c=` + "`${a}px`" + `;return{reservePx:a,gutterReservePx:b,container:{paddingRight:c,transition:"padding-right 500ms var(--ease-expo-out)"},scrollArea:{marginRight:` + "`calc(-1 * ${c})`" + `,transition:"margin-right 500ms var(--ease-expo-out)"}}}`
+	raw := []byte(p9bIn + "\n" + g6dIn)
+
+	got := patchDesktopOverviewPanel(raw)
+	gotStr := string(got)
+
+	wantP9b := `O=q===!0&&(I||M||K),Q=b==="dropdown"?E:n==="small"?D:O`
+	if !strings.Contains(gotStr, wantP9b) {
+		t.Fatalf("expected overview panel no-auto-open patch %q, got:\n%s", wantP9b, gotStr)
+	}
+	if strings.Contains(gotStr, `O=I&&q===!0||q!==!1&&(M||K)`) {
+		t.Fatalf("old auto-open expression still present:\n%s", gotStr)
+	}
+
+	wantG6d := `container:{paddingRight:c,"--overview-panel-reserve":c,transition:"padding-right 500ms var(--ease-expo-out)"}`
+	if !strings.Contains(gotStr, wantG6d) {
+		t.Fatalf("expected overview reserve CSS variable patch %q, got:\n%s", wantG6d, gotStr)
+	}
+
+	// Patch must be strictly idempotent
+	if again := string(patchDesktopOverviewPanel(got)); again != gotStr {
+		t.Fatalf("patchDesktopOverviewPanel is not idempotent:\nfirst:  %s\nsecond: %s", gotStr, again)
+	}
+
+	// Execute patched logic in Node to verify all visibility, toggle, and reserve branches
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	patchedP9b := string(patchDesktopOverviewPanel([]byte(p9bIn)))
+	patchedG6d := string(patchDesktopOverviewPanel([]byte(g6dIn)))
+	script := `
+const assert = require("assert");
+const p9bBody = ` + strconv.Quote(patchedP9b) + `;
+const g6dBody = ` + strconv.Quote(patchedG6d) + `;
+function evalP9b({ a = "c1", b = "inline", d = "whenOpen", f = true, n = "medium", q = undefined, t = undefined, D = false, E = false, hasContent = true }) {
+  let g = () => ({ hasContent, hydrated: true });
+  eval(p9bBody);
+  let setOpen = null;
+  const r = (val) => { setOpen = val; };
+  const v = () => {};
+  const toggle = () => {
+    if (b === "dropdown" || n === "small") return;
+    if (O) { v(void 0); (M || q === !0) && r(!1); }
+    else { (M || I) && r(!0); }
+  };
+  return { O, Q, I, M, toggle, getSetOpen: () => setOpen };
+}
+
+// 1. Default untouched conversation (q === undefined) with content on medium/large MUST stay closed
+assert.strictEqual(evalP9b({ n: "medium", q: undefined, hasContent: true }).Q, false, "medium must not auto-open");
+assert.strictEqual(evalP9b({ n: "large", q: undefined, hasContent: true }).Q, false, "large must not auto-open");
+assert.strictEqual(evalP9b({ n: "medium", d: "always", q: undefined, hasContent: true }).Q, false, "outputs mode must not auto-open");
+
+// 2. Explicit user toggle from closed (q === undefined) calls r(true), then renders open
+const closed = evalP9b({ n: "medium", q: undefined, hasContent: true });
+closed.toggle();
+assert.strictEqual(closed.getSetOpen(), true, "clicking toggle when closed must dispatch open=true");
+assert.strictEqual(evalP9b({ n: "medium", q: true, hasContent: true }).Q, true, "explicit q=true must open");
+assert.strictEqual(evalP9b({ n: "medium", q: true, hasContent: false }).Q, true, "explicit q=true must open in SE mode even before content");
+
+// 3. Explicit user toggle from open (q === true) calls r(false), then renders closed
+const opened = evalP9b({ n: "medium", q: true, hasContent: true });
+opened.toggle();
+assert.strictEqual(opened.getSetOpen(), false, "clicking toggle when open must dispatch open=false");
+assert.strictEqual(evalP9b({ n: "medium", q: false, hasContent: true }).Q, false, "explicit q=false must stay closed");
+
+// 4. Small breakpoint overlay & dropdown remain controlled by D / E
+assert.strictEqual(evalP9b({ n: "small", q: true, D: false }).Q, false, "small closed overlay");
+assert.strictEqual(evalP9b({ n: "small", q: undefined, D: true }).Q, true, "small explicit open overlay");
+assert.strictEqual(evalP9b({ b: "dropdown", q: true, E: false }).Q, false, "dropdown closed");
+assert.strictEqual(evalP9b({ b: "dropdown", q: undefined, E: true }).Q, true, "dropdown open");
+
+// 5. G6d exposes --overview-panel-reserve matching paddingRight
+const g6dRes = eval("(function(){" + g6dBody + ";return G6d();})()");
+assert.strictEqual(g6dRes.container.paddingRight, "336px");
+assert.strictEqual(g6dRes.container["--overview-panel-reserve"], "336px");
+process.stdout.write("OK");
+`
+	cmd := exec.Command(nodeBin, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("Overview panel Node verification failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestPatchDesktopMediaPlaybackDefaults(t *testing.T) {
+	fileViewer := `var kGd=({videoUrl:a,panelScope:b})=>{var c=pGd(b),d=useRef(null),f=useRef(c);useEffect(()=>{var g=f.current;f.current=c;g!==c&&(g=d.current)&&(c?g.play()?.catch(()=>{}):g.pause())},[c]);return F.createElement("video",{ref:d,src:a,controls:!0,autoPlay:c,muted:!0,loop:!0,playsInline:!0,className:"max-w-full"})};`
+	artifactViewer := `useEffect(()=>{var q=p.current;p.current=c;q!==c&&(q=g.current)&&(c?q.play()?.catch(()=>{}):q.pause())},[c]);F.createElement("video",{ref:g,src:m,controls:!0,autoPlay:c,muted:!0,loop:!0,playsInline:!0,className:"w-full"})`
+	mediaModal := `(0,F.useEffect)(()=>{var wa=g.current;if(wa)return wa.play().catch(ma=>{ma instanceof DOMException&&ma.name==="NotAllowedError"&&(wa.muted=!0,wa.play().catch(WG))}),()=>{X(!0);wa.pause()}},[a,X]);`
+	inlineCard := "F.createElement(\"video\",{src:m,controls:!f,\nmuted:!0,playsInline:!0,preload:\"metadata\"})"
+	nuxLoop := `F.createElement("video",{src:a.videoUrl,autoPlay:!0,loop:!0,muted:!0,playsInline:!0,className:"h-auto"})`
+	streamVideo := `F.createElement("video",{ref:a.setVideoElement,autoPlay:!0,playsInline:!0,muted:!0,"data-testid":"remote-stream-video"})`
+	raw := []byte(strings.Join([]string{fileViewer, artifactViewer, mediaModal, inlineCard, nuxLoop, streamVideo}, "\n"))
+
+	got := patchDesktopMediaPlaybackDefaults(raw)
+	gotStr := string(got)
+
+	if !strings.Contains(gotStr, `F.createElement("video",{ref:d,src:a,controls:!0,preload:"metadata",loop:!1,playsInline:!0,className:"max-w-full"})`) {
+		t.Fatalf("expected file viewer video paused, unmuted & single-play by default, got:\n%s", gotStr)
+	}
+	if !strings.Contains(gotStr, `F.createElement("video",{ref:g,src:m,controls:!0,preload:"metadata",loop:!1,playsInline:!0,className:"w-full"})`) {
+		t.Fatalf("expected artifact viewer video paused, unmuted & single-play by default, got:\n%s", gotStr)
+	}
+	if !strings.Contains(gotStr, `&&(g=d.current)&&(!c&&g.pause())`) || !strings.Contains(gotStr, `&&(q=g.current)&&(!c&&q.pause())`) {
+		t.Fatalf("expected visibility effect to pause on hide without auto-playing on show, got:\n%s", gotStr)
+	}
+	if !strings.Contains(gotStr, `if(wa)return ()=>{X(!0);wa.pause()}`) || strings.Contains(gotStr, `NotAllowedError`) {
+		t.Fatalf("expected media modal mount effect to stop auto-playing and retain cleanup pause, got:\n%s", gotStr)
+	}
+	if !strings.Contains(gotStr, `F.createElement("video",{src:m,controls:!f,muted:!!f,playsInline:!0,preload:"metadata"})`) {
+		t.Fatalf("expected inline chat video muted only when thumbnail (muted:!!f), got:\n%s", gotStr)
+	}
+	// Non-interactive background/stream videos MUST remain untouched
+	if !strings.Contains(gotStr, nuxLoop) || !strings.Contains(gotStr, streamVideo) {
+		t.Fatalf("background/stream videos must remain untouched, got:\n%s", gotStr)
+	}
+	// Strict idempotency
+	if again := string(patchDesktopMediaPlaybackDefaults(got)); again != gotStr {
+		t.Fatalf("patchDesktopMediaPlaybackDefaults is not idempotent:\nfirst:  %s\nsecond: %s", gotStr, again)
+	}
+
+	// Verify animated image binary detector & desktop_power_tools.js syntax in Node
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	if out, err := exec.Command(nodeBin, "--check", "desktop_power_tools.js").CombinedOutput(); err != nil {
+		t.Fatalf("desktop_power_tools.js syntax check failed: %v\n%s", err, string(out))
+	}
+	// Extract isAnimatedImageBytes from desktopPowerToolsScriptRaw and test real binary headers
+	startIdx := strings.Index(desktopPowerToolsScriptRaw, "function isAnimatedImageBytes(")
+	endIdx := strings.Index(desktopPowerToolsScriptRaw, "function isSameOriginOrLocalImageUrl(")
+	if startIdx < 0 || endIdx <= startIdx {
+		t.Fatal("failed to locate isAnimatedImageBytes in desktop_power_tools.js")
+	}
+	fnSrc := desktopPowerToolsScriptRaw[startIdx:endIdx]
+	script := fnSrc + `
+const assert = require("assert");
+const bytes = (arr) => new Uint8Array(arr);
+
+// 1. Static WebP (VP8 chunk) -> false
+assert.strictEqual(isAnimatedImageBytes(bytes([0x52,0x49,0x46,0x46, 0x10,0,0,0, 0x57,0x45,0x42,0x50, 0x56,0x50,0x38,0x20, 4,0,0,0, 0,0,0,0]), false), false);
+// 2. Static WebP (VP8X without animation bit) -> false
+assert.strictEqual(isAnimatedImageBytes(bytes([0x52,0x49,0x46,0x46, 0x16,0,0,0, 0x57,0x45,0x42,0x50, 0x56,0x50,0x38,0x58, 10,0,0,0, 0x10,0,0,0,0,0,0,0,0,0]), false), false);
+// 3. Animated WebP (VP8X with bit 1 = 0x02) -> true
+assert.strictEqual(isAnimatedImageBytes(bytes([0x52,0x49,0x46,0x46, 0x16,0,0,0, 0x57,0x45,0x42,0x50, 0x56,0x50,0x38,0x58, 10,0,0,0, 0x12,0,0,0,0,0,0,0,0,0]), false), true);
+// 4. Static 1-frame GIF89a -> false
+const gif1 = bytes([
+  0x47,0x49,0x46,0x38,0x39,0x61, 1,0,1,0, 0x00,0,0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 1,0x44, 0,
+  0x3B
+]);
+assert.strictEqual(isAnimatedImageBytes(gif1, false), false);
+// 5. Animated 2-frame GIF89a -> true
+const gif2 = bytes([
+  0x47,0x49,0x46,0x38,0x39,0x61, 1,0,1,0, 0x00,0,0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 1,0x44, 0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 1,0x44, 0,
+  0x3B
+]);
+assert.strictEqual(isAnimatedImageBytes(gif2, false), true);
+// 6. Truncated GIF with NETSCAPE2.0 loop extension -> true when truncated
+const gifLoopTrunc = bytes([
+  0x47,0x49,0x46,0x38,0x39,0x61, 1,0,1,0, 0x00,0,0,
+  0x21,0xFF, 11, 0x4E,0x45,0x54,0x53,0x43,0x41,0x50,0x45,0x32,0x2E,0x30, 3,1,0,0, 0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 2,0x44,0x45
+]);
+assert.strictEqual(isAnimatedImageBytes(gifLoopTrunc, true), true);
+// 7. Static PNG (IHDR + IDAT) -> false
+const pngStatic = bytes([
+  0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
+  0,0,0,0, 0x49,0x48,0x44,0x52, 0,0,0,0,
+  0,0,0,0, 0x49,0x44,0x41,0x54, 0,0,0,0
+]);
+assert.strictEqual(isAnimatedImageBytes(pngStatic, false), false);
+// 8. Animated APNG (IHDR + acTL numFrames=3 + IDAT) -> true
+const pngAnim = bytes([
+  0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
+  0,0,0,0, 0x49,0x48,0x44,0x52, 0,0,0,0,
+  0,0,0,8, 0x61,0x63,0x54,0x4C, 0,0,0,3, 0,0,0,0, 0,0,0,0,
+  0,0,0,0, 0x49,0x44,0x41,0x54, 0,0,0,0
+]);
+assert.strictEqual(isAnimatedImageBytes(pngAnim, false), true);
+// 9. Animated WebP with ANIM chunk directly (no VP8X) -> true
+assert.strictEqual(isAnimatedImageBytes(bytes([0x52,0x49,0x46,0x46, 0x10,0,0,0, 0x57,0x45,0x42,0x50, 0x41,0x4E,0x49,0x4D, 6,0,0,0, 0,0,0,0,0,0]), false), true);
+// 10. APNG with acTL numFrames=1 -> false
+const pngSingleFrameActl = bytes([
+  0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
+  0,0,0,0, 0x49,0x48,0x44,0x52, 0,0,0,0,
+  0,0,0,8, 0x61,0x63,0x54,0x4C, 0,0,0,1, 0,0,0,0, 0,0,0,0,
+  0,0,0,0, 0x49,0x44,0x41,0x54, 0,0,0,0
+]);
+assert.strictEqual(isAnimatedImageBytes(pngSingleFrameActl, false), false);
+// 11. Complete 1-frame GIF with NETSCAPE2.0 (truncated=false) -> false
+assert.strictEqual(isAnimatedImageBytes(gifLoopTrunc, false), false);
+// 12. JPEG bytes -> false
+assert.strictEqual(isAnimatedImageBytes(bytes([0xFF,0xD8,0xFF,0xE0,0,0x10,0x4A,0x46,0x49,0x46,0,1,1,0]), false), false);
+
+// 13. GIF single-play rewrite: strips NETSCAPE2.0 loop block and computes duration (4cs=40ms + 0cs->100ms = 140ms)
+const gifLoop2 = bytes([
+  0x47,0x49,0x46,0x38,0x39,0x61, 1,0,1,0, 0x00,0,0,
+  0x21,0xFF, 11, 0x4E,0x45,0x54,0x53,0x43,0x41,0x50,0x45,0x32,0x2E,0x30, 3,1,0,0, 0,
+  0x21,0xF9, 4, 0x00, 4,0, 0, 0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 1,0x44, 0,
+  0x21,0xF9, 4, 0x00, 0,0, 0, 0,
+  0x2C, 0,0,0,0,1,0,1,0, 0x00, 2, 1,0x44, 0,
+  0x3B
+]);
+const gifOut = rewriteAnimatedImageBytesSinglePlay(gifLoop2);
+assert.ok(gifOut && gifOut.mime === "image/gif" && gifOut.frames === 2);
+assert.strictEqual(gifOut.durationMs, 140);
+assert.strictEqual(Buffer.from(gifOut.bytes).includes(Buffer.from("NETSCAPE2.0")), false);
+assert.strictEqual(isAnimatedImageBytes(gifOut.bytes, false), true);
+
+// 14. WebP single-play rewrite: patches ANIM loop_count=1 and sums ANMF durations (250ms + 5ms->100ms = 350ms)
+const webpAnim = bytes([
+  0x52,0x49,0x46,0x46, 56,0,0,0, 0x57,0x45,0x42,0x50,
+  0x41,0x4E,0x49,0x4D, 6,0,0,0, 0,0,0,0, 0,0,
+  0x41,0x4E,0x4D,0x46, 16,0,0,0, 0,0,0, 0,0,0, 0,0,0, 0,0,0, 250,0,0, 0,
+  0x41,0x4E,0x4D,0x46, 16,0,0,0, 0,0,0, 0,0,0, 0,0,0, 0,0,0, 5,0,0, 0
+]);
+const webpOut = rewriteAnimatedImageBytesSinglePlay(webpAnim);
+assert.ok(webpOut && webpOut.mime === "image/webp" && webpOut.frames === 2);
+assert.strictEqual(webpOut.durationMs, 350);
+assert.strictEqual(webpOut.bytes[24], 1);
+assert.strictEqual(webpOut.bytes[25], 0);
+
+// 15. APNG single-play rewrite: patches acTL num_plays=1, recomputes valid CRC32, sums fcTL durations (500 + 250 = 750ms)
+const apngBuf = bytes([
+  0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
+  0,0,0,8, 0x61,0x63,0x54,0x4C, 0,0,0,2, 0,0,0,0, 0,0,0,0,
+  0,0,0,26, 0x66,0x63,0x54,0x4C,
+    0,0,0,0, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0, 0,1, 0,2, 0,0, 0,0,0,0,
+  0,0,0,26, 0x66,0x63,0x54,0x4C,
+    0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0, 0,1, 0,4, 0,0, 0,0,0,0,
+  0,0,0,0, 0x49,0x45,0x4E,0x44, 0,0,0,0
+]);
+const apngOut = rewriteAnimatedImageBytesSinglePlay(apngBuf);
+assert.ok(apngOut && apngOut.mime === "image/png" && apngOut.frames === 2);
+assert.strictEqual(apngOut.durationMs, 750);
+assert.strictEqual(apngOut.bytes[23], 1);
+const expectedCrc = mgyCrc32(apngOut.bytes, 12, 12);
+const gotCrc = ((apngOut.bytes[24] << 24) | (apngOut.bytes[25] << 16) | (apngOut.bytes[26] << 8) | apngOut.bytes[27]) >>> 0;
+assert.strictEqual(gotCrc, expectedCrc);
+
+// 16. SVG static vs SMIL vs CSS single-play rewriting
+assert.strictEqual(analyzeAndRewriteAnimatedSvg('<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>').animated, false);
+assert.strictEqual(analyzeAndRewriteAnimatedSvg('<svg><!-- <animate dur="1s" repeatCount="indefinite"/> --><style>.a{animation:none;}</style><rect/></svg>').animated, false);
+
+const smilRes = analyzeAndRewriteAnimatedSvg('<svg><circle r="5"><animate attributeName="r" dur="2s" repeatCount="indefinite"/><animateTransform begin="0.5s" dur="1.5s" repeatCount="3" fill="remove"/></circle></svg>');
+assert.strictEqual(smilRes.animated, true);
+assert.strictEqual(smilRes.durationMs, 2000);
+assert.ok(!smilRes.svg.includes('repeatCount="indefinite"') && !smilRes.svg.includes('repeatCount="3"'));
+assert.ok(smilRes.svg.includes('repeatCount="1"'));
+assert.ok(smilRes.svg.includes('fill="freeze"'));
+
+const cssRes = analyzeAndRewriteAnimatedSvg('<svg><style>@keyframes spin{to{transform:rotate(360deg)}} .d{animation: spin 1.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;}</style><rect class="d"/></svg>');
+assert.strictEqual(cssRes.animated, true);
+assert.strictEqual(cssRes.durationMs, 1200);
+assert.ok(cssRes.svg.includes("cubic-bezier(0.16, 1, 0.3, 1)"));
+assert.ok(cssRes.svg.includes("1 forwards"));
+assert.ok(!cssRes.svg.includes("infinite"));
+
+const cssLongRes = analyzeAndRewriteAnimatedSvg('<svg><style>.p{animation-name:pulse;animation-duration:800ms;animation-delay:200ms;animation-iteration-count:infinite;}</style></svg>');
+assert.strictEqual(cssLongRes.animated, true);
+assert.strictEqual(cssLongRes.durationMs, 1000);
+assert.ok(cssLongRes.svg.includes("animation-iteration-count:1") || cssLongRes.svg.includes("animation-iteration-count: 1"));
+assert.ok(cssLongRes.svg.includes("animation-fill-mode: forwards"));
+
+process.stdout.write("OK");
+`
+	if out, err := exec.Command(nodeBin, "-e", script).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("isAnimatedImageBytes/single-play Node verification failed: err=%v out=%s", err, string(out))
+	}
+
+	// Verify interactive <video controls> / <audio> loop suppression guard in Node
+	guardStart := strings.Index(desktopPowerToolsScriptRaw, "const singlePlayMediaBound = new WeakSet();")
+	guardEnd := strings.Index(desktopPowerToolsScriptRaw, "function syncInteractiveMediaSinglePlay()")
+	if guardStart < 0 || guardEnd <= guardStart {
+		t.Fatal("failed to locate enforceSinglePlayOnMediaEl in desktop_power_tools.js")
+	}
+	guardScript := desktopPowerToolsScriptRaw[guardStart:guardEnd] + `
+const assert = require("assert");
+function makeEl(tag, opts) {
+  const attrs = new Set(opts.attrs || []);
+  const listeners = {};
+  return {
+    tagName: tag,
+    isConnected: true,
+    controls: !!opts.controls,
+    loop: !!opts.loop,
+    autoplay: !!opts.autoplay,
+    closest: () => null,
+    hasAttribute: (k) => attrs.has(k),
+    removeAttribute: (k) => attrs.delete(k),
+    addEventListener: (k, fn) => { (listeners[k] ||= []).push(fn); },
+    _attrs: attrs,
+    _emit: (k) => (listeners[k] || []).forEach((fn) => fn())
+  };
+}
+const vInteractive = makeEl("VIDEO", { controls: true, loop: true, attrs: ["controls", "loop"] });
+enforceSinglePlayOnMediaEl(vInteractive);
+assert.strictEqual(vInteractive.loop, false);
+assert.strictEqual(vInteractive._attrs.has("loop"), false);
+vInteractive.loop = true;
+vInteractive._emit("play");
+assert.strictEqual(vInteractive.loop, false);
+
+const aInteractive = makeEl("AUDIO", { controls: true, loop: true, autoplay: true, attrs: ["controls", "loop", "autoplay"] });
+enforceSinglePlayOnMediaEl(aInteractive);
+assert.strictEqual(aInteractive.loop, false);
+assert.strictEqual(aInteractive.autoplay, false);
+assert.strictEqual(aInteractive._attrs.has("autoplay"), false);
+
+const vBackground = makeEl("VIDEO", { controls: false, loop: true, attrs: ["loop"] });
+enforceSinglePlayOnMediaEl(vBackground);
+assert.strictEqual(vBackground.loop, true);
+assert.strictEqual(vBackground._attrs.has("loop"), true);
+process.stdout.write("OK");
+`
+	if out, err := exec.Command(nodeBin, "-e", guardScript).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("enforceSinglePlayOnMediaEl Node verification failed: err=%v out=%s", err, string(out))
 	}
 }

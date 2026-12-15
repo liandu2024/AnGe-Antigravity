@@ -2822,6 +2822,7 @@
         gap: 5px;
         height: calc(28px * var(--app-font-scale, 1));
         padding: 0 8px;
+        flex-shrink: 0;
         border-radius: var(--agy-radius-field, 18px);
         border: 1px solid transparent;
         background: transparent;
@@ -2836,6 +2837,15 @@
         -webkit-app-region: no-drag;
         transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
       }
+      @media (max-width: 430px) {
+        #mgy-drafts-inbox-btn:not(.floating) {
+          padding: 0 7px;
+          gap: 4px;
+        }
+        #mgy-drafts-inbox-btn:not(.floating) .mgy-dr-label {
+          display: none;
+        }
+      }
       #mgy-drafts-inbox-btn:hover,
       #mgy-drafts-inbox-btn.active {
         background: var(--mgy-dr-surface-sub);
@@ -2844,7 +2854,7 @@
       }
       #mgy-drafts-inbox-btn.floating {
         position: fixed;
-        top: 10px;
+        top: calc(10px + env(safe-area-inset-top, 0px));
         right: 16px;
         z-index: 8050;
         background: var(--mgy-dr-surface);
@@ -3252,12 +3262,23 @@
         justify-content: center;
         padding: 24px;
         gap: 10px;
+        overflow: hidden;
+        touch-action: none;
       }
       #mgy-draft-lightbox img {
         max-width: min(92vw, 1100px);
         max-height: 82vh;
         border-radius: var(--agy-radius-card, 19px);
         box-shadow: 0 20px 60px rgba(4, 10, 22, 0.65);
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-user-drag: none;
+        touch-action: none;
+        transition: transform 150ms ease-out;
+      }
+      #mgy-draft-lightbox img.is-interacting {
+        transition: none;
       }
     `;
     document.head.appendChild(st);
@@ -3267,7 +3288,32 @@
 
   function findTitlebarActionRow() {
     const tb = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
-    return tb ? (tb.querySelector("div.flex.items-center") || tb) : null;
+    if (tb) return tb.querySelector("div.flex.items-center") || tb;
+    // Portrait mobile home header: mount inline in the right-aligned action group before search/settings icons.
+    // Anchor on `rect.right` (never `rect.left`) so widening the container when inserting our button cannot oscillate.
+    const mobileRoot = (typeof document.querySelector === "function" && document.querySelector('[data-testid="mobile-layout"]')) || document.body;
+    const vw = window.innerWidth || 0;
+    if (mobileRoot && typeof mobileRoot.querySelectorAll === "function" && vw > 0) {
+      const candidates = mobileRoot.querySelectorAll("header div.flex.items-center, div.flex.items-center.justify-between > div.flex.items-center, div.border-b div.flex.items-center");
+      let best = null;
+      let bestWidth = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (!el || (typeof el.closest === "function" && el.closest('[data-mgy-ai-ui="1"]'))) continue;
+        if (typeof el.getBoundingClientRect !== "function" || typeof el.querySelectorAll !== "function") continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || rect.top > 130 || rect.bottom > 175) continue;
+        if (rect.right < vw * 0.65 || rect.width >= vw * 0.80) continue;
+        const nativeBtns = el.querySelectorAll("button:not(#mgy-drafts-inbox-btn)");
+        if (nativeBtns.length < 1) continue;
+        if (rect.width < bestWidth) {
+          best = el;
+          bestWidth = rect.width;
+        }
+      }
+      if (best) return best;
+    }
+    return null;
   }
 
   function getInboxDraftsList() {
@@ -3362,7 +3408,7 @@
       const tipTxt = `${T.inboxTitle} (${items.length})`;
       btn.setAttribute("data-mgy-tip", tipTxt);
       btn.setAttribute("aria-label", tipTxt);
-      btn.innerHTML = `${ICONS.inbox}<span>${esc(T.inboxBtn)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(items.length))}</span>`;
+      btn.innerHTML = `${ICONS.inbox}<span class="mgy-dr-label">${esc(T.inboxBtn)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(items.length))}</span>`;
     }
 
     let pop = document.getElementById("mgy-drafts-popover");
@@ -3817,15 +3863,15 @@
             if (isImageAttachment(a)) {
               const thumbUrl = `${ATTACHMENTS_ENDPOINT}/${encodeURIComponent(a.attachmentId)}?preview=thumb`;
               return `
-                <div class="mgy-dr-att-img-chip" data-mgy-tip="${esc(a.filename)}${a.sizeBytes ? " · " + humanSize(a.sizeBytes) : ""}">
-                  <img src="${thumbUrl}" alt="${esc(a.filename)}" data-dr-preview="${esc(a.attachmentId)}" />
+                <div class="mgy-dr-att-img-chip" data-dr-att-id="${esc(a.attachmentId)}" data-mgy-tip="${esc(a.filename)}${a.sizeBytes ? " · " + humanSize(a.sizeBytes) : ""}">
+                  <img src="${thumbUrl}" alt="${esc(a.filename)}" draggable="false" data-dr-preview="${esc(a.attachmentId)}" />
                   <button type="button" class="mgy-dr-att-img-rm" data-dr-rm-att="${esc(a.attachmentId)}" data-mgy-tip="${esc(T.removeAttTip)}" aria-label="${esc(T.removeAttTip)}">${ICONS.close}</button>
                 </div>
               `;
             }
             const sz = humanSize(a.sizeBytes);
             return `
-              <div class="mgy-dr-att-file-chip" data-mgy-tip="${esc(a.filename)}${sz ? " · " + sz : ""}">
+              <div class="mgy-dr-att-file-chip" data-dr-att-id="${esc(a.attachmentId)}" data-mgy-tip="${esc(a.filename)}${sz ? " · " + sz : ""}">
                 ${ICONS.paperclip}
                 <span class="mgy-dr-att-file-name">${esc(a.filename)}</span>
                 ${sz ? `<span class="mgy-dr-att-file-size">${esc(sz)}</span>` : ""}
@@ -3870,6 +3916,68 @@
       });
     });
   }
+
+  function reorderDraftAttachmentsInScope(fromAttId, toAttId) {
+    const fromId = String(fromAttId || "").toLowerCase();
+    const toId = String(toAttId || "").toLowerCase();
+    if (!fromId || !toId || fromId === toId) return false;
+    const activeScope = getActiveEffectiveScopeKey();
+    const st = scopeStates.get(activeScope);
+    if (!activeScope || !st || st.deleted) return false;
+    const list = normalizeAttachmentList(st.attachments);
+    const fromIdx = list.findIndex((a) => a.attachmentId.toLowerCase() === fromId);
+    const toIdx = list.findIndex((a) => a.attachmentId.toLowerCase() === toId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return false;
+    const next = list.slice();
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    st.attachments = next;
+    st.dirty = true;
+    renderAttachmentsBar();
+    flushScopeNow(activeScope, { keepalive: false });
+    return true;
+  }
+
+  function syncNativeReorderedAttachmentsToDraft(detail) {
+    const activeScope = getActiveEffectiveScopeKey();
+    const st = scopeStates.get(activeScope);
+    if (!activeScope || !st || st.deleted) return;
+    const list = normalizeAttachmentList(st.attachments);
+    if (list.length < 2) return;
+    const fromIdx = detail && Number.isInteger(detail.fromIdx) ? detail.fromIdx : -1;
+    const toIdx = detail && Number.isInteger(detail.toIdx) ? detail.toIdx : -1;
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+
+    const trackedSet = nativeDisplayedIdsByScope.get(activeScope);
+    const nativeSlots = [];
+    for (let i = 0; i < list.length; i++) {
+      const aid = list[i].attachmentId.toLowerCase();
+      if (!trackedSet || trackedSet.size === 0 || trackedSet.has(aid)) {
+        nativeSlots.push(i);
+      }
+    }
+    if (fromIdx >= nativeSlots.length || toIdx >= nativeSlots.length) return;
+
+    const nativeItems = nativeSlots.map((slotIdx) => list[slotIdx]);
+    const [moved] = nativeItems.splice(fromIdx, 1);
+    nativeItems.splice(toIdx, 0, moved);
+
+    const next = list.slice();
+    for (let i = 0; i < nativeSlots.length; i++) {
+      next[nativeSlots[i]] = nativeItems[i];
+    }
+    if (attachmentsSignature(next) !== attachmentsSignature(list)) {
+      st.attachments = next;
+      st.dirty = true;
+      reconcileNativeDisplayedAttachments(activeScope, next);
+      flushScopeNow(activeScope, { keepalive: false });
+    }
+  }
+
+  window.__mgyReorderDraftAttachments = reorderDraftAttachmentsInScope;
+  window.addEventListener("mgy:native-attachments-reordered", (ev) => {
+    syncNativeReorderedAttachmentsToDraft(ev && ev.detail ? ev.detail : null);
+  });
 
   function renderConflictBanner() {
     const anchor = findComposerMountAnchor();
@@ -3961,17 +4069,168 @@
       lb.id = "mgy-draft-lightbox";
       lb.setAttribute("data-mgy-ai-ui", "1");
       lb.setAttribute("data-mgy-drafts-ui", "1");
-      lb.addEventListener("click", () => {
-        lightboxAtt = null;
-        renderLightbox();
-      });
       document.body.appendChild(lb);
     }
     const fullUrl = `${ATTACHMENTS_ENDPOINT}/${encodeURIComponent(lightboxAtt.attachmentId)}`;
     lb.innerHTML = `
-      <img src="${fullUrl}" alt="${esc(lightboxAtt.filename)}" />
-      <div style="color:#f4f4f5;font-family:inherit;font-size:var(--text-sm, calc(0.75rem * var(--app-font-scale, 1)));opacity:0.86;">${esc(lightboxAtt.filename)}${lightboxAtt.sizeBytes ? " · " + humanSize(lightboxAtt.sizeBytes) : ""}</div>
+      <img src="${fullUrl}" alt="${esc(lightboxAtt.filename)}" draggable="false" />
+      <div style="color:#f4f4f5;font-family:inherit;font-size:var(--text-sm, calc(0.75rem * var(--app-font-scale, 1)));opacity:0.86;position:relative;z-index:2;pointer-events:none;">${esc(lightboxAtt.filename)}${lightboxAtt.sizeBytes ? " · " + humanSize(lightboxAtt.sizeBytes) : ""}</div>
     `;
+
+    const img = lb.querySelector("img");
+    const MIN_Z = 0.5, MAX_Z = 4;
+    let zoom = 1, panX = 0, panY = 0;
+    let drag = null, pinch = null, suppressClickUntil = 0;
+
+    const clampPan = (z, px, py) => {
+      const rc = lb.getBoundingClientRect();
+      const mx = Math.max(0, (rc.width * (z - 1)) / (2 * z)) + rc.width * 0.25;
+      const my = Math.max(0, (rc.height * (z - 1)) / (2 * z)) + rc.height * 0.25;
+      return { x: Math.max(-mx, Math.min(mx, px)), y: Math.max(-my, Math.min(my, py)) };
+    };
+    const applyTransform = (interacting) => {
+      if (!img) return;
+      img.classList.toggle("is-interacting", !!interacting);
+      img.style.transform = `scale(${zoom}) translate(${zoom > 1 ? panX : 0}px, ${zoom > 1 ? panY : 0}px)`;
+      img.style.cursor = zoom > 1 ? (interacting ? "grabbing" : "grab") : "zoom-in";
+    };
+    applyTransform(false);
+
+    lb.onclick = (ev) => {
+      if (Date.now() < suppressClickUntil) return;
+      if (ev.target === lb || (ev.target === img && zoom <= 1)) {
+        lightboxAtt = null;
+        renderLightbox();
+      }
+    };
+    if (img) {
+      img.ondblclick = (ev) => {
+        ev.stopPropagation();
+        if (zoom !== 1) {
+          zoom = 1; panX = 0; panY = 0;
+        } else {
+          const rc = img.getBoundingClientRect();
+          zoom = 2;
+          panX = (rc.left + rc.width / 2 - ev.clientX) / 2;
+          panY = (rc.top + rc.height / 2 - ev.clientY) / 2;
+        }
+        suppressClickUntil = Date.now() + 260;
+        applyTransform(false);
+      };
+      img.onpointerdown = (ev) => {
+        if (zoom <= 1 || ev.button !== 0 || pinch) return;
+        ev.preventDefault();
+        try { img.setPointerCapture(ev.pointerId); } catch (_) {}
+        drag = { sx: ev.clientX, sy: ev.clientY, px: panX, py: panY, moved: false };
+        applyTransform(true);
+      };
+      img.onpointermove = (ev) => {
+        if (!drag || pinch || zoom <= 1) return;
+        const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
+        const c = clampPan(zoom, drag.px + dx / zoom, drag.py + dy / zoom);
+        panX = c.x; panY = c.y;
+        applyTransform(true);
+      };
+      const endDrag = () => {
+        if (!drag) return;
+        if (drag.moved) suppressClickUntil = Date.now() + 250;
+        drag = null;
+        applyTransform(false);
+      };
+      img.onpointerup = endDrag;
+      img.onpointercancel = endDrag;
+    }
+
+    const onWheel = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rawDy = ev.deltaMode === 1 ? ev.deltaY * 24 : (ev.deltaMode === 2 ? ev.deltaY * 240 : ev.deltaY);
+      const dy = Math.max(-260, Math.min(260, rawDy));
+      if (!dy) return;
+      const fac = (ev.ctrlKey || ev.metaKey) ? Math.exp(-dy * 0.01) : Math.exp(-dy * 0.0028);
+      const oldZ = zoom;
+      const newZ = Math.min(MAX_Z, Math.max(MIN_Z, oldZ * fac));
+      if (Math.abs(newZ - oldZ) < 1e-4) return;
+      if (newZ <= 1) {
+        zoom = newZ; panX = 0; panY = 0;
+      } else {
+        const rc = lb.getBoundingClientRect();
+        const ox = ev.clientX - (rc.left + rc.width / 2);
+        const oy = ev.clientY - (rc.top + rc.height / 2);
+        const oldPx = oldZ > 1 ? panX : 0;
+        const oldPy = oldZ > 1 ? panY : 0;
+        const c = clampPan(newZ, oldPx + ox * (1 / newZ - 1 / oldZ), oldPy + oy * (1 / newZ - 1 / oldZ));
+        zoom = newZ; panX = c.x; panY = c.y;
+      }
+      applyTransform(false);
+    };
+    const touchMetrics = (ts) => {
+      const a = ts[0], b = ts[1];
+      return { d: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY), mx: (a.clientX + b.clientX) / 2, my: (a.clientY + b.clientY) / 2 };
+    };
+    const onTS = (ev) => {
+      if (ev.touches.length >= 2) {
+        ev.preventDefault();
+        drag = null;
+        const m = touchMetrics(ev.touches);
+        pinch = { d0: Math.max(10, m.d), mx0: m.mx, my0: m.my, z0: zoom, px0: zoom > 1 ? panX : 0, py0: zoom > 1 ? panY : 0 };
+        applyTransform(true);
+      }
+    };
+    const onTM = (ev) => {
+      if (pinch && ev.touches.length >= 2) {
+        ev.preventDefault();
+        const m = touchMetrics(ev.touches);
+        const rc = lb.getBoundingClientRect();
+        const cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
+        const newZ = Math.min(MAX_Z, Math.max(MIN_Z, pinch.z0 * (m.d / pinch.d0)));
+        if (newZ <= 1) {
+          zoom = newZ; panX = 0; panY = 0;
+        } else {
+          const c = clampPan(newZ, pinch.px0 + (m.mx - cx) / newZ - (pinch.mx0 - cx) / pinch.z0, pinch.py0 + (m.my - cy) / newZ - (pinch.my0 - cy) / pinch.z0);
+          zoom = newZ; panX = c.x; panY = c.y;
+        }
+        applyTransform(true);
+      } else if (pinch) {
+        ev.preventDefault();
+      }
+    };
+    const onTE = (ev) => {
+      if (pinch && ev.touches.length < 2) {
+        pinch = null;
+        suppressClickUntil = Date.now() + 350;
+        applyTransform(false);
+      }
+    };
+    if (lb._mgyWheelCleanup) {
+      try { lb._mgyWheelCleanup(); } catch (_) {}
+    }
+    const onGest = (ev) => ev.preventDefault();
+    const onCtx = (ev) => {
+      if (pinch || ev.pointerType === "touch" || ev.pointerType === "pen" || (ev.sourceCapabilities && ev.sourceCapabilities.firesTouchEvents)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    };
+    lb.addEventListener("wheel", onWheel, { passive: false });
+    lb.addEventListener("touchstart", onTS, { passive: false, capture: true });
+    lb.addEventListener("touchmove", onTM, { passive: false, capture: true });
+    lb.addEventListener("touchend", onTE, { passive: true, capture: true });
+    lb.addEventListener("touchcancel", onTE, { passive: true, capture: true });
+    lb.addEventListener("gesturestart", onGest, { passive: false });
+    lb.addEventListener("gesturechange", onGest, { passive: false });
+    lb.addEventListener("contextmenu", onCtx, true);
+    lb._mgyWheelCleanup = () => {
+      lb.removeEventListener("wheel", onWheel);
+      lb.removeEventListener("touchstart", onTS, true);
+      lb.removeEventListener("touchmove", onTM, true);
+      lb.removeEventListener("touchend", onTE, true);
+      lb.removeEventListener("touchcancel", onTE, true);
+      lb.removeEventListener("gesturestart", onGest);
+      lb.removeEventListener("gesturechange", onGest);
+      lb.removeEventListener("contextmenu", onCtx, true);
+    };
   }
 
   let draftsChangedEventTimer = null;
@@ -4517,10 +4776,24 @@
     pullDraftsFromGateway({ initial: true });
     setTimeout(() => { initialBootPullDone = true; }, 2500);
 
+    const isOwnDraftsNode = (n) => !!(n && n.nodeType === 1 && ((n.getAttribute && n.getAttribute("data-mgy-drafts-ui") === "1") || (n.closest && n.closest('[data-mgy-drafts-ui="1"]'))));
     const obs = new MutationObserver((mutations) => {
       for (let i = 0; i < mutations.length; i++) {
-        const t = mutations[i].target;
-        if (t && t.nodeType === 1 && t.closest && t.closest('[data-mgy-drafts-ui="1"]')) continue;
+        const m = mutations[i];
+        const t = m.target;
+        if (isOwnDraftsNode(t)) continue;
+        if (m.type === "childList") {
+          const added = m.addedNodes || [];
+          const removed = m.removedNodes || [];
+          let onlyOwn = (added.length + removed.length) > 0;
+          for (let j = 0; onlyOwn && j < added.length; j++) {
+            if (!isOwnDraftsNode(added[j])) onlyOwn = false;
+          }
+          for (let j = 0; onlyOwn && j < removed.length; j++) {
+            if (!isOwnDraftsNode(removed[j])) onlyOwn = false;
+          }
+          if (onlyOwn) continue;
+        }
         onDomMutated();
         return;
       }

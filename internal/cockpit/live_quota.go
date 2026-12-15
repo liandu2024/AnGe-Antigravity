@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -108,39 +109,81 @@ func FetchLiveQuota(client *http.Client, baseURL, token string) (*AccountQuota, 
 		}
 	}
 
-	// 4 base buckets from RetrieveUserQuotaSummary. Failure here is not fatal:
-	// we still return the account, with 5h values derived from model quotas.
+	// 4 base buckets, model availabilities, and read-only banked resets:
+	// Prefer Antigravity 2.40.0+ GetUserQuotaSummary, falling back seamlessly to RetrieveUserQuotaSummary.
 	hasDedicatedArgonBucket := false
 	argonMergedInGeminiGroup := false
-	sumBody, sumErr := lsCall(client, baseURL, token, "RetrieveUserQuotaSummary")
+	sumBody, sumErr := lsCall(client, baseURL, token, "GetUserQuotaSummary")
+	if sumErr != nil {
+		sumBody, sumErr = lsCall(client, baseURL, token, "RetrieveUserQuotaSummary")
+	}
 	if sumErr == nil {
+		type quotaBucketPayload struct {
+			BucketID          string   `json:"bucketId"`
+			RemainingFraction *float64 `json:"remainingFraction"`
+			ResetTime         string   `json:"resetTime"`
+		}
+		type quotaSummaryPayload struct {
+			Buckets []quotaBucketPayload `json:"buckets"`
+			Groups  []struct {
+				DisplayName string               `json:"displayName"`
+				Description string               `json:"description"`
+				Buckets     []quotaBucketPayload `json:"buckets"`
+			} `json:"groups"`
+			BankedResets        []quotaSummaryBankedReset `json:"bankedResets"`
+			ModelAvailabilities map[string]struct {
+				State       string `json:"state"`
+				Explanation string `json:"explanation"`
+			} `json:"modelAvailabilities"`
+		}
 		var qs struct {
-			Response struct {
-				Groups []struct {
-					DisplayName string `json:"displayName"`
-					Description string `json:"description"`
-					Buckets     []struct {
-						BucketID          string   `json:"bucketId"`
-						RemainingFraction *float64 `json:"remainingFraction"`
-						ResetTime         string   `json:"resetTime"`
-					} `json:"buckets"`
-				} `json:"groups"`
-				BankedResets []quotaSummaryBankedReset `json:"bankedResets"`
-			} `json:"response"`
+			Summary  *quotaSummaryPayload `json:"summary"`
+			Response *quotaSummaryPayload `json:"response"`
 		}
 		if json.Unmarshal(sumBody, &qs) == nil {
-			acc.BankedResets = normalizeBankedResets(qs.Response.BankedResets)
-			acc.hasLiveBankedResets = true
-			for _, g := range qs.Response.Groups {
-				groupHasGemini := false
-				for _, b := range g.Buckets {
+			payload := qs.Summary
+			if payload == nil {
+				payload = qs.Response
+			}
+			if payload != nil {
+				acc.BankedResets = normalizeBankedResets(payload.BankedResets)
+				acc.hasLiveBankedResets = true
+				if len(payload.ModelAvailabilities) > 0 {
+					keys := make([]string, 0, len(payload.ModelAvailabilities))
+					for k := range payload.ModelAvailabilities {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					avail := make([]ModelAvailability, 0, len(keys))
+					for _, k := range keys {
+						v := payload.ModelAvailabilities[k]
+						state := strings.TrimSpace(v.State)
+						state = strings.TrimPrefix(state, "MODEL_AVAILABILITY_STATE_")
+						if state == "UNSPECIFIED" {
+							state = ""
+						}
+						exp := strings.TrimSpace(v.Explanation)
+						if state == "" && exp == "" {
+							continue
+						}
+						avail = append(avail, ModelAvailability{
+							ModelID:     k,
+							State:       state,
+							Explanation: exp,
+						})
+					}
+					if len(avail) > 0 {
+						acc.ModelAvailabilities = avail
+					}
+				}
+				applyBucket := func(b quotaBucketPayload) bool {
 					switch b.BucketID {
 					case "gemini-5h", "gemini_5h":
-						groupHasGemini = true
 						acc.Gemini5h = makeMetric(b.RemainingFraction, b.ResetTime)
+						return true
 					case "gemini-weekly", "gemini_weekly":
-						groupHasGemini = true
 						acc.GeminiWeekly = makeMetric(b.RemainingFraction, b.ResetTime)
+						return true
 					case "3p-5h", "claude-5h", "claude_5h":
 						acc.Claude5h = makeMetric(b.RemainingFraction, b.ResetTime)
 					case "3p-weekly", "claude-weekly", "claude_weekly":
@@ -151,9 +194,21 @@ func FetchLiveQuota(client *http.Client, baseURL, token string) (*AccountQuota, 
 							hasDedicatedArgonBucket = true
 						}
 					}
+					return false
 				}
-				if groupHasGemini && groupMentionsArgon(g.DisplayName, g.Description) {
-					argonMergedInGeminiGroup = true
+				for _, g := range payload.Groups {
+					groupHasGemini := false
+					for _, b := range g.Buckets {
+						if applyBucket(b) {
+							groupHasGemini = true
+						}
+					}
+					if groupHasGemini && groupMentionsArgon(g.DisplayName, g.Description) {
+						argonMergedInGeminiGroup = true
+					}
+				}
+				for _, b := range payload.Buckets {
+					applyBucket(b)
 				}
 			}
 		}
@@ -349,6 +404,9 @@ func BuildQuotaResponse(live *AccountQuota, liveEmail string) (*CockpitQuotaResp
 			}
 			if live.hasLiveBankedResets || len(live.BankedResets) > 0 {
 				merged.BankedResets = live.BankedResets
+			}
+			if len(live.ModelAvailabilities) > 0 {
+				merged.ModelAvailabilities = live.ModelAvailabilities
 			}
 			merged.UpdatedAt = live.UpdatedAt
 			out.CurrentAccount = &merged

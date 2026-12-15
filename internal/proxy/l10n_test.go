@@ -316,5 +316,34 @@ func TestPatchMainJS_HighResImageUploadAndFullResPreview(t *testing.T) {
 	}
 }
 
+func TestPatchMainJS_MediaModalWheelAndPinchZoom(t *testing.T) {
+	sample := []byte(
+		`var XG=[.5,.75,1,1.5,2,3,4],Gsb=XG[0],Hsb=XG[XG.length-1],Isb={x:0,y:0},Jsb=({src:a,keyHandlerRef:l})=>{var [m,n]=(0,F.useState)({zoom:1,pan:Isb}),[p,q]=(0,F.useState)(!1),r=m.zoom,t=m.pan,v=r>1?t:Isb,u=(0,F.useRef)(null),x=(0,F.useRef)(null),y=(0,F.useCallback)(()=>{x.current=null;q(!1)},[]),z=(0,F.useCallback)(D=>{y();n(G=>{var H=D(G.zoom);H=Math.min(Hsb,Math.max(Gsb,H));return{zoom:H,pan:H<=1?Isb:` + "\n" +
+			`G.pan}})},[y]),A=(0,F.useCallback)(()=>{z(D=>XG.find(G=>G>D+.001)??Hsb)},[z]),B=(0,F.useCallback)(()=>{z(D=>[...XG].reverse().find(G=>G<D-.001)??Gsb)},[z]),C=(0,F.useCallback)(()=>{z(()=>1)},[z]);(0,F.useEffect)(()=>{l.current=D=>{return!1};return()=>{l.current=null}},[l,A,B,C]);(0,F.useEffect)(()=>{var D=u.current;if(D){var G=H=>{if(H.ctrlKey||H.metaKey)H.preventDefault(),` + "\n" +
+			`z(J=>J*Math.exp(-H.deltaY*.01))};D.addEventListener("wheel",G,{passive:!1});return()=>{D.removeEventListener("wheel",G)}}},[z]);return null};`,
+	)
+
+	for _, lang := range []string{"en", "zh"} {
+		out := string(LocalizeMainJSForLang(sample, lang))
+		for _, want := range []string{
+			`_mgyZRef=(0,F.useRef)(m)`,
+			`_st.style.touchAction="none"`,
+			`_st.addEventListener("wheel",_onWheel,{passive:!1})`,
+			`_st.addEventListener("touchstart",_onTS,{passive:!1,capture:!0})`,
+			`_st.addEventListener("touchmove",_onTM,{passive:!1,capture:!0})`,
+			`_st.addEventListener("contextmenu",_onCtx,!0)`,
+			`_st.addEventListener("gesturestart",_onGest,{passive:!1})`,
+			`Math.min(Hsb,Math.max(Gsb,`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("[%s] missing expected wheel/pinch zoom patch %q in output:\n%s", lang, want, out)
+			}
+		}
+		if strings.Contains(out, `if(H.ctrlKey||H.metaKey)H.preventDefault()`) {
+			t.Fatalf("[%s] expected legacy ctrl/meta-only wheel guard to be replaced", lang)
+		}
+	}
+}
+
 
 

@@ -1399,11 +1399,23 @@ func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
 func TestHubSlashCommandsScopedAndAggregated(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
+	var m1TargetLangs []string
+	var m1LangMu sync.Mutex
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gateway/slash-commands" {
+			tl := r.URL.Query().Get("targetLang")
+			m1LangMu.Lock()
+			m1TargetLangs = append(m1TargetLangs, tl)
+			m1LangMu.Unlock()
+			tr := "仔细规划"
+			trLang := "zh-Hans"
+			if tl == "ja" {
+				tr = "慎重に計画する"
+				trLang = "ja"
+			}
 			writeJSON(w, http.StatusOK, proxy.SlashCommandsResponse{
 				Commands: []proxy.SlashCommandOption{
-					{Name: "plan", Title: "plan", Kind: "system", UsageCount: 2},
+					{Name: "plan", Title: "plan", Description: "Plan carefully", TranslatedDescription: tr, TranslatedLang: trLang, Kind: "system", UsageCount: 2},
 					{Name: "m1-only-skill", Title: "M1 Skill", Kind: "skill", DefinitionPath: "/m1/SKILL.md", UsageCount: 1},
 				},
 			})
@@ -1489,6 +1501,26 @@ func TestHubSlashCommandsScopedAndAggregated(t *testing.T) {
 	}
 	if allCmds["plan"].UsageCount != 5 {
 		t.Errorf("expected summed plan usageCount=5, got %d", allCmds["plan"].UsageCount)
+	}
+	if allCmds["plan"].Description != "Plan carefully" || allCmds["plan"].TranslatedDescription != "仔细规划" || allCmds["plan"].TranslatedLang != "zh-Hans" {
+		t.Errorf("expected merged plan description, translatedDescription & translatedLang preserved, got %+v", allCmds["plan"])
+	}
+
+	// 4. Explicit targetLang in POST JSON body is forwarded to remote nodes and preserves matching TranslatedLang.
+	jaCmds := fetchNames(http.MethodPost, "/gateway/slash-commands", `{"targetLang":"ja"}`)
+	if jaCmds["plan"].TranslatedDescription != "慎重に計画する" || jaCmds["plan"].TranslatedLang != "ja" {
+		t.Fatalf("expected targetLang=ja forwarded and preserved across Hub aggregation, got %+v", jaCmds["plan"])
+	}
+	m1LangMu.Lock()
+	sawJa := false
+	for _, tl := range m1TargetLangs {
+		if tl == "ja" {
+			sawJa = true
+		}
+	}
+	m1LangMu.Unlock()
+	if !sawJa {
+		t.Fatalf("expected m1 node to receive forwarded targetLang=ja query, saw %v", m1TargetLangs)
 	}
 }
 
