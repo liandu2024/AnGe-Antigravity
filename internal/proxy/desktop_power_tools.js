@@ -2408,7 +2408,7 @@
         width: clamp(216px, calc(224px * var(--app-font-scale, 1)), 304px);
         flex: 0 0 clamp(216px, calc(224px * var(--app-font-scale, 1)), 304px);
         min-height: 0;
-        overflow-y: auto;
+        overflow: hidden;
         background: var(--sidebar, var(--mgy-surface-sub));
         border-right: 1px solid var(--border, var(--mgy-line));
         display: flex;
@@ -2421,6 +2421,7 @@
         display: flex;
         align-items: center;
         gap: 8px;
+        flex-shrink: 0;
         min-height: calc(48px * var(--app-font-scale, 1));
         box-sizing: border-box;
         padding: 0 8px 8px 8px;
@@ -2460,9 +2461,17 @@
       }
       .mgy-sc-nav-wrap {
         position: relative;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-width: none;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
+        padding-bottom: 4px;
+      }
+      .mgy-sc-nav-wrap::-webkit-scrollbar {
+        display: none;
       }
       .mgy-sc-nav-indicator {
         position: absolute;
@@ -2533,17 +2542,6 @@
       }
       .mgy-sc-nav-btn.active svg {
         opacity: 1;
-      }
-      .mgy-sc-sidebar-foot {
-        margin-top: auto;
-        padding: 8px 8px 0 8px;
-        border-top: 1px solid var(--border, var(--mgy-line));
-        font-size: var(--mgy-fs-xs);
-        color: var(--muted-foreground, var(--mgy-ink-3));
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-variant-numeric: tabular-nums;
       }
       .mgy-sc-main {
         flex: 1 1 auto;
@@ -3588,6 +3586,9 @@
         .mgy-sc-nav-wrap {
           flex-direction: row;
           align-items: center;
+          flex: 0 0 auto;
+          overflow: visible;
+          padding-bottom: 0;
         }
         .mgy-sc-nav-indicator {
           display: none;
@@ -3595,7 +3596,7 @@
         .mgy-sc-sidebar::-webkit-scrollbar {
           display: none;
         }
-        .mgy-sc-brand, .mgy-sc-nav-group-lbl, .mgy-sc-sidebar-foot {
+        .mgy-sc-brand, .mgy-sc-nav-group-lbl {
           display: none;
         }
         .mgy-sc-nav-btn {
@@ -10091,10 +10092,6 @@
           <span class="mgy-sc-nav-indicator" aria-hidden="true"></span>
           ${sidebarHtml}
         </div>
-        <div class="mgy-sc-sidebar-foot">
-          <span data-ck-ver>Gateway</span>
-          ${window.__AGY_NATIVE_APP__ ? `<button data-ck-native-hosts type="button" class="mgy-ghost-sm" style="padding:2px 8px;min-height:24px;">${esc(pick("切换主机", "切換主機", "Hosts", "ホスト切替", "Sunucular"))}</button>` : ""}
-        </div>
       </aside>
       <section class="mgy-sc-main">
         <header class="mgy-sc-header">
@@ -10104,6 +10101,7 @@
           </div>
           <div style="display:inline-flex;align-items:center;gap:8px;flex-shrink:0;">
             <span data-ck-sync-pill class="mgy-sc-sync-pill" role="status" aria-live="polite"></span>
+            ${window.__AGY_NATIVE_APP__ ? `<button data-ck-native-hosts type="button" class="mgy-sc-btn sm">${esc(pick("切换主机", "切換主機", "Hosts", "ホスト切替", "Sunucular"))}</button>` : ""}
             <button data-ck-mask-btn type="button" class="mgy-sc-btn sm" style="display:none;"><span>${esc(T.maskEmail)}</span></button>
             <button data-ck-refresh type="button" class="mgy-sc-btn sm" style="display:none;">${ICONS.refresh}<span data-ck-refresh-lbl>${esc(T.refresh)}</span></button>
             <button data-ck-close type="button" class="mgy-sc-close-btn" aria-label="Close">${ICONS.close}</button>
@@ -10181,10 +10179,6 @@
       }
     });
     syncCockpitNavIndicator(modal);
-    const verEl = modal.querySelector("[data-ck-ver]");
-    if (verEl && cockpitState.gatewayVersion) {
-      verEl.textContent = "v" + String(cockpitState.gatewayVersion).replace(/^v/i, "");
-    }
     const titleEl = modal.querySelector("[data-ck-title]");
     if (titleEl) titleEl.textContent = activeMeta.label;
     const subEl = modal.querySelector("[data-ck-sub]");
