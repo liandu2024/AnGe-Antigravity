@@ -15,8 +15,15 @@ var (
 
 // DetectSystemNativeLocale detects the real system BCP-47 locale on Windows (e.g. "fr-FR", "ko-KR", "zh-TW", "tr-TR").
 func DetectSystemNativeLocale() string {
-	if native, _ := detectEnvNativeLocale(); native != "" {
+	if native, ok := detectSystemNativeLocaleRaw(); ok && native != "" {
 		return native
+	}
+	return LangEn
+}
+
+func detectSystemNativeLocaleRaw() (string, bool) {
+	if native, _ := detectEnvNativeLocale(); native != "" {
+		return native, true
 	}
 	if procGetUserDefaultLocaleName.Find() == nil {
 		// LOCALE_NAME_MAX_LENGTH is 85 in WinNls.h.
@@ -27,11 +34,15 @@ func DetectSystemNativeLocale() string {
 		)
 		if r > 0 {
 			if tag := cleanNativeLocaleTag(syscall.UTF16ToString(buf[:])); tag != "" {
-				return tag
+				return tag, true
 			}
 		}
 	}
-	return DetectSystemLanguage()
+	if procGetUserDefaultUILanguage.Find() == nil {
+		r, _, _ := procGetUserDefaultUILanguage.Call()
+		return windowsLangIDToLang(uint16(r)), true
+	}
+	return "", false
 }
 
 // DetectSystemLanguage detects the system UI language on Windows systems.

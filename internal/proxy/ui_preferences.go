@@ -296,6 +296,9 @@ func (p *Proxy) ApplyUIPreferencesPatch(patch UIPreferencesPatch) (UIPreferences
 	uiPrefsMu.Unlock()
 
 	if changed && p != nil {
+		if before.AppLanguage != out.AppLanguage {
+			p.clearTitleTranslateBackoff()
+		}
 		p.events.NotifyUIPreferencesChanged()
 		p.events.requestCheck()
 	}

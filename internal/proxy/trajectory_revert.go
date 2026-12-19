@@ -70,7 +70,7 @@ func (p *Proxy) GetRevertPreview(cascadeID string, messageStepIndex int, targetI
 		targetIndex = *targetIndexOverride
 	}
 
-	apiURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetRevertPreview", port)
+	apiURL := p.upstreamLSURL(port, "GetRevertPreview")
 	reqPayload, _ := json.Marshal(map[string]interface{}{
 		"cascadeId": cascadeID,
 		"stepIndex": targetIndex,
@@ -89,11 +89,8 @@ func (p *Proxy) GetRevertPreview(cascadeID string, messageStepIndex int, targetI
 	client := p.mediumClient
 	if client == nil {
 		client = &http.Client{
-			Transport: &http.Transport{
-				TLSClientConfig: localtls.ClientConfig(),
-				DialTLSContext:  localtls.DialTLSContext,
-			},
-			Timeout: 10 * time.Second,
+			Transport: localtls.NewLoopbackTransport(),
+			Timeout:   10 * time.Second,
 		}
 	}
 
@@ -210,18 +207,15 @@ func (p *Proxy) ExecuteRevert(cascadeID string, messageStepIndex int, targetInde
 	client := p.mediumClient
 	if client == nil {
 		client = &http.Client{
-			Transport: &http.Transport{
-				TLSClientConfig: localtls.ClientConfig(),
-				DialTLSContext:  localtls.DialTLSContext,
-			},
-			Timeout: 10 * time.Second,
+			Transport: localtls.NewLoopbackTransport(),
+			Timeout:   10 * time.Second,
 		}
 	}
 
 	// Stop any active invocation first so reverting a just-sent / RUNNING turn is not rejected upstream.
 	p.cancelBeforeRevert(client, cascadeID, port, token)
 
-	apiURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/RevertToCascadeStep", port)
+	apiURL := p.upstreamLSURL(port, "RevertToCascadeStep")
 
 	// Build overrideConfig to supply plannerConfig.planModel and plannerConfig.requestedModel
 	// which upstream RevertToCascadeStep strictly requires, without clobbering an existing model
@@ -310,7 +304,7 @@ func (p *Proxy) cancelBeforeRevert(client *http.Client, cascadeID string, port i
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
 
-	cancelURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/CancelCascadeInvocation", port)
+	cancelURL := p.upstreamLSURL(port, "CancelCascadeInvocation")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cancelURL, bytes.NewReader(cancelPayload))
 	if err != nil {
 		return

@@ -2504,7 +2504,7 @@ func (p *Proxy) sendCascadeTextMessage(cascadeID, text string) error {
 		return err
 	}
 
-	msgURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", port)
+	msgURL := p.upstreamLSURL(port, "SendUserCascadeMessage")
 	msgReq, err := http.NewRequest(http.MethodPost, msgURL, strings.NewReader(string(msgBytes)))
 	if err != nil {
 		return err

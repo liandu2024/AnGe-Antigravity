@@ -1013,8 +1013,8 @@ func (p *Proxy) ApplyLiveSummaryTitleTranslations(summaries map[string]map[strin
 	if !prefs.TitleTranslateEnabled || !p.IsAIAssistAvailable() {
 		return
 	}
-	targetLang, targetLangName := normalizeTitleTargetLang(prefs.TitleTranslateLang, prefs.TitleTranslateLangName)
-	if isEnglishLangTag(targetLang) {
+	targetLang, targetLangName, okLang := p.resolveBackgroundTitleTargetLang(prefs)
+	if !okLang || isEnglishLangTag(targetLang) {
 		return
 	}
 

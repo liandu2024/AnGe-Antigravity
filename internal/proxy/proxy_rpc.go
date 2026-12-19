@@ -601,6 +601,7 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 				}
 				canUseCache = true
 				if cachedResp, cachedETag, hit := p.enrichedList.get(cacheKey); hit {
+					p.reconcileDraftsFromTaskTimings()
 					w.Header().Set("ETag", cachedETag)
 					w.Header().Set("Cache-Control", "no-cache")
 					if etagMatches(ifNoneMatch, cachedETag) {
@@ -621,7 +622,7 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 			}
 		}
 	} else {
-		url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", port)
+		url := p.upstreamLSURL(port, "GetAllCascadeTrajectories")
 		req, err := http.NewRequestWithContext(listCtx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1544,6 +1545,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 	}
 
 	enrichTaskTimings(summaries, time.Now())
+	p.ReconcileDraftsWithSummaries(summaries)
 
 	if isWidgetLite {
 		summaries = compactSummariesForWidget(summaries)

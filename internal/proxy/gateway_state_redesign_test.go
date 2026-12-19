@@ -191,7 +191,7 @@ func TestQA2_UnreadErrorsDetectedWithoutOpeningAndPersistedAcrossRestart(t *test
 
 	const errCount = 25
 	summariesMap := make(map[string]map[string]any, errCount)
-	baseTime := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	baseTime := time.Now().UTC().Truncate(time.Second)
 	for i := 0; i < errCount; i++ {
 		cid := fmt.Sprintf("qa2-unread-err-%02d", i)
 		summariesMap[cid] = map[string]any{

@@ -340,6 +340,23 @@ func isRelayCorePath(method, path string) bool {
 	return false
 }
 
+func isRelayDesktopI18nCatalogPath(path string) bool {
+	if !strings.HasPrefix(path, "/i18n/") || !strings.HasSuffix(path, ".json") {
+		return false
+	}
+	locale := path[len("/i18n/") : len(path)-len(".json")]
+	if len(locale) == 0 || len(locale) > 32 {
+		return false
+	}
+	for i := 0; i < len(locale); i++ {
+		c := locale[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func isRelayStaticWebPath(method, path string) bool {
 	// Read-only static AnGe-Gravity workbench shell assets so browsers can bootstrap Web Crypto E2EE.
 	// Note: `/desktop` on relay transport only serves the unprivileged static E2EE bootstrap shell;
@@ -353,7 +370,7 @@ func isRelayStaticWebPath(method, path string) bool {
 			"/diff_worker.js", "/audio_processor.js", "/icon.png":
 			return true
 		}
-		if strings.HasPrefix(path, "/js/") || strings.HasPrefix(path, "/icons/") || strings.HasPrefix(path, "/symbols-icons/") {
+		if strings.HasPrefix(path, "/js/") || strings.HasPrefix(path, "/icons/") || strings.HasPrefix(path, "/symbols-icons/") || isRelayDesktopI18nCatalogPath(path) {
 			return true
 		}
 	}

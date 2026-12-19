@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -345,6 +346,104 @@ func TestPatchMainJS_MediaModalWheelAndPinchZoom(t *testing.T) {
 		}
 		if strings.Contains(out, `if(H.ctrlKey||H.metaKey)H.preventDefault()`) {
 			t.Fatalf("[%s] expected legacy ctrl/meta-only wheel guard to be replaced", lang)
+		}
+	}
+}
+
+func TestPatchMainJS_EnableUpstreamI18nCatalog(t *testing.T) {
+	sample := []byte(`let Y=gNe(a?.client),U=b.getAppVariant(v,a?.client),X=dRe({enabled:MQe(T,()=>Y.then(vb=>vb.storageService)),appConfigLocale:window.__APP_CONFIG__?.locale||void 0}),W=d(await c(U));`)
+	for _, lang := range []string{"en", "zh", "zh-Hant", "ja", "tr"} {
+		out := string(LocalizeMainJSForLang(sample, lang))
+		want := `X=dRe({enabled:!0,appConfigLocale:window.__APP_CONFIG__?.locale||void 0})`
+		if !strings.Contains(out, want) {
+			t.Fatalf("[%s] expected upstream i18n catalog boot to force enabled:!0; got:\n%s", lang, out)
+		}
+	}
+}
+
+func TestPatchMainJS_RootMediaModalBridge(t *testing.T) {
+	sample := []byte(
+		`var uH=({media:a,isOpen:b,onClose:c,src:d,error:f,mediaType:g,originalFilePath:h,caption:i,itemKey:j,finalFocus:k})=>{return{media:a,isOpen:b,onClose:c,src:d,error:f,mediaType:g,originalFilePath:h,caption:i,itemKey:j,finalFocus:k}};` +
+			`function InnerWrap(q,p){return H.createElement(RootProv,{settingsSyncedState:q.settingsSyncedState},` + "\n" +
+			`H.createElement(Sjd,null),H.createElement(nZc,null),p);}`,
+	)
+
+	for _, lang := range []string{"en", "zh", "zh-Hant", "ja", "tr"} {
+		out := LocalizeMainJSForLang(sample, lang)
+		outStr := string(out)
+		for _, want := range []string{
+			`window.__MGY_MEDIA_MODAL_HOST_COMP__`,
+			`window.__mgyOpenMediaModal`,
+			`window.__mgyCloseMediaModal`,
+			`H.createElement(uH,{media:null,isOpen:!0,`,
+			`H.createElement(Sjd,null),H.createElement(nZc,null),H.createElement(`,
+		} {
+			if !strings.Contains(outStr, want) {
+				t.Fatalf("[%s] missing expected root MediaModal bridge fragment %q in output:\n%s", lang, want, outStr)
+			}
+		}
+		// Idempotency: patching twice must not duplicate or mutate output.
+		out2 := PatchMainJS(out)
+		if !bytes.Equal(out, out2) {
+			t.Fatalf("[%s] PatchMainJS is not idempotent for MediaModal bridge", lang)
+		}
+	}
+
+	// Verify minified identifiers containing '$' do not break replacement expansion.
+	dollarSample := []byte(
+		`var M$1=({media:a,isOpen:b,onClose:c,src:d,error:f,mediaType:g,originalFilePath:h})=>null;` +
+			`function W($q,$p){return R$.createElement(Prov,{settingsSyncedState:$q.settingsSyncedState},R$.createElement(A$1,null),R$.createElement(B$2,null),$p);}`,
+	)
+	dollarOut := string(PatchMainJS(dollarSample))
+	if !strings.Contains(dollarOut, `R$.createElement(M$1,{media:null,isOpen:!0,`) {
+		t.Fatalf("expected $-containing minified identifiers to be preserved; got:\n%s", dollarOut)
+	}
+
+	// Missing either anchor must be a safe no-op.
+	onlyDef := []byte(`var uH=({media:a,isOpen:b,onClose:c,src:d,error:f,mediaType:g,originalFilePath:h})=>null;`)
+	if !bytes.Equal(PatchMainJS(onlyDef), onlyDef) {
+		t.Fatalf("expected no-op when root host anchor is missing")
+	}
+	onlyHost := []byte(`function InnerWrap(q,p){return H.createElement(RootProv,{settingsSyncedState:q.settingsSyncedState},H.createElement(Sjd,null),H.createElement(nZc,null),p);}`)
+	if !bytes.Equal(PatchMainJS(onlyHost), onlyHost) {
+		t.Fatalf("expected no-op when MediaModal definition anchor is missing")
+	}
+
+	// Syntax & runtime behavior check via Node.js.
+	if _, err := exec.LookPath("node"); err == nil {
+		patched := string(PatchMainJS(sample))
+		harness := `const window = {};
+let stateVal = null;
+let effectCleanups = [];
+const RootProv = "RootProv", Sjd = "Sjd", nZc = "nZc";
+const H = {
+  useState(init) { return [stateVal, (v) => { stateVal = typeof v === "function" ? v(stateVal) : v; }]; },
+  useEffect(fn) { const c = fn(); if (typeof c === "function") effectCleanups.push(c); },
+  createElement(type, props, ...children) { return { type, props, children }; },
+};
+` + patched + `
+const tree = InnerWrap({ settingsSyncedState: {} }, "child");
+const hostEl = tree.children[2];
+if (typeof hostEl.type !== "function") throw new Error("host element type not a function");
+if (hostEl.type !== window.__MGY_MEDIA_MODAL_HOST_COMP__) throw new Error("host component not cached");
+const r0 = hostEl.type();
+if (r0 !== null) throw new Error("expected null when closed");
+if (typeof window.__mgyOpenMediaModal !== "function") throw new Error("__mgyOpenMediaModal not registered");
+window.__mgyOpenMediaModal({ src: "https://example.com/a.png", originalFilePath: "diagram.png" });
+const r1 = hostEl.type();
+if (!r1 || r1.type !== uH) throw new Error("expected uH element when open");
+if (r1.props.src !== "https://example.com/a.png" || r1.props.mediaType !== "image" || r1.props.originalFilePath !== "diagram.png" || r1.props.isOpen !== true || r1.props.media !== null || r1.props.caption !== undefined) {
+  throw new Error("unexpected modal props: " + JSON.stringify(r1.props));
+}
+window.__mgyCloseMediaModal();
+const r2 = hostEl.type();
+if (r2 !== null) throw new Error("expected null after close");
+for (const fn of effectCleanups) fn();
+if (window.__mgyOpenMediaModal !== undefined || window.__mgyCloseMediaModal !== undefined) throw new Error("cleanup failed");
+console.log("OK");`
+		cmd := exec.Command("node", "-e", harness)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node validation failed: %v\noutput: %s", err, string(out))
 		}
 	}
 }

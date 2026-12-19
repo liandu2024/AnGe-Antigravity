@@ -324,7 +324,7 @@ func (p *Proxy) HandleGetAutomations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if port > 0 {
-		sidecarsURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetSidecars", port)
+		sidecarsURL := p.upstreamLSURL(port, "GetSidecars")
 		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, sidecarsURL, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Connect-Protocol-Version", "1")
@@ -652,7 +652,7 @@ func (p *Proxy) HandleManageAutomation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if port > 0 {
-		manageURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/ManageSidecar", port)
+		manageURL := p.upstreamLSURL(port, "ManageSidecar")
 		bodyBytes, _ := json.Marshal(map[string]interface{}{
 			"sidecarId": req.SidecarID,
 			"action":    mappedAction,
@@ -739,7 +739,7 @@ func (p *Proxy) HandleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
 		// 1. Load existing sidecar config (prefer live GetSidecars to preserve all upstream proto fields)
 		var cfgMap map[string]interface{}
 		if port > 0 && p.mediumClient != nil {
-			sidecarsURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetSidecars", port)
+			sidecarsURL := p.upstreamLSURL(port, "GetSidecars")
 			upReq, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, sidecarsURL, strings.NewReader("{}"))
 			upReq.Header.Set("Content-Type", "application/json")
 			upReq.Header.Set("Connect-Protocol-Version", "1")
@@ -839,7 +839,7 @@ func (p *Proxy) HandleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
 
 		// 2. Persist via upstream ManageSidecar(SIDECAR_ACTION_UPDATE) when online
 		if port > 0 && p.mediumClient != nil {
-			manageURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/ManageSidecar", port)
+			manageURL := p.upstreamLSURL(port, "ManageSidecar")
 			payload, _ := json.Marshal(map[string]interface{}{
 				"sidecarId": sid,
 				"action":    "SIDECAR_ACTION_UPDATE",
@@ -886,7 +886,7 @@ func (p *Proxy) HandleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != nil {
 		projID := strings.TrimSpace(*req.ProjectID)
 		if port > 0 && p.mediumClient != nil {
-			manageURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/ManageSidecar", port)
+			manageURL := p.upstreamLSURL(port, "ManageSidecar")
 			payload, _ := json.Marshal(map[string]interface{}{
 				"sidecarId": sid,
 				"action":    "SIDECAR_ACTION_SET_PROJECT",

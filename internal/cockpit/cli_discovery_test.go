@@ -36,12 +36,46 @@ func TestLookupLanguageServerAntigravityCLIDaemon(t *testing.T) {
 		t.Fatalf("write cli discovery json: %v", err)
 	}
 
-	gotPort, gotCSRF, err := lookupLanguageServer()
+	gotScheme, gotPort, gotCSRF, err := lookupLanguageServer()
 	if err != nil {
 		t.Fatalf("lookupLanguageServer() error = %v", err)
 	}
-	if gotPort != port || gotCSRF != "cli-csrf-123" {
-		t.Fatalf("lookupLanguageServer() = (%d, %q), want (%d, %q)", gotPort, gotCSRF, port, "cli-csrf-123")
+	if gotScheme != "https" || gotPort != port || gotCSRF != "cli-csrf-123" {
+		t.Fatalf("lookupLanguageServer() = (%q, %d, %q), want (%q, %d, %q)", gotScheme, gotPort, gotCSRF, "https", port, "cli-csrf-123")
+	}
+}
+
+func TestLookupLanguageServerHTTPOnlyDaemon_v242(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("MGY_ANTIGRAVITY_DATA_DIR", "")
+	t.Setenv("MGY_PREFER_TARGET", "")
+
+	invalidateLanguageServerCache()
+
+	daemonDir := filepath.Join(tmpHome, ".gemini", "antigravity", "daemon")
+	if err := os.MkdirAll(daemonDir, 0700); err != nil {
+		t.Fatalf("mkdir daemon dir: %v", err)
+	}
+	payload := fmt.Sprintf(`{"httpsPort": 0, "httpPort": %d, "lsVersion": "2.42.0", "csrfToken": "v242-http-csrf"}`, port)
+	if err := os.WriteFile(filepath.Join(daemonDir, "hub_http.json"), []byte(payload), 0600); err != nil {
+		t.Fatalf("write hub discovery json: %v", err)
+	}
+
+	gotScheme, gotPort, gotCSRF, err := lookupLanguageServer()
+	if err != nil {
+		t.Fatalf("lookupLanguageServer() error = %v", err)
+	}
+	if gotScheme != "http" || gotPort != port || gotCSRF != "v242-http-csrf" {
+		t.Fatalf("lookupLanguageServer() = (%q, %d, %q), want (%q, %d, %q)", gotScheme, gotPort, gotCSRF, "http", port, "v242-http-csrf")
 	}
 }
 
@@ -94,12 +128,12 @@ func TestLookupLanguageServerDaemonExcludesPattern(t *testing.T) {
 
 	t.Setenv("MGY_EXCLUDE_PROCESS_PATTERNS", "cockpit.test")
 
-	gotPort, gotCSRF, err := lookupLanguageServer()
+	gotScheme, gotPort, gotCSRF, err := lookupLanguageServer()
 	if err != nil {
 		t.Fatalf("lookupLanguageServer() error = %v", err)
 	}
-	if gotPort != allowedPort || gotCSRF != "allowed-tok" {
-		t.Fatalf("lookupLanguageServer() = (%d, %q), want allowed (%d, %q)", gotPort, gotCSRF, allowedPort, "allowed-tok")
+	if gotScheme != "https" || gotPort != allowedPort || gotCSRF != "allowed-tok" {
+		t.Fatalf("lookupLanguageServer() = (%q, %d, %q), want allowed (%q, %d, %q)", gotScheme, gotPort, gotCSRF, "https", allowedPort, "allowed-tok")
 	}
 }
 

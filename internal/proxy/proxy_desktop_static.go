@@ -19,6 +19,25 @@ import (
 	"antigravity-mobile/internal/i18n"
 )
 
+// IsDesktopI18nCatalogPath checks whether path is a valid upstream Antigravity 2.41+
+// i18n message catalog path (`/i18n/<locale>.json`, e.g. `/i18n/en.json`, `/i18n/zh-CN.json`).
+func IsDesktopI18nCatalogPath(path string) bool {
+	if !strings.HasPrefix(path, "/i18n/") || !strings.HasSuffix(path, ".json") {
+		return false
+	}
+	locale := path[len("/i18n/") : len(path)-len(".json")]
+	if len(locale) == 0 || len(locale) > 32 {
+		return false
+	}
+	for i := 0; i < len(locale); i++ {
+		c := locale[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // IsDesktopStaticPath checks if a path belongs to upstream desktop workbench static assets.
 func IsDesktopStaticPath(path string) bool {
 	return path == "/main.js" ||
@@ -28,7 +47,8 @@ func IsDesktopStaticPath(path string) bool {
 		path == "/diff_worker.js" ||
 		path == "/audio_processor.js" ||
 		path == "/icon.png" ||
-		strings.HasPrefix(path, "/symbols-icons/")
+		strings.HasPrefix(path, "/symbols-icons/") ||
+		IsDesktopI18nCatalogPath(path)
 }
 
 type desktopStaticCacheItem struct {
@@ -66,6 +86,11 @@ var (
 
 	reDesktopCSRF           = regexp.MustCompile(`"csrfToken":"[^"]*"`)
 	reDesktopProduct        = regexp.MustCompile(`"productName":"[^"]*"`)
+	reDesktopLocale         = regexp.MustCompile(`"locale":"[^"]*"`)
+	reDesktopMainJS         = regexp.MustCompile(`src="/main\.js(?:\?v=([A-Za-z0-9._-]+))?"`)
+	reDesktopPrismJS        = regexp.MustCompile(`src="/prism_bundle\.js(?:\?v=([A-Za-z0-9._-]+))?"`)
+	reDesktopJetboxCSS      = regexp.MustCompile(`href="/jetbox\.css(?:\?v=([A-Za-z0-9._-]+))?"`)
+	reDesktopTailwindCSS    = regexp.MustCompile(`href="/compiled_tailwind\.css(?:\?v=([A-Za-z0-9._-]+))?"`)
 	reDesktopTitle          = regexp.MustCompile(`(?i)<title>[^<]*</title>`)
 	reDesktopPreconnect     = regexp.MustCompile(`(?s)<link\s+rel="preconnect"\s+href="https?://(?:fonts\.|[a-z0-9-]+\.)?gstatic\.com[^"]*"\s*(?:crossorigin)?\s*/?>\s*`)
 	reDesktopFontPreconnect = regexp.MustCompile(`(?s)<link\s+rel="preconnect"\s+href="https?://fonts\.googleapis\.com[^"]*"\s*(?:crossorigin)?\s*/?>\s*`)
@@ -361,7 +386,7 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 	if port == 0 || p.mediumClient == nil {
 		return
 	}
-	targetURL := fmt.Sprintf("https://127.0.0.1:%d/main.js", port)
+	targetURL := p.upstreamURL(port, "/main.js")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -398,6 +423,47 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 	putDesktopStaticCache("/main.js:"+defaultLang, item)
 	slog.Info(fmt.Sprintf("[Proxy] ⚡ Pre-warmed desktop main.js [%s] (%d KB gzip)", defaultLang, len(item.gzipBody)/1024))
 
+	// Best-effort pre-warm upstream Antigravity 2.41+ /i18n/<locale>.json catalog so first render is instant.
+	if i18nPath := "/i18n/" + desktopUpstreamLocale(defaultLang) + ".json"; IsDesktopI18nCatalogPath(i18nPath) {
+		i18nURL := p.upstreamURL(port, i18nPath)
+		i18nCtx, i18nCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if i18nReq, err := http.NewRequestWithContext(i18nCtx, http.MethodGet, i18nURL, nil); err == nil {
+			if token != "" {
+				i18nReq.Header.Set("x-codeium-csrf-token", token)
+			}
+			if i18nResp, err := p.mediumClient.Do(i18nReq); err == nil {
+				if i18nResp.StatusCode == http.StatusOK {
+					if rawI18n, err := io.ReadAll(i18nResp.Body); err == nil && len(rawI18n) > 0 {
+						cType := i18nResp.Header.Get("Content-Type")
+						if cType == "" {
+							cType = "application/json; charset=utf-8"
+						}
+						etag := i18nResp.Header.Get("Etag")
+						if etag == "" {
+							h := sha256.Sum256(rawI18n)
+							etag = fmt.Sprintf(`W/"%x"`, h[:8])
+						}
+						var gzBuf bytes.Buffer
+						gw, _ := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+						_, _ = gw.Write(rawI18n)
+						_ = gw.Close()
+						putDesktopStaticCache(i18nPath, &desktopStaticCacheItem{
+							contentType: cType,
+							etag:        etag,
+							rawBody:     rawI18n,
+							gzipBody:    gzBuf.Bytes(),
+						})
+						slog.Info(fmt.Sprintf("[Proxy] ⚡ Pre-warmed desktop %s (%d KB gzip)", i18nPath, len(gzBuf.Bytes())/1024))
+					}
+				} else {
+					_, _ = io.Copy(io.Discard, io.LimitReader(i18nResp.Body, 4096))
+				}
+				_ = i18nResp.Body.Close()
+			}
+		}
+		i18nCancel()
+	}
+
 	// Proactively pre-warm GetAuthStatus and GetCascadeNuxes in background so initial desktop load has 0ms latency
 	go func() {
 		isStillActive := func() bool {
@@ -409,7 +475,7 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 		}
 
 		// 1. Pre-warm GetAuthStatus (upstream Google Auth latency is 3.5s - 6.5s)
-		authURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetAuthStatus", port)
+		authURL := p.upstreamLSURL(port, "GetAuthStatus")
 		authCtx, authCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		authReq, err := http.NewRequestWithContext(authCtx, http.MethodPost, authURL, strings.NewReader("{}"))
 		if err == nil {
@@ -451,7 +517,7 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 		if nuxClient == nil {
 			return
 		}
-		nuxURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeNuxes", port)
+		nuxURL := p.upstreamLSURL(port, "GetCascadeNuxes")
 		nuxCtx, nuxCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer nuxCancel()
 		nuxReq, err := http.NewRequestWithContext(nuxCtx, http.MethodPost, nuxURL, strings.NewReader("{}"))
@@ -506,6 +572,10 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	path := r.URL.Path
+	if !IsDesktopStaticPath(path) {
+		http.NotFound(w, r)
+		return
+	}
 	lang := ""
 	cacheKey := path
 	if path == "/main.js" {
@@ -546,7 +616,7 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 
-				targetURL := fmt.Sprintf("https://127.0.0.1:%d%s", port, path)
+				targetURL := p.upstreamURL(port, path)
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
@@ -593,7 +663,11 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 
 				cType := resp.Header.Get("Content-Type")
 				if cType == "" {
-					cType = "application/javascript; charset=utf-8"
+					if strings.HasSuffix(path, ".json") {
+						cType = "application/json; charset=utf-8"
+					} else {
+						cType = "application/javascript; charset=utf-8"
+					}
 				}
 				etag := resp.Header.Get("Etag")
 				if etag == "" {
@@ -671,6 +745,32 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(item.rawBody)
 	}
+}
+
+func desktopUpstreamLocale(lang string) string {
+	switch i18n.NormalizeLang(lang) {
+	case i18n.LangZh:
+		return "zh-CN"
+	case i18n.LangZhHant:
+		return "zh-TW"
+	case i18n.LangJa:
+		return "ja"
+	case i18n.LangTr:
+		return "tr"
+	default:
+		return "en"
+	}
+}
+
+func rewriteDesktopAssetTag(htmlStr string, re *regexp.Regexp, attrPrefix, version, extraQuery string) string {
+	return re.ReplaceAllStringFunc(htmlStr, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		v := version
+		if len(sub) > 1 && sub[1] != "" {
+			v = sub[1] + "-" + version
+		}
+		return attrPrefix + "?v=" + v + extraQuery + `"`
+	})
 }
 
 func desktopManifestHrefForLang(lang string) string {
@@ -1204,7 +1304,7 @@ func desktopLangSwitcherJS(lang, pref string) string {
         const currentPref = %q;
         const autoLabel = %q;
         const ariaLabel = %q;
-        const settingsRe = /^(Settings|系统设置|系統設定|設定|Ayarlar)$/;
+        const settingsRe = /^(Settings|设置|系统设置|設定|系統設定|Ayarlar)$/;
         const STYLE_ID = "mgy-desktop-lang-css";
         const POPOVER_ID = "mgy-desktop-lang-popover";
         const SVG_NS = "http://www.w3.org/2000/svg";
@@ -1756,7 +1856,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	desktopIndexCacheMu.RUnlock()
 
-	targetURL := fmt.Sprintf("https://127.0.0.1:%d/", port)
+	targetURL := p.upstreamURL(port, "/")
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1807,7 +1907,14 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// 2. Keep internal productName compatible while unifying visible brand to AnGe-Gravity
-	htmlStr = reDesktopProduct.ReplaceAllLiteralString(htmlStr, `"productName":"multigravity"`)
+	// and syncing upstream Antigravity 2.41+ i18n catalog locale with the resolved gateway language.
+	upstreamLocale := desktopUpstreamLocale(lang)
+	if reDesktopLocale.MatchString(htmlStr) {
+		htmlStr = reDesktopLocale.ReplaceAllLiteralString(htmlStr, fmt.Sprintf(`"locale":%q`, upstreamLocale))
+		htmlStr = reDesktopProduct.ReplaceAllLiteralString(htmlStr, `"productName":"multigravity"`)
+	} else {
+		htmlStr = reDesktopProduct.ReplaceAllLiteralString(htmlStr, fmt.Sprintf(`"productName":"multigravity","locale":%q`, upstreamLocale))
+	}
 
 	// 3. Align page title
 	htmlStr = reDesktopTitle.ReplaceAllLiteralString(htmlStr, "<title>AnGe-Gravity</title>")
@@ -1833,10 +1940,11 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 	htmlStr = reDesktopFontStylesheet.ReplaceAllString(htmlStr, "")
 
 	// 6. Cache-busting + language-keyed query parameters on static assets
-	htmlStr = strings.ReplaceAll(htmlStr, `src="/main.js"`, fmt.Sprintf(`src="/main.js?v=%s&lang=%s"`, desktopAssetVersion, lang))
-	htmlStr = strings.ReplaceAll(htmlStr, `src="/prism_bundle.js"`, fmt.Sprintf(`src="/prism_bundle.js?v=%s"`, desktopAssetVersion))
-	htmlStr = strings.ReplaceAll(htmlStr, `href="/jetbox.css"`, fmt.Sprintf(`href="/jetbox.css?v=%s"`, desktopAssetVersion))
-	htmlStr = strings.ReplaceAll(htmlStr, `href="/compiled_tailwind.css"`, fmt.Sprintf(`href="/compiled_tailwind.css?v=%s"`, desktopAssetVersion))
+	// (supports both unversioned `<script src="/main.js">` and Antigravity 2.41+ `<script src="/main.js?v=HASH">`).
+	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopMainJS, `src="/main.js`, desktopAssetVersion, "&lang="+lang)
+	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopPrismJS, `src="/prism_bundle.js`, desktopAssetVersion, "")
+	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopJetboxCSS, `href="/jetbox.css`, desktopAssetVersion, "")
+	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopTailwindCSS, `href="/compiled_tailwind.css`, desktopAssetVersion, "")
 
 	// 7. Icons, metadata, system font fallback, E2EE transport shim, bootstrap, telemetry/font blocker,
 	//    ancestor-safe text interceptor, host i18n sync, lang switcher, tasks tab, zh-only legacy theme migration,

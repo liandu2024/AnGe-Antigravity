@@ -23,6 +23,7 @@ import (
 type InstanceInfo struct {
 	PID          int       `json:"pid"`
 	Port         int       `json:"port"`
+	Scheme       string    `json:"scheme,omitempty"`
 	CSRFToken    string    `json:"-"`
 	DiscoveredAt time.Time `json:"discovered_at"`
 	IsHealthy    bool      `json:"is_healthy"`
@@ -35,6 +36,35 @@ type InstanceInfo struct {
 	// IsCLI reports whether this upstream instance is Antigravity CLI (`agy` / `antigravity-cli`)
 	// rather than Antigravity Desktop. Never serialized to JSON.
 	IsCLI bool `json:"-"`
+}
+
+func normalizeUpstreamScheme(scheme string) string {
+	if strings.EqualFold(strings.TrimSpace(scheme), "http") {
+		return "http"
+	}
+	return "https"
+}
+
+// UpstreamScheme returns the HTTP transport scheme ("https" or "http") for this instance.
+// Empty defaults to "https" for backward compatibility.
+func (info InstanceInfo) UpstreamScheme() string {
+	return normalizeUpstreamScheme(info.Scheme)
+}
+
+// UpstreamWSScheme returns the WebSocket transport scheme ("wss" or "ws") for this instance.
+func (info InstanceInfo) UpstreamWSScheme() string {
+	if info.UpstreamScheme() == "http" {
+		return "ws"
+	}
+	return "wss"
+}
+
+// BaseURL returns the loopback base URL (e.g. "https://127.0.0.1:55846" or "http://127.0.0.1:55846").
+func (info InstanceInfo) BaseURL() string {
+	if info.Port <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s://127.0.0.1:%d", info.UpstreamScheme(), info.Port)
 }
 
 // Diagnostic failure reasons reported by Inspector when no healthy language_server is connected.
@@ -118,6 +148,7 @@ type processScanResult struct {
 type instanceMeta struct {
 	pid        int
 	port       int
+	scheme     string
 	csrfToken  string
 	fromDaemon bool
 	sourceRank int
@@ -129,6 +160,7 @@ func (m instanceMeta) matches(info *InstanceInfo) bool {
 	return info != nil &&
 		m.pid == info.PID &&
 		m.port == info.Port &&
+		normalizeUpstreamScheme(m.scheme) == info.UpstreamScheme() &&
 		m.csrfToken == info.CSRFToken
 }
 
@@ -160,10 +192,11 @@ type Inspector struct {
 	managedCandidateFn func() *ManagedCandidate
 
 	// Optional test seams; nil in production (falls back to OS implementations).
-	findCandidatesFn func(context.Context) processScanResult
-	findPortsFn      func(context.Context, int) ([]int, error)
-	verifyPortFn     func(int, string) bool
-	lookupCmdlinesFn func([]int) map[int]string
+	findCandidatesFn   func(context.Context) processScanResult
+	findPortsFn        func(context.Context, int) ([]int, error)
+	verifyPortFn       func(int, string) bool
+	verifyPortSchemeFn func(string, int, string) bool
+	lookupCmdlinesFn   func([]int) map[int]string
 }
 
 // NewInspector creates a new instance inspector.
@@ -469,32 +502,51 @@ func (i *Inspector) probeManagedCandidate(mc *ManagedCandidate, prio int) (*Inst
 		appDataDir = defaultCLIDataDir()
 	}
 	for _, port := range ports {
-		if i.verify(port, token) {
-			return &InstanceInfo{
-					PID:          mc.PID,
-					Port:         port,
-					CSRFToken:    token,
-					DiscoveredAt: time.Now(),
-					IsHealthy:    true,
-					AppDataDir:   appDataDir,
-					IsCLI:        mc.IsCLI || IsAntigravityCLIDataDir(appDataDir),
-				}, instanceMeta{
-					pid:        mc.PID,
-					port:       port,
-					csrfToken:  token,
-					fromDaemon: false,
-					priority:   prio,
-				}
+		for _, scheme := range i.probeSchemes() {
+			if i.verifyScheme(scheme, port, token) {
+				return &InstanceInfo{
+						PID:          mc.PID,
+						Port:         port,
+						Scheme:       scheme,
+						CSRFToken:    token,
+						DiscoveredAt: time.Now(),
+						IsHealthy:    true,
+						AppDataDir:   appDataDir,
+						IsCLI:        mc.IsCLI || IsAntigravityCLIDataDir(appDataDir),
+					}, instanceMeta{
+						pid:        mc.PID,
+						port:       port,
+						scheme:     scheme,
+						csrfToken:  token,
+						fromDaemon: false,
+						priority:   prio,
+					}
+			}
 		}
 	}
 	return nil, instanceMeta{}
 }
 
+func (i *Inspector) probeSchemes() []string {
+	if i.verifyPortSchemeFn == nil && i.verifyPortFn != nil {
+		return []string{"https"}
+	}
+	return []string{"https", "http"}
+}
+
 func (i *Inspector) verify(port int, csrfToken string) bool {
+	return i.verifyScheme("https", port, csrfToken)
+}
+
+func (i *Inspector) verifyScheme(scheme string, port int, csrfToken string) bool {
+	scheme = normalizeUpstreamScheme(scheme)
+	if i.verifyPortSchemeFn != nil {
+		return i.verifyPortSchemeFn(scheme, port, csrfToken)
+	}
 	if i.verifyPortFn != nil {
 		return i.verifyPortFn(port, csrfToken)
 	}
-	return i.verifyPort(port, csrfToken)
+	return i.verifyPortScheme(scheme, port, csrfToken)
 }
 
 func (i *Inspector) lookupCmdlines(pids []int) map[int]string {
@@ -541,6 +593,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 				currMeta = instanceMeta{
 					pid:        curr.PID,
 					port:       curr.Port,
+					scheme:     curr.UpstreamScheme(),
 					csrfToken:  curr.CSRFToken,
 					fromDaemon: false,
 					priority:   prio,
@@ -551,6 +604,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 			currMeta = instanceMeta{
 				pid:        curr.PID,
 				port:       curr.Port,
+				scheme:     curr.UpstreamScheme(),
 				csrfToken:  curr.CSRFToken,
 				fromDaemon: false,
 				priority:   managedPrio,
@@ -560,7 +614,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 			currValidMeta = true
 		}
 
-		if !currExcluded && i.verify(curr.Port, curr.CSRFToken) {
+		if !currExcluded && i.verifyScheme(curr.UpstreamScheme(), curr.Port, curr.CSRFToken) {
 			currHealthy = true
 		}
 	}
@@ -568,6 +622,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 		currMeta = instanceMeta{
 			pid:        curr.PID,
 			port:       curr.Port,
+			scheme:     curr.UpstreamScheme(),
 			csrfToken:  curr.CSRFToken,
 			fromDaemon: false,
 		}
@@ -693,45 +748,49 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 
 		for _, port := range ports {
 			for _, token := range tokensToTry {
-				if i.verify(port, token) {
-					i.failedScanMu.Lock()
-					i.failedBackoff = 0
-					i.failedScanMu.Unlock()
+				for _, scheme := range i.probeSchemes() {
+					if i.verifyScheme(scheme, port, token) {
+						i.failedScanMu.Lock()
+						i.failedBackoff = 0
+						i.failedScanMu.Unlock()
 
-					appDataDir := ""
-					if cand.IsCLI {
-						appDataDir = defaultCLIDataDir()
-					}
-					info := &InstanceInfo{
-						PID:          cand.PID,
-						Port:         port,
-						CSRFToken:    token,
-						DiscoveredAt: time.Now(),
-						IsHealthy:    true,
-						AppDataDir:   appDataDir,
-						IsCLI:        cand.IsCLI || IsAntigravityCLIDataDir(appDataDir),
-					}
-					i.updateWithMeta(info, instanceMeta{
-						pid:        cand.PID,
-						port:       port,
-						csrfToken:  token,
-						fromDaemon: false,
-						priority:   cand.Priority,
-					})
-					if envCSRF == "" {
-						exclude := make(map[int]struct{}, len(daemonPIDs)+2)
-						for pid := range daemonPIDs {
-							exclude[pid] = struct{}{}
+						appDataDir := ""
+						if cand.IsCLI {
+							appDataDir = defaultCLIDataDir()
 						}
-						exclude[cand.PID] = struct{}{}
-						if managed != nil && managed.PID > 0 {
-							exclude[managed.PID] = struct{}{}
+						info := &InstanceInfo{
+							PID:          cand.PID,
+							Port:         port,
+							Scheme:       scheme,
+							CSRFToken:    token,
+							DiscoveredAt: time.Now(),
+							IsHealthy:    true,
+							AppDataDir:   appDataDir,
+							IsCLI:        cand.IsCLI || IsAntigravityCLIDataDir(appDataDir),
 						}
-						i.setExternalCLIMissingCSRFPIDs(collectExternalCLIMissingCSRFPIDs(procRes.Candidates, exclude))
-					} else {
-						i.setExternalCLIMissingCSRFPIDs(nil)
+						i.updateWithMeta(info, instanceMeta{
+							pid:        cand.PID,
+							port:       port,
+							scheme:     scheme,
+							csrfToken:  token,
+							fromDaemon: false,
+							priority:   cand.Priority,
+						})
+						if envCSRF == "" {
+							exclude := make(map[int]struct{}, len(daemonPIDs)+2)
+							for pid := range daemonPIDs {
+								exclude[pid] = struct{}{}
+							}
+							exclude[cand.PID] = struct{}{}
+							if managed != nil && managed.PID > 0 {
+								exclude[managed.PID] = struct{}{}
+							}
+							i.setExternalCLIMissingCSRFPIDs(collectExternalCLIMissingCSRFPIDs(procRes.Candidates, exclude))
+						} else {
+							i.setExternalCLIMissingCSRFPIDs(nil)
+						}
+						return info
 					}
-					return info
 				}
 			}
 		}
@@ -837,10 +896,11 @@ func (i *Inspector) updateWithMeta(newInfo *InstanceInfo, meta instanceMeta) {
 	if i.current == nil ||
 		i.current.PID != newInfo.PID ||
 		i.current.Port != newInfo.Port ||
+		i.current.UpstreamScheme() != newInfo.UpstreamScheme() ||
 		i.current.CSRFToken != newInfo.CSRFToken ||
 		!i.current.IsHealthy {
 		if i.current != nil || i.initialScanDone {
-			slog.Info(fmt.Sprintf("[Inspector] ✅ 已连接 Antigravity 实例 (PID %d, 端口 %d)", newInfo.PID, newInfo.Port))
+			slog.Info(fmt.Sprintf("[Inspector] ✅ 已连接 Antigravity 实例 (PID %d, %s://127.0.0.1:%d)", newInfo.PID, newInfo.UpstreamScheme(), newInfo.Port))
 		}
 		notify = true
 		listeners = append([]func(InstanceInfo){}, i.listeners...)
@@ -858,9 +918,14 @@ func (i *Inspector) updateWithMeta(newInfo *InstanceInfo, meta instanceMeta) {
 	}
 }
 
-// verifyPort checks if the port responds positively to GetStatus RPC with the CSRF token.
+// verifyPort checks if the HTTPS port responds positively to GetStatus RPC with the CSRF token.
 func (i *Inspector) verifyPort(port int, csrfToken string) bool {
-	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetStatus", port)
+	return i.verifyPortScheme("https", port, csrfToken)
+}
+
+// verifyPortScheme checks if the loopback port responds positively to GetStatus RPC using scheme ("https" or "http").
+func (i *Inspector) verifyPortScheme(scheme string, port int, csrfToken string) bool {
+	url := fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetStatus", normalizeUpstreamScheme(scheme), port)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewBufferString("{}"))
 	if err != nil {
@@ -952,6 +1017,12 @@ func DaemonDiscoveryDirs() []string {
 	return dirs
 }
 
+// DaemonEndpoint describes a single probeable loopback endpoint advertised by a daemon discovery file.
+type DaemonEndpoint struct {
+	Port   int
+	Scheme string
+}
+
 // DaemonCandidate represents a parsed, exclusion-filtered, and prioritized daemon discovery file
 // entry from {hub,ls}_*.json under DaemonDiscoveryDirs().
 type DaemonCandidate struct {
@@ -962,10 +1033,24 @@ type DaemonCandidate struct {
 	ModTime     time.Time
 	PID         int
 	HTTPSPort   int
+	HTTPPort    int
 	CSRFToken   string
 	LSVersion   string
 	CommandLine string
 	Priority    int
+}
+
+// Endpoints returns the ordered probeable loopback endpoints for this candidate, preferring HTTPS
+// when available (Antigravity <= 2.41) and falling back to plain HTTP (Antigravity >= 2.42 where httpsPort is 0).
+func (c DaemonCandidate) Endpoints() []DaemonEndpoint {
+	var eps []DaemonEndpoint
+	if c.HTTPSPort > 0 {
+		eps = append(eps, DaemonEndpoint{Port: c.HTTPSPort, Scheme: "https"})
+	}
+	if c.HTTPPort > 0 {
+		eps = append(eps, DaemonEndpoint{Port: c.HTTPPort, Scheme: "http"})
+	}
+	return eps
 }
 
 // DiscoverDaemonCandidates reads all {hub,ls}_*.json discovery files under DaemonDiscoveryDirs(),
@@ -1024,7 +1109,7 @@ func discoverDaemonCandidates(lookupCmdlines func([]int) map[int]string) []Daemo
 					continue
 				}
 				var d daemonDiscoveryInfo
-				if err := json.Unmarshal(data, &d); err != nil || d.HTTPSPort <= 0 {
+				if err := json.Unmarshal(data, &d); err != nil || (d.HTTPSPort <= 0 && d.HTTPPort <= 0) {
 					continue
 				}
 				rawEntries = append(rawEntries, rawEntry{
@@ -1072,6 +1157,7 @@ func discoverDaemonCandidates(lookupCmdlines func([]int) map[int]string) []Daemo
 			ModTime:     entry.modTime,
 			PID:         entry.info.PID,
 			HTTPSPort:   entry.info.HTTPSPort,
+			HTTPPort:    entry.info.HTTPPort,
 			CSRFToken:   entry.info.CSRFToken,
 			LSVersion:   entry.info.LSVersion,
 			CommandLine: cmdline,
@@ -1132,44 +1218,89 @@ func (i *Inspector) findFromDaemonWithCandidates(candidates []DaemonCandidate, c
 	// If the currently healthy daemon instance is present in this snapshot, refresh its live
 	// sourceRank/priority/isHub so runtime env changes (e.g. MGY_PREFER_TARGET) take effect cleanly.
 	if currHealthy && curr != nil && currMeta.fromDaemon {
+		currScheme := curr.UpstreamScheme()
 		for _, cand := range candidates {
-			if cand.PID == curr.PID && cand.HTTPSPort == curr.Port && cand.CSRFToken == curr.CSRFToken {
-				currMeta.sourceRank = cand.SourceRank
-				currMeta.priority = cand.Priority
-				currMeta.isHub = cand.IsHub
+			matched := false
+			for _, ep := range cand.Endpoints() {
+				if cand.PID == curr.PID && ep.Port == curr.Port && ep.Scheme == currScheme && cand.CSRFToken == curr.CSRFToken {
+					currMeta.sourceRank = cand.SourceRank
+					currMeta.priority = cand.Priority
+					currMeta.isHub = cand.IsHub
+					matched = true
+					break
+				}
+			}
+			if matched {
 				break
 			}
 		}
 	}
 
 	for _, cand := range candidates {
-		sameAsCurrent := currHealthy && curr != nil &&
-			cand.PID == curr.PID &&
-			cand.HTTPSPort == curr.Port &&
-			cand.CSRFToken == curr.CSRFToken
+		for _, ep := range cand.Endpoints() {
+			sameAsCurrent := currHealthy && curr != nil &&
+				cand.PID == curr.PID &&
+				ep.Port == curr.Port &&
+				ep.Scheme == curr.UpstreamScheme() &&
+				cand.CSRFToken == curr.CSRFToken
 
-		if currHealthy {
-			if sameAsCurrent {
-				if currMeta.fromDaemon {
-					// Already connected to this instance and no higher-precedence candidate verified.
-					return nil, instanceMeta{}
+			if currHealthy {
+				if sameAsCurrent {
+					if currMeta.fromDaemon {
+						// Already connected to this instance and no higher-precedence candidate verified.
+						return nil, instanceMeta{}
+					}
+					if !daemonCandidatePreemptsCurrent(cand, currMeta) {
+						return nil, instanceMeta{}
+					}
+					// Upgrade fallback connection metadata in place (already verified healthy).
+					return &InstanceInfo{
+							PID:          cand.PID,
+							Port:         ep.Port,
+							Scheme:       ep.Scheme,
+							CSRFToken:    cand.CSRFToken,
+							DiscoveredAt: curr.DiscoveredAt,
+							IsHealthy:    true,
+							Version:      cand.LSVersion,
+							AppDataDir:   cand.AppDataDir,
+							IsCLI:        IsAntigravityCLIProcess("", cand.CommandLine) || IsAntigravityCLIDataDir(cand.AppDataDir),
+						}, instanceMeta{
+							pid:        cand.PID,
+							port:       ep.Port,
+							scheme:     ep.Scheme,
+							csrfToken:  cand.CSRFToken,
+							fromDaemon: true,
+							sourceRank: cand.SourceRank,
+							priority:   cand.Priority,
+							isHub:      cand.IsHub,
+						}
 				}
+
 				if !daemonCandidatePreemptsCurrent(cand, currMeta) {
-					return nil, instanceMeta{}
+					if currMeta.fromDaemon {
+						// Candidates are sorted in non-increasing order of (SourceRank, Priority, IsHub),
+						// so no later candidate can preempt currMeta either.
+						return nil, instanceMeta{}
+					}
+					break
 				}
-				// Upgrade fallback connection metadata in place (already verified healthy).
+			}
+
+			if i.verifyScheme(ep.Scheme, ep.Port, cand.CSRFToken) {
 				return &InstanceInfo{
 						PID:          cand.PID,
-						Port:         cand.HTTPSPort,
+						Port:         ep.Port,
+						Scheme:       ep.Scheme,
 						CSRFToken:    cand.CSRFToken,
-						DiscoveredAt: curr.DiscoveredAt,
+						DiscoveredAt: time.Now(),
 						IsHealthy:    true,
 						Version:      cand.LSVersion,
 						AppDataDir:   cand.AppDataDir,
 						IsCLI:        IsAntigravityCLIProcess("", cand.CommandLine) || IsAntigravityCLIDataDir(cand.AppDataDir),
 					}, instanceMeta{
 						pid:        cand.PID,
-						port:       cand.HTTPSPort,
+						port:       ep.Port,
+						scheme:     ep.Scheme,
 						csrfToken:  cand.CSRFToken,
 						fromDaemon: true,
 						sourceRank: cand.SourceRank,
@@ -1177,36 +1308,6 @@ func (i *Inspector) findFromDaemonWithCandidates(candidates []DaemonCandidate, c
 						isHub:      cand.IsHub,
 					}
 			}
-
-			if !daemonCandidatePreemptsCurrent(cand, currMeta) {
-				if currMeta.fromDaemon {
-					// Candidates are sorted in non-increasing order of (SourceRank, Priority, IsHub),
-					// so no later candidate can preempt currMeta either.
-					return nil, instanceMeta{}
-				}
-				continue
-			}
-		}
-
-		if i.verify(cand.HTTPSPort, cand.CSRFToken) {
-			return &InstanceInfo{
-					PID:          cand.PID,
-					Port:         cand.HTTPSPort,
-					CSRFToken:    cand.CSRFToken,
-					DiscoveredAt: time.Now(),
-					IsHealthy:    true,
-					Version:      cand.LSVersion,
-					AppDataDir:   cand.AppDataDir,
-					IsCLI:        IsAntigravityCLIProcess("", cand.CommandLine) || IsAntigravityCLIDataDir(cand.AppDataDir),
-				}, instanceMeta{
-					pid:        cand.PID,
-					port:       cand.HTTPSPort,
-					csrfToken:  cand.CSRFToken,
-					fromDaemon: true,
-					sourceRank: cand.SourceRank,
-					priority:   cand.Priority,
-					isHub:      cand.IsHub,
-				}
 		}
 	}
 	return nil, instanceMeta{}

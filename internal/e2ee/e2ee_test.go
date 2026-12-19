@@ -817,6 +817,7 @@ func TestRelayGuardMiddleware_DesktopStaticAssets(t *testing.T) {
 	desktopPaths := []string{
 		"/desktop", "/pwa", "/main.js", "/jetbox.css", "/compiled_tailwind.css",
 		"/prism_bundle.js", "/diff_worker.js", "/audio_processor.js", "/icon.png", "/symbols-icons/file.svg",
+		"/i18n/en.json", "/i18n/zh-CN.json", "/i18n/zh-TW.json",
 	}
 	for _, p := range desktopPaths {
 		req := httptest.NewRequest(http.MethodGet, p, nil)

@@ -427,12 +427,12 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
 
         var BRAND_WORDMARK_EXACT_RE = /^(Google\s+Antigravity|Antigravity|Multigravity|multigravity|MULTIGRAVITY)(\s*\((?:SSH|WSL):[^)]*\))?$/;
         var BRAND_TITLE_SUFFIX_RE = /(\s*[-·|]\s*)(Google\s+Antigravity|Antigravity|Multigravity|multigravity|MULTIGRAVITY)(\s*\((?:SSH|WSL):[^)]*\))?$/;
-        var TOP_BAR_BTN_ARIA_RE = /^(Toggle Sidebar|切换侧边栏|切換側邊欄|サイドバーを切り替え|Search Conversations|搜索会话|搜尋對話|会話を検索)$/i;
-        var NEW_CONV_RE = /^(New Conversation|新建会话|新增對話|新しい会話|\+\s*(New Conversation|新建会话|新增對話|新しい会話))$/i;
-        var AUTOMATIONS_RE = /^(Automations|自动化|自动化任务|自動化|自動化任務)$/i;
-        var EXT_RE = /^(Customizations(\s*&\s*Skills)?|Extensions(\s*&\s*Skills)?|扩展与技能|擴充與技能|拡張・スキル)$/i;
-        var PROJECTS_RE = /^(Projects|Workspaces|Conversations|项目|工程项目|工作区|所有会话|專案|所有對話|プロジェクト|ワークスペース|会話一覧)(\s*\((Archived|已归档|已封存|アーカイブ済み)\))?$/i;
-        var SETTINGS_RE = /^(Settings|系统设置|系統設定|設定|Ayarlar)$/i;
+        var TOP_BAR_BTN_ARIA_RE = /^(Toggle Sidebar|切换侧边栏|显示\/隐藏边栏|切換側邊欄|サイドバーを切り替え|サイドバーの切り替え|Kenar çubuğunu aç\/kapat|Search Conversations|搜索会话|搜索对话|搜尋對話|会話を検索|Sohbetlerde ara)$/i;
+        var NEW_CONV_RE = /^(New Conversation|新建会话|新建对话|发起新对话|新增對話|發起新對話|新しい会話|Yeni Görüşme|Yeni sohbet|\+\s*(New Conversation|新建会话|新建对话|发起新对话|新增對話|發起新對話|新しい会話|Yeni Görüşme|Yeni sohbet))$/i;
+        var AUTOMATIONS_RE = /^(Automations|自动化|自动化任务|自動化|自動化作業|自動化任務|オートメーション|Otomasyonlar)$/i;
+        var EXT_RE = /^(Plugins|Customizations(\s*&\s*Skills)?|Extensions(\s*&\s*Skills)?|插件|自定义项|扩展与技能|外掛程式|自訂項目|擴充與技能|プラグイン|カスタマイズ|拡張・スキル|Eklentiler|Özelleştirmeler)$/i;
+        var PROJECTS_RE = /^(Projects|Workspaces|Conversations|项目|工程项目|工作区|所有会话|对话|專案|工作區|所有對話|對話|プロジェクト|ワークスペース|会話一覧|会話|Projeler|Çalışma Alanları|Görüşmeler)(\s*\((Archived|已归档|已封存|アーカイブ済み|Arşivlendi)\))?$/i;
+        var SETTINGS_RE = /^(Settings|设置|系统设置|設定|系統設定|Ayarlar)$/i;
         var NAV_BTN_SELECTOR = "button, a, [role='button']";
         var MUTATION_RPC_RE = /\/exa\.language_server_pb\.LanguageServerService\/(UpdateConversationAnnotations|SendUserCascadeMessage|CancelCascadeInvocation|DeleteCascadeTrajectory|StartCascade|HandleCascadeUserInteraction)\b/;
         var TRAJ_FETCH_RPC_RE = /\/exa\.language_server_pb\.LanguageServerService\/(GetCascadeTrajectory|GetCascadeTrajectorySteps|StreamAgentStateUpdates)\b/;
@@ -917,13 +917,19 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           } catch (_) {}
         }
 
+        function flushAuxPaneSplitSync() {
+          auxSplitSyncScheduled = false;
+          syncAuxPaneSplitState();
+        }
+
         function scheduleAuxPaneSplitSync() {
           if (auxSplitSyncScheduled) return;
           auxSplitSyncScheduled = true;
-          Promise.resolve().then(function() {
-            auxSplitSyncScheduled = false;
-            syncAuxPaneSplitState();
-          });
+          if (typeof window.requestAnimationFrame === "function") {
+            window.requestAnimationFrame(flushAuxPaneSplitSync);
+          } else {
+            Promise.resolve().then(flushAuxPaneSplitSync);
+          }
         }
 
         function broadcastCornerRadiusToIframes(radius) {
@@ -1827,6 +1833,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "  flex-direction: column;",
             "  gap: var(--mgy-space-row-gap);",
             "  margin: 0;",
+            "  contain: layout style;",
             "}",
             "#" + PANEL_ID + " .mgy-task-sec-head {",
             "  display: flex;",
@@ -7507,7 +7514,76 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           connectEventsWS();
 
           if (typeof MutationObserver !== "undefined" && document.documentElement) {
-            var obs = new MutationObserver(function(mutations) {
+            var OWN_UI_CLOSEST_SEL = "#" + HOST_ID + ", #" + MOBILE_BRAND_ID + ", #" + MOVE_SUBMENU_ID + ", #" + CTX_BAR_ID + ", #" + CTX_POPOVER_ID + ", #" + ANGE_PANEL_ID + ", #" + ANGE_DISMISS_POPOVER_ID + ", #mgy-desktop-lang-popover, [" + ANGE_NAV_WRAP_ATTR + '="1"]';
+            var auxSplitAttrObs = null;
+            var auxSplitObservedNodes = [];
+            var sidebarAttrObs = null;
+            var sidebarAttrNode = null;
+
+            function syncAuxSplitStyleObserver() {
+              try {
+                var splits = document.querySelectorAll ? document.querySelectorAll('[data-testid="aux-pane-split"]') : [];
+                var nextNodes = [];
+                for (var si = 0; si < splits.length; si++) {
+                  var sp = splits[si];
+                  if (!sp) continue;
+                  nextNodes.push(sp);
+                  var ch = sp.children || [];
+                  for (var ci = 0; ci < ch.length; ci++) {
+                    if (ch[ci]) nextNodes.push(ch[ci]);
+                  }
+                }
+                var same = nextNodes.length === auxSplitObservedNodes.length;
+                if (same) {
+                  for (var ki = 0; ki < nextNodes.length; ki++) {
+                    if (nextNodes[ki] !== auxSplitObservedNodes[ki]) { same = false; break; }
+                  }
+                }
+                if (same) return;
+                if (auxSplitAttrObs && typeof auxSplitAttrObs.disconnect === "function") {
+                  auxSplitAttrObs.disconnect();
+                }
+                auxSplitObservedNodes = nextNodes;
+                if (!nextNodes.length) {
+                  auxSplitAttrObs = null;
+                  return;
+                }
+                if (!auxSplitAttrObs) {
+                  auxSplitAttrObs = new MutationObserver(function(muts) {
+                    for (var j = 0; j < muts.length; j++) {
+                      var sm = muts[j];
+                      if (sm && sm.type === "attributes" && sm.attributeName === "style") {
+                        scheduleAuxPaneSplitSync();
+                        break;
+                      }
+                    }
+                  });
+                }
+                for (var ni = 0; ni < nextNodes.length; ni++) {
+                  auxSplitAttrObs.observe(nextNodes[ni], { attributes: true, attributeFilter: ["style"] });
+                }
+              } catch (_) {}
+            }
+
+            function syncSidebarAttrObserver(sidebar) {
+              if (sidebar === sidebarAttrNode && (!sidebar || sidebar.isConnected !== false)) return;
+              if (sidebarAttrObs && typeof sidebarAttrObs.disconnect === "function") {
+                sidebarAttrObs.disconnect();
+              }
+              sidebarAttrNode = sidebar || null;
+              if (!sidebarAttrNode) {
+                sidebarAttrObs = null;
+                return;
+              }
+              if (!sidebarAttrObs) {
+                sidebarAttrObs = new MutationObserver(function() {
+                  scheduleMountSync();
+                });
+              }
+              sidebarAttrObs.observe(sidebarAttrNode, { attributes: true, attributeFilter: ["class", "data-theme"] });
+            }
+
+            function handleDomMutations(mutations) {
               var sidebar = findSidebar();
               var host = document.getElementById(HOST_ID);
               var needSync = !sidebar || !host || !sidebar.contains(host);
@@ -7515,58 +7591,59 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               var sawExternalChildList = false;
               var sawExternalContextChange = false;
               var sawAddedIframe = false;
+
               for (var mi = 0; mi < mutations.length; mi++) {
                 var mm = mutations[mi];
+                if (!mm) continue;
                 if (isOwnContextMutation(mm) || isOwnSettingsMutation(mm) || isOwnRunningIndicatorAttrMutation(mm)) continue;
                 var mt = mm.target;
-                var inOwnUi = Boolean(mt && mt.nodeType === 1 && mt.closest && (
-                  mt.closest("#" + HOST_ID) ||
-                  mt.closest("#" + MOBILE_BRAND_ID) ||
-                  mt.closest("#" + MOVE_SUBMENU_ID) ||
-                  mt.closest("#" + CTX_BAR_ID) ||
-                  mt.closest("#" + CTX_POPOVER_ID) ||
-                  mt.closest("#" + ANGE_PANEL_ID) ||
-                  mt.closest("#" + ANGE_DISMISS_POPOVER_ID) ||
-                  mt.closest("#mgy-desktop-lang-popover") ||
-                  mt.closest('[' + ANGE_NAV_WRAP_ATTR + '="1"]')
-                ));
-                if (mm.type === "childList") {
-                  sawChildList = true;
-                  if (!inOwnUi) {
+                if (!mt || mt.nodeType !== 1) {
+                  if (mm.type === "childList") {
+                    sawChildList = true;
                     sawExternalChildList = true;
                     sawExternalContextChange = true;
-                    if (!sawAddedIframe && mm.addedNodes) {
-                      for (var ai = 0; ai < mm.addedNodes.length; ai++) {
-                        if (nodeContainsIframe(mm.addedNodes[ai])) {
-                          sawAddedIframe = true;
-                          break;
-                        }
+                  }
+                  continue;
+                }
+                if (mt.closest && mt.closest(OWN_UI_CLOSEST_SEL)) {
+                  if (mm.type === "childList") sawChildList = true;
+                  continue;
+                }
+
+                if (mm.type === "childList") {
+                  sawChildList = true;
+                  sawExternalChildList = true;
+                  sawExternalContextChange = true;
+                  if (mt.tagName === "TITLE") {
+                    needSync = true;
+                  }
+                  if (!sawAddedIframe && mm.addedNodes) {
+                    for (var ai = 0; ai < mm.addedNodes.length; ai++) {
+                      if (nodeContainsIframe(mm.addedNodes[ai])) {
+                        sawAddedIframe = true;
+                        break;
                       }
                     }
                   }
+                  if (!needSync && sidebar && sidebar.contains(mt)) {
+                    needSync = true;
+                  }
                 } else if (mm.type === "attributes" && (mt === document.documentElement || mt === document.body)) {
                   sawExternalContextChange = true;
+                  needSync = true;
                 }
               }
+
               if (sawAddedIframe) {
                 broadcastCornerRadiusToIframes(clampCornerRadius(uiPrefsState.globalCornerRadius));
               }
               if (sawExternalChildList) {
+                syncAuxSplitStyleObserver();
+                syncSidebarAttrObserver(sidebar);
                 scheduleAuxPaneSplitSync();
                 scheduleMoveMenuScan();
               } else if (moveState.submenuEl && (!moveState.activeMenu || !moveState.activeMenu.isConnected)) {
                 closeMoveSubmenu();
-              }
-              for (var si = 0; si < mutations.length; si++) {
-                var sm = mutations[si];
-                if (sm && sm.type === "attributes" && sm.attributeName === "style" && sm.target && sm.target.nodeType === 1) {
-                  var st = sm.target;
-                  if ((st.getAttribute && st.getAttribute("data-testid") === "aux-pane-split") ||
-                      (st.parentElement && st.parentElement.getAttribute && st.parentElement.getAttribute("data-testid") === "aux-pane-split")) {
-                    scheduleAuxPaneSplitSync();
-                    break;
-                  }
-                }
               }
               if (sawExternalContextChange) {
                 scheduleContextBarSync();
@@ -7574,58 +7651,32 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               } else if (ctxState.popoverEl && (!ctxState.popoverTrigger || !isNodeConnected(ctxState.popoverTrigger))) {
                 closeContextPopover();
               }
-              if (!needSync) {
-                for (var i = 0; i < mutations.length; i++) {
-                  var m = mutations[i];
-                  if (isOwnContextMutation(m) || isOwnSettingsMutation(m) || isOwnRunningIndicatorAttrMutation(m)) continue;
-                  var t = m.target;
-                  if (!t || t.nodeType !== 1) {
-                    if (t && t.parentElement && t.parentElement.tagName === "TITLE") {
-                      needSync = true;
-                      scheduleContextBarSync();
-                      break;
-                    }
-                    continue;
-                  }
-                  if (t.closest && (
-                    t.closest("#" + HOST_ID) ||
-                    t.closest("#" + MOBILE_BRAND_ID) ||
-                    t.closest("#" + MOVE_SUBMENU_ID) ||
-                    t.closest("#" + CTX_BAR_ID) ||
-                    t.closest("#" + CTX_POPOVER_ID) ||
-                    t.closest("#" + ANGE_PANEL_ID) ||
-                    t.closest("#" + ANGE_DISMISS_POPOVER_ID) ||
-                    t.closest("#mgy-desktop-lang-popover") ||
-                    t.closest('[' + ANGE_NAV_WRAP_ATTR + '="1"]')
-                  )) continue;
-                  if (t === document.documentElement || t === document.body || t.tagName === "TITLE") {
-                    if (m.type === "attributes" || t.tagName === "TITLE") {
-                      needSync = true;
-                      if (t.tagName === "TITLE") scheduleContextBarSync();
-                      break;
-                    }
-                    continue;
-                  }
-                  if (m.type === "attributes" && m.attributeName === "style") {
-                    continue;
-                  }
-                  if (sidebar.contains(t)) {
-                    needSync = true;
-                    break;
-                  }
-                }
-                if (!needSync && sawChildList && (hasUnsyncedTopBrandWordmark(sidebar) || hasUnsyncedMobileTitleBar())) {
-                  needSync = true;
-                }
+              if (!needSync && sawChildList && (hasUnsyncedTopBrandWordmark(sidebar) || hasUnsyncedMobileTitleBar())) {
+                needSync = true;
               }
               if (needSync) scheduleMountSync();
-            });
+            }
+
+            // Keep subtree observer strictly on childList; theme/class and split-pane style attributes
+            // are observed directly on their specific nodes to avoid waking up on every inline style animation.
+            var obs = new MutationObserver(handleDomMutations);
             obs.observe(document.documentElement, {
               childList: true,
-              subtree: true,
-              attributes: true,
-              attributeFilter: ["class", "data-theme", "style"]
+              subtree: true
             });
+            var themeAttrObs = new MutationObserver(handleDomMutations);
+            themeAttrObs.observe(document.documentElement, {
+              attributes: true,
+              attributeFilter: ["class", "data-theme"]
+            });
+            if (document.body) {
+              themeAttrObs.observe(document.body, {
+                attributes: true,
+                attributeFilter: ["class", "data-theme"]
+              });
+            }
+            syncAuxSplitStyleObserver();
+            syncSidebarAttrObserver(findSidebar());
           }
 
           document.addEventListener("visibilitychange", function() {
@@ -7647,9 +7698,21 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           }, 10000);
 
           state.relTimeTimer = setInterval(function() {
-            if (document.visibilityState === "visible" && state.loadedOnce) {
-              renderTasksPanel();
+            if (document.visibilityState !== "visible" || !state.loadedOnce) return;
+            if (state.activeTab === "projects") {
+              // When Tasks panel is hidden, only refresh the lightweight numeric badge if auto-dismiss is enabled
+              if (clampDismissMinutes(uiPrefsState.completedTaskDismissMinutes) > 0) {
+                var badgeEl = document.getElementById("mgy-desktop-tasks-tab-count");
+                if (badgeEl) {
+                  var classified = classifyTasks(state.itemsMap);
+                  var totalCount = classified.inProgress.length + classified.completedUnread.length;
+                  var nextTxt = totalCount > 0 ? String(totalCount) : "";
+                  if (badgeEl.textContent !== nextTxt) badgeEl.textContent = nextTxt;
+                }
+              }
+              return;
             }
+            renderTasksPanel();
           }, 20000);
         }
 

@@ -1193,6 +1193,88 @@ func TestStandaloneHubStatusAndVoiceAndStepsRouting(t *testing.T) {
 	}
 }
 
+func TestRouter_DesktopI18nCatalogRouting(t *testing.T) {
+	proxy.ClearDesktopStaticCache()
+	t.Cleanup(proxy.ClearDesktopStaticCache)
+
+	mockLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/i18n/zh-CN.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"707767197206337651":{"message":"新建对话"}}`))
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><html><head><title>Antigravity</title></head><body><script src="/main.js?v=2247c7df"></script></body></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockLS.Close()
+
+	lsPort := mockLS.Listener.Addr().(*net.TCPAddr).Port
+	tmpDir := t.TempDir()
+	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
+	if err != nil {
+		t.Fatalf("new auth store: %v", err)
+	}
+	t.Cleanup(authStore.Close)
+	pm := auth.NewPairingManager()
+	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
+	t.Cleanup(authHandler.Close)
+
+	disc := &stubMatrixDiscoverer{}
+	p := proxy.NewProxy(disc)
+	t.Cleanup(p.Shutdown)
+	disc.emit(inspector.InstanceInfo{
+		PID: 9201, Port: lsPort, CSRFToken: "tok-i18n", IsHealthy: true,
+		Version: "2.41.1", AppDataDir: filepath.Join(tmpDir, ".gemini", "antigravity"),
+	})
+	router := buildRouter(authStore, authHandler, p, disc, time.Now(), web.Handler(), auth.AuthPolicy{TrustLAN: true})
+
+	// Valid i18n catalog MUST return upstream JSON, never SPA index.html.
+	req := httptest.NewRequest(http.MethodGet, "/i18n/zh-CN.json?v=2247c7df", nil)
+	req.RemoteAddr = "203.0.113.10:50000" // non-LAN unauthenticated browser (must bypass auth like /main.js)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /i18n/zh-CN.json code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(strings.ToLower(rec.Header().Get("Content-Type")), "application/json") {
+		t.Fatalf("GET /i18n/zh-CN.json Content-Type=%q, want application/json", rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Body.String(), `"新建对话"`) {
+		t.Fatalf("GET /i18n/zh-CN.json body=%s", rec.Body.String())
+	}
+
+	// Non-catalog path under /i18n/ MUST NOT bypass auth (401) and even when authenticated MUST return 404 (not SPA HTML).
+	unauthBadReq := httptest.NewRequest(http.MethodGet, "/i18n/nested/en.json", nil)
+	unauthBadReq.RemoteAddr = "127.0.0.1:50000"
+	unauthBadRec := httptest.NewRecorder()
+	router.ServeHTTP(unauthBadRec, unauthBadReq)
+	if unauthBadRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /i18n/nested/en.json expected 401, got %d", unauthBadRec.Code)
+	}
+
+	const testTok = "tok-i18n-route-test"
+	if err := authStore.AddDevice(auth.PairedDevice{
+		DeviceID:   "dev-i18n-test",
+		DeviceName: "TestMac",
+		Platform:   "web",
+		TokenHash:  auth.HashToken(testTok),
+		CreatedAt:  time.Now(),
+	}); err != nil {
+		t.Fatalf("AddDevice: %v", err)
+	}
+	badReq := httptest.NewRequest(http.MethodGet, "/i18n/nested/en.json", nil)
+	badReq.RemoteAddr = "127.0.0.1:50000"
+	badReq.Header.Set("Authorization", "Bearer "+testTok)
+	badRec := httptest.NewRecorder()
+	router.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusNotFound {
+		t.Fatalf("authenticated GET /i18n/nested/en.json expected 404, got %d (ct=%q)", badRec.Code, badRec.Header().Get("Content-Type"))
+	}
+}
+
 
 
 

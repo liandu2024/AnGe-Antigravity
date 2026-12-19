@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -955,6 +956,147 @@ func TestDaemonDiscoveryPreferTargetEnv(t *testing.T) {
 		}
 	})
 }
+
+func TestInspector_HTTPOnlyDaemonDiscovery_v242(t *testing.T) {
+	// Spin up a real plain-HTTP loopback mock matching Antigravity 2.42.0 language_server
+	// (httpsPort: 0, httpPort: <port>).
+	const token = "csrf-v242-http-only"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/exa.language_server_pb.LanguageServerService/GetStatus" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("x-codeium-csrf-token") != token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	_, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("split host port: %v", err)
+	}
+	httpPort, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatalf("atoi port: %v", err)
+	}
+
+	dir := t.TempDir()
+	origOverride := daemonDirOverride
+	daemonDirOverride = dir
+	t.Cleanup(func() { daemonDirOverride = origOverride })
+
+	payload := fmt.Sprintf(`{
+		"pid": 6042,
+		"httpsPort": 0,
+		"httpPort": %d,
+		"lsVersion": "2.42.0",
+		"csrfToken": %q,
+		"subclientType": "hub"
+	}`, httpPort, token)
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("hub_%d.json", httpPort)), []byte(payload), 0o600); err != nil {
+		t.Fatalf("write daemon file: %v", err)
+	}
+
+	insp := NewInspector(10 * time.Second)
+	insp.lookupCmdlinesFn = func([]int) map[int]string {
+		return map[int]string{
+			6042: `/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --subclient_type hub --override_ide_version 2.42.0 --https_server_port 0 --http_server_port 0 --host_bridge_url=http://127.0.0.1:55845`,
+		}
+	}
+
+	got := insp.Scan()
+	if got == nil || !got.IsHealthy {
+		t.Fatalf("expected healthy HTTP-only 2.42.0 instance, got %+v", got)
+	}
+	if got.PID != 6042 || got.Port != httpPort || got.UpstreamScheme() != "http" || got.UpstreamWSScheme() != "ws" {
+		t.Fatalf("unexpected instance info: %+v", got)
+	}
+	if got.BaseURL() != fmt.Sprintf("http://127.0.0.1:%d", httpPort) {
+		t.Fatalf("unexpected BaseURL: %q", got.BaseURL())
+	}
+
+	// Second scan must stick to the same healthy HTTP instance cleanly.
+	got2 := insp.Scan()
+	if got2 == nil || got2.PID != 6042 || got2.Port != httpPort || got2.UpstreamScheme() != "http" {
+		t.Fatalf("second scan did not stay healthy on HTTP instance: %+v", got2)
+	}
+}
+
+func TestInspector_DualPortDaemonPrefersHTTPSOverHTTP(t *testing.T) {
+	dir := t.TempDir()
+	origOverride := daemonDirOverride
+	daemonDirOverride = dir
+	t.Cleanup(func() { daemonDirOverride = origOverride })
+
+	payload := `{
+		"pid": 7001,
+		"httpsPort": 61443,
+		"httpPort": 61080,
+		"lsVersion": "2.39.0",
+		"csrfToken": "tok-dual"
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "hub_61080.json"), []byte(payload), 0o600); err != nil {
+		t.Fatalf("write daemon file: %v", err)
+	}
+
+	var probes []string
+	insp := NewInspector(10 * time.Second)
+	insp.lookupCmdlinesFn = func([]int) map[int]string {
+		return map[int]string{
+			7001: `/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --subclient_type hub`,
+		}
+	}
+	insp.verifyPortSchemeFn = func(scheme string, port int, csrf string) bool {
+		probes = append(probes, fmt.Sprintf("%s:%d", scheme, port))
+		return scheme == "https" && port == 61443
+	}
+
+	got := insp.Scan()
+	if got == nil || got.Port != 61443 || got.UpstreamScheme() != "https" {
+		t.Fatalf("expected HTTPS port 61443, got %+v (probes=%v)", got, probes)
+	}
+	if len(probes) != 1 || probes[0] != "https:61443" {
+		t.Fatalf("expected single HTTPS probe, got %v", probes)
+	}
+}
+
+func TestInspector_ProcessFallbackDetectsPlainHTTP(t *testing.T) {
+	dir := t.TempDir()
+	origOverride := daemonDirOverride
+	daemonDirOverride = dir
+	t.Cleanup(func() { daemonDirOverride = origOverride })
+
+	var probes []string
+	insp := NewInspector(10 * time.Second)
+	insp.findCandidatesFn = func(context.Context) processScanResult {
+		return processScanResult{
+			Candidates: []processCandidate{
+				{PID: 8001, CSRFToken: "tok-fallback", Priority: 4},
+			},
+			AppRunning: true,
+		}
+	}
+	insp.findPortsFn = func(context.Context, int) ([]int, error) {
+		return []int{55846}, nil
+	}
+	insp.verifyPortSchemeFn = func(scheme string, port int, csrf string) bool {
+		probes = append(probes, fmt.Sprintf("%s:%d", scheme, port))
+		return scheme == "http" && port == 55846 && csrf == "tok-fallback"
+	}
+
+	got := insp.Scan()
+	if got == nil || got.Port != 55846 || got.UpstreamScheme() != "http" {
+		t.Fatalf("expected HTTP fallback port 55846, got %+v (probes=%v)", got, probes)
+	}
+	if len(probes) != 2 || probes[0] != "https:55846" || probes[1] != "http:55846" {
+		t.Fatalf("expected https then http probe order, got %v", probes)
+	}
+}
+
 
 
 

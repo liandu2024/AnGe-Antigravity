@@ -66,6 +66,14 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 	}
 	if rec := get(t, h, "/sw.js", nil); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache, must-revalidate" {
 		t.Fatalf("sw.js code=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	} else {
+		swBody := rec.Body.String()
+		if !containsAll(swBody, `ange-gravity-v2`, `application/json`) {
+			t.Fatalf("sw.js must bump cache version and guard JSON assets against poisoned HTML caching")
+		}
+	}
+	if rec := get(t, h, "/js/e2ee.js", nil); rec.Code != http.StatusOK || !containsAll(rec.Body.String(), `pathname.startsWith("/i18n/")`) {
+		t.Fatalf("e2ee.js must bypass /i18n/ public static catalogs")
 	}
 	for _, p := range []string{
 		"/manifest.json",

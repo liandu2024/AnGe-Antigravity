@@ -52,7 +52,8 @@
     shield: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
     pulse: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
     plus: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
-    trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`
+    trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+    previewImage: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>`
   };
 
   const T = IS_EN ? {
@@ -176,7 +177,8 @@
     sbJustNow: "Just now",
     sbMinsAgo: (m) => `${m}m`,
     sbHoursAgo: (h) => `${h}h`,
-    sbDaysAgo: (d) => `${d}d`
+    sbDaysAgo: (d) => `${d}d`,
+    previewImage: "Preview image"
   } : IS_TR ? {
     turnFmt: (cur, tot) => `${cur} / ${tot}`,
     turnTip: (cur, tot) => `Tur ${cur} / ${tot} · Sohbet Anahattı`,
@@ -298,7 +300,8 @@
     sbJustNow: "Az önce",
     sbMinsAgo: (m) => `${m}dk`,
     sbHoursAgo: (h) => `${h}sa`,
-    sbDaysAgo: (d) => `${d}g`
+    sbDaysAgo: (d) => `${d}g`,
+    previewImage: "Resmi önizle"
   } : IS_JA ? {
     turnFmt: (cur, tot) => `${cur} / ${tot}`,
     turnTip: (cur, tot) => `${cur}/${tot} ターン · 会話アウトライン`,
@@ -420,7 +423,8 @@
     sbJustNow: "たった今",
     sbMinsAgo: (m) => `${m}分`,
     sbHoursAgo: (h) => `${h}時間`,
-    sbDaysAgo: (d) => `${d}日`
+    sbDaysAgo: (d) => `${d}日`,
+    previewImage: "画像をプレビュー"
   } : IS_ZH_HANT ? {
     turnFmt: (cur, tot) => `第 ${cur}/${tot} 輪`,
     turnTip: (cur, tot) => `第 ${cur}/${tot} 輪 · 點擊展開對話大綱`,
@@ -542,7 +546,8 @@
     sbJustNow: "剛剛",
     sbMinsAgo: (m) => `${m}分鐘`,
     sbHoursAgo: (h) => `${h}小時`,
-    sbDaysAgo: (d) => `${d}天`
+    sbDaysAgo: (d) => `${d}天`,
+    previewImage: "預覽圖片"
   } : {
     turnFmt: (cur, tot) => `第 ${cur}/${tot} 轮`,
     turnTip: (cur, tot) => `第 ${cur}/${tot} 轮 · 点击展开对话大纲`,
@@ -664,7 +669,8 @@
     sbJustNow: "刚刚",
     sbMinsAgo: (m) => `${m}分钟`,
     sbHoursAgo: (h) => `${h}小时`,
-    sbDaysAgo: (d) => `${d}天`
+    sbDaysAgo: (d) => `${d}天`,
+    previewImage: "预览图片"
   };
 
   // ---- Sandboxed HTML Artifact / Embed Iframe Clipboard Bridge ----
@@ -1195,6 +1201,48 @@
         color: var(--foreground, var(--mgy-ink));
       }
       #mgy-main-fullscreen-btn:focus-visible {
+        outline: 2px solid var(--mgy-accent);
+        outline-offset: 2px;
+      }
+      .mgy-img-preview-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        min-width: 28px;
+        min-height: 28px;
+        padding: 0;
+        border: none;
+        border-radius: var(--agy-radius-field, 8px);
+        background: transparent;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        cursor: pointer;
+        flex: 0 0 auto;
+        -webkit-app-region: no-drag;
+        app-region: no-drag;
+        user-select: none;
+        touch-action: manipulation;
+        transition: background-color 140ms ease, color 140ms ease, transform 110ms ease;
+      }
+      .mgy-img-preview-btn svg {
+        width: 18px;
+        height: 18px;
+        display: block;
+        pointer-events: none;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .mgy-img-preview-btn:hover {
+          background: var(--secondary, var(--mgy-surface-hover));
+          color: var(--foreground, var(--mgy-ink));
+        }
+      }
+      .mgy-img-preview-btn:active {
+        background: var(--secondary, var(--mgy-surface-active));
+        color: var(--foreground, var(--mgy-ink));
+        transform: scale(0.95);
+      }
+      .mgy-img-preview-btn:focus-visible {
         outline: 2px solid var(--mgy-accent);
         outline-offset: 2px;
       }
@@ -1855,6 +1903,7 @@
         max-width: calc(100vw - 16px);
         max-height: calc(100dvh - 64px);
         font-size: var(--mgy-fs-sm);
+        contain: layout style paint;
       }
       .mgy-ol-filter-input {
         width: 100%;
@@ -1885,6 +1934,7 @@
         font-family: inherit;
         font-size: var(--mgy-fs-sm);
         box-sizing: border-box;
+        contain: layout style paint;
       }
       #mgy-ctx-popover::-webkit-scrollbar {
         display: none !important;
@@ -2387,6 +2437,7 @@
         display: flex;
         flex-direction: row;
         overflow: hidden;
+        contain: layout style paint;
         box-shadow: var(--mgy-modal-shadow);
         font-family: inherit;
         font-size: var(--mgy-fs-md);
@@ -4444,11 +4495,15 @@
     try {
       const headers = {};
       if (!force && sessionState.etag) headers["If-None-Match"] = sessionState.etag;
-      const res = await fetch(`/gateway/cascade/messages?cascadeId=${encodeURIComponent(cid)}&fields=meta`, {
+      const metaFetchOpts = {
         credentials: "same-origin",
         headers: headers,
         signal: ctrl ? ctrl.signal : undefined
-      });
+      };
+      if (!force && !switched) {
+        metaFetchOpts.priority = "low";
+      }
+      const res = await fetch(`/gateway/cascade/messages?cascadeId=${encodeURIComponent(cid)}&fields=meta`, metaFetchOpts);
       if (sessionState.fetchSeq !== reqSeq || getActiveCascadeId() !== cid) return;
       if (res.status === 304) {
         sessionState.loadedForCid = cid;
@@ -4567,12 +4622,53 @@
     return best;
   }
 
+  let domMutationVersion = 0;
+  let domTurnsCache = {
+    host: null,
+    outline: null,
+    outlineLen: -1,
+    totalHint: -1,
+    version: -1,
+    turns: null
+  };
+
+  function invalidateDomTurnsCache() {
+    domMutationVersion++;
+    domTurnsCache.host = null;
+    domTurnsCache.outline = null;
+    domTurnsCache.outlineLen = -1;
+    domTurnsCache.totalHint = -1;
+    domTurnsCache.version = -1;
+    domTurnsCache.turns = null;
+  }
+
   function collectDomTurns(host, outline, totalHint) {
     const h = host || findChatOverlayHost() || document;
+    const outlineLen = outline ? outline.length : 0;
+    const hint = totalHint || 0;
+    if (
+      domTurnsCache.turns &&
+      domTurnsCache.version === domMutationVersion &&
+      domTurnsCache.host === h &&
+      domTurnsCache.outline === outline &&
+      domTurnsCache.outlineLen === outlineLen &&
+      domTurnsCache.totalHint === hint
+    ) {
+      const cached = domTurnsCache.turns;
+      if (
+        cached.length === 0 ||
+        (cached[0].userEl && cached[0].userEl.isConnected && cached[cached.length - 1].userEl && cached[cached.length - 1].userEl.isConnected)
+      ) {
+        return cached;
+      }
+    }
     const vp = findChatScrollViewport(h);
     const domMsgs = getDomUserMessages(h);
     const out = [];
-    if (!domMsgs.length) return out;
+    if (!domMsgs.length) {
+      domTurnsCache = { host: h, outline, outlineLen, totalHint: hint, version: domMutationVersion, turns: out };
+      return out;
+    }
 
     const ancestorCounts = new Map();
     for (let i = 0; i < domMsgs.length; i++) {
@@ -4662,7 +4758,129 @@
       }
     }
 
+    domTurnsCache = { host: h, outline, outlineLen, totalHint: hint, version: domMutationVersion, turns: out };
     return out;
+  }
+
+  function findFirstLandingTurn(domTurns, minTop, maxTop, anchorTop) {
+    const n = domTurns.length;
+    if (n <= 8) {
+      let landingBest = null;
+      let landingDist = Infinity;
+      for (let i = 0; i < n; i++) {
+        const r = domTurns[i].userEl.getBoundingClientRect();
+        if (r.height === 0 && r.width === 0) continue;
+        if (r.top >= minTop && r.top <= maxTop) {
+          const dist = Math.abs(r.top - anchorTop);
+          if (dist < landingDist) {
+            landingDist = dist;
+            landingBest = domTurns[i];
+          }
+        }
+      }
+      return landingBest;
+    }
+
+    // Binary search for the first turn whose user bubble is at or below minTop
+    let lo = 0;
+    let hi = n - 1;
+    let firstCand = n;
+    let sawHiddenMid = false;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = domTurns[mid].userEl.getBoundingClientRect();
+      if (r.height === 0 && r.width === 0) {
+        sawHiddenMid = true;
+        break;
+      }
+      if (r.top >= minTop) {
+        firstCand = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    if (sawHiddenMid) {
+      let landingBest = null;
+      let landingDist = Infinity;
+      for (let i = 0; i < n; i++) {
+        const r = domTurns[i].userEl.getBoundingClientRect();
+        if (r.height === 0 && r.width === 0) continue;
+        if (r.top >= minTop && r.top <= maxTop) {
+          const dist = Math.abs(r.top - anchorTop);
+          if (dist < landingDist) {
+            landingDist = dist;
+            landingBest = domTurns[i];
+          }
+        }
+      }
+      return landingBest;
+    }
+
+    let landingBest = null;
+    let landingDist = Infinity;
+    for (let i = Math.max(0, firstCand - 1); i < n; i++) {
+      const r = domTurns[i].userEl.getBoundingClientRect();
+      if (r.height === 0 && r.width === 0) continue;
+      if (r.top < minTop) continue;
+      if (r.top > maxTop) break;
+      const dist = Math.abs(r.top - anchorTop);
+      if (dist < landingDist) {
+        landingDist = dist;
+        landingBest = domTurns[i];
+      }
+    }
+    return landingBest;
+  }
+
+  function findLastTurnAtOrAboveProbe(domTurns, probeY) {
+    const n = domTurns.length;
+    if (n <= 8) {
+      let chosen = null;
+      for (let i = 0; i < n; i++) {
+        const tr = domTurns[i].turnEl.getBoundingClientRect();
+        if (tr.height === 0 && tr.width === 0) continue;
+        if (tr.top <= probeY) {
+          chosen = domTurns[i];
+        } else {
+          break;
+        }
+      }
+      return chosen;
+    }
+
+    let lo = 0;
+    let hi = n - 1;
+    let chosenIdx = -1;
+    let sawHiddenMid = false;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const tr = domTurns[mid].turnEl.getBoundingClientRect();
+      if (tr.height === 0 && tr.width === 0) {
+        sawHiddenMid = true;
+        break;
+      }
+      if (tr.top <= probeY) {
+        chosenIdx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (!sawHiddenMid) {
+      return chosenIdx >= 0 ? domTurns[chosenIdx] : null;
+    }
+    let chosen = null;
+    for (let i = 0; i < n; i++) {
+      const tr = domTurns[i].turnEl.getBoundingClientRect();
+      if (tr.height === 0 && tr.width === 0) continue;
+      if (tr.top <= probeY) {
+        chosen = domTurns[i];
+      } else {
+        break;
+      }
+    }
+    return chosen;
   }
 
   function updateVisibleTurnFromDOM() {
@@ -4709,19 +4927,7 @@
       const probeY = vpRect.top + Math.min(140, vpRect.height * 0.28);
 
       // 1. If a user message bubble sits in the upper landing zone of the viewport, prefer the one closest to anchorTop
-      let landingBest = null;
-      let landingDist = Infinity;
-      for (let i = 0; i < domTurns.length; i++) {
-        const r = domTurns[i].userEl.getBoundingClientRect();
-        if (r.height === 0 && r.width === 0) continue;
-        if (r.top >= vpRect.top - 24 && r.top <= probeY) {
-          const dist = Math.abs(r.top - anchorTop);
-          if (dist < landingDist) {
-            landingDist = dist;
-            landingBest = domTurns[i];
-          }
-        }
-      }
+      const landingBest = findFirstLandingTurn(domTurns, vpRect.top - 24, probeY, anchorTop);
       if (landingBest) {
         sessionState.currentTurnIdx = Math.max(1, Math.min(total, landingBest.turnIndex));
         return;
@@ -4734,16 +4940,7 @@
       }
 
       // 3. Otherwise select the last turn whose top has passed the upper probe line (reading inside a long turn)
-      let chosen = null;
-      for (let i = 0; i < domTurns.length; i++) {
-        const tr = domTurns[i].turnEl.getBoundingClientRect();
-        if (tr.height === 0 && tr.width === 0) continue;
-        if (tr.top <= probeY) {
-          chosen = domTurns[i];
-        } else {
-          break;
-        }
-      }
+      const chosen = findLastTurnAtOrAboveProbe(domTurns, probeY);
       if (chosen) {
         sessionState.currentTurnIdx = Math.max(1, Math.min(total, chosen.turnIndex));
         return;
@@ -4860,6 +5057,7 @@
     const targetEndStep = targetOutline && targetOutline.endStepIndex != null ? targetOutline.endStepIndex : targetStep;
 
     const tryFindTargetEl = () => {
+      invalidateDomTurnsCache();
       const domTurns = collectDomTurns(host, outline, total);
       const matched = domTurns.find((t) => t.turnIndex === clampedTurn);
       if (matched && matched.userEl && matched.userEl.isConnected) {
@@ -5112,8 +5310,20 @@
         vpScrollRaf = true;
         requestAnimationFrame(() => {
           vpScrollRaf = false;
+          const prevCur = sessionState.currentTurnIdx;
+          const prevTotal = sessionState.totalTurns;
+          const prevAtTop = sessionState.atTop;
+          const prevAtBottom = sessionState.atBottom;
           updateVisibleTurnFromDOM();
-          renderTitlebarTurnNav();
+          if (
+            sessionState.currentTurnIdx !== prevCur ||
+            sessionState.totalTurns !== prevTotal ||
+            sessionState.atTop !== prevAtTop ||
+            sessionState.atBottom !== prevAtBottom ||
+            !document.getElementById("mgy-titlebar-turn-group")
+          ) {
+            renderTitlebarTurnNav();
+          }
         });
       };
       vp.addEventListener("wheel", clearManualNav, { passive: true });
@@ -7456,6 +7666,63 @@
   let activeCustomSelect = null;
   let desktopDismissShield = null;
   let desktopShieldSeq = 0;
+  let dismissShieldTouchEndBound = false;
+  let dismissShieldTimer = 0;
+
+  function unbindDismissShieldTouchEnd() {
+    if (!dismissShieldTouchEndBound) return;
+    dismissShieldTouchEndBound = false;
+    if (typeof document.removeEventListener === "function") {
+      document.removeEventListener("touchend", swallowDesktopGestureEnd, true);
+    }
+  }
+
+  function clearDesktopDismissShield() {
+    if (dismissShieldTimer) {
+      clearTimeout(dismissShieldTimer);
+      dismissShieldTimer = 0;
+    }
+    desktopDismissShield = null;
+    unbindDismissShieldTouchEnd();
+  }
+
+  function scheduleDismissShieldExpiry(ms) {
+    if (dismissShieldTimer) {
+      clearTimeout(dismissShieldTimer);
+    }
+    dismissShieldTimer = setTimeout(() => {
+      dismissShieldTimer = 0;
+      if (desktopDismissShield && Date.now() > desktopDismissShield.until) {
+        desktopDismissShield = null;
+        unbindDismissShieldTouchEnd();
+      } else if (!desktopDismissShield) {
+        unbindDismissShieldTouchEnd();
+      }
+    }, Math.max(50, ms + 30));
+  }
+
+  function swallowDesktopGestureEnd(ev) {
+    if (!isDesktopShieldActive()) {
+      unbindDismissShieldTouchEnd();
+      return;
+    }
+    desktopDismissShield.ended = true;
+    desktopDismissShield.until = Date.now() + 420;
+    // Once touchend is swallowed, unbind non-passive touchend immediately so subsequent taps stay compositor-friendly
+    if (ev && ev.type === "touchend") {
+      unbindDismissShieldTouchEnd();
+    }
+    scheduleDismissShieldExpiry(420);
+    if (ev.cancelable !== false) ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+  }
+
+  function bindDismissShieldTouchEnd() {
+    if (dismissShieldTouchEndBound) return;
+    dismissShieldTouchEndBound = true;
+    document.addEventListener("touchend", swallowDesktopGestureEnd, { capture: true, passive: false });
+  }
 
   function armDesktopDismissShield(ev, opts) {
     const ms = opts && Number(opts.ms) > 0 ? Number(opts.ms) : 420;
@@ -7464,6 +7731,10 @@
       ended: Boolean(opts && opts.ended),
       until: Date.now() + ms,
     };
+    if (!desktopDismissShield.ended) {
+      bindDismissShieldTouchEnd();
+    }
+    scheduleDismissShieldExpiry(ms);
     if (ev) {
       if (typeof ev.preventDefault === "function") ev.preventDefault();
       if (typeof ev.stopPropagation === "function") ev.stopPropagation();
@@ -7472,9 +7743,12 @@
   }
 
   function isDesktopShieldActive() {
-    if (!desktopDismissShield) return false;
+    if (!desktopDismissShield) {
+      unbindDismissShieldTouchEnd();
+      return false;
+    }
     if (Date.now() > desktopDismissShield.until) {
-      desktopDismissShield = null;
+      clearDesktopDismissShield();
       return false;
     }
     return desktopDismissShield.seq === desktopShieldSeq;
@@ -7764,24 +8038,6 @@
       if (recentTargets.length > 24) recentTargets.length = 24;
     };
 
-    const rememberScrollableFromPointer = (startEl) => {
-      let cur = startEl instanceof HTMLElement ? startEl : null;
-      let steps = 0;
-      while (cur && cur !== document.body && cur !== document.documentElement && steps < 12) {
-        steps++;
-        if (cur.scrollHeight > cur.clientHeight + 1 || cur.scrollWidth > cur.clientWidth + 1) {
-          const cs = window.getComputedStyle(cur);
-          const ovY = cs.overflowY;
-          const ovX = cs.overflowX;
-          if (ovY === "auto" || ovY === "scroll" || ovY === "overlay" || ovX === "auto" || ovX === "scroll" || ovX === "overlay") {
-            rememberTarget(cur);
-            break;
-          }
-        }
-        cur = cur.parentElement;
-      }
-    };
-
     const expectedScrollbarGeom = (el, isHoriz) => {
       const r = el.getBoundingClientRect();
       if (isHoriz) {
@@ -7884,6 +8140,8 @@
       pendingScrollAncestor = null;
       if (!document.body) return;
       const children = document.body.children;
+      // Phase 1 (READ-ONLY): compute all target geometries and clip rects before mutating any inline style
+      const pendingWrites = [];
       for (let i = 0; i < children.length; i++) {
         const sb = children[i];
         if (!sb || sb.getAttribute("data-testid") !== "overlay-scrollbar") continue;
@@ -7892,16 +8150,19 @@
         const target = matchTargetForScrollbar(sb, isHoriz);
         if (!target) continue;
         const g = expectedScrollbarGeom(target, isHoriz);
-        if (scrolledAnc && scrolledAnc !== target && scrolledAnc.contains(target)) {
-          sb.style.top = `${g.top}px`;
-          sb.style.left = `${g.left}px`;
-          if (isHoriz) sb.style.width = `${g.len}px`;
-          else sb.style.height = `${g.len}px`;
-        }
-        const sbTop = Number.isFinite(parseFloat(sb.style.top)) ? parseFloat(sb.style.top) : g.top;
-        const sbLeft = Number.isFinite(parseFloat(sb.style.left)) ? parseFloat(sb.style.left) : g.left;
-        const sbW = isHoriz ? (Number.isFinite(parseFloat(sb.style.width)) ? parseFloat(sb.style.width) : g.len) : (sb.offsetWidth || 12);
-        const sbH = isHoriz ? (sb.offsetHeight || 12) : (Number.isFinite(parseFloat(sb.style.height)) ? parseFloat(sb.style.height) : g.len);
+        const reposition = Boolean(scrolledAnc && scrolledAnc !== target && scrolledAnc.contains(target));
+        const parsedTop = parseFloat(sb.style.top);
+        const parsedLeft = parseFloat(sb.style.left);
+        const parsedW = parseFloat(sb.style.width);
+        const parsedH = parseFloat(sb.style.height);
+        const sbTop = reposition ? g.top : (Number.isFinite(parsedTop) ? parsedTop : g.top);
+        const sbLeft = reposition ? g.left : (Number.isFinite(parsedLeft) ? parsedLeft : g.left);
+        const sbW = isHoriz
+          ? (reposition ? g.len : (Number.isFinite(parsedW) ? parsedW : g.len))
+          : (sb.offsetWidth || 12);
+        const sbH = isHoriz
+          ? (sb.offsetHeight || 12)
+          : (reposition ? g.len : (Number.isFinite(parsedH) ? parsedH : g.len));
         const clip = computeVisibleClipRect(target);
         const cutTop = Math.max(0, clip.top - sbTop);
         const cutBottom = Math.max(0, (sbTop + sbH) - clip.bottom);
@@ -7909,13 +8170,46 @@
         const cutRight = Math.max(0, (sbLeft + sbW) - clip.right);
         const visH = sbH - cutTop - cutBottom;
         const visW = sbW - cutLeft - cutRight;
+        let nextClipPath = "";
+        let hidePointer = false;
         if (visH <= 4 || visW <= 4) {
-          sb.style.clipPath = "inset(100%)";
-          sb.style.pointerEvents = "none";
+          nextClipPath = "inset(100%)";
+          hidePointer = true;
         } else if (cutTop > 0.5 || cutRight > 0.5 || cutBottom > 0.5 || cutLeft > 0.5) {
-          sb.style.clipPath = `inset(${cutTop.toFixed(1)}px ${cutRight.toFixed(1)}px ${cutBottom.toFixed(1)}px ${cutLeft.toFixed(1)}px)`;
-        } else if (sb.style.clipPath) {
-          sb.style.clipPath = "";
+          nextClipPath = `inset(${cutTop.toFixed(1)}px ${cutRight.toFixed(1)}px ${cutBottom.toFixed(1)}px ${cutLeft.toFixed(1)}px)`;
+        }
+        pendingWrites.push({
+          sb,
+          reposition,
+          isHoriz,
+          topStr: reposition ? `${g.top}px` : "",
+          leftStr: reposition ? `${g.left}px` : "",
+          lenStr: reposition ? `${g.len}px` : "",
+          nextClipPath,
+          hidePointer
+        });
+      }
+
+      // Phase 2 (WRITE-ONLY): apply batched style mutations only when values changed
+      for (let i = 0; i < pendingWrites.length; i++) {
+        const w = pendingWrites[i];
+        const st = w.sb.style;
+        if (w.reposition) {
+          if (st.top !== w.topStr) st.top = w.topStr;
+          if (st.left !== w.leftStr) st.left = w.leftStr;
+          if (w.isHoriz) {
+            if (st.width !== w.lenStr) st.width = w.lenStr;
+          } else if (st.height !== w.lenStr) {
+            st.height = w.lenStr;
+          }
+        }
+        if (w.hidePointer) {
+          if (st.clipPath !== w.nextClipPath) st.clipPath = w.nextClipPath;
+          if (st.pointerEvents !== "none") st.pointerEvents = "none";
+        } else if (w.nextClipPath) {
+          if (st.clipPath !== w.nextClipPath) st.clipPath = w.nextClipPath;
+        } else if (st.clipPath) {
+          st.clipPath = "";
         }
       }
     };
@@ -7932,10 +8226,6 @@
         rememberTarget(t);
         scheduleSync(t);
       }
-    }, { capture: true, passive: true });
-
-    document.addEventListener("pointerover", (ev) => {
-      rememberScrollableFromPointer(ev.target);
     }, { capture: true, passive: true });
 
     if (typeof MutationObserver === "function" && document.body) {
@@ -10918,12 +11208,16 @@
       if (sidebarStatusState.lastEtag) {
         headers["If-None-Match"] = sidebarStatusState.lastEtag;
       }
-      const res = await fetch("/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", {
+      const sidebarFetchOpts = {
         method: "POST",
         credentials: "same-origin",
         headers,
         body: "{}",
-      });
+      };
+      if (!force) {
+        sidebarFetchOpts.priority = "low";
+      }
+      const res = await fetch("/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", sidebarFetchOpts);
       if (res.status === 304) {
         sidebarStatusState.lastFetchedAt = Date.now();
         return;
@@ -12597,11 +12891,294 @@
     }
   }
 
+  // ---- Image Viewer Top-Bar Preview Button (Unified MediaModal Lightbox) ----
+
+  const imgPreviewBtnState = new WeakMap();
+  const NON_IMAGE_VIEW_SELECTOR = '[data-markdown-root], [data-print-root], .monaco-editor, video, audio, iframe';
+
+  function isImgViewerElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+      if (cur.hidden) return false;
+      const st = cur.style;
+      if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+      cur = cur.parentElement;
+    }
+    if (typeof el.offsetParent !== "undefined" && el.offsetParent === null) {
+      if (typeof window.getComputedStyle === "function") {
+        const cs = window.getComputedStyle(el);
+        if (!cs || cs.position !== "fixed") return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function resolveImageViewerSrc(img) {
+    if (!img) return "";
+    const animState = animImgStates.get(img);
+    if (animState && typeof animState.origSrc === "string" && animState.origSrc) {
+      return animState.origSrc;
+    }
+    const resolved = resolveImgTargetSrc(img);
+    if (resolved) return resolved;
+    return img.currentSrc || img.src || img.getAttribute("src") || "";
+  }
+
+  function findPrimaryImageInViewer(view) {
+    if (!view || !view.querySelectorAll) return null;
+    const imgs = view.querySelectorAll("img");
+    let best = null;
+    let bestArea = -1;
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      if (!isImgViewerElementVisible(img)) continue;
+      if (img.closest && img.closest('[data-mgy-ai-ui="1"], [data-testid="artifact-editor-header"], button, [role="button"]')) {
+        continue;
+      }
+      const natW = Number(img.naturalWidth) || 0;
+      const natH = Number(img.naturalHeight) || 0;
+      if (natW > 0 && natH > 0 && natW <= 32 && natH <= 32) continue;
+      const attrW = Number(img.getAttribute("width")) || 0;
+      const attrH = Number(img.getAttribute("height")) || 0;
+      if (attrW > 0 && attrH > 0 && attrW <= 32 && attrH <= 32) continue;
+      const src = resolveImageViewerSrc(img);
+      if (!src) continue;
+      let area = natW * natH;
+      if (area <= 0 && typeof img.getBoundingClientRect === "function") {
+        const rc = img.getBoundingClientRect();
+        if (rc && rc.width > 0 && rc.height > 0) area = rc.width * rc.height;
+      }
+      if (!best || area > bestArea) {
+        best = img;
+        bestArea = area;
+      }
+    }
+    return best;
+  }
+
+  function resolveActionMountInHeader(header) {
+    if (!header || !isImgViewerElementVisible(header)) return null;
+    const overflowBtn = header.querySelector('[data-testid="more-actions-overflow"]');
+    if (overflowBtn && overflowBtn.parentElement) {
+      return { header, container: overflowBtn.parentElement, anchor: overflowBtn };
+    }
+    const nativeBtn = header.querySelector('[data-testid="artifact-refresh"], [data-testid="sidebar-toggle"]');
+    if (nativeBtn && nativeBtn.parentElement) {
+      const container = nativeBtn.parentElement;
+      let firstNative = nativeBtn;
+      const kids = container.children || [];
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (k.getAttribute && k.getAttribute("data-mgy-ai-ui") === "1") continue;
+        firstNative = k;
+        break;
+      }
+      return { header, container, anchor: firstNative };
+    }
+    const innerRow = header.firstElementChild;
+    if (innerRow && innerRow.lastElementChild) {
+      const rightGroup = innerRow.lastElementChild;
+      let anchor = null;
+      const kids = rightGroup.children || [];
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (k.getAttribute && k.getAttribute("data-mgy-ai-ui") === "1") continue;
+        anchor = k;
+        break;
+      }
+      return { header, container: rightGroup, anchor };
+    }
+    return null;
+  }
+
+  function findImageViewerHeaderMount(view) {
+    if (!view) return null;
+    // 1. Standalone Editor header inside artifact-view or adjacent to image-file-viewer
+    const inlineEdHeader = view.querySelector('[data-testid="artifact-editor-header"]');
+    if (inlineEdHeader) {
+      const m = resolveActionMountInHeader(inlineEdHeader);
+      if (m) return m;
+    }
+    // 2. Manager Side Panel / shared top header: walk up and inspect all previous siblings
+    let cur = view;
+    for (let depth = 0; depth < 24 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+      let prev = cur.previousElementSibling;
+      while (prev) {
+        if (prev.nodeType === 1 && !prev.contains(view)) {
+          const isHeaderCandidate = Boolean(
+            (prev.getAttribute && prev.getAttribute("data-testid") === "artifact-editor-header") ||
+            prev.querySelector('[data-testid="more-actions-overflow"]') ||
+            prev.querySelector('[data-testid="sidebar-toggle"]') ||
+            prev.querySelector('[data-testid="artifact-refresh"]') ||
+            (prev.classList && prev.classList.contains("browser-hole-opaque")) ||
+            /header$/i.test((prev.getAttribute && prev.getAttribute("aria-label")) || "")
+          );
+          if (isHeaderCandidate) {
+            const m = resolveActionMountInHeader(prev);
+            if (m) return m;
+          }
+        }
+        prev = prev.previousElementSibling;
+      }
+      if (cur.hasAttribute && cur.hasAttribute("data-side-panel-body")) break;
+      cur = cur.parentElement;
+    }
+    // 3. Fallback: overflow button directly inside view
+    const directOverflow = view.querySelector('[data-testid="more-actions-overflow"]');
+    if (directOverflow && directOverflow.parentElement) {
+      return { header: view, container: directOverflow.parentElement, anchor: directOverflow };
+    }
+    return null;
+  }
+
+  function resolveImageViewerTitle(header, view, img, actionContainer) {
+    if (header && header.querySelectorAll) {
+      const nodes = header.querySelectorAll('h1, h2, h3, [data-testid*="title"], [class*="truncate"], span, div, p');
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (!n) continue;
+        if (actionContainer && (n === actionContainer || actionContainer.contains(n) || n.contains(actionContainer))) {
+          continue;
+        }
+        if (n.closest && n.closest('button, [role="button"], [data-mgy-ai-ui="1"], [data-testid="image-comment-hint"], [aria-hidden="true"], .google-symbols, .material-symbols, .material-icons, svg')) {
+          continue;
+        }
+        if (n.children && n.children.length > 0) continue;
+        const txt = String(n.textContent || "").replace(/\s+/g, " ").trim();
+        if (txt && txt.length <= 200) return txt;
+      }
+    }
+    const alt = img && img.getAttribute ? String(img.getAttribute("alt") || "").trim() : "";
+    if (alt) return alt;
+    const src = resolveImageViewerSrc(img);
+    if (src && !src.startsWith("data:") && !src.startsWith("blob:")) {
+      try {
+        const clean = src.split(/[?#]/)[0];
+        const seg = decodeURIComponent(clean.substring(clean.lastIndexOf("/") + 1));
+        if (seg) return seg;
+      } catch (_) {}
+    }
+    return "image";
+  }
+
+  function createImagePreviewButton() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mgy-img-preview-btn";
+    btn.setAttribute("data-testid", "mgy-image-preview-btn");
+    btn.setAttribute("data-mgy-ai-ui", "1");
+    btn.setAttribute("data-mgy-tip", T.previewImage);
+    btn.setAttribute("aria-label", T.previewImage);
+    btn.innerHTML = ICONS.previewImage;
+    const stopOnly = (ev) => {
+      ev.stopPropagation();
+    };
+    btn.addEventListener("pointerdown", stopOnly);
+    btn.addEventListener("mousedown", stopOnly);
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideGlobalTooltip();
+      const st = imgPreviewBtnState.get(btn);
+      if (!st || !st.view || !st.view.isConnected) return;
+      const liveImg = findPrimaryImageInViewer(st.view);
+      const src = resolveImageViewerSrc(liveImg);
+      if (!src) return;
+      const title = resolveImageViewerTitle(st.header, st.view, liveImg, st.container);
+      if (typeof window.__mgyOpenMediaModal === "function") {
+        window.__mgyOpenMediaModal({
+          src,
+          mediaType: "image",
+          originalFilePath: title,
+          itemKey: src,
+          finalFocus: btn
+        });
+      }
+    });
+    return btn;
+  }
+
+  function syncImageViewerPreviewButtons() {
+    const activeButtons = new Set();
+    const handledContainers = new Set();
+    const views = document.querySelectorAll('[data-testid="image-file-viewer"], [data-testid="artifact-view"]');
+    for (let i = 0; i < views.length; i++) {
+      const view = views[i];
+      if (!isImgViewerElementVisible(view)) continue;
+      const testId = view.getAttribute ? view.getAttribute("data-testid") : "";
+      if (testId === "artifact-view" && view.querySelector(NON_IMAGE_VIEW_SELECTOR)) {
+        continue;
+      }
+      const primaryImg = findPrimaryImageInViewer(view);
+      if (!primaryImg) continue;
+      const mount = findImageViewerHeaderMount(view);
+      if (!mount || !mount.container) continue;
+      if (handledContainers.has(mount.container)) continue;
+      handledContainers.add(mount.container);
+
+      let btn = mount.container.querySelector('[data-testid="mgy-image-preview-btn"]');
+      if (!btn) {
+        btn = createImagePreviewButton();
+      } else {
+        if (btn.getAttribute("data-mgy-tip") !== T.previewImage) {
+          btn.setAttribute("data-mgy-tip", T.previewImage);
+          btn.setAttribute("aria-label", T.previewImage);
+        }
+      }
+      imgPreviewBtnState.set(btn, { view, header: mount.header, container: mount.container });
+      if (mount.anchor && mount.anchor.parentElement === mount.container) {
+        if (btn.parentElement !== mount.container || btn.nextElementSibling !== mount.anchor) {
+          mount.container.insertBefore(btn, mount.anchor);
+        }
+      } else if (btn.parentElement !== mount.container) {
+        mount.container.insertBefore(btn, mount.container.firstElementChild || null);
+      }
+      activeButtons.add(btn);
+    }
+
+    const existing = document.querySelectorAll('[data-testid="mgy-image-preview-btn"]');
+    for (let i = 0; i < existing.length; i++) {
+      if (!activeButtons.has(existing[i])) {
+        existing[i].remove();
+      }
+    }
+  }
+
   // ---- Boot & Lifecycle ----
 
   let lastPath = "";
   let domSyncScheduled = false;
   let lastTurnScanAt = 0;
+  let lastHeavySweepAt = 0;
+  let heavySweepTimer = 0;
+
+  function runHeavyDomSweep() {
+    if (heavySweepTimer) {
+      clearTimeout(heavySweepTimer);
+      heavySweepTimer = 0;
+    }
+    lastHeavySweepAt = Date.now();
+    syncAnimatedImagePreviews();
+    scrubNativeTitles(document);
+  }
+
+  function scheduleHeavyDomSweep() {
+    const elapsed = Date.now() - lastHeavySweepAt;
+    if (elapsed >= 400) {
+      runHeavyDomSweep();
+      return;
+    }
+    if (heavySweepTimer) return;
+    heavySweepTimer = setTimeout(() => {
+      heavySweepTimer = 0;
+      if (document.visibilityState === "hidden") return;
+      runHeavyDomSweep();
+    }, 400 - elapsed);
+  }
 
   function onDomActivity() {
     if (domSyncScheduled) return;
@@ -12611,15 +13188,17 @@
       mountSidebarButtons();
       renderSidebarStatusUI();
       renderMainFullscreenButton();
-      syncAnimatedImagePreviews();
-      scrubNativeTitles(document);
+      syncImageViewerPreviewButtons();
       if (location.pathname !== lastPath) {
         lastPath = location.pathname;
+        invalidateDomTurnsCache();
+        runHeavyDomSweep();
         lastMetaPollAt = Date.now();
         fetchActiveSessionMeta(true);
         sidebarStatusState.lastViewSig = "";
         renderSidebarStatusUI();
       } else {
+        scheduleHeavyDomSweep();
         const now = Date.now();
         if (now - lastTurnScanAt >= 160) {
           lastTurnScanAt = now;
@@ -12639,6 +13218,7 @@
     mountSidebarButtons();
     renderSidebarStatusUI();
     renderMainFullscreenButton();
+    syncImageViewerPreviewButtons();
     syncAnimatedImagePreviews();
     lastPath = location.pathname;
     lastMetaPollAt = Date.now();
@@ -12679,8 +13259,8 @@
 
     document.addEventListener("pointerdown", (ev) => {
       if (ev && ev.isPrimary === false) return;
-      if (desktopDismissShield && (desktopDismissShield.ended || Date.now() > desktopDismissShield.until)) {
-        desktopDismissShield = null;
+      if (desktopDismissShield) {
+        clearDesktopDismissShield();
       }
       desktopShieldSeq += 1;
       const t = ev.target;
@@ -12714,24 +13294,15 @@
       ev.stopImmediatePropagation();
     }, true);
 
-    const swallowDesktopGestureEnd = (ev) => {
-      if (!isDesktopShieldActive()) return;
-      desktopDismissShield.ended = true;
-      desktopDismissShield.until = Date.now() + 420;
-      if (ev.cancelable !== false) ev.preventDefault();
-      ev.stopPropagation();
-      ev.stopImmediatePropagation();
-    };
     document.addEventListener("pointerup", swallowDesktopGestureEnd, true);
     document.addEventListener("mouseup", swallowDesktopGestureEnd, true);
-    document.addEventListener("touchend", swallowDesktopGestureEnd, { capture: true, passive: false });
 
     document.addEventListener("click", (ev) => {
       if (isDesktopShieldActive()) {
         ev.preventDefault();
         ev.stopPropagation();
         ev.stopImmediatePropagation();
-        desktopDismissShield = null;
+        clearDesktopDismissShield();
         return;
       }
       const t = ev.target;
@@ -12871,6 +13442,7 @@
         break;
       }
       if (!sawExternal) return;
+      invalidateDomTurnsCache();
       // Mount the composer context skeleton & turn nav synchronously before browser paint so controls never jump
       if (!document.getElementById("mgy-main-fullscreen-btn") && document.querySelector(".agy-inset-shell [data-main-content-header] [data-testid=\"pane-titlebar-toolbar\"]")) {
         renderMainFullscreenButton();

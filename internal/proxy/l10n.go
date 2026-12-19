@@ -31,6 +31,11 @@ var reHasOnboardingScreens = regexp.MustCompile(`hasOnboardingScreens:[a-zA-Z0-9
 var reGoogleFontsImport = regexp.MustCompile(`@import\s+url\(\s*(?:'https://fonts\.googleapis\.com/[^'\r\n]*'|"https://fonts\.googleapis\.com/[^"\r\n]*"|\\'https://fonts\.googleapis\.com/[^'\r\n]*\\'|\\"https://fonts\.googleapis\.com/[^"\r\n]*\\"|https://fonts\.googleapis\.com/[^)\s\r\n]*)\s*\)\s*;?`)
 var reDesktopAppVariantBrand = regexp.MustCompile(`\{nameShort:[A-Za-z0-9_$]+,nameLong:[A-Za-z0-9_$]+,aliasName:`)
 
+// Enable upstream Antigravity 2.41+ chrome.i18n catalog loader immediately so it honors
+// window.__APP_CONFIG__.locale (synced with AnGe-Gravity's language preference) without
+// waiting on or being gated off by upstream Mendel `enable-i18n`.
+var reDesktopI18nEnable = regexp.MustCompile(`(\{enabled:)[^}\n]{1,120}(,appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0\})`)
+
 // Anti-flicker patches for Desktop Web conversation switching (language-independent):
 // 1. Expand initial slice from 50 -> 250 steps (and pagination batch 50 -> 250) so switching to a
 //    conversation loads the full visible history in one shot instead of 5-6 sequential waterfalls
@@ -63,6 +68,12 @@ var reDesktopMediaModalReadFileGuard = regexp.MustCompile(`(\|\|[a-zA-Z0-9_$]+!=
 // (anchored to the cursor, alongside Ctrl/Meta trackpad pinch) and mobile supports two-finger pinch zoom
 // & pan while blocking browser page zoom via touch-action:none.
 var reDesktopMediaModalWheelPinch = regexp.MustCompile(`(var \[([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\]=\(0,([A-Za-z0-9_$]+)\.useState\)\(\{zoom:1,pan:([A-Za-z0-9_$]+)\}\),\[([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\]=\(0,[A-Za-z0-9_$]+\.useState\)\(!1\),[\s\S]{0,180}?([A-Za-z0-9_$]+)=\(0,[A-Za-z0-9_$]+\.useRef\)\(null\),([A-Za-z0-9_$]+)=\(0,[A-Za-z0-9_$]+\.useRef\)\(null\),([A-Za-z0-9_$]+)=\(0,[A-Za-z0-9_$]+\.useCallback\)\(\(\)=>\{[A-Za-z0-9_$]+\.current=null;[A-Za-z0-9_$]+\(!1\)\},\[\]\),([A-Za-z0-9_$]+)=\(0,[A-Za-z0-9_$]+\.useCallback\)\([A-Za-z0-9_$]+=>\{[A-Za-z0-9_$]+\(\);[A-Za-z0-9_$]+\([A-Za-z0-9_$]+=>\{var [A-Za-z0-9_$]+=[A-Za-z0-9_$]+\([A-Za-z0-9_$]+\.zoom\);[A-Za-z0-9_$]+=Math\.min\(([A-Za-z0-9_$]+),Math\.max\(([A-Za-z0-9_$]+),[A-Za-z0-9_$]+\)\);[\s\S]{0,600}?)\(0,[A-Za-z0-9_$]+\.useEffect\)\(\(\)=>\{var [A-Za-z0-9_$]+=[A-Za-z0-9_$]+\.current;if\([A-Za-z0-9_$]+\)\{var [A-Za-z0-9_$]+=[A-Za-z0-9_$]+=>\{if\([A-Za-z0-9_$]+\.ctrlKey\|\|[A-Za-z0-9_$]+\.metaKey\)[A-Za-z0-9_$]+\.preventDefault\(\),\s*[A-Za-z0-9_$]+\([A-Za-z0-9_$]+=>[A-Za-z0-9_$]+\*Math\.exp\(-[A-Za-z0-9_$]+\.deltaY\*\.01\)\)\};[A-Za-z0-9_$]+\.addEventListener\("wheel",[A-Za-z0-9_$]+,\{passive:!1\}\);return\(\)=>\{[A-Za-z0-9_$]+\.removeEventListener\("wheel",[A-Za-z0-9_$]+\)\}\}\},\[[A-Za-z0-9_$]+\]\);`)
+
+// 8. Bridge upstream MediaModal into the root Provider tree and expose window.__mgyOpenMediaModal /
+// window.__mgyCloseMediaModal so external UI entry points (e.g. image viewer preview button) reuse
+// the exact same unified media lightbox.
+var reDesktopMediaModalDef = regexp.MustCompile(`var ([A-Za-z0-9_$]+)=\(\{media:[A-Za-z0-9_$]+,isOpen:[A-Za-z0-9_$]+,onClose:[A-Za-z0-9_$]+,src:[A-Za-z0-9_$]+,error:[A-Za-z0-9_$]+,mediaType:[A-Za-z0-9_$]+,originalFilePath:[A-Za-z0-9_$]+`)
+var reDesktopRootMediaModalHost = regexp.MustCompile(`settingsSyncedState:([A-Za-z0-9_$]+)\.settingsSyncedState\},\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\)`)
 
 // l10nMaxLiteral bounds how far we look for a literal's closing quote.
 const l10nMaxLiteral = 600
@@ -427,6 +438,9 @@ func PatchMainJS(data []byte) []byte {
 	data = bytes.ReplaceAll(data, []byte(`("app.name","Antigravity")`), []byte(`("app.name","AnGe-Gravity")`))
 	data = bytes.ReplaceAll(data, []byte(`("app.description","Google Antigravity - Experience liftoff")`), []byte(`("app.description","AnGe-Gravity - Experience liftoff")`))
 
+	// Enable Antigravity 2.41+ official i18n catalog loader using window.__APP_CONFIG__.locale.
+	data = reDesktopI18nEnable.ReplaceAll(data, []byte("${1}!0${2}"))
+
 	// Eliminate multi-flash & mid-screen layout jump when switching to long/active conversations.
 	data = reInitialStepsSlice.ReplaceAll(data, []byte("${1}-250${2}minBatchSize:50,multiplier:1,maxBatchSize:250${3}"))
 	data = reToolGroupKey.ReplaceAll(data, []byte(`${1}=${2}(${3}[${3}.length-1]?.metadata);${4}.push({type:"toolGroupCollapsible",key:${8}?"tools-active":`+"`tools-end-$${${1}>=0?${1}:`pos$${${5}}`}`"+`,steps:${3},debugMode:${6},isActive:${7},isRunning:${8},focus:${9}})`))
@@ -441,6 +455,41 @@ func PatchMainJS(data []byte) []byte {
 	data = reDesktopNativeScreenshotLimit.ReplaceAll(data, []byte("${1}2048${2}2048${3}2048${4}2048${5}"))
 	data = reDesktopMediaModalReadFileGuard.ReplaceAll(data, []byte(`${1}&&!${2}.startsWith("/")&&!/^[a-zA-Z]:[\\/]/.test(${2})${3}`))
 	data = reDesktopMediaModalWheelPinch.ReplaceAll(data, []byte(`${1}var _mgyZRef=(0,${4}.useRef)(${2});_mgyZRef.current=${2};if(${8}.current)${8}.current.dataset.mgyZoom=String(${2}.zoom);(0,${4}.useEffect)(()=>{var _st=${8}.current;if(!_st)return;_st.style.touchAction="none";_st.style.webkitTouchCallout="none";_st.dataset.mgyZoom=String(_mgyZRef.current.zoom);var _pinch=null,_tpan=null,_tap=null,_lastTap=null,_pinchEndAt=0,_lastTouchAt=0,_clampPan=(_z,_px,_py,_rc)=>{var _mx=Math.max(0,(_rc.width*(_z-1))/(2*_z))+_rc.width*.25,_my=Math.max(0,(_rc.height*(_z-1))/(2*_z))+_rc.height*.25;return{x:Math.max(-_mx,Math.min(_mx,_px)),y:Math.max(-_my,Math.min(_my,_py))}},_tm=_ts=>{var _a=_ts[0],_b=_ts[1];return{d:Math.hypot(_b.clientX-_a.clientX,_b.clientY-_a.clientY),mx:(_a.clientX+_b.clientX)/2,my:(_a.clientY+_b.clientY)/2}},_onWheel=_e=>{_e.preventDefault();_e.stopPropagation();${10}();var _rdy=_e.deltaMode===1?_e.deltaY*24:_e.deltaMode===2?_e.deltaY*240:_e.deltaY,_dy=Math.max(-260,Math.min(260,_rdy));if(!_dy)return;var _fac=(_e.ctrlKey||_e.metaKey)?Math.exp(-_dy*.01):Math.exp(-_dy*.0028),_rc=_st.getBoundingClientRect(),_ox=_e.clientX-(_rc.left+_rc.width/2),_oy=_e.clientY-(_rc.top+_rc.height/2);${3}(_prev=>{var _oz=_prev.zoom,_op=_oz>1?_prev.pan:${5},_nz=Math.min(${12},Math.max(${13},_oz*_fac));if(Math.abs(_nz-_oz)<1e-4)return _prev;if(_nz<=1)return{zoom:_nz,pan:${5}};return{zoom:_nz,pan:_clampPan(_nz,_op.x+_ox*(1/_nz-1/_oz),_op.y+_oy*(1/_nz-1/_oz),_rc)}})},_onTS=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();_tap=null;_tpan=null;${9}.current=null;${7}(!0);var _m=_tm(_e.touches),_c=_mgyZRef.current;_pinch={d0:Math.max(10,_m.d),mx0:_m.mx,my0:_m.my,z0:_c.zoom,p0:_c.zoom>1?_c.pan:${5}}}else if(_e.touches.length===1){var _t=_e.touches[0],_c1=_mgyZRef.current;_tap={x:_t.clientX,y:_t.clientY,t:_now,moved:!1};if(_c1.zoom>1.02){_e.stopPropagation();${9}.current=null;_tpan={sx:_t.clientX,sy:_t.clientY,px:_c1.pan.x,py:_c1.pan.y,moved:!1}}else{_tpan=null}}},_onTM=_e=>{_lastTouchAt=Date.now();if(_pinch&&_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _m=_tm(_e.touches),_rc=_st.getBoundingClientRect(),_cx=_rc.left+_rc.width/2,_cy=_rc.top+_rc.height/2,_nz=Math.min(${12},Math.max(${13},_pinch.z0*(_m.d/_pinch.d0)));if(_nz<=1){${3}({zoom:_nz,pan:${5}})}else{var _nx=_pinch.p0.x+(_m.mx-_cx)/_nz-(_pinch.mx0-_cx)/_pinch.z0,_ny=_pinch.p0.y+(_m.my-_cy)/_nz-(_pinch.my0-_cy)/_pinch.z0;${3}({zoom:_nz,pan:_clampPan(_nz,_nx,_ny,_rc)})}}else if(_pinch){_e.preventDefault();_e.stopPropagation()}else if(_tpan&&_e.touches.length===1){var _t1=_e.touches[0],_dx=_t1.clientX-_tpan.sx,_dy=_t1.clientY-_tpan.sy;if(!_tpan.moved&&(Math.abs(_dx)>3||Math.abs(_dy)>3)){_tpan.moved=!0;_tap=null;${7}(!0)}if(_tpan.moved){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _cz=_mgyZRef.current.zoom,_rc1=_st.getBoundingClientRect();if(_cz>1.02){${3}({zoom:_cz,pan:_clampPan(_cz,_tpan.px+_dx/_cz,_tpan.py+_dy/_cz,_rc1)})}}}else if(_tap&&_e.touches.length===1){var _t2=_e.touches[0];if(Math.hypot(_t2.clientX-_tap.x,_t2.clientY-_tap.y)>12)_tap.moved=!0}},_onTE=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_pinch&&_e.touches.length===1){_pinch=null;_pinchEndAt=_now;var _cur=_mgyZRef.current;if(_cur.zoom>1.02){var _rem=_e.touches[0];_tpan={sx:_rem.clientX,sy:_rem.clientY,px:_cur.pan.x,py:_cur.pan.y,moved:!0}}else{${7}(!1);if(_cur.zoom<1)${3}({zoom:1,pan:${5}})}}else if(_pinch&&_e.touches.length===0){_pinch=null;_pinchEndAt=_now;${7}(!1);if(_mgyZRef.current.zoom<1)${3}({zoom:1,pan:${5}})}else if(_tpan&&_e.touches.length===0){var _wasMoved=_tpan.moved;_tpan=null;${7}(!1);if(_wasMoved)_pinchEndAt=_now}if(_e.touches.length===0&&_tap){var _tp=_tap;_tap=null;if(!_tp.moved&&_now-_tp.t<260&&_now-_pinchEndAt>260){if(_lastTap&&_now-_lastTap.t<300&&Math.hypot(_tp.x-_lastTap.x,_tp.y-_lastTap.y)<28){_lastTap=null;_pinchEndAt=_now;${7}(!1);var _cur2=_mgyZRef.current;if(_cur2.zoom>1.05){${3}({zoom:1,pan:${5}})}else{var _rc2=_st.getBoundingClientRect(),_tz=Math.min(${12},2.5),_cx2=_rc2.left+_rc2.width/2,_cy2=_rc2.top+_rc2.height/2;${3}({zoom:_tz,pan:_clampPan(_tz,(_cx2-_tp.x)*(1-1/_tz),(_cy2-_tp.y)*(1-1/_tz),_rc2)})}}else{_lastTap={x:_tp.x,y:_tp.y,t:_now}}}}},_onGest=_e=>{_e.preventDefault()},_onCtx=_e=>{if(_pinch||Date.now()-_lastTouchAt<1500||_e.pointerType==="touch"||_e.pointerType==="pen"||(_e.sourceCapabilities&&_e.sourceCapabilities.firesTouchEvents)){_e.preventDefault();_e.stopPropagation();if(typeof _e.stopImmediatePropagation==="function")_e.stopImmediatePropagation()}},_onClk=_e=>{if(Date.now()-_pinchEndAt<380){_e.stopPropagation();_e.preventDefault()}},_onDbl=_e=>{if(Date.now()-_pinchEndAt<450||Date.now()-_lastTouchAt<450){_e.stopPropagation();_e.preventDefault()}};_st.addEventListener("wheel",_onWheel,{passive:!1});_st.addEventListener("touchstart",_onTS,{passive:!1,capture:!0});_st.addEventListener("touchmove",_onTM,{passive:!1,capture:!0});_st.addEventListener("touchend",_onTE,{passive:!0,capture:!0});_st.addEventListener("touchcancel",_onTE,{passive:!0,capture:!0});_st.addEventListener("gesturestart",_onGest,{passive:!1});_st.addEventListener("gesturechange",_onGest,{passive:!1});_st.addEventListener("contextmenu",_onCtx,!0);_st.addEventListener("click",_onClk,!0);_st.addEventListener("dblclick",_onDbl,!0);return()=>{_st.removeEventListener("wheel",_onWheel);_st.removeEventListener("touchstart",_onTS,!0);_st.removeEventListener("touchmove",_onTM,!0);_st.removeEventListener("touchend",_onTE,!0);_st.removeEventListener("touchcancel",_onTE,!0);_st.removeEventListener("gesturestart",_onGest);_st.removeEventListener("gesturechange",_onGest);_st.removeEventListener("contextmenu",_onCtx,!0);_st.removeEventListener("click",_onClk,!0);_st.removeEventListener("dblclick",_onDbl,!0)}},[${11},${10}]);`))
+
+	// Bridge upstream MediaModal into the root Provider tree and expose window.__mgyOpenMediaModal /
+	// window.__mgyCloseMediaModal (idempotent and minified-identifier agnostic).
+	if !bytes.Contains(data, []byte("__mgyOpenMediaModal")) {
+		if m := reDesktopMediaModalDef.FindSubmatch(data); len(m) >= 2 && reDesktopRootMediaModalHost.Match(data) {
+			modalIdent := string(m[1])
+			data = reDesktopRootMediaModalHost.ReplaceAllFunc(data, func(match []byte) []byte {
+				sub := reDesktopRootMediaModalHost.FindSubmatch(match)
+				if len(sub) < 7 {
+					return match
+				}
+				settingsObj := string(sub[1])
+				reactIdent := string(sub[2])
+				firstChild := string(sub[3])
+				reactIdent2 := string(sub[4])
+				secondChild := string(sub[5])
+				childrenArg := string(sub[6])
+				hostComp := "(window.__MGY_MEDIA_MODAL_HOST_COMP__||(window.__MGY_MEDIA_MODAL_HOST_COMP__=function(){" +
+					"var _s=" + reactIdent + ".useState(null),_st=_s[0],_set=_s[1];" +
+					reactIdent + ".useEffect(function(){" +
+					"var _open=function(o){if(!o||typeof o.src!==\"string\"||!o.src){_set(null);return}_set({src:o.src,mediaType:o.mediaType||\"image\",originalFilePath:typeof o.originalFilePath===\"string\"?o.originalFilePath:void 0,title:typeof o.title===\"string\"?o.title:void 0,description:typeof o.description===\"string\"?o.description:void 0,itemKey:o.itemKey||o.src,finalFocus:o.finalFocus})};" +
+					"var _close=function(){_set(null)};" +
+					"window.__mgyOpenMediaModal=_open;window.__mgyCloseMediaModal=_close;" +
+					"return function(){if(window.__mgyOpenMediaModal===_open)delete window.__mgyOpenMediaModal;if(window.__mgyCloseMediaModal===_close)delete window.__mgyCloseMediaModal}" +
+					"},[]);" +
+					"if(!_st||!_st.src)return null;" +
+					"return " + reactIdent + ".createElement(" + modalIdent + ",{media:null,isOpen:!0,onClose:function(){_set(null)},src:_st.src,mediaType:_st.mediaType,originalFilePath:_st.originalFilePath,caption:_st.title?{title:_st.title,description:_st.description}:void 0,itemKey:_st.itemKey,finalFocus:_st.finalFocus})}))"
+				return []byte("settingsSyncedState:" + settingsObj + ".settingsSyncedState}," +
+					reactIdent + ".createElement(" + firstChild + ",null)," +
+					reactIdent2 + ".createElement(" + secondChild + ",null)," +
+					reactIdent + ".createElement(" + hostComp + ",null)," +
+					childrenArg + ")")
+			})
+		}
+	}
 	return data
 }
 

@@ -576,6 +576,28 @@
     }
   }
 
+  let overlaySyncRafId = 0;
+
+  function cancelScheduledOverlayHistorySync() {
+    if (overlaySyncRafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(overlaySyncRafId);
+    }
+    overlaySyncRafId = 0;
+  }
+
+  function scheduleOverlayHistorySync() {
+    if (!isMobileTouchDevice || closingFromPop) return;
+    if (overlaySyncRafId) return;
+    if (typeof requestAnimationFrame === "function") {
+      overlaySyncRafId = requestAnimationFrame(() => {
+        overlaySyncRafId = 0;
+        syncOverlayHistory();
+      });
+    } else {
+      syncOverlayHistory();
+    }
+  }
+
   function onPopState() {
     if (!isMobileTouchDevice) return;
     if (pendingSelfPops > 0) {
@@ -583,6 +605,7 @@
       return;
     }
     if (location.href !== lastHref) {
+      cancelScheduledOverlayHistorySync();
       lastHref = location.href;
       overlayStack.length = 0;
       recentlyPoppedUntil.clear();
@@ -602,6 +625,7 @@
     }
     if (toClose.length === 0) return;
 
+    cancelScheduledOverlayHistorySync();
     closingFromPop = true;
     const cooldownDeadline = Date.now() + 450;
     try {
@@ -624,6 +648,26 @@
       // Record any already-open docked side panel at initial page boot as baseline so we don't synthesize extra history on boot
       lastHref = location.href;
       if (isSidePaneOpen()) baselinePanels.add("side-open");
+      // Watch #mgy-drafts-popover style toggles directly instead of observing `style` across the entire document subtree
+      let draftsPopoverObs = null;
+      let draftsPopoverNode = null;
+      const ensureDraftsPopoverStyleObserver = () => {
+        const pop = document.getElementById("mgy-drafts-popover");
+        if (pop === draftsPopoverNode && (!pop || pop.isConnected)) return;
+        if (draftsPopoverObs) {
+          draftsPopoverObs.disconnect();
+          draftsPopoverObs = null;
+        }
+        draftsPopoverNode = pop && pop.isConnected ? pop : null;
+        if (draftsPopoverNode) {
+          draftsPopoverObs = new MutationObserver(() => {
+            if (!closingFromPop) scheduleOverlayHistorySync();
+          });
+          draftsPopoverObs.observe(draftsPopoverNode, { attributes: true, attributeFilter: ["style"] });
+        }
+      };
+      ensureDraftsPopoverStyleObserver();
+
       const mo = new MutationObserver((mutations) => {
         if (closingFromPop) return;
         let relevant = false;
@@ -652,17 +696,16 @@
               relevant = true;
               break;
             }
-            if (name === "style" && m.target && m.target.id === "mgy-drafts-popover") {
-              relevant = true;
-              break;
-            }
             if (name === "aria-label" && m.target && m.target.getAttribute && m.target.getAttribute("data-testid") === "feed-details-expand") {
               relevant = true;
               break;
             }
           }
         }
-        if (relevant) syncOverlayHistory();
+        if (relevant) {
+          ensureDraftsPopoverStyleObserver();
+          scheduleOverlayHistorySync();
+        }
       });
       mo.observe(root, {
         childList: true,
@@ -678,7 +721,6 @@
           "data-ending-style",
           "data-closed",
           "aria-expanded",
-          "style",
           "aria-label"
         ]
       });
@@ -694,6 +736,31 @@
 
   // ---- Content Touch Gestures (Photo Lightbox Dismiss/Pager + Custom Sheet Dismiss) ----
   let g = null;
+  let activeTouchMoveBound = false;
+
+  // Bind non-passive touchmove only while an eligible swipe gesture is tracked so idle
+  // scrolling stays on the browser compositor thread without waiting on JS.
+  function bindActiveTouchMove() {
+    if (activeTouchMoveBound) return;
+    activeTouchMoveBound = true;
+    window.addEventListener("touchmove", onTouchMove, { passive: false, capture: false });
+  }
+
+  function unbindActiveTouchMove() {
+    if (!activeTouchMoveBound) return;
+    activeTouchMoveBound = false;
+    if (typeof window.removeEventListener === "function") {
+      window.removeEventListener("touchmove", onTouchMove, { capture: false });
+    }
+  }
+
+  function clearActiveGesture(restoreVisuals, animate) {
+    if (g && restoreVisuals) {
+      cleanupGestureVisuals(g, animate);
+    }
+    g = null;
+    unbindActiveTouchMove();
+  }
 
   function sampleVelocity(state, x, y, now) {
     state.samples.push({ x, y, t: now });
@@ -833,10 +900,12 @@
   function onTouchStart(ev) {
     if (ev.touches.length !== 1) {
       if (g) {
-        cleanupGestureVisuals(g, false);
-        g = null;
+        clearActiveGesture(true, false);
       }
       return;
+    }
+    if (g) {
+      clearActiveGesture(true, false);
     }
 
     const t = ev.touches[0];
@@ -879,6 +948,7 @@
         nextBtn: mediaModal.querySelector('[data-testid="media-modal-next"]'),
         crossed: false
       };
+      bindActiveTouchMove();
       return;
     }
 
@@ -904,6 +974,7 @@
         nextBtn: null,
         crossed: false
       };
+      bindActiveTouchMove();
       return;
     }
 
@@ -922,15 +993,18 @@
           sheetEl: sheet,
           crossed: false
         };
+        bindActiveTouchMove();
       }
     }
   }
 
   function onTouchMove(ev) {
-    if (!g) return;
+    if (!g) {
+      unbindActiveTouchMove();
+      return;
+    }
     if (ev.touches.length !== 1) {
-      cleanupGestureVisuals(g, false);
-      g = null;
+      clearActiveGesture(true, false);
       return;
     }
 
@@ -948,8 +1022,7 @@
 
     if (g.kind === "media") {
       if ((g.modal && getMediaModalZoom(g.modal) > 1.02) || (g.draftLb && getDraftLightboxZoom(g.draftLb) > 1.02)) {
-        cleanupGestureVisuals(g, false);
-        g = null;
+        clearActiveGesture(true, false);
         return;
       }
 
@@ -965,7 +1038,7 @@
           g.mode = "mediaPager";
           if (g.visualEl) g.visualEl.style.willChange = "transform";
         } else if (ady > 16 && dy < 0) {
-          g = null;
+          clearActiveGesture(false, false);
           return;
         } else {
           return;
@@ -1016,14 +1089,14 @@
     if (g.kind === "sheet") {
       if (!g.mode) {
         if (adx > 14 && adx > ady * 1.1) {
-          g = null;
+          clearActiveGesture(false, false);
           return;
         }
         if (dy > 12 && dy > adx * 1.35) {
           g.mode = "sheetDismiss";
           g.sheetEl.style.willChange = "transform";
         } else if (dy < -10) {
-          g = null;
+          clearActiveGesture(false, false);
           return;
         } else {
           return;
@@ -1044,9 +1117,13 @@
   }
 
   function onTouchEnd(ev) {
-    if (!g) return;
+    if (!g) {
+      unbindActiveTouchMove();
+      return;
+    }
     const state = g;
     g = null;
+    unbindActiveTouchMove();
 
     if (!state.mode) return;
     const now = Date.now();
@@ -1122,13 +1199,16 @@
   }
 
   function onTouchCancel() {
-    if (!g) return;
-    cleanupGestureVisuals(g, true);
-    g = null;
+    if (!g) {
+      unbindActiveTouchMove();
+      return;
+    }
+    clearActiveGesture(true, true);
   }
 
   window.addEventListener("touchstart", onTouchStart, { passive: true, capture: false });
-  window.addEventListener("touchmove", onTouchMove, { passive: false, capture: false });
   window.addEventListener("touchend", onTouchEnd, { passive: true, capture: false });
   window.addEventListener("touchcancel", onTouchCancel, { passive: true, capture: false });
+  window.addEventListener("blur", onTouchCancel, { passive: true });
+  window.addEventListener("pagehide", onTouchCancel, { passive: true });
 })();

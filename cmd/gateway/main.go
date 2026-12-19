@@ -2461,7 +2461,7 @@ func fetchLiveQuota(p *proxy.Proxy, logWarn bool) (*cockpit.AccountQuota, string
 	if port == 0 {
 		return nil, "", false
 	}
-	acc, err := cockpit.FetchLiveQuota(cockpit.LiveQuotaClient(), fmt.Sprintf("https://127.0.0.1:%d", port), token)
+	acc, err := cockpit.FetchLiveQuota(cockpit.LiveQuotaClient(), p.UpstreamBaseURL(port), token)
 	if err != nil {
 		if logWarn {
 			slog.Warn("[Cockpit] live quota unavailable", "err", err)
@@ -3179,6 +3179,7 @@ func buildRouterWithOptions(
 	rootMux.HandleFunc("GET /audio_processor.js", p.HandleDesktopStatic)
 	rootMux.HandleFunc("GET /icon.png", p.HandleDesktopStatic)
 	rootMux.Handle("/symbols-icons/", http.HandlerFunc(p.HandleDesktopStatic))
+	rootMux.Handle("/i18n/", http.HandlerFunc(p.HandleDesktopStatic))
 
 	// Unified AnGe-Gravity workbench endpoint (used by both PC and mobile/tablet browsers)
 	desktopIndexGzipHandler := web.GzipHandler(http.HandlerFunc(p.HandleDesktopIndex))

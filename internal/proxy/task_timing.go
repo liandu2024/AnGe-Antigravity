@@ -30,7 +30,7 @@ type persistedCompletedView struct {
 }
 
 var (
-	taskTimingMu            sync.Mutex
+	taskTimingMu            sync.RWMutex
 	taskTimingRecords       = make(map[string]*taskTimingRecord)
 	completedViewsLoaded    bool
 	completedViewsStorePath string // optional test override; empty => default ~/.multigravity/completed_task_views.json
@@ -174,6 +174,29 @@ func resetTaskTimingStore() {
 	taskTimingRecords = make(map[string]*taskTimingRecord)
 	completedViewsLoaded = false
 	taskTimingMu.Unlock()
+}
+
+// snapshotLastUserInputMs returns a copy of known lastUserSubmitAt timestamps (in Unix ms)
+// for the requested cascade IDs under taskTimingMu.RLock().
+func snapshotLastUserInputMs(cids []string) map[string]int64 {
+	if len(cids) == 0 {
+		return nil
+	}
+	taskTimingMu.RLock()
+	defer taskTimingMu.RUnlock()
+	if len(taskTimingRecords) == 0 {
+		return nil
+	}
+	var out map[string]int64
+	for _, cid := range cids {
+		if rec := taskTimingRecords[cid]; rec != nil && !rec.lastUserSubmitAt.IsZero() {
+			if out == nil {
+				out = make(map[string]int64, len(cids))
+			}
+			out[cid] = rec.lastUserSubmitAt.UnixMilli()
+		}
+	}
+	return out
 }
 
 func pruneTaskTimingRecordsLocked(now time.Time) {

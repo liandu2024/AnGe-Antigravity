@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -16,9 +17,12 @@ const (
 )
 
 var (
-	mu                 sync.RWMutex
-	activeLang         = LangEn
-	activeNativeLocale = LangEn
+	mu                       sync.RWMutex
+	activeLang               = LangEn
+	activeNativeLocale       = LangEn
+	nativeLocaleFromFallback bool
+	lastFallbackRetryAt      time.Time
+	fallbackRetryCooldown    = 15 * time.Second
 )
 
 // Init initializes the language setting according to the following precedence:
@@ -43,6 +47,7 @@ func Init(override string) {
 		} else {
 			activeLang = LangEn
 		}
+		nativeLocaleFromFallback = false
 		return
 	}
 
@@ -58,24 +63,26 @@ func Init(override string) {
 			} else {
 				activeLang = LangEn
 			}
+			nativeLocaleFromFallback = false
 			return
 		}
 	}
 
-	native := DetectSystemNativeLocale()
-	if native != "" {
+	if native, ok := detectSystemNativeLocaleRaw(); ok && native != "" {
 		activeNativeLocale = native
-	} else {
-		activeNativeLocale = LangEn
-	}
-
-	detected := DetectSystemLanguage()
-	if detected != "" {
-		activeLang = detected
+		if norm := normalizeLang(native); norm != "" {
+			activeLang = norm
+		} else {
+			activeLang = LangEn
+		}
+		nativeLocaleFromFallback = false
 		return
 	}
 
+	activeNativeLocale = LangEn
 	activeLang = LangEn
+	nativeLocaleFromFallback = true
+	lastFallbackRetryAt = time.Now()
 }
 
 // SetLang explicitly sets the active UI language ("zh", "zh-Hant", "en", "ja", or "tr") and aligns native locale.
@@ -90,6 +97,7 @@ func SetLang(lang string) {
 		} else {
 			activeNativeLocale = normalized
 		}
+		nativeLocaleFromFallback = false
 	}
 }
 
@@ -108,10 +116,66 @@ func SetNativeLocale(locale string) {
 	} else {
 		activeLang = LangEn
 	}
+	nativeLocaleFromFallback = false
+}
+
+// SetNativeLocaleFallbackForTest toggles the unresolved-fallback flag in cross-package tests.
+func SetNativeLocaleFallbackForTest(v bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	nativeLocaleFromFallback = v
+	if v {
+		lastFallbackRetryAt = time.Now()
+	}
+}
+
+func maybeHealFallbackLocale() {
+	mu.RLock()
+	needRetry := nativeLocaleFromFallback && time.Since(lastFallbackRetryAt) >= fallbackRetryCooldown
+	mu.RUnlock()
+	if !needRetry {
+		return
+	}
+
+	mu.Lock()
+	if !nativeLocaleFromFallback || time.Since(lastFallbackRetryAt) < fallbackRetryCooldown {
+		mu.Unlock()
+		return
+	}
+	lastFallbackRetryAt = time.Now()
+	mu.Unlock()
+
+	native, ok := detectSystemNativeLocaleRaw()
+	if !ok || native == "" {
+		return
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !nativeLocaleFromFallback {
+		return
+	}
+	activeNativeLocale = native
+	if norm := normalizeLang(native); norm != "" {
+		activeLang = norm
+	} else {
+		activeLang = LangEn
+	}
+	nativeLocaleFromFallback = false
+}
+
+// IsNativeLocaleFallback reports whether the host native locale is currently an unconfirmed
+// default English fallback because startup system locale detection returned nothing.
+func IsNativeLocaleFallback() bool {
+	maybeHealFallbackLocale()
+	mu.RLock()
+	defer mu.RUnlock()
+	return nativeLocaleFromFallback
 }
 
 // GetLang returns the current active UI language code ("zh", "zh-Hant", "en", "ja", or "tr").
 func GetLang() string {
+	maybeHealFallbackLocale()
 	mu.RLock()
 	defer mu.RUnlock()
 	return activeLang
@@ -119,6 +183,7 @@ func GetLang() string {
 
 // GetNativeLocale returns the preserved host BCP-47 locale (e.g. "fr-FR", "ko-KR", "zh-CN", "zh-TW", "ja-JP", "tr-TR", "en").
 func GetNativeLocale() string {
+	maybeHealFallbackLocale()
 	mu.RLock()
 	defer mu.RUnlock()
 	if activeNativeLocale != "" {

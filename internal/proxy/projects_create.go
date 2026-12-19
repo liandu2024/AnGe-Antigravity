@@ -222,7 +222,7 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 	}
 
 	startBytes, _ := json.Marshal(startPayload)
-	startURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/StartCascade", port)
+	startURL := p.upstreamLSURL(port, "StartCascade")
 
 	httpReq, err := http.NewRequest(http.MethodPost, startURL, bytes.NewReader(startBytes))
 	if err != nil {
@@ -301,7 +301,7 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 		"annotations":      annotations,
 	}
 	if annBytes, err := json.Marshal(annPayload); err == nil {
-		annURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/UpdateConversationAnnotations", port)
+		annURL := p.upstreamLSURL(port, "UpdateConversationAnnotations")
 		if annReq, err := http.NewRequest(http.MethodPost, annURL, bytes.NewReader(annBytes)); err == nil {
 			annReq.Header.Set("Content-Type", "application/json")
 			annReq.Header.Set("Connect-Protocol-Version", "1")
@@ -363,7 +363,7 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 		}
 
 		msgBytes, _ := json.Marshal(msgPayload)
-		msgURL := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", port)
+		msgURL := p.upstreamLSURL(port, "SendUserCascadeMessage")
 
 		msgReq, err := http.NewRequest(http.MethodPost, msgURL, bytes.NewReader(msgBytes))
 		if err == nil {

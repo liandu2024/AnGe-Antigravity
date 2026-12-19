@@ -89,6 +89,24 @@ const (
 	SidecarSessionCookieName = "agy_sidecar_st"
 )
 
+// isDesktopI18nCatalogPath matches strict read-only Antigravity 2.41+ catalog paths (`/i18n/<locale>.json`).
+func isDesktopI18nCatalogPath(path string) bool {
+	if !strings.HasPrefix(path, "/i18n/") || !strings.HasSuffix(path, ".json") {
+		return false
+	}
+	locale := path[len("/i18n/") : len(path)-len(".json")]
+	if len(locale) == 0 || len(locale) > 32 {
+		return false
+	}
+	for i := 0; i < len(locale); i++ {
+		c := locale[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // IsWhitelistedPath checks if a request path should bypass authentication.
 func IsWhitelistedPath(path string) bool {
 	// Root and standard static web files
@@ -101,9 +119,9 @@ func IsWhitelistedPath(path string) bool {
 	}
 
 	// Web directory and static assets (including read-only Desktop Workbench bundles so E2EE relay
-	// browsers can load JS/CSS without plaintext auth cookies; HTML/CSRF/APIs remain authenticated)
+	// browsers can load JS/CSS/i18n catalogs without plaintext auth cookies; HTML/CSRF/APIs remain authenticated)
 	if strings.HasPrefix(path, "/web/") || strings.HasPrefix(path, "/icons/") ||
-		strings.HasPrefix(path, "/symbols-icons/") ||
+		strings.HasPrefix(path, "/symbols-icons/") || isDesktopI18nCatalogPath(path) ||
 		path == "/main.js" || path == "/jetbox.css" || path == "/compiled_tailwind.css" ||
 		path == "/prism_bundle.js" || path == "/diff_worker.js" || path == "/audio_processor.js" ||
 		path == "/icon.png" {

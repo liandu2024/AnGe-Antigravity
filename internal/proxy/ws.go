@@ -384,8 +384,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer p.trackWSConn(clientConn)()
 
 	// Dial upstream language_server
-	upstreamURL := fmt.Sprintf("wss://127.0.0.1:%d/connect-websocket", cur.Port)
+	upstreamURL := fmt.Sprintf("%s://127.0.0.1:%d/connect-websocket", cur.UpstreamWSScheme(), cur.Port)
 	dialer := websocket.Dialer{
+		NetDialContext:    localtls.DialContext,
 		TLSClientConfig:   localtls.ClientConfig(),
 		NetDialTLSContext: localtls.DialTLSContext,
 		HandshakeTimeout:  5 * time.Second,
@@ -929,12 +930,13 @@ func (p *Proxy) HandleVoiceWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer clientConn.Close()
 	defer p.trackWSConn(clientConn)()
 
-	upstreamURL := fmt.Sprintf("wss://127.0.0.1:%d/voice/ws", port)
+	upstreamURL := p.upstreamWSURL(port, "/voice/ws")
 	if cleanQuery := stripGatewayAuthQuery(r.URL.RawQuery); cleanQuery != "" {
 		upstreamURL += "?" + cleanQuery
 	}
 
 	dialer := websocket.Dialer{
+		NetDialContext:    localtls.DialContext,
 		TLSClientConfig:   localtls.ClientConfig(),
 		NetDialTLSContext: localtls.DialTLSContext,
 		HandshakeTimeout:  8 * time.Second,

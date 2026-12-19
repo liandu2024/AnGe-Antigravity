@@ -592,6 +592,7 @@
       pathname.startsWith("/js/") ||
       pathname.startsWith("/icons/") ||
       pathname.startsWith("/symbols-icons/") ||
+      pathname.startsWith("/i18n/") ||
       pathname.startsWith("/manifest")
     ) {
       return true;

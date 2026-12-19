@@ -3,7 +3,6 @@ package proxy
 import (
 	"antigravity-mobile/internal/cockpit"
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"os"
@@ -256,7 +255,7 @@ func (p *Proxy) fetchSubagentLiveUsage(subID string, port int, token string, fal
 		buf.WriteString(strconv.Itoa(offset))
 		buf.WriteString(`,"includeMessages":false}`)
 
-		url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata", port)
+		url := p.upstreamLSURL(port, "GetCascadeTrajectoryGeneratorMetadata")
 		req, err := http.NewRequest(http.MethodPost, url, buf)
 		if err != nil {
 			return nil, generatorMetaSummary{}, false

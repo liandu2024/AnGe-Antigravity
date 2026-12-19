@@ -4331,3 +4331,276 @@ eval(patched);
 		t.Fatalf("unexpected output: %s", string(out))
 	}
 }
+
+func TestDesktopTasksTab_NarrowedObserversAndRafSplitSync(t *testing.T) {
+	js := desktopTasksTabJS(i18n.LangZh)
+
+	for _, needle := range []string{
+		"function flushAuxPaneSplitSync()",
+		"window.requestAnimationFrame(flushAuxPaneSplitSync)",
+		"contain: layout style;",
+		"function syncAuxSplitStyleObserver()",
+		"function syncSidebarAttrObserver(sidebar)",
+		"var themeAttrObs = new MutationObserver(handleDomMutations);",
+		`if (state.activeTab === "projects") {`,
+	} {
+		if !strings.Contains(js, needle) {
+			t.Fatalf("desktop_tasks_tab_script.go missing smoothness optimization: %q", needle)
+		}
+	}
+
+	// Subtree-wide root observer must NOT watch `style` or `class` attributes globally
+	if strings.Contains(js, `attributeFilter: ["class", "data-theme", "style"]`) {
+		t.Fatalf("desktop_tasks_tab_script.go must not observe style/class attributes across the entire document subtree")
+	}
+
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+
+	// Behavioral Node test: narrowed observers, <title> childList rebranding, rAF aux-pane-split sync, and hidden-tab relTimeTimer badge refresh
+	harness := `
+const assert = require("assert");
+const observers = [];
+const intervals = [];
+const rafQueue = [];
+
+class FakeEl {
+  constructor(tag) {
+    this.nodeType = 1;
+    this.tagName = String(tag || "div").toUpperCase();
+    this.attrs = new Map();
+    this.children = [];
+    this.parentElement = null;
+    this.parentNode = null;
+    this.style = {};
+    this.dataset = {};
+    this.textContent = "";
+    this.innerHTML = "";
+    this.isConnected = true;
+    this.classList = {
+      _set: new Set(),
+      add(...xs) { xs.forEach((x) => this._set.add(x)); },
+      remove(...xs) { xs.forEach((x) => this._set.delete(x)); },
+      contains(x) { return this._set.has(x); },
+      toggle(x, f) { if (f === undefined ? !this._set.has(x) : f) this._set.add(x); else this._set.delete(x); }
+    };
+  }
+  get id() { return this.attrs.get("id") || ""; }
+  set id(v) { this.attrs.set("id", String(v)); }
+  get className() { return Array.from(this.classList._set).join(" "); }
+  set className(v) { this.classList._set = new Set(String(v || "").split(/\s+/).filter(Boolean)); }
+  get childNodes() { return this.children; }
+  get firstChild() { return this.children[0] || null; }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const i = this.parentElement.children.indexOf(this);
+    return i >= 0 ? (this.parentElement.children[i + 1] || null) : null;
+  }
+  setAttribute(k, v) {
+    this.attrs.set(k, String(v));
+    if (k === "class") this.className = v;
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  appendChild(c) {
+    if (c.parentElement) c.parentElement.removeChild(c);
+    c.parentElement = this;
+    c.parentNode = this;
+    this.children.push(c);
+    return c;
+  }
+  insertBefore(c, ref) {
+    if (c.parentElement) c.parentElement.removeChild(c);
+    c.parentElement = this;
+    c.parentNode = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx >= 0) this.children.splice(idx, 0, c);
+    else this.children.push(c);
+    return c;
+  }
+  removeChild(c) {
+    const i = this.children.indexOf(c);
+    if (i >= 0) this.children.splice(i, 1);
+    c.parentElement = null;
+    c.parentNode = null;
+    return c;
+  }
+  remove() { if (this.parentElement) this.parentElement.removeChild(this); }
+  contains(n) {
+    let cur = n;
+    while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+    return false;
+  }
+  matches(sel) {
+    return sel.split(",").map((s) => s.trim()).some((part) => {
+      if (part.startsWith("#")) return this.id === part.slice(1);
+      if (part.startsWith(".")) return this.classList.contains(part.slice(1));
+      const m = part.match(/^\[([^=\]]+)(?:=["']?([^"'\]]+)["']?)?\]$/);
+      if (m) return m[2] !== undefined ? this.getAttribute(m[1]) === m[2] : this.hasAttribute(m[1]);
+      return this.tagName === part.toUpperCase();
+    });
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (node) => {
+      if (!node || !Array.isArray(node.children)) return;
+      for (const c of node.children) {
+        if (c.matches && c.matches(sel)) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener() {}
+  removeEventListener() {}
+  getBoundingClientRect() { return { left: 0, top: 0, width: this._rectW || 0, height: 300, right: this._rectW || 0, bottom: 300 }; }
+}
+
+const docEl = new FakeEl("html");
+const head = new FakeEl("head");
+const titleEl = new FakeEl("title");
+head.appendChild(titleEl);
+const body = new FakeEl("body");
+docEl.appendChild(head);
+docEl.appendChild(body);
+
+const sidebar = new FakeEl("aside");
+sidebar.className = "bg-sidebar";
+const nav = new FakeEl("nav");
+sidebar.appendChild(nav);
+const projectsAnchor = new FakeEl("div");
+projectsAnchor.setAttribute("data-testid", "conversation-list-sidebar");
+sidebar.appendChild(projectsAnchor);
+body.appendChild(sidebar);
+
+const auxSplit = new FakeEl("div");
+auxSplit.setAttribute("data-testid", "aux-pane-split");
+const pane0 = new FakeEl("div");
+const pane1 = new FakeEl("div");
+const auxPane = new FakeEl("div");
+auxPane._rectW = 0;
+auxSplit.appendChild(pane0);
+auxSplit.appendChild(pane1);
+auxSplit.appendChild(auxPane);
+body.appendChild(auxSplit);
+
+global.window = global;
+global.addEventListener = () => {};
+global.removeEventListener = () => {};
+global.dispatchEvent = () => {};
+global.history = { pushState() {}, replaceState() {} };
+global.Node = { DOCUMENT_POSITION_FOLLOWING: 4 };
+global.NodeFilter = { SHOW_TEXT: 4 };
+global.location = { protocol: "http:", host: "127.0.0.1:8080", origin: "http://127.0.0.1:8080", pathname: "/", search: "", href: "http://127.0.0.1:8080/" };
+global.localStorage = { _m: new Map(), getItem(k) { return this._m.get(k) || null; }, setItem(k, v) { this._m.set(k, String(v)); }, removeItem(k) { this._m.delete(k); } };
+global.matchMedia = () => ({ matches: false });
+global.getComputedStyle = () => ({ display: "block", visibility: "visible", color: "rgb(20,20,20)" });
+global.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+global.clearInterval = () => {};
+global.WebSocket = class { close() {} };
+global.MutationObserver = class {
+  constructor(cb) { this.cb = cb; this.calls = []; observers.push(this); }
+  observe(target, opts) { this.calls.push({ target, opts }); }
+  disconnect() { this.disconnected = true; }
+};
+let docTitle = "My Task - Antigravity";
+global.document = {
+  readyState: "complete",
+  visibilityState: "visible",
+  cookie: "",
+  get title() { return docTitle; },
+  set title(v) { docTitle = String(v); },
+  documentElement: docEl,
+  head,
+  body,
+  createElement: (tag) => new FakeEl(tag),
+  createElementNS: (_ns, tag) => new FakeEl(tag),
+  createTextNode: (t) => ({ nodeType: 3, nodeValue: String(t) }),
+  getElementById: (id) => docEl.querySelector("#" + id),
+  querySelector: (s) => docEl.querySelector(s),
+  querySelectorAll: (s) => docEl.querySelectorAll(s),
+  addEventListener: () => {},
+  createTreeWalker: () => ({ nextNode: () => null })
+};
+global.fetch = async (url) => {
+  if (String(url).includes("GetAllCascadeTrajectories")) {
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "" },
+      json: async () => ({
+        trajectorySummaries: {
+          "run-1": { summary: "Running", status: "CASCADE_RUN_STATUS_RUNNING", lastModifiedTime: new Date().toISOString() }
+        }
+      })
+    };
+  }
+  return { ok: true, status: 200, headers: { get: () => "" }, json: async () => ({}) };
+};
+
+` + js + `
+
+(async () => {
+  await new Promise((r) => setTimeout(r, 30));
+
+  // 1. Verify root subtree observer only observes childList (no attributes)
+  const rootObs = observers.find((o) => o.calls.some((c) => c.target === docEl && c.opts && c.opts.subtree === true));
+  assert.ok(rootObs, "root subtree MutationObserver must exist");
+  assert.strictEqual(rootObs.calls[0].opts.attributes, undefined, "root subtree observer must NOT observe attributes");
+  assert.strictEqual(rootObs.calls[0].opts.childList, true);
+
+  // 2. Verify <title> childList mutation rebrands "Antigravity" -> "AnGe-Gravity"
+  docTitle = "New Chat - Antigravity";
+  rootObs.cb([{ type: "childList", target: titleEl, addedNodes: [], removedNodes: [] }]);
+  while (rafQueue.length) rafQueue.shift()();
+  await new Promise((r) => setTimeout(r, 20));
+  while (rafQueue.length) rafQueue.shift()();
+  assert.strictEqual(docTitle, "New Chat - AnGe-Gravity", "<title> childList mutation must trigger syncDocumentTitle rebranding");
+
+  // 3. Verify auxSplitAttrObs observes aux-pane-split style and coalesces via rAF (not synchronous before rAF)
+  const auxObs = observers.find((o) => o.calls.some((c) => c.target === auxPane && c.opts && c.opts.attributeFilter && c.opts.attributeFilter.includes("style")));
+  assert.ok(auxObs, "auxSplitAttrObs must observe aux-pane-split direct children style");
+  auxPane._rectW = 360;
+  auxObs.cb([{ type: "attributes", attributeName: "style", target: auxPane }]);
+  assert.strictEqual(auxSplit.getAttribute("data-mgy-split-open"), null, "aux split sync must wait for rAF instead of running synchronously");
+  while (rafQueue.length) rafQueue.shift()();
+  assert.strictEqual(auxSplit.getAttribute("data-mgy-split-open"), "1", "rAF flush must update data-mgy-split-open");
+
+  // 4. Verify relTimeTimer on "projects" tab updates badge without rebuilding #mgy-desktop-tasks-panel DOM
+  const relTimer = intervals.find((x) => x.ms === 20000);
+  assert.ok(relTimer, "20s relTimeTimer must be registered");
+  const panel = document.getElementById("mgy-desktop-tasks-panel");
+  const badge = document.getElementById("mgy-desktop-tasks-tab-count");
+  assert.ok(panel && badge, "tasks panel and badge must be mounted");
+  let panelRebuilt = false;
+  Object.defineProperty(panel, "innerHTML", {
+    get() { return ""; },
+    set() { panelRebuilt = true; }
+  });
+  badge.textContent = "";
+  relTimer.fn();
+  assert.strictEqual(panelRebuilt, false, "relTimeTimer on projects tab must NOT rebuild hidden tasks panel DOM");
+  assert.strictEqual(badge.textContent, "1", "relTimeTimer on projects tab must still refresh numeric badge count");
+
+  console.log("TASKS_SMOOTHNESS_OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodePath, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("TASKS_SMOOTHNESS_OK")) {
+		t.Fatalf("tasks tab smoothness behavioral test failed: err=%v\n%s", err, string(out))
+	}
+}

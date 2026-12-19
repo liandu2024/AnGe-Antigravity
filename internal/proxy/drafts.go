@@ -17,18 +17,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"antigravity-mobile/internal/config"
 )
 
 const (
-	maxDraftsInStore             = 400
-	maxDraftTextBytes            = 512 * 1024 // 512 KB canonical text
-	maxDraftRichTextBytes        = 512 * 1024 // 512 KB Lexical JSON sidecar
-	maxDraftAttachmentsPerDraft  = 24
-	maxDraftRemovedAttachmentIDs = 64
-	draftTombstoneTTL            = 7 * 24 * time.Hour
+	maxDraftsInStore               = 400
+	maxDraftTextBytes              = 512 * 1024 // 512 KB canonical text
+	maxDraftRichTextBytes          = 512 * 1024 // 512 KB Lexical JSON sidecar
+	maxDraftAttachmentsPerDraft    = 24
+	maxDraftRemovedAttachmentIDs   = 64
+	draftTombstoneTTL              = 7 * 24 * time.Hour
+	draftUserInputReconcileGraceMs = int64(2000)
 )
 
 // DraftAttachment is a lightweight content-addressed reference to a file/image uploaded via POST /api/v1/attachments.
@@ -108,7 +110,7 @@ type draftsDiskSnapshot struct {
 }
 
 var (
-	draftsMu        sync.Mutex
+	draftsMu        sync.RWMutex
 	draftsLoaded    bool
 	draftsPath      string
 	draftsGlobalRev uint64
@@ -649,22 +651,380 @@ func utf8Prefix(s string, maxBytes int) string {
 	return s[:cut]
 }
 
+func jsonEscapeStringContent(s string, escapeHTML bool) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(escapeHTML)
+	if err := enc.Encode(s); err != nil {
+		return nil
+	}
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	if len(b) < 2 || b[0] != '"' || b[len(b)-1] != '"' {
+		return nil
+	}
+	return b[1 : len(b)-1]
+}
+
+func isSubstantialDraftNeedle(s string) bool {
+	s = strings.TrimSpace(s)
+	return utf8.RuneCountInString(s) >= 4 || len(s) >= 8
+}
+
+func isMentionTokenBodyChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == ':' || b == '/' || b == '-'
+}
+
+func stripLeadingDraftMentionTokens(s string) string {
+	cur := strings.TrimSpace(s)
+	for len(cur) > 1 && (cur[0] == '@' || cur[0] == '/') {
+		if strings.HasPrefix(cur, "@contextScopeItemMention") {
+			cur = strings.TrimSpace(cur[len("@contextScopeItemMention"):])
+			continue
+		}
+		end := 1
+		for end < len(cur) && isMentionTokenBodyChar(cur[end]) {
+			end++
+		}
+		if end == 1 || end >= len(cur) {
+			break
+		}
+		r, _ := utf8.DecodeRuneInString(cur[end:])
+		if !unicode.IsSpace(r) && r < 0x80 {
+			break
+		}
+		cur = strings.TrimSpace(cur[end:])
+	}
+	return cur
+}
+
+func extractPureTextFromLexicalJSON(payloadJSON string) string {
+	if strings.TrimSpace(payloadJSON) == "" {
+		return ""
+	}
+	type lexNode struct {
+		Type     string    `json:"type"`
+		Text     string    `json:"text"`
+		Children []lexNode `json:"children"`
+	}
+	var doc struct {
+		Root lexNode `json:"root"`
+	}
+	if err := json.Unmarshal([]byte(payloadJSON), &doc); err != nil {
+		return ""
+	}
+	var walk func(n lexNode) string
+	walk = func(n lexNode) string {
+		switch n.Type {
+		case "linebreak":
+			return "\n"
+		case "tab":
+			return "\t"
+		case "text":
+			if len(n.Children) == 0 {
+				return n.Text
+			}
+		}
+		if len(n.Children) == 0 {
+			return ""
+		}
+		parts := make([]string, 0, len(n.Children))
+		for _, ch := range n.Children {
+			parts = append(parts, walk(ch))
+		}
+		if n.Type == "root" || n.Type == "list" {
+			return strings.Join(parts, "\n")
+		}
+		return strings.Join(parts, "")
+	}
+	return strings.TrimSpace(strings.ReplaceAll(walk(doc.Root), "\r\n", "\n"))
+}
+
+// draftMatchNeedles returns deduplicated prefix needles (up to 128 bytes UTF-8 safe) for matching a sent payload:
+// 1. Canonical full draft text prefix;
+// 2. Remaining pure body prefix after stripping leading Mention / Slash Command tokens (e.g. @contextScopeItemMention, /skill);
+// 3. Pure "type":"text" concatenation from Lexical RichText sidecar.
+func draftMatchNeedles(d *RoamingDraft) []string {
+	if d == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, 3)
+	out := make([]string, 0, 3)
+	add := func(raw string, requireSubstantial bool) {
+		clean := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+		if clean == "" {
+			return
+		}
+		if requireSubstantial && !isSubstantialDraftNeedle(clean) {
+			return
+		}
+		pref := utf8Prefix(clean, 128)
+		if pref == "" {
+			return
+		}
+		if _, exists := seen[pref]; exists {
+			return
+		}
+		seen[pref] = struct{}{}
+		out = append(out, pref)
+	}
+
+	full := strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n"))
+	add(full, false)
+	if stripped := stripLeadingDraftMentionTokens(full); stripped != "" && stripped != full {
+		add(stripped, true)
+	}
+	if d.RichText != nil && d.RichText.Format == "lexical-v1" && d.RichText.PayloadJSON != "" {
+		if pureLex := extractPureTextFromLexicalJSON(d.RichText.PayloadJSON); pureLex != "" {
+			add(pureLex, true)
+			if strippedLex := stripLeadingDraftMentionTokens(pureLex); strippedLex != "" && strippedLex != pureLex {
+				add(strippedLex, true)
+			}
+		}
+	}
+	return out
+}
+
+func looksLikeBase64Blob(s string) bool {
+	if len(s) < 256 {
+		return false
+	}
+	b64Chars := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 || c == ' ' || c == '\n' || c == '\t' {
+			return false
+		}
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=' || c == '-' || c == '_' {
+			b64Chars++
+		}
+	}
+	return b64Chars*100 >= len(s)*98
+}
+
+func decodeTruncatedJSONStringLiteral(rawContent []byte) string {
+	// Trim any incomplete trailing UTF-8 sequence or dangling JSON escape before closing quote
+	b := rawContent
+	for len(b) > 0 && !utf8.Valid(b) {
+		b = b[:len(b)-1]
+	}
+	// Count trailing backslashes or incomplete \uXXXX tail
+	if idx := bytes.LastIndexByte(b, '\\'); idx >= 0 && len(b)-idx <= 5 {
+		// Check whether this backslash is itself escaped
+		bsCount := 0
+		for k := idx; k >= 0 && b[k] == '\\'; k-- {
+			bsCount++
+		}
+		if bsCount%2 == 1 {
+			tail := b[idx+1:]
+			if len(tail) == 0 || (tail[0] == 'u' && len(tail) < 5) {
+				b = b[:idx]
+			}
+		}
+	}
+	quoted := make([]byte, 0, len(b)+2)
+	quoted = append(quoted, '"')
+	quoted = append(quoted, b...)
+	quoted = append(quoted, '"')
+	var decoded string
+	if err := json.Unmarshal(quoted, &decoded); err != nil {
+		return ""
+	}
+	return decoded
+}
+
+func scanTruncatedJSONTextFields(trimmed []byte) string {
+	keyMarker := []byte(`"text"`)
+	var sb strings.Builder
+	pos := 0
+	for pos < len(trimmed) {
+		rel := bytes.Index(trimmed[pos:], keyMarker)
+		if rel < 0 {
+			break
+		}
+		keyStart := pos + rel
+		// Ensure "text" is a key, not a string value (preceded by '{', ',', or whitespace)
+		if keyStart > 0 {
+			prev := trimmed[keyStart-1]
+			if prev != '{' && prev != ',' && prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' {
+				pos = keyStart + len(keyMarker)
+				continue
+			}
+		}
+		i := keyStart + len(keyMarker)
+		for i < len(trimmed) && (trimmed[i] == ' ' || trimmed[i] == '\t' || trimmed[i] == '\n' || trimmed[i] == '\r') {
+			i++
+		}
+		if i >= len(trimmed) || trimmed[i] != ':' {
+			pos = keyStart + len(keyMarker)
+			continue
+		}
+		i++
+		for i < len(trimmed) && (trimmed[i] == ' ' || trimmed[i] == '\t' || trimmed[i] == '\n' || trimmed[i] == '\r') {
+			i++
+		}
+		if i >= len(trimmed) || trimmed[i] != '"' {
+			pos = i
+			continue
+		}
+		valStart := i
+		i++
+		escaped := false
+		closed := false
+		for i < len(trimmed) {
+			c := trimmed[i]
+			if escaped {
+				escaped = false
+				i++
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				i++
+				continue
+			}
+			if c == '"' {
+				closed = true
+				break
+			}
+			i++
+		}
+		var decoded string
+		if closed {
+			_ = json.Unmarshal(trimmed[valStart:i+1], &decoded)
+			pos = i + 1
+		} else {
+			decoded = decodeTruncatedJSONStringLiteral(trimmed[valStart+1:])
+			pos = len(trimmed)
+		}
+		if decoded != "" && !looksLikeBase64Blob(decoded) {
+			sb.WriteString(decoded)
+		}
+	}
+	return strings.TrimSpace(strings.ReplaceAll(sb.String(), "\r\n", "\n"))
+}
+
+func extractSentTextFromJSONPayload(payload []byte) string {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ""
+	}
+	type sendItem struct {
+		Text string `json:"text"`
+	}
+	type sendBody struct {
+		Text  string     `json:"text"`
+		Items []sendItem `json:"items"`
+	}
+	var env struct {
+		Text    string     `json:"text"`
+		Items   []sendItem `json:"items"`
+		Payload *sendBody  `json:"payload"`
+		Body    *sendBody  `json:"body"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return scanTruncatedJSONTextFields(trimmed)
+	}
+	collect := func(text string, items []sendItem) string {
+		if len(items) > 0 {
+			var sb strings.Builder
+			for _, it := range items {
+				if it.Text != "" {
+					sb.WriteString(it.Text)
+				}
+			}
+			if s := strings.TrimSpace(strings.ReplaceAll(sb.String(), "\r\n", "\n")); s != "" {
+				return s
+			}
+		}
+		if s := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")); s != "" {
+			return s
+		}
+		return ""
+	}
+	if env.Payload != nil {
+		if s := collect(env.Payload.Text, env.Payload.Items); s != "" {
+			return s
+		}
+	}
+	if env.Body != nil {
+		if s := collect(env.Body.Text, env.Body.Items); s != "" {
+			return s
+		}
+	}
+	return collect(env.Text, env.Items)
+}
+
 func draftMatchesBinaryPayload(d *RoamingDraft, payload []byte) bool {
 	if d == nil || d.Deleted || len(payload) == 0 {
 		return false
 	}
-	trimmed := strings.TrimSpace(d.Text)
-	if trimmed != "" {
-		needle := utf8Prefix(trimmed, 128)
-		if len(needle) > 0 && bytes.Contains(payload, []byte(needle)) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n"))
+	sentText := extractSentTextFromJSONPayload(payload)
+	if sentText != "" && trimmed != "" && sentText == trimmed {
+		return true
+	}
+	for _, needle := range draftMatchNeedles(d) {
+		if sentText != "" && sentText == needle {
 			return true
 		}
+		if !isSubstantialDraftNeedle(needle) {
+			continue
+		}
+		if bytes.Contains(payload, []byte(needle)) {
+			return true
+		}
+		if jsEsc := jsonEscapeStringContent(needle, false); len(jsEsc) > 0 && bytes.Contains(payload, jsEsc) {
+			return true
+		}
+		if htmlEsc := jsonEscapeStringContent(needle, true); len(htmlEsc) > 0 && bytes.Contains(payload, htmlEsc) {
+			return true
+		}
+		if sentText != "" {
+			if strings.Contains(sentText, needle) {
+				return true
+			}
+			if (len(sentText) >= 16 || utf8.RuneCountInString(sentText) >= 6) && strings.Contains(needle, utf8Prefix(sentText, 128)) {
+				return true
+			}
+		}
+	}
+	if sentText != "" && trimmed != "" && (len(sentText) >= 16 || utf8.RuneCountInString(sentText) >= 6) && strings.Contains(trimmed, utf8Prefix(sentText, 128)) {
+		return true
 	}
 	for _, a := range d.Attachments {
 		if id := strings.TrimSpace(a.AttachmentID); id != "" && bytes.Contains(payload, []byte(id)) {
 			return true
 		}
 		if fn := strings.TrimSpace(a.Filename); len(fn) >= 4 && bytes.Contains(payload, []byte(fn)) {
+			return true
+		}
+	}
+	return false
+}
+
+func draftMatchesCachedUserText(d *RoamingDraft, cachedUserText string) bool {
+	normCached := strings.TrimSpace(strings.ReplaceAll(cachedUserText, "\r\n", "\n"))
+	if d == nil || d.Deleted || normCached == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(strings.ReplaceAll(d.Text, "\r\n", "\n"))
+	if trimmed != "" && trimmed == normCached {
+		return true
+	}
+	for _, needle := range draftMatchNeedles(d) {
+		if needle == normCached {
+			return true
+		}
+		if !isSubstantialDraftNeedle(needle) {
+			continue
+		}
+		if strings.Contains(normCached, needle) {
+			return true
+		}
+		if (len(normCached) >= 16 || utf8.RuneCountInString(normCached) >= 6) && strings.Contains(needle, utf8Prefix(normCached, 128)) {
 			return true
 		}
 	}
@@ -748,10 +1108,8 @@ func markDraftSentInternal(p *Proxy, cascadeID string, payload []byte, extraScop
 			matched = true
 		} else if cid != "" && (strings.TrimSpace(d.Title) == cid || strings.Contains(d.WorkspaceURI, cid)) {
 			matched = true
-		} else if cachedUserText != "" {
-			if dt := strings.TrimSpace(d.Text); dt != "" && (dt == cachedUserText || strings.Contains(cachedUserText, utf8Prefix(dt, 128))) {
-				matched = true
-			}
+		} else if cachedUserText != "" && draftMatchesCachedUserText(d, cachedUserText) {
+			matched = true
 		}
 		if matched {
 			addKey(scopeKey)
@@ -802,6 +1160,213 @@ func markDraftSentInternal(p *Proxy, cascadeID string, payload []byte, extraScop
 	}
 }
 
+func collectActiveConvDraftsLocked() map[string]int64 {
+	var out map[string]int64
+	for scopeKey, d := range draftsStore {
+		if d == nil || d.Deleted {
+			continue
+		}
+		if !strings.HasPrefix(scopeKey, "conv:") || len(scopeKey) <= len("conv:") {
+			continue
+		}
+		cid := scopeKey[len("conv:"):]
+		if out == nil {
+			out = make(map[string]int64, 4)
+		}
+		out[cid] = d.UpdatedAtMs
+	}
+	return out
+}
+
+// snapshotActiveConvDrafts returns cid -> UpdatedAtMs for all active non-deleted conv:* drafts,
+// taking only draftsMu.RLock() on the steady-state hot path (0 allocations when none exist).
+func snapshotActiveConvDrafts() map[string]int64 {
+	wantPath := draftsFilePath()
+	draftsMu.RLock()
+	if draftsLoaded && draftsPath == wantPath {
+		out := collectActiveConvDraftsLocked()
+		draftsMu.RUnlock()
+		return out
+	}
+	draftsMu.RUnlock()
+
+	draftsMu.Lock()
+	ensureDraftsLoadedLocked()
+	out := collectActiveConvDraftsLocked()
+	draftsMu.Unlock()
+	return out
+}
+
+type draftReconcileCandidate struct {
+	cid            string
+	lastInputMs    int64
+	deletedCascade bool
+}
+
+type reconciledDraftItem struct {
+	tomb            *RoamingDraft
+	prevUpdatedAtMs int64
+	lastUserInputMs int64
+}
+
+func reconcileDraftsCore(p *Proxy, activeConv map[string]int64, lastInputMsByCID map[string]int64) int {
+	if len(activeConv) == 0 {
+		return 0
+	}
+	var candidates []draftReconcileCandidate
+	for cid, draftUpdatedAtMs := range activeConv {
+		deletedCascade := IsDeletedCascade(cid)
+		lastInputMs := lastInputMsByCID[cid]
+		staleByInput := lastInputMs > 0 && draftUpdatedAtMs > 0 && lastInputMs > draftUpdatedAtMs+draftUserInputReconcileGraceMs
+		if !deletedCascade && !staleByInput {
+			continue
+		}
+		candidates = append(candidates, draftReconcileCandidate{
+			cid:            cid,
+			lastInputMs:    lastInputMs,
+			deletedCascade: deletedCascade,
+		})
+	}
+	if len(candidates) == 0 {
+		return 0
+	}
+	if len(candidates) > 1 {
+		sort.Slice(candidates, func(i, j int) bool {
+			return candidates[i].cid < candidates[j].cid
+		})
+	}
+
+	nowMs := time.Now().UnixMilli()
+	var (
+		reconciled             []reconciledDraftItem
+		sentAttachmentIDs      []string
+		clearedCandidateAttIDs []string
+		orphanAttachmentIDs    []string
+	)
+
+	draftsMu.Lock()
+	ensureDraftsLoadedLocked()
+	for _, cand := range candidates {
+		scopeKey := "conv:" + cand.cid
+		existing := draftsStore[scopeKey]
+		if existing == nil || existing.Deleted {
+			continue
+		}
+		reason := ""
+		if cand.deletedCascade {
+			reason = "cleared"
+		} else if cand.lastInputMs > 0 && existing.UpdatedAtMs > 0 && cand.lastInputMs > existing.UpdatedAtMs+draftUserInputReconcileGraceMs {
+			reason = "sent"
+		} else {
+			continue
+		}
+
+		prevAttIDs := attachmentIDsFromDraft(existing)
+		if reason == "sent" {
+			sentAttachmentIDs = append(sentAttachmentIDs, prevAttIDs...)
+		} else {
+			appendDraftHistoryLocked(existing, "cleared", "Gateway")
+			clearedCandidateAttIDs = append(clearedCandidateAttIDs, prevAttIDs...)
+		}
+
+		prevUpdatedAtMs := existing.UpdatedAtMs
+		nextRev := existing.Rev + 1
+		draftsGlobalRev++
+		tomb := &RoamingDraft{
+			ScopeKey:             scopeKey,
+			Rev:                  nextRev,
+			GlobalRev:            draftsGlobalRev,
+			Text:                 "",
+			TextHash:             hashDraftText(""),
+			UpdatedAtMs:          nowMs,
+			UpdatedByDeviceID:    "gateway",
+			UpdatedByDeviceLabel: "Gateway",
+			Deleted:              true,
+			DeletedReason:        reason,
+		}
+		draftsStore[scopeKey] = tomb
+		reconciled = append(reconciled, reconciledDraftItem{
+			tomb:            cloneDraft(tomb),
+			prevUpdatedAtMs: prevUpdatedAtMs,
+			lastUserInputMs: cand.lastInputMs,
+		})
+	}
+	if len(clearedCandidateAttIDs) > 0 {
+		orphanAttachmentIDs = collectUnreferencedAttachmentIDsLocked(clearedCandidateAttIDs)
+	}
+	if len(reconciled) > 0 {
+		if err := persistDraftsLocked(); err != nil {
+			slog.Warn("[Drafts] failed to persist reconciled drafts", "err", err)
+		}
+	}
+	draftsMu.Unlock()
+
+	if len(sentAttachmentIDs) > 0 {
+		MarkAttachmentsSent(sentAttachmentIDs)
+	}
+	if len(orphanAttachmentIDs) > 0 {
+		MarkAttachmentsOrphaned(orphanAttachmentIDs, time.Now())
+	}
+	for _, item := range reconciled {
+		slog.Info("[Drafts] reconciled stale draft",
+			"scope", item.tomb.ScopeKey,
+			"reason", item.tomb.DeletedReason,
+			"draftUpdatedAtMs", item.prevUpdatedAtMs,
+			"lastUserInputMs", item.lastUserInputMs,
+			"rev", item.tomb.Rev,
+			"globalRev", item.tomb.GlobalRev,
+		)
+		emitDraftChange(p, item.tomb)
+	}
+	return len(reconciled)
+}
+
+// ReconcileDraftsWithSummaries reconciles active conv:* drafts against authoritative upstream
+// lastUserInputTime values (from GetAllCascadeTrajectories) and deleted cascade tombstones.
+// It strictly ignores lastModifiedTime and completedTime so next-turn drafts written while an
+// agent is running or completing are never touched.
+func (p *Proxy) ReconcileDraftsWithSummaries(summaries map[string]map[string]interface{}) int {
+	activeConv := snapshotActiveConvDrafts()
+	if len(activeConv) == 0 {
+		return 0
+	}
+	var lastInputMsByCID map[string]int64
+	if len(summaries) > 0 {
+		for cid := range activeConv {
+			s := summaries[cid]
+			if s == nil {
+				continue
+			}
+			rawInput, _ := s["lastUserInputTime"].(string)
+			if strings.TrimSpace(rawInput) == "" {
+				continue
+			}
+			if parsed, err := parseTime(rawInput); err == nil && !parsed.IsZero() {
+				if lastInputMsByCID == nil {
+					lastInputMsByCID = make(map[string]int64, len(activeConv))
+				}
+				lastInputMsByCID[cid] = parsed.UnixMilli()
+			}
+		}
+	}
+	return reconcileDraftsCore(p, activeConv, lastInputMsByCID)
+}
+
+// reconcileDraftsFromTaskTimings reconciles active conv:* drafts against in-memory taskTimingRecords
+// before serving GET /gateway/drafts (or /api/v1/drafts), without ever nesting draftsMu and taskTimingMu.
+func (p *Proxy) reconcileDraftsFromTaskTimings() int {
+	activeConv := snapshotActiveConvDrafts()
+	if len(activeConv) == 0 {
+		return 0
+	}
+	cids := make([]string, 0, len(activeConv))
+	for cid := range activeConv {
+		cids = append(cids, cid)
+	}
+	lastInputMsByCID := snapshotLastUserInputMs(cids)
+	return reconcileDraftsCore(p, activeConv, lastInputMsByCID)
+}
+
 // HandleDrafts serves GET, PUT, POST, and DELETE /gateway/drafts.
 func (p *Proxy) HandleDrafts(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -830,6 +1395,8 @@ func (p *Proxy) handleDraftsGet(w http.ResponseWriter, r *http.Request) {
 			hasSinceRev = true
 		}
 	}
+
+	p.reconcileDraftsFromTaskTimings()
 
 	draftsMu.Lock()
 	ensureDraftsLoadedLocked()
@@ -921,6 +1488,7 @@ func (p *Proxy) handleDraftsPut(w http.ResponseWriter, r *http.Request) {
 		snap := cloneDraft(existing)
 		gRev := draftsGlobalRev
 		draftsMu.Unlock()
+		slog.Info("[Drafts] superseded_by_sent", "scope", scopeKey, "baseRev", req.BaseRev, "serverRev", snap.Rev, "device", deviceLabel, "textLen", len(req.Text), "atts", len(cleanAtts))
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1277,6 +1845,20 @@ func (p *Proxy) handleDraftsDelete(w http.ResponseWriter, r *http.Request) {
 			"error":       "draft_conflict",
 			"globalRev":   gRev,
 			"serverDraft": snap,
+		})
+		return
+	}
+
+	if reason == "sent" && existing != nil && existing.Deleted && existing.DeletedReason == "sent" {
+		snap := cloneDraft(existing)
+		gRev := draftsGlobalRev
+		draftsMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":    "ok",
+			"globalRev": gRev,
+			"draft":     snap,
 		})
 		return
 	}

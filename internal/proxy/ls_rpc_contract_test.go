@@ -28,9 +28,10 @@ var nonLSServiceNames = map[string]bool{
 }
 
 var (
-	reLSService = regexp.MustCompile(`LanguageServerService/([A-Za-z]+)`)
-	reJSRPC     = regexp.MustCompile(`rpc\("([A-Za-z]+)"`)
-	reGoPath    = regexp.MustCompile(`"/([A-Z][A-Za-z]+)"`)
+	reLSService  = regexp.MustCompile(`LanguageServerService/([A-Za-z]+)`)
+	reUpstreamLS = regexp.MustCompile(`upstreamLSURL\([^,]+,\s*"([A-Za-z]+)"`)
+	reJSRPC      = regexp.MustCompile(`rpc\("([A-Za-z]+)"`)
+	reGoPath     = regexp.MustCompile(`"/([A-Z][A-Za-z]+)"`)
 )
 
 func loadRPCBaseline(t *testing.T) map[string]bool {
@@ -96,7 +97,7 @@ func collectReferencedRPCs(t *testing.T) map[string][]string {
 			src := string(b)
 			res := []*regexp.Regexp{reLSService, reJSRPC}
 			if filepath.Ext(p) == ".go" {
-				res = append(res, reGoPath)
+				res = append(res, reUpstreamLS, reGoPath)
 			}
 			for _, re := range res {
 				for _, m := range re.FindAllStringSubmatch(src, -1) {

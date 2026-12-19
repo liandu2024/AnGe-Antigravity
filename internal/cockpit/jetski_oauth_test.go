@@ -263,7 +263,7 @@ func TestWriteJetskiOAuthFileSyncsAntigravityDirsAndDedupesSymlinks(t *testing.T
 }
 
 func TestInvalidateLanguageServerCache(t *testing.T) {
-	cacheFoundLS(45678, "old-csrf")
+	cacheFoundLS("http", 45678, "old-csrf")
 	lsLookupMu.Lock()
 	lastLSFailScan = time.Now()
 	lsLookupMu.Unlock()
@@ -272,8 +272,8 @@ func TestInvalidateLanguageServerCache(t *testing.T) {
 
 	lsLookupMu.Lock()
 	defer lsLookupMu.Unlock()
-	if cachedLSPort != 0 || cachedLSCSRF != "" || !cachedLSUntil.IsZero() || !lastLSFailScan.IsZero() {
-		t.Fatalf("expected LS cache cleared, got port=%d csrf=%q until=%v fail=%v", cachedLSPort, cachedLSCSRF, cachedLSUntil, lastLSFailScan)
+	if cachedLSScheme != "" || cachedLSPort != 0 || cachedLSCSRF != "" || !cachedLSUntil.IsZero() || !lastLSFailScan.IsZero() {
+		t.Fatalf("expected LS cache cleared, got scheme=%q port=%d csrf=%q until=%v fail=%v", cachedLSScheme, cachedLSPort, cachedLSCSRF, cachedLSUntil, lastLSFailScan)
 	}
 }
 

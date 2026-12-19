@@ -124,13 +124,15 @@ type Proxy struct {
 	longClient   *http.Client // 60s timeout, for large data transfers
 	streamClient *http.Client // 0 timeout, for long-lived ConnectRPC streaming subscriptions
 
-	mu                 sync.RWMutex
-	activeProxy        *httputil.ReverseProxy
-	activePort         int
-	activeToken        string
-	lastConnectedPID   int
-	lastConnectedPort  int
-	lastConnectedToken string
+	mu                  sync.RWMutex
+	activeProxy         *httputil.ReverseProxy
+	activePort          int
+	activeScheme        string
+	activeToken         string
+	lastConnectedPID    int
+	lastConnectedPort   int
+	lastConnectedScheme string
+	lastConnectedToken  string
 	modelsWarmCancel   context.CancelFunc
 	notifier           NotificationSink
 	gatewayID       string
@@ -318,6 +320,42 @@ func (p *Proxy) ActiveUpstream() (int, string) {
 	return p.activePort, p.activeToken
 }
 
+// ActiveUpstreamScheme returns the HTTP transport scheme ("https" or "http") of the active upstream.
+// Defaults to "https" when unset (backward compatible with legacy tests and Antigravity <= 2.41).
+func (p *Proxy) ActiveUpstreamScheme() string {
+	if p == nil {
+		return "https"
+	}
+	p.mu.RLock()
+	scheme := p.activeScheme
+	p.mu.RUnlock()
+	if strings.EqualFold(strings.TrimSpace(scheme), "http") {
+		return "http"
+	}
+	return "https"
+}
+
+// UpstreamBaseURL returns the loopback base URL (http:// or https://) for the given upstream port.
+func (p *Proxy) UpstreamBaseURL(port int) string {
+	return fmt.Sprintf("%s://127.0.0.1:%d", p.ActiveUpstreamScheme(), port)
+}
+
+func (p *Proxy) upstreamURL(port int, path string) string {
+	return fmt.Sprintf("%s://127.0.0.1:%d%s", p.ActiveUpstreamScheme(), port, path)
+}
+
+func (p *Proxy) upstreamLSURL(port int, method string) string {
+	return fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/%s", p.ActiveUpstreamScheme(), port, method)
+}
+
+func (p *Proxy) upstreamWSURL(port int, path string) string {
+	wsScheme := "wss"
+	if p.ActiveUpstreamScheme() == "http" {
+		wsScheme = "ws"
+	}
+	return fmt.Sprintf("%s://127.0.0.1:%d%s", wsScheme, port, path)
+}
+
 // IsActiveUpstream reports whether (port, token) still matches the currently connected upstream.
 func (p *Proxy) IsActiveUpstream(port int, token string) bool {
 	if port <= 0 {
@@ -471,10 +509,16 @@ func (p *Proxy) triggerBackgroundRescan() {
 	}()
 }
 
-// SetTestUpstream configures active port and token for testing.
+// SetTestUpstream configures active port and token for testing (HTTPS by default).
 func (p *Proxy) SetTestUpstream(port int, token string) {
+	p.SetTestUpstreamWithScheme(port, token, "https")
+}
+
+// SetTestUpstreamWithScheme configures active port, token, and scheme ("https" or "http") for testing.
+func (p *Proxy) SetTestUpstreamWithScheme(port int, token, scheme string) {
 	p.updateUpstream(inspector.InstanceInfo{
 		Port:      port,
+		Scheme:    scheme,
 		CSRFToken: token,
 		IsHealthy: true,
 	})
@@ -502,7 +546,7 @@ func (p *Proxy) GetActiveUserStatus() (email string, name string, err error) {
 	}
 	p.userStatusMu.RUnlock()
 
-	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetUserStatus", port)
+	url := p.upstreamLSURL(port, "GetUserStatus")
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		return "", "", err
@@ -861,6 +905,7 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 		p.modelsWarmCancel = nil
 		p.activeProxy = nil
 		p.activePort = 0
+		p.activeScheme = ""
 		p.activeToken = ""
 		p.mu.Unlock()
 		if prevWarmCancel != nil {
@@ -880,9 +925,11 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	}
 	p.invalidateDesktopRemoteUpdateCache()
 
+	scheme := info.UpstreamScheme()
+
 	p.mu.Lock()
 
-	targetURL, _ := url.Parse(fmt.Sprintf("https://127.0.0.1:%d", info.Port))
+	targetURL, _ := url.Parse(fmt.Sprintf("%s://127.0.0.1:%d", scheme, info.Port))
 	rp := httputil.NewSingleHostReverseProxy(targetURL)
 	rp.Transport = p.transport
 	rp.FlushInterval = -1 // Flush immediately to deliver streaming responses without buffering
@@ -956,18 +1003,21 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 		return nil
 	}
 
-	prevPort, prevToken := p.activePort, p.activeToken
+	prevPort, prevScheme, prevToken := p.activePort, p.activeScheme, p.activeToken
 	sameProcessInstance := p.lastConnectedPort == port &&
+		p.lastConnectedScheme == scheme &&
 		p.lastConnectedToken == token &&
 		(info.PID == 0 || p.lastConnectedPID == 0 || p.lastConnectedPID == info.PID)
-	upstreamSwitched := prevPort != 0 && (prevPort != port || prevToken != token)
-	endpointChanged := prevPort != port || prevToken != token
+	upstreamSwitched := prevPort != 0 && (prevPort != port || prevScheme != scheme || prevToken != token)
+	endpointChanged := prevPort != port || prevScheme != scheme || prevToken != token
 
 	p.activeProxy = rp
 	p.activePort = port
+	p.activeScheme = scheme
 	p.activeToken = token
 	p.lastConnectedPID = info.PID
 	p.lastConnectedPort = port
+	p.lastConnectedScheme = scheme
 	p.lastConnectedToken = token
 	var (
 		prevWarmCancel context.CancelFunc

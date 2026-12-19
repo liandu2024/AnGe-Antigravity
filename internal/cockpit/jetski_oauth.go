@@ -682,11 +682,33 @@ var liveUserHTTPClient = &http.Client{
 }
 
 func liveUserEmail() (string, error) {
-	port, csrf, err := lookupLanguageServer()
+	scheme, port, csrf, err := lookupLanguageServer()
 	if err != nil {
 		return "", err
 	}
-	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetUserStatus", port)
+	schemes := []string{scheme}
+	if scheme == "" {
+		schemes = []string{"https", "http"}
+	}
+	var lastErr error
+	for _, s := range schemes {
+		email, err := liveUserEmailWithScheme(s, port, csrf)
+		if err == nil {
+			if scheme == "" {
+				cacheFoundLS(s, port, csrf)
+			}
+			return email, nil
+		}
+		lastErr = err
+	}
+	return "", lastErr
+}
+
+func liveUserEmailWithScheme(scheme string, port int, csrf string) (string, error) {
+	if scheme != "http" {
+		scheme = "https"
+	}
+	url := fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetUserStatus", scheme, port)
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		return "", err
@@ -717,15 +739,17 @@ func liveUserEmail() (string, error) {
 }
 
 var (
-	lsLookupMu      sync.Mutex
-	cachedLSPort    int
-	cachedLSCSRF    string
-	cachedLSUntil   time.Time
-	lastLSFailScan  time.Time
+	lsLookupMu     sync.Mutex
+	cachedLSScheme string
+	cachedLSPort   int
+	cachedLSCSRF   string
+	cachedLSUntil  time.Time
+	lastLSFailScan time.Time
 )
 
-func cacheFoundLS(port int, csrf string) {
+func cacheFoundLS(scheme string, port int, csrf string) {
 	lsLookupMu.Lock()
+	cachedLSScheme = scheme
 	cachedLSPort = port
 	cachedLSCSRF = csrf
 	cachedLSUntil = time.Now().Add(5 * time.Second)
@@ -735,6 +759,7 @@ func cacheFoundLS(port int, csrf string) {
 
 func invalidateLanguageServerCache() {
 	lsLookupMu.Lock()
+	cachedLSScheme = ""
 	cachedLSPort = 0
 	cachedLSCSRF = ""
 	cachedLSUntil = time.Time{}
@@ -742,38 +767,40 @@ func invalidateLanguageServerCache() {
 	lsLookupMu.Unlock()
 }
 
-func lookupLanguageServer() (int, string, error) {
+func lookupLanguageServer() (string, int, string, error) {
 	// Fast path 1: check daemon discovery files across ~/.gemini/antigravity/daemon and
 	// ~/.gemini/antigravity-cli/daemon (filtered by process exclusion rules & prioritized).
 	for _, cand := range inspector.DiscoverDaemonCandidates() {
-		if IsCockpitListening(cand.HTTPSPort, 300*time.Millisecond) {
-			cacheFoundLS(cand.HTTPSPort, cand.CSRFToken)
-			return cand.HTTPSPort, cand.CSRFToken, nil
+		for _, ep := range cand.Endpoints() {
+			if IsCockpitListening(ep.Port, 300*time.Millisecond) {
+				cacheFoundLS(ep.Scheme, ep.Port, cand.CSRFToken)
+				return ep.Scheme, ep.Port, cand.CSRFToken, nil
+			}
 		}
 	}
 
 	// Fast path 2: short TTL positive cache & 1.5s negative backoff to prevent 400ms ps+lsof storms
 	now := time.Now()
 	lsLookupMu.Lock()
-	cPort, cCSRF, cUntil, failAt := cachedLSPort, cachedLSCSRF, cachedLSUntil, lastLSFailScan
+	cScheme, cPort, cCSRF, cUntil, failAt := cachedLSScheme, cachedLSPort, cachedLSCSRF, cachedLSUntil, lastLSFailScan
 	lsLookupMu.Unlock()
 
 	if cPort > 0 && now.Before(cUntil) && IsCockpitListening(cPort, 200*time.Millisecond) {
-		return cPort, cCSRF, nil
+		return cScheme, cPort, cCSRF, nil
 	}
 	if !failAt.IsZero() && now.Sub(failAt) < 1500*time.Millisecond {
-		return 0, "", fmt.Errorf("language_server scan backed off")
+		return "", 0, "", fmt.Errorf("language_server scan backed off")
 	}
 
 	if runtime.GOOS == "windows" {
 		psScript := `Get-CimInstance Win32_Process | Where-Object { $_.Name -like '*language_server*' -or $_.Name -eq 'agy.exe' -or $_.Name -eq 'antigravity-cli.exe' } | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress`
 		out, err := runCmdTimeout(5*time.Second, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psScript)
 		if err != nil {
-			return 0, "", err
+			return "", 0, "", err
 		}
 		trimmed := strings.TrimSpace(string(out))
 		if trimmed == "" || trimmed == "null" {
-			return 0, "", fmt.Errorf("language_server not found")
+			return "", 0, "", fmt.Errorf("language_server not found")
 		}
 		type winProc struct {
 			ProcessID   int    `json:"ProcessId"`
@@ -806,11 +833,11 @@ func lookupLanguageServer() (int, string, error) {
 			}
 		}
 		if pid == 0 {
-			return 0, "", fmt.Errorf("language_server not found")
+			return "", 0, "", fmt.Errorf("language_server not found")
 		}
 		netstatOut, err := runCmdTimeout(5*time.Second, "netstat", "-ano", "-p", "tcp")
 		if err != nil {
-			return 0, "", err
+			return "", 0, "", err
 		}
 		pidStr := strconv.Itoa(pid)
 		for _, rawLine := range bytes.Split(netstatOut, []byte("\n")) {
@@ -823,8 +850,8 @@ func lookupLanguageServer() (int, string, error) {
 				localAddr := fields[1]
 				if idx := strings.LastIndex(localAddr, ":"); idx != -1 {
 					if p, convErr := strconv.Atoi(localAddr[idx+1:]); convErr == nil && p > 0 {
-						cacheFoundLS(p, csrf)
-						return p, csrf, nil
+						cacheFoundLS("", p, csrf)
+						return "", p, csrf, nil
 					}
 				}
 			}
@@ -832,7 +859,7 @@ func lookupLanguageServer() (int, string, error) {
 		lsLookupMu.Lock()
 		lastLSFailScan = time.Now()
 		lsLookupMu.Unlock()
-		return 0, "", fmt.Errorf("language_server has no listen port")
+		return "", 0, "", fmt.Errorf("language_server has no listen port")
 	}
 
 	out, err := runCmdTimeout(5*time.Second, "ps", "-axo", "pid=,command=")
@@ -840,7 +867,7 @@ func lookupLanguageServer() (int, string, error) {
 		lsLookupMu.Lock()
 		lastLSFailScan = time.Now()
 		lsLookupMu.Unlock()
-		return 0, "", err
+		return "", 0, "", err
 	}
 	var bestPID, bestPriority int
 	var csrf string
@@ -875,7 +902,7 @@ func lookupLanguageServer() (int, string, error) {
 		lsLookupMu.Lock()
 		lastLSFailScan = time.Now()
 		lsLookupMu.Unlock()
-		return 0, "", fmt.Errorf("language_server not found")
+		return "", 0, "", fmt.Errorf("language_server not found")
 	}
 	pid := strconv.Itoa(bestPID)
 	var ports []int
@@ -935,10 +962,10 @@ func lookupLanguageServer() (int, string, error) {
 		lastLSFailScan = time.Now()
 		lsLookupMu.Unlock()
 		if lsofErr != nil {
-			return 0, "", fmt.Errorf("lsof language_server: %w", lsofErr)
+			return "", 0, "", fmt.Errorf("lsof language_server: %w", lsofErr)
 		}
-		return 0, "", fmt.Errorf("language_server has no listen port")
+		return "", 0, "", fmt.Errorf("language_server has no listen port")
 	}
-	cacheFoundLS(ports[0], csrf)
-	return ports[0], csrf, nil
+	cacheFoundLS("", ports[0], csrf)
+	return "", ports[0], csrf, nil
 }

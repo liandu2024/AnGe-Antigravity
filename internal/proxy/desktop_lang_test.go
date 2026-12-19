@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -489,8 +490,8 @@ func TestDesktopAIAssistScriptContracts(t *testing.T) {
 		"const IS_TR = UI_LANG === \"tr\"",
 		"mgy-ai-builtin-notice",
 		"GetModelResponse",
-		// Expanded sidebar quota rows use fixed 4-column grid so bars/pct/countdown align vertically
-		"grid-template-columns: 3.3em minmax(48px, 1fr) 2.8em 4.1em;",
+		// Expanded sidebar quota rows use aligned 4-column grid with non-truncating countdown column
+		"grid-template-columns: 3.1em minmax(28px, 1fr) 2.8em minmax(5.0em, max-content);",
 		"text-align: right;",
 		// Sidebar quota card defaults to collapsed compact summary unless explicitly expanded ("0")
 		`localStorage.getItem(QUOTA_COLLAPSE_KEY) !== "0"`,
@@ -945,5 +946,143 @@ process.stdout.write("OK");
 `
 	if out, err := exec.Command(nodeBin, "-e", guardScript).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
 		t.Fatalf("enforceSinglePlayOnMediaEl Node verification failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestDesktopI18nCatalogStaticPathAndProxy(t *testing.T) {
+	ClearDesktopStaticCache()
+	t.Cleanup(ClearDesktopStaticCache)
+
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/i18n/en.json", true},
+		{"/i18n/zh-CN.json", true},
+		{"/i18n/zh-TW.json", true},
+		{"/i18n/ja.json", true},
+		{"/i18n/tr.json", true},
+		{"/i18n/en-XA.json", true},
+		{"/i18n/", false},
+		{"/i18n/.json", false},
+		{"/i18n/en.js", false},
+		{"/i18n/zh_CN.json", false},
+		{"/i18n/sub/en.json", false},
+		{"/i18n/../main.js", false},
+	} {
+		if got := IsDesktopStaticPath(tc.path); got != tc.want {
+			t.Errorf("IsDesktopStaticPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/i18n/zh-CN.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"707767197206337651":{"message":"新建对话"},"2096247590136943930":{"message":"设置"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	p := &Proxy{}
+	p.mediumClient = upstream.Client()
+	p.mu.Lock()
+	p.activePort = upstream.Listener.Addr().(*net.TCPAddr).Port
+	p.activeToken = "tok-i18n"
+	p.mu.Unlock()
+
+	req := httptest.NewRequest(http.MethodGet, "/i18n/zh-CN.json?v=2247c7df-test", nil)
+	rec := httptest.NewRecorder()
+	p.HandleDesktopStatic(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(strings.ToLower(rec.Header().Get("Content-Type")), "application/json") {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) Content-Type = %q, want application/json", rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Body.String(), `"新建对话"`) {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) unexpected body: %s", rec.Body.String())
+	}
+
+	// Invalid /i18n/ paths must never reach upstream and must return 404.
+	badReq := httptest.NewRequest(http.MethodGet, "/i18n/not-json.txt", nil)
+	badRec := httptest.NewRecorder()
+	p.HandleDesktopStatic(badRec, badReq)
+	if badRec.Code != http.StatusNotFound {
+		t.Fatalf("HandleDesktopStatic(/i18n/not-json.txt) status = %d, want 404", badRec.Code)
+	}
+}
+
+func TestHandleDesktopIndex_VersionedAssetsLocaleAndOfficialLabels(t *testing.T) {
+	ClearDesktopStaticCache()
+	t.Cleanup(ClearDesktopStaticCache)
+
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head>` +
+			`<script>window.__APP_CONFIG__ = {"productName":"antigravity","csrfToken":"old","appVersion":"2.41.1","releaseChannel":"stable","devMode":false};</script>` +
+			`<link rel="stylesheet" href="/jetbox.css?v=4374f81b" />` +
+			`<link rel="stylesheet" href="/compiled_tailwind.css?v=ad35c2ed" />` +
+			`</head><body><div id="root"></div>` +
+			`<script defer src="/prism_bundle.js?v=87de4f69"></script>` +
+			`<script src="/main.js?v=2247c7df"></script>` +
+			`</body></html>`))
+	}))
+	defer upstream.Close()
+
+	p := &Proxy{}
+	p.shortClient = upstream.Client()
+	p.mu.Lock()
+	p.activePort = upstream.Listener.Addr().(*net.TCPAddr).Port
+	p.activeToken = "tok-241"
+	p.mu.Unlock()
+
+	for _, tc := range []struct {
+		lang       string
+		wantLocale string
+	}{
+		{i18n.LangZh, "zh-CN"},
+		{i18n.LangZhHant, "zh-TW"},
+		{i18n.LangJa, "ja"},
+		{i18n.LangTr, "tr"},
+		{i18n.LangEn, "en"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/?lang="+tc.lang, nil)
+		rec := httptest.NewRecorder()
+		p.HandleDesktopIndex(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HandleDesktopIndex(%s) status=%d", tc.lang, rec.Code)
+		}
+		html := rec.Body.String()
+		wantLocaleJSON := fmt.Sprintf(`"locale":%q`, tc.wantLocale)
+		if !strings.Contains(html, wantLocaleJSON) {
+			t.Fatalf("HandleDesktopIndex(%s) missing %s in __APP_CONFIG__", tc.lang, wantLocaleJSON)
+		}
+		wantMainSrc := fmt.Sprintf(`src="/main.js?v=2247c7df-%s&lang=%s"`, desktopAssetVersion, tc.lang)
+		if !strings.Contains(html, wantMainSrc) {
+			t.Fatalf("HandleDesktopIndex(%s) expected rewritten versioned main.js %q", tc.lang, wantMainSrc)
+		}
+		for _, wantAsset := range []string{
+			fmt.Sprintf(`src="/prism_bundle.js?v=87de4f69-%s"`, desktopAssetVersion),
+			fmt.Sprintf(`href="/jetbox.css?v=4374f81b-%s"`, desktopAssetVersion),
+			fmt.Sprintf(`href="/compiled_tailwind.css?v=ad35c2ed-%s"`, desktopAssetVersion),
+		} {
+			if !strings.Contains(html, wantAsset) {
+				t.Fatalf("HandleDesktopIndex(%s) expected rewritten versioned asset %q", tc.lang, wantAsset)
+			}
+		}
+	}
+
+	// Verify official Antigravity 2.41.1 localized labels match sidebar & lang-switcher regexes.
+	langJS := desktopLangSwitcherJS(i18n.LangZh, i18n.LangZh)
+	if !strings.Contains(langJS, `设置|`) && !strings.Contains(langJS, `|设置`) {
+		t.Fatalf("desktopLangSwitcherJS settingsRe must match official zh-CN Settings label '设置'")
+	}
+	tasksJS := desktopTasksTabJS(i18n.LangZh)
+	for _, wantTok := range []string{"新建对话", "发起新对话", "插件", "对话", "设置", "搜索对话", "显示\\/隐藏边栏", "Otomasyonlar", "Projeler"} {
+		if !strings.Contains(tasksJS, wantTok) {
+			t.Fatalf("desktopTasksTabJS missing official 2.41.1 label token %q", wantTok)
+		}
 	}
 }

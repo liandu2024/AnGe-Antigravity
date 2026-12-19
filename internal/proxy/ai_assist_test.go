@@ -2270,3 +2270,121 @@ func TestAIAssistEngineProfiles_LegacyDiskUpgradeBackfill(t *testing.T) {
 		t.Fatalf("expected legacy slot profile backfilled and preserved, got %+v", got)
 	}
 }
+
+func TestTitleTranslator_AutoTargetRespectsAppLanguageAndGuardsFallback(t *testing.T) {
+	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	ResetUIPreferencesCache()
+	t.Cleanup(ResetUIPreferencesCache)
+
+	oldDebounce := titleTranslateDebounce
+	titleTranslateDebounce = 15 * time.Millisecond
+	t.Cleanup(func() { titleTranslateDebounce = oldDebounce })
+
+	prevNative := i18n.GetNativeLocale()
+	t.Cleanup(func() { i18n.SetNativeLocale(prevNative) })
+
+	// 1. When TitleTranslateLang is "" (auto) and host locale is unresolved fallback (simulated cold-start failure),
+	//    auto title translation MUST NOT overwrite Chinese titles into English!
+	p := NewProxy(inspector.NewInspector(time.Second))
+	enableRec := httptest.NewRecorder()
+	p.HandleAIAssistPrefs(enableRec, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/prefs",
+		strings.NewReader(`{"engineMode":"builtin","titleTranslateEnabled":true,"titleTranslateLang":""}`)))
+	if enableRec.Code != http.StatusOK {
+		t.Fatalf("enable prefs status = %d: %s", enableRec.Code, enableRec.Body.String())
+	}
+
+	var mu sync.Mutex
+	written := map[string]string{}
+	modelCalls := 0
+	p.titleWriteHook = func(ctx context.Context, cascadeID, title string) error {
+		mu.Lock()
+		written[cascadeID] = title
+		mu.Unlock()
+		return nil
+	}
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		mu.Lock()
+		modelCalls++
+		mu.Unlock()
+		return "Translated Title", nil
+	}
+
+	// Force unresolved fallback state via i18n helper.
+	i18n.SetNativeLocaleFallbackForTest(true)
+	t.Cleanup(func() { i18n.SetNativeLocaleFallbackForTest(false) })
+
+	futureStr := time.Now().Add(5 * time.Second).UTC().Format(time.RFC3339Nano)
+	p.MaybeAutoTranslateSummaries(map[string]map[string]interface{}{
+		"conv-zh-guard": {
+			"summary":          "故障转移嵌套节点切换问题",
+			"createdTime":      futureStr,
+			"lastModifiedTime": futureStr,
+		},
+	})
+	time.Sleep(60 * time.Millisecond)
+	mu.Lock()
+	if modelCalls != 0 || len(written) != 0 {
+		t.Fatalf("expected 0 reverse-translations under fallback locale, got calls=%d written=%+v", modelCalls, written)
+	}
+	mu.Unlock()
+
+	// 2. When TitleTranslateLang is "" (auto) and host locale is en-US, an explicit AppLanguage="zh-CN"
+	//    in UI preferences MUST drive auto title translation to zh-Hans (translating English -> Chinese, never Chinese -> English).
+	i18n.SetNativeLocaleFallbackForTest(false)
+	i18n.SetNativeLocale("en-US")
+	zhApp := "zh-CN"
+	if _, _, err := p.ApplyUIPreferencesPatch(UIPreferencesPatch{AppLanguage: &zhApp}); err != nil {
+		t.Fatalf("apply AppLanguage patch: %v", err)
+	}
+	doneCh := make(chan struct{}, 2)
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		mu.Lock()
+		modelCalls++
+		mu.Unlock()
+		defer func() {
+			select {
+			case doneCh <- struct{}{}:
+			default:
+			}
+		}()
+		return "故障转移嵌套节点切换问题", nil
+	}
+
+	p.MaybeAutoTranslateSummaries(map[string]map[string]interface{}{
+		"conv-zh-stay": {
+			"summary":          "云浏览器设计延续",
+			"createdTime":      futureStr,
+			"lastModifiedTime": futureStr,
+		},
+		"conv-en-to-zh": {
+			"summary":          "Failover Nested Node Switching Issue",
+			"createdTime":      futureStr,
+			"lastModifiedTime": futureStr,
+		},
+	})
+
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for auto title translation with AppLanguage=zh-CN")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		_, ok := written["conv-en-to-zh"]
+		mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if got := written["conv-en-to-zh"]; got != "故障转移嵌套节点切换问题" {
+		t.Fatalf("expected English title translated to zh-Hans, got %q (all=%+v)", got, written)
+	}
+	if _, touchedZh := written["conv-zh-stay"]; touchedZh {
+		t.Fatalf("expected Chinese title left untouched under AppLanguage=zh-CN, got %+v", written)
+	}
+	mu.Unlock()
+}

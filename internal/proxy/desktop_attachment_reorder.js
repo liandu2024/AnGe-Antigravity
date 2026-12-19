@@ -235,13 +235,19 @@
   let activeDrag = null; // { pointerId, mode, groupId, stripEl, origIdx, currentIdx, ghost, grabOffsetX, grabOffsetY, lastSwapAt, curX, curY }
   let suppressClickUntil = 0;
 
-  function clearPending() {
-    if (!pending) return;
+  function clearPending(keepTouchMove) {
+    if (!pending) {
+      if (!keepTouchMove && !activeDrag) unbindDragTouchMove();
+      return;
+    }
     if (pending.timer) clearTimeout(pending.timer);
     if (pending.info && pending.info.el && pending.info.el.classList) {
       pending.info.el.classList.remove("mgy-att-pressing");
     }
     pending = null;
+    if (!keepTouchMove && !activeDrag) {
+      unbindDragTouchMove();
+    }
   }
 
   function applyPlaceholder(items, idx) {
@@ -294,6 +300,33 @@
     drag.ghost.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
   }
 
+  let dragTouchMoveBound = false;
+
+  function onActiveDragTouchMove(ev) {
+    if (activeDrag) {
+      if (ev.cancelable !== false) ev.preventDefault();
+    } else if (!pending) {
+      unbindDragTouchMove();
+    }
+  }
+
+  // Bind non-passive touchmove only while touching an eligible attachment chip (pending or activeDrag)
+  // so normal scrolling outside attachment thumbnails stays 100% compositor-driven while iOS WKWebView
+  // still sees the listener before the long-press timer fires.
+  function bindDragTouchMove() {
+    if (dragTouchMoveBound) return;
+    dragTouchMoveBound = true;
+    document.addEventListener("touchmove", onActiveDragTouchMove, { passive: false, capture: true });
+  }
+
+  function unbindDragTouchMove() {
+    if (!dragTouchMoveBound) return;
+    dragTouchMoveBound = false;
+    if (typeof document.removeEventListener === "function") {
+      document.removeEventListener("touchmove", onActiveDragTouchMove, true);
+    }
+  }
+
   function startDragFromPending() {
     if (!pending) return;
     const { pointerId, curX, curY, info } = pending;
@@ -307,7 +340,7 @@
       clearPending();
       return;
     }
-    clearPending();
+    clearPending(true);
     ensureStyles();
 
     const rect = info.el.getBoundingClientRect();
@@ -340,6 +373,7 @@
       curY,
       lastSwapAt: 0
     };
+    bindDragTouchMove();
     updateGhostPosition(activeDrag);
 
     try {
@@ -385,9 +419,13 @@
   }
 
   function finishDrag(revert) {
-    if (!activeDrag) return;
+    if (!activeDrag) {
+      unbindDragTouchMove();
+      return;
+    }
     const drag = activeDrag;
     activeDrag = null;
+    unbindDragTouchMove();
     suppressClickUntil = Date.now() + 300;
 
     if (revert && drag.currentIdx !== drag.origIdx) {
@@ -462,6 +500,7 @@
       info,
       timer: setTimeout(startDragFromPending, LONG_PRESS_MS)
     };
+    bindDragTouchMove();
   }, true);
 
   window.addEventListener("pointermove", (ev) => {
@@ -510,6 +549,13 @@
   window.addEventListener("blur", () => {
     clearPending();
     if (activeDrag) finishDrag(false);
+    else unbindDragTouchMove();
+  });
+
+  window.addEventListener("pagehide", () => {
+    clearPending();
+    if (activeDrag) finishDrag(false);
+    else unbindDragTouchMove();
   });
 
   window.addEventListener("keydown", (ev) => {
@@ -519,13 +565,6 @@
       finishDrag(true);
     }
   }, true);
-
-  // Prevent touch scroll while actively dragging on mobile browsers
-  document.addEventListener("touchmove", (ev) => {
-    if (activeDrag) {
-      ev.preventDefault();
-    }
-  }, { passive: false, capture: true });
 
   // Suppress native HTML5 image dragstart & mobile long-press contextmenu on reorderable attachment chips
   document.addEventListener("dragstart", (ev) => {

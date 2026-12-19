@@ -1587,6 +1587,14 @@
   let scanScheduled = false;
   let scanTimer = null;
   let lastScanAt = 0;
+  let domScanGen = 0;
+
+  function yieldToMain() {
+    if (typeof window !== "undefined" && "scheduler" in window && window.scheduler && typeof window.scheduler.yield === "function") {
+      return window.scheduler.yield();
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
 
   function scheduleDomScan() {
     if (!isDomTranslationActive()) return;
@@ -1607,11 +1615,14 @@
     });
   }
 
-  function runDomScan() {
+  async function runDomScan() {
     if (!isDomTranslationActive()) return;
     if (document.visibilityState !== "visible") return;
     const lang = effectiveTargetLang();
     if (!lang) return;
+    const myGen = ++domScanGen;
+    const nowPerf = () => (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now();
+    const scanStart = nowPerf();
 
     const userRecentlyActive = (Date.now() - state.lastUserActivityAt) < 120000;
     const vh = window.innerHeight || document.documentElement.clientHeight || 900;
@@ -1796,18 +1807,41 @@
       }
     }
 
-    // Phase 2 (WRITE): apply cached translations & queue uncached strings without forcing intermediate layouts
+    // Phase 2 (WRITE): apply cached translations & queue uncached strings with 50ms total budget (Phase 1 + Phase 2) for INP responsiveness
+    let deadline = scanStart + 50;
+    const maybeYield = async () => {
+      if (nowPerf() < deadline) return true;
+      await yieldToMain();
+      if (myGen !== domScanGen || !isDomTranslationActive() || document.visibilityState !== "visible") {
+        return false;
+      }
+      deadline = nowPerf() + 50;
+      return true;
+    };
+
     for (let i = 0; i < proseBlockTasks.length; i++) {
       const task = proseBlockTasks[i];
+      if (!task[0] || !task[0].isConnected) continue;
       queueProseBlock(task[0], task[1], task[2]);
+      if (nowPerf() >= deadline) {
+        if (!(await maybeYield())) return;
+      }
     }
     for (let i = 0; i < inlineTasks.length; i++) {
       const task = inlineTasks[i];
+      if (!task[0] || !task[0].isConnected) continue;
       queueInlineTextNode(task[0], task[1], task[2]);
+      if (nowPerf() >= deadline) {
+        if (!(await maybeYield())) return;
+      }
     }
     for (let i = 0; i < thoughtTasks.length; i++) {
       const t = thoughtTasks[i];
+      if (!t[0] || !t[0].isConnected) continue;
       ensureThoughtUI(t[0], t[1], t[2]);
+      if (nowPerf() >= deadline) {
+        if (!(await maybeYield())) return;
+      }
     }
     if (state.prefs.slashCommandTranslateEnabled) {
       scanSlashCommandMenus(nearView);
@@ -4034,9 +4068,9 @@
       }
       .mgy-dock-qrow {
         display: grid;
-        grid-template-columns: 3.3em minmax(48px, 1fr) 2.8em 4.1em;
+        grid-template-columns: 3.1em minmax(28px, 1fr) 2.8em minmax(5.0em, max-content);
         align-items: center;
-        column-gap: 8px;
+        column-gap: 6px;
         width: 100%;
         font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
         line-height: 1.3;
@@ -4075,14 +4109,11 @@
         color: var(--mgy-dock-red);
       }
       .mgy-dock-qcd {
-        min-width: 0;
         text-align: right;
         font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
         color: var(--mgy-dock-ink-3);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
       }
       /* Native-weight Settings Center Row — matches Antigravity footer buttons seamlessly */
       #mgy-desktop-ai-btn {
@@ -6161,18 +6192,29 @@
       }
     }, { capture: true, passive: true });
     document.addEventListener("keydown", markActivity, { passive: true });
-    document.addEventListener("wheel", () => {
-      markActivity();
-      if (isDomTranslationActive() && !scrollScanTimer) {
-        scrollScanTimer = setTimeout(() => { scrollScanTimer = null; scheduleDomScan(); }, 280);
-      }
-    }, { passive: true });
-    document.addEventListener("scroll", () => {
-      markActivity();
-      if (isDomTranslationActive() && !scrollScanTimer) {
-        scrollScanTimer = setTimeout(() => { scrollScanTimer = null; scheduleDomScan(); }, 280);
-      }
-    }, { capture: true, passive: true });
+    document.addEventListener("wheel", markActivity, { passive: true });
+    // Defer expensive translation DOM scans until scrolling rests (`scrollend`),
+    // falling back to a trailing debounced `scroll` listener on engines without `scrollend` (Safari < 26.2).
+    const supportsScrollEnd = typeof window !== "undefined" && "onscrollend" in window;
+    if (supportsScrollEnd) {
+      document.addEventListener("scroll", markActivity, { capture: true, passive: true });
+      document.addEventListener("scrollend", () => {
+        markActivity();
+        if (isDomTranslationActive()) {
+          scheduleDomScan();
+        }
+      }, { capture: true, passive: true });
+    } else {
+      document.addEventListener("scroll", () => {
+        markActivity();
+        if (!isDomTranslationActive()) return;
+        if (scrollScanTimer) clearTimeout(scrollScanTimer);
+        scrollScanTimer = setTimeout(() => {
+          scrollScanTimer = null;
+          if (isDomTranslationActive()) scheduleDomScan();
+        }, 160);
+      }, { capture: true, passive: true });
+    }
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         markActivity();

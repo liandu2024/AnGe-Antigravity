@@ -139,3 +139,155 @@ console.log("ATT_REORDER_BEHAVIOR_OK");
 		t.Fatalf("unexpected node output: %s", string(out))
 	}
 }
+
+func TestDesktopAttachmentReorderDynamicTouchMoveLifecycle(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	harness := `
+const assert = require("assert");
+const docListeners = new Map();
+const winListeners = new Map();
+let activeNonPassiveTouchMoves = 0;
+
+function extractCapture(opts) {
+  return typeof opts === "boolean" ? opts : Boolean(opts && opts.capture);
+}
+function addL(map, type, fn, opts) {
+  if (!map.has(type)) map.set(type, []);
+  const cap = extractCapture(opts);
+  const passive = Boolean(opts && typeof opts === "object" && opts.passive === false) ? false : true;
+  map.get(type).push({ fn, cap, passive });
+  if (map === docListeners && type === "touchmove" && passive === false) {
+    activeNonPassiveTouchMoves++;
+  }
+}
+function removeL(map, type, fn, opts) {
+  const arr = map.get(type);
+  if (!arr) return;
+  const cap = extractCapture(opts);
+  const idx = arr.findIndex((x) => x.fn === fn && x.cap === cap);
+  if (idx >= 0) {
+    const [removed] = arr.splice(idx, 1);
+    if (map === docListeners && type === "touchmove" && removed.passive === false) {
+      activeNonPassiveTouchMoves--;
+    }
+  }
+}
+
+function makeEl(attrs) {
+  const map = new Map(Object.entries(attrs || {}));
+  const classes = new Set();
+  const el = {
+    nodeType: 1,
+    isConnected: true,
+    style: {},
+    parentNode: { removeChild() {} },
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      contains: (c) => classes.has(c)
+    },
+    getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+    setAttribute: (k, v) => map.set(k, String(v)),
+    removeAttribute: (k) => map.delete(k),
+    closest: (sel) => (sel.includes("data-mgy-att-group") && map.has("data-mgy-att-group") ? el : null),
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 60, height: 60, right: 70, bottom: 80 }),
+    cloneNode: () => makeEl(Object.fromEntries(map)),
+    remove: () => {}
+  };
+  return el;
+}
+
+const chip0 = makeEl({ "data-mgy-att-group": "g1", "data-mgy-att-idx": "0" });
+const chip1 = makeEl({ "data-mgy-att-group": "g1", "data-mgy-att-idx": "1" });
+const plainText = makeEl({ "data-testid": "chat-body" });
+const origSetTimeout = global.setTimeout;
+let scheduledLongPress = null;
+global.setTimeout = (fn, ms) => {
+  if (ms >= 200) {
+    scheduledLongPress = fn;
+    return 999;
+  }
+  return origSetTimeout(fn, ms);
+};
+global.clearTimeout = () => { scheduledLongPress = null; };
+global.requestAnimationFrame = (fn) => fn();
+global.CSS = { escape: (s) => String(s) };
+global.CustomEvent = function(type, init) { return { type, detail: init && init.detail }; };
+global.window = global;
+global.addEventListener = (t, fn, opts) => addL(winListeners, t, fn, opts);
+global.removeEventListener = (t, fn, opts) => removeL(winListeners, t, fn, opts);
+global.dispatchEvent = () => {};
+global.matchMedia = () => ({ matches: true });
+global.document = {
+  documentElement: { classList: { add() {}, remove() {} }, appendChild() {} },
+  head: { appendChild() {} },
+  body: { appendChild() {} },
+  getElementById: () => null,
+  createElement: () => ({ id: "", textContent: "" }),
+  querySelectorAll: (sel) => (sel.includes('data-mgy-att-group="g1"') ? [chip0, chip1] : []),
+  querySelector: () => null,
+  addEventListener: (t, fn, opts) => addL(docListeners, t, fn, opts),
+  removeEventListener: (t, fn, opts) => removeL(docListeners, t, fn, opts)
+};
+` + desktopAttachmentReorderScriptRaw + `
+
+window.__MGY_ATT_REORDER_TEST_API__.registerGroup("g1", [{ id: "a" }, { id: "b" }], () => {});
+
+// 1. Idle boot and non-chip touches must have ZERO non-passive touchmove listeners
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "idle state must not attach non-passive touchmove listener");
+const downHandlers = docListeners.get("pointerdown") || [];
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "touch", pointerId: 1, clientX: 5, clientY: 5, target: plainText }));
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "non-chip touch must not attach touchmove listener");
+
+// 2. Pressing a chip attaches non-passive touchmove early (before long-press timer for iOS WKWebView),
+//    does NOT preventDefault during pending, and detaches if user scrolls away (> MOVE_CANCEL_PX)
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "touch", pointerId: 6, clientX: 25, clientY: 35, target: chip0 }));
+assert.strictEqual(activeNonPassiveTouchMoves, 1, "pending chip press must bind 1 non-passive touchmove");
+let preventedDuringPending = false;
+(docListeners.get("touchmove") || []).forEach((h) => h.fn({ cancelable: true, preventDefault() { preventedDuringPending = true; } }));
+assert.strictEqual(preventedDuringPending, false, "pending touchmove must NOT preventDefault before drag activates");
+(winListeners.get("pointermove") || []).forEach((h) => h.fn({ pointerId: 6, clientX: 25, clientY: 80 }));
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "cancelling pending press via scroll movement must detach touchmove (capture-strict)");
+
+// 3. Long-press into activeDrag keeps 1 listener, prevents default only when cancelable !== false
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "touch", pointerId: 7, clientX: 25, clientY: 35, target: chip0 }));
+assert.ok(typeof scheduledLongPress === "function", "long-press timer scheduled");
+scheduledLongPress();
+assert.strictEqual(activeNonPassiveTouchMoves, 1, "active drag must keep exactly 1 non-passive touchmove listener");
+
+let prevented = false;
+(docListeners.get("touchmove") || []).forEach((h) => h.fn({ cancelable: true, preventDefault() { prevented = true; } }));
+assert.strictEqual(prevented, true, "active drag cancelable touchmove must call preventDefault");
+
+let preventedNonCancelable = false;
+(docListeners.get("touchmove") || []).forEach((h) => h.fn({ cancelable: false, preventDefault() { preventedNonCancelable = true; } }));
+assert.strictEqual(preventedNonCancelable, false, "non-cancelable touchmove must NOT call preventDefault");
+
+// 4. pointerup finishes drag and detaches non-passive touchmove back to 0 (capture-strict)
+(winListeners.get("pointerup") || []).forEach((h) => h.fn({ pointerId: 7 }));
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "pointerup must detach non-passive touchmove listener");
+
+// 5. pagehide exit path also detaches cleanly
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "touch", pointerId: 8, clientX: 25, clientY: 35, target: chip0 }));
+scheduledLongPress();
+assert.strictEqual(activeNonPassiveTouchMoves, 1);
+(winListeners.get("pagehide") || []).forEach((h) => h.fn({}));
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "pagehide must detach non-passive touchmove listener");
+
+process.stdout.write("OK");
+process.exit(0);
+`
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("dynamic touchmove lifecycle test failed: %v\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}

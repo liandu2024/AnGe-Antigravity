@@ -3,6 +3,7 @@ package proxy
 import (
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -111,4 +112,145 @@ func TestAllTranslatorsRespectTargetLangIncludingEnglishAndKorean(t *testing.T) 
 	if !strings.Contains(desktopPowerToolsScriptRaw, "/gateway/cascade/chapters") {
 		t.Fatalf("desktop_power_tools.js must wire /gateway/cascade/chapters for outline chapter titles")
 	}
+}
+
+func TestSwarmSidecarAITranslate_MicrotaskCoalesceAndScrollEnd(t *testing.T) {
+	js := swarmSidecarAITranslateJSRaw
+	for _, needle := range []string{
+		"microScanPending: false",
+		"if (relevant && !state.microScanPending)",
+		`"onscrollend" in window`,
+		`window.addEventListener("scrollend"`,
+		"{ capture: true, passive: true }",
+	} {
+		if !strings.Contains(js, needle) {
+			t.Fatalf("swarm_sidecar_ai_translate.js missing smoothness optimization: %q", needle)
+		}
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	// Behavioral Node test: microtask coalescing + scrollend vs Safari fallback trailing debounce
+	runCase := func(withScrollEnd bool) {
+		flag := "false"
+		if withScrollEnd {
+			flag = "true"
+		}
+		harness := `
+const assert = require("assert");
+const winListeners = new Map();
+const observers = [];
+let scanQsaCalls = 0;
+
+const fakeBody = {
+  nodeType: 1,
+  id: "",
+  isConnected: true,
+  closest: () => null,
+  appendChild() {},
+  querySelectorAll() { scanQsaCalls++; return []; },
+  querySelector: () => null
+};
+
+global.window = global;
+if (` + flag + `) {
+  global.onscrollend = null;
+}
+global.innerHeight = 800;
+global.addEventListener = (t, fn, opts) => {
+  if (!winListeners.has(t)) winListeners.set(t, []);
+  winListeners.get(t).push({ fn, opts });
+};
+global.removeEventListener = () => {};
+global.MutationObserver = class {
+  constructor(cb) { this.cb = cb; observers.push(this); }
+  observe() {}
+  disconnect() {}
+};
+global.document = {
+  readyState: "complete",
+  hidden: false,
+  documentElement: { getAttribute: () => "zh" },
+  body: fakeBody,
+  getElementById: () => null,
+  createElement: () => ({ id: "", style: {}, setAttribute() {}, addEventListener() {} }),
+  querySelector: () => null,
+  querySelectorAll: () => { scanQsaCalls++; return []; },
+  addEventListener: () => {},
+  createTreeWalker: () => ({ nextNode: () => null })
+};
+global.fetch = async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({
+    available: true,
+    enabled: true,
+    swarmTranslateEnabled: true,
+    titleTranslateLang: "zh"
+  })
+});
+` + js + `
+
+(async () => {
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(observers.length >= 1, "MutationObserver must be active when swarm translation is enabled");
+
+  // 1. Five MutationObserver batches in the same tick coalesce into 1 microtask scan
+  scanQsaCalls = 0;
+  const mutEl = { nodeType: 1, id: "msg-1", closest: () => null };
+  for (let i = 0; i < 5; i++) {
+    observers[0].cb([{ type: "childList", target: mutEl }]);
+  }
+  await Promise.resolve();
+  await Promise.resolve();
+  const oneScanCalls = scanQsaCalls;
+  assert.ok(oneScanCalls > 0, "coalesced microtask must invoke scanSwarmDOM once");
+  // Compare against a single batch to confirm 5 batches cost the exact same as 1 batch
+  scanQsaCalls = 0;
+  observers[0].cb([{ type: "childList", target: mutEl }]);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.strictEqual(oneScanCalls, scanQsaCalls, "5 same-tick MutationObserver bursts must coalesce to 1 scan");
+
+  // 2. Verify scrollend vs fallback passive trailing scroll debounce
+  if (` + flag + `) {
+    const se = winListeners.get("scrollend") || [];
+    assert.strictEqual(se.length, 1, "must bind scrollend when supported");
+    assert.deepStrictEqual(se[0].opts, { capture: true, passive: true });
+    assert.strictEqual((winListeners.get("scroll") || []).length, 0, "must not bind scroll when scrollend is supported");
+    scanQsaCalls = 0;
+    se[0].fn({});
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(scanQsaCalls > 0, "scrollend must trigger deferred scan");
+  } else {
+    const sc = winListeners.get("scroll") || [];
+    assert.strictEqual(sc.length, 1, "must bind scroll fallback when scrollend is absent");
+    assert.deepStrictEqual(sc[0].opts, { capture: true, passive: true });
+    scanQsaCalls = 0;
+    sc[0].fn({});
+    await new Promise((r) => setTimeout(r, 80));
+    assert.strictEqual(scanQsaCalls, 0, "trailing debounce must NOT scan mid-scroll");
+    sc[0].fn({}); // resets 160ms trailing timer
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(scanQsaCalls, 0, "reset trailing timer must still defer scan");
+    await new Promise((r) => setTimeout(r, 160));
+    assert.ok(scanQsaCalls > 0, "trailing fallback must scan once scrolling rests");
+  }
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+		cmd := exec.Command(nodeBin, "-")
+		cmd.Stdin = strings.NewReader(harness)
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+			t.Fatalf("swarm sidecar behavioral test (withScrollEnd=%v) failed: err=%v\n%s", withScrollEnd, err, string(out))
+		}
+	}
+
+	runCase(true)
+	runCase(false)
 }

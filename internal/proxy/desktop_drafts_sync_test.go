@@ -865,3 +865,1363 @@ process.stdout.write("OK");
 	}
 }
 
+func TestDesktopDraftsSync_OnDomMutatedDoesNotSpamDraftsChanged(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const vm = require("vm");
+const fs = require("fs");
+
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+const storageMap = new Map();
+const observers = [];
+let draftsChangedCount = 0;
+
+const fakeBody = {
+  nodeType: 1,
+  isConnected: true,
+  style: {},
+  appendChild() {},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  closest: () => null,
+  getAttribute: () => null,
+  contains: () => false
+};
+
+const sandbox = {
+  console,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: (fn) => fn(),
+  CustomEvent: function(type, init) { return { type, detail: init && init.detail }; },
+  Event: function(type) { return { type }; },
+  MutationObserver: class {
+    constructor(cb) { this.cb = cb; observers.push(this); }
+    observe() {}
+    disconnect() {}
+  },
+  localStorage: {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k)
+  },
+  navigator: { userAgent: "Mozilla/5.0" },
+  location: { pathname: "/c/test-stream-1", href: "http://127.0.0.1/c/test-stream-1", origin: "http://127.0.0.1", protocol: "http:", host: "127.0.0.1" },
+  fetch: async () => ({ ok: true, status: 200, json: async () => ({ drafts: [] }) }),
+  document: {
+    readyState: "complete",
+    visibilityState: "visible",
+    cookie: "",
+    documentElement: fakeBody,
+    head: fakeBody,
+    body: fakeBody,
+    getElementById: () => null,
+    createElement: () => ({ id: "", style: {}, dataset: {}, classList: { add(){}, remove(){}, toggle(){} }, setAttribute(){}, appendChild(){}, addEventListener(){}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  },
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: (ev) => {
+    if (ev && ev.type === "mgy-drafts-changed") draftsChangedCount++;
+  },
+  innerWidth: 1280,
+  innerHeight: 800
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  await new Promise((r) => setTimeout(r, 90));
+  const baselineCount = draftsChangedCount;
+  assert.ok(observers.length >= 1, "drafts MutationObserver must be registered");
+
+  // Simulate 5 streaming DOM mutations when NO draft content changed
+  const streamingNode = { nodeType: 1, getAttribute: () => null, closest: () => null };
+  for (let i = 0; i < 5; i++) {
+    observers[0].cb([{ type: "childList", target: streamingNode, addedNodes: [streamingNode], removedNodes: [] }]);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(draftsChangedCount, baselineCount, "streaming DOM mutations must not spam mgy-drafts-changed when draft state is unchanged");
+
+  // Real user edit MUST still dispatch mgy-drafts-changed
+  sandbox.__MGY_DESKTOP_DRAFTS__.onLiveComposerEdited({ text: "teh draft", userInitiated: true });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(draftsChangedCount, baselineCount + 1, "real draft edit must dispatch mgy-drafts-changed");
+
+  // Equal-length typo fix without updatedAtMs bump MUST still change signature and dispatch mgy-drafts-changed
+  sandbox.__MGY_DESKTOP_DRAFTS__.onLiveComposerEdited({ text: "the draft", userInitiated: true });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(draftsChangedCount, baselineCount + 2, "equal-length content edit must not be suppressed by signature");
+
+  // Same-length localStorage.inputDrafts edit past byte 64 MUST also change signature
+  const prefix = "{\"conv:test-stream-1\":{\"editorStateJson\":\"{\\\"root\\\":{\\\"children\\\":[{\\\"text\\\":\\\"";
+  storageMap.set("inputDrafts", prefix + "alpha_payload_1\\\"}]}}\"}}");
+  sandbox.__MGY_DESKTOP_DRAFTS__.onLiveComposerEdited({ text: "the draft", userInitiated: true });
+  // Trigger renderAllUI via applyRemoteDraft on same scope to evaluate signature
+  sandbox.__MGY_DESKTOP_DRAFTS__.applyRemoteDraft({
+    scopeKey: "conv:other-1",
+    rev: 1,
+    text: "att test",
+    attachments: [{ id: "att-1", filename: "a.png", mimeType: "image/png", sizeBytes: 100 }]
+  });
+  await new Promise((r) => setTimeout(r, 90));
+  const afterAtt1 = draftsChangedCount;
+  assert.ok(afterAtt1 >= baselineCount + 3, "remote draft with attachment must dispatch");
+
+  // Equal-count attachment swap MUST change signature via attachmentsSignature
+  sandbox.__MGY_DESKTOP_DRAFTS__.applyRemoteDraft({
+    scopeKey: "conv:other-1",
+    rev: 2,
+    text: "att test",
+    attachments: [{ id: "att-2", filename: "b.png", mimeType: "image/png", sizeBytes: 100 }]
+  });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(draftsChangedCount, afterAtt1 + 1, "equal-count attachment swap must dispatch mgy-drafts-changed");
+
+  // Mutating localStorage inputDrafts past byte 64 with identical length must also change signature
+  storageMap.set("inputDrafts", prefix + "alpha_payload_2\\\"}]}}\"}}");
+  sandbox.__MGY_DESKTOP_DRAFTS__.applyRemoteDraft({
+    scopeKey: "conv:other-1",
+    rev: 2,
+    text: "att test",
+    attachments: [{ id: "att-2", filename: "b.png", mimeType: "image/png", sizeBytes: 100 }]
+  });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.strictEqual(draftsChangedCount, afterAtt1 + 2, "inputDrafts mutation past byte 64 must dispatch mgy-drafts-changed");
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("drafts streaming cascade test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+
+func TestDesktopDraftsSync_WsSendLinkedNewProjectClearedOnConvSentTombstone(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+
+const storageMap = new Map();
+const deleteCalls = [];
+
+class FakeWS {
+  constructor(url) { this.url = url; }
+  send() {}
+}
+
+const fakeBody = {
+  nodeType: 1,
+  appendChild: () => {},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  classList: { contains: () => false, add() {}, remove() {} },
+  getAttribute: () => null,
+  dataset: {},
+  style: {}
+};
+
+const sandbox = {
+  console,
+  URL,
+  URLSearchParams,
+  TextEncoder,
+  TextDecoder,
+  Uint8Array,
+  ArrayBuffer,
+  Promise,
+  Map,
+  Set,
+  Date,
+  Math,
+  JSON,
+  WebSocket: FakeWS,
+  setTimeout,
+  clearTimeout,
+  setInterval: () => 1,
+  clearInterval: () => {},
+  requestAnimationFrame: (fn) => fn(),
+  CustomEvent: function(type, init) { return { type, detail: init && init.detail }; },
+  Event: function(type) { return { type }; },
+  MutationObserver: class { observe() {} disconnect() {} },
+  localStorage: {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k)
+  },
+  navigator: { userAgent: "Mozilla/5.0" },
+  location: { pathname: "/", href: "http://127.0.0.1/?project=proj-ws-1", origin: "http://127.0.0.1", protocol: "http:", host: "127.0.0.1", search: "?project=proj-ws-1" },
+  fetch: async (url, init) => {
+    const method = (init && init.method) || "GET";
+    if (method === "DELETE" && String(url).includes("/gateway/drafts")) {
+      deleteCalls.push(String(url));
+    }
+    return { ok: true, status: 200, json: async () => ({ drafts: [] }) };
+  },
+  document: {
+    readyState: "complete",
+    visibilityState: "visible",
+    cookie: "",
+    documentElement: fakeBody,
+    head: fakeBody,
+    body: fakeBody,
+    getElementById: () => null,
+    createElement: () => ({ id: "", style: {}, dataset: {}, classList: { add(){}, remove(){}, toggle(){} }, setAttribute(){}, appendChild(){}, addEventListener(){}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  },
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: () => {},
+  innerWidth: 1280,
+  innerHeight: 800
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  await new Promise((r) => setTimeout(r, 60));
+  const api = sandbox.__MGY_DESKTOP_DRAFTS__;
+
+  // 1. Seed active new:project:proj-ws-1 draft matching ?project=proj-ws-1
+  api.applyRemoteDraft({
+    scopeKey: "new:project:proj-ws-1",
+    rev: 5,
+    text: "image-only or huge-payload home prompt",
+    updatedAtMs: Date.now()
+  });
+
+  // 2. Simulate /connect-websocket SendUserCascadeMessage for newly created cascadeId
+  const ws = new sandbox.WebSocket("ws://127.0.0.1:58900/connect-websocket");
+  ws.send(JSON.stringify({
+    streamId: "11111111-2222-4333-8444-555555555555",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+    payload: { cascadeId: "63af1892-3ba6-44be-a8a9-6cdb85eb52bf", items: [] }
+  }));
+
+  // 3. Server confirms the send with conv:<cid> sent tombstone ONLY (e.g. >64KB media before text)
+  api.applyRemoteDraft({
+    scopeKey: "conv:63af1892-3ba6-44be-a8a9-6cdb85eb52bf",
+    rev: 1,
+    deleted: true,
+    deletedReason: "sent"
+  });
+
+  // Wait past the short grace window for fallback DELETE on linked source scope
+  await new Promise((r) => setTimeout(r, 220));
+  assert.ok(
+    deleteCalls.some((u) => u.includes("scopeKey=new%3Aproject%3Aproj-ws-1") && u.includes("reason=sent")),
+    "expected linked new:project:proj-ws-1 draft to be deleted with reason=sent after conv sent tombstone; got: " + JSON.stringify(deleteCalls)
+  );
+
+  // 4. Second scenario: if server ALSO immediately tombstones new:project:proj-ws-1 within grace window, NO redundant DELETE is sent.
+  deleteCalls.length = 0;
+  api.applyRemoteDraft({
+    scopeKey: "new:project:proj-ws-1",
+    rev: 7,
+    text: "already matched on server",
+    updatedAtMs: Date.now()
+  });
+  ws.send(JSON.stringify({
+    streamId: "22222222-3333-4444-8555-666666666666",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+    payload: { cascadeId: "74bf2903-4cb7-45cf-b9ba-7dec96fc63c0", items: [{ text: "already matched on server" }] }
+  }));
+  api.applyRemoteDraft({
+    scopeKey: "conv:74bf2903-4cb7-45cf-b9ba-7dec96fc63c0",
+    rev: 1,
+    deleted: true,
+    deletedReason: "sent"
+  });
+  api.applyRemoteDraft({
+    scopeKey: "new:project:proj-ws-1",
+    rev: 8,
+    deleted: true,
+    deletedReason: "sent"
+  });
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(deleteCalls.length, 0, "must not send redundant DELETE when server already tombstoned source scope: " + JSON.stringify(deleteCalls));
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ws send linked source scope test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+
+func TestDesktopDraftsSync_QueuedMessageEditPreservesTextAcrossSentRaces(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+
+function createScenarioSandbox(opts = {}) {
+  const storageMap = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const putCalls = [];
+  let editorText = "";
+  let updateListeners = [];
+
+  const mockLexical = {
+    getEditorState() {
+      const text = editorText;
+      return {
+        toJSON() {
+          return {
+            root: {
+              type: "root",
+              version: 1,
+              children: [{
+                type: "paragraph",
+                version: 1,
+                children: text ? [{ type: "text", text, version: 1 }] : []
+              }]
+            }
+          };
+        }
+      };
+    },
+    parseEditorState(obj) {
+      return { __parsedObj: obj };
+    },
+    setEditorState(parsed, setOpts) {
+      const obj = parsed && parsed.__parsedObj ? parsed.__parsedObj : parsed;
+      const children = obj && obj.root && Array.isArray(obj.root.children) ? obj.root.children : [];
+      editorText = children.map((p) => (p.children || []).map((c) => c.text || "").join("")).join("\n");
+      const tags = new Set();
+      if (setOpts && setOpts.tag) tags.add(setOpts.tag);
+      const dirtyElements = new Map([["root", false]]);
+      const dirtyLeaves = new Set();
+      const es = mockLexical.getEditorState();
+      for (const fn of updateListeners) {
+        fn({ editorState: es, tags, dirtyElements, dirtyLeaves });
+      }
+    },
+    registerUpdateListener(fn) {
+      updateListeners.push(fn);
+      return () => { updateListeners = updateListeners.filter((x) => x !== fn); };
+    }
+  };
+
+  const mockEditorEl = {
+    nodeType: 1,
+    tagName: "DIV",
+    isContentEditable: true,
+    __lexicalEditor: mockLexical,
+    contains(n) { return n === mockEditorEl; },
+    focus() { doc.activeElement = mockEditorEl; },
+    blur() { if (doc.activeElement === mockEditorEl) doc.activeElement = fakeBody; },
+    getAttribute: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+    get innerText() { return editorText; },
+    get textContent() { return editorText; }
+  };
+
+  const mockComposerEl = {
+    nodeType: 1,
+    tagName: "DIV",
+    isConnected: true,
+    contains(n) { return n === mockComposerEl || n === mockEditorEl; },
+    querySelector(sel) {
+      if (sel.includes("contenteditable") || sel.includes("lexical")) return mockEditorEl;
+      return null;
+    },
+    querySelectorAll: () => [],
+    parentElement: null
+  };
+
+  const fakeBody = {
+    nodeType: 1,
+    tagName: "BODY",
+    appendChild: () => {},
+    insertBefore: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    classList: { contains: () => false, add() {}, remove() {} },
+    getAttribute: () => null,
+    dataset: {},
+    style: {},
+    contains: () => false
+  };
+  mockComposerEl.parentElement = fakeBody;
+
+  class FakeWS {
+    constructor(url) { this.url = url; this.readyState = 1; }
+    send() {}
+    close() {}
+  }
+
+  class FakeStorageEvent {
+    constructor(type, init) { this.type = type; Object.assign(this, init || {}); }
+  }
+
+  const doc = {
+    readyState: "complete",
+    visibilityState: "visible",
+    cookie: "",
+    activeElement: mockEditorEl,
+    documentElement: fakeBody,
+    head: fakeBody,
+    body: fakeBody,
+    getElementById(id) {
+      if (id === "antigravity.agentSidePanelInputBox") return mockComposerEl;
+      return null;
+    },
+    createElement: () => ({
+      id: "",
+      style: {},
+      dataset: {},
+      classList: { add(){}, remove(){}, toggle(){} },
+      setAttribute(){},
+      getAttribute: () => null,
+      appendChild(){},
+      addEventListener(){},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 })
+    }),
+    querySelector(sel) {
+      if (sel.includes("lexical")) return mockEditorEl;
+      if (sel.includes("agent-input-box") || sel.includes("chat-composer")) return mockComposerEl;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener() {}
+  };
+
+  const cid = opts.cid || "eae286d7-1ab9-45e3-b847-ef136354f556";
+
+  const sandbox = {
+    console,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    ArrayBuffer,
+    Promise,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    WebSocket: FakeWS,
+    StorageEvent: FakeStorageEvent,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    queueMicrotask,
+    CustomEvent: function(type, init) { return { type, detail: init && init.detail }; },
+    Event: function(type) { return { type }; },
+    MutationObserver: class { observe() {} disconnect() {} },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+      removeItem: (k) => storageMap.delete(k)
+    },
+    sessionStorage: {
+      getItem: () => null,
+      setItem: () => {}
+    },
+    navigator: { userAgent: "Mozilla/5.0" },
+    location: {
+      pathname: "/c/" + cid,
+      href: "http://127.0.0.1/c/" + cid,
+      origin: "http://127.0.0.1",
+      protocol: "http:",
+      host: "127.0.0.1",
+      search: ""
+    },
+    fetch: async (url, init) => {
+      const method = String((init && init.method) || "GET").toUpperCase();
+      if (method === "PUT" && String(url).includes("/gateway/drafts")) {
+        const body = JSON.parse(String(init.body || "{}"));
+        putCalls.push(body);
+        if (typeof opts.onPut === "function") {
+          return opts.onPut(body, putCalls.length);
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            globalRev: 2000 + putCalls.length,
+            draft: {
+              scopeKey: body.scopeKey,
+              rev: (body.baseRev || 0) + 1,
+              globalRev: 2000 + putCalls.length,
+              text: body.text,
+              textHash: "",
+              attachments: body.attachments || [],
+              updatedAtMs: Date.now(),
+              updatedByDeviceId: body.deviceId,
+              deleted: false
+            }
+          })
+        };
+      }
+      if (typeof opts.onFetch === "function") {
+        const res = await opts.onFetch(url, init);
+        if (res) return res;
+      }
+      return { ok: true, status: 200, json: async () => ({ globalRev: 100, drafts: {} }) };
+    },
+    document: doc,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener() {},
+    dispatchEvent: () => {},
+    innerWidth: 1280,
+    innerHeight: 800
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+
+  return {
+    sandbox,
+    api: sandbox.__MGY_DESKTOP_DRAFTS__,
+    putCalls,
+    getEditorText: () => editorText,
+    simulateQueuedEditClick(restoredText) {
+      const editBtn = {
+        nodeType: 1,
+        tagName: "BUTTON",
+        closest(sel) {
+          if (sel && sel.includes('data-queued-action="edit"')) return editBtn;
+          return null;
+        }
+      };
+      for (const fn of (docListeners.get("click") || [])) {
+        fn({ target: editBtn, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+      }
+      const parsed = mockLexical.parseEditorState(sandbox.__MGY_DESKTOP_DRAFTS__.buildLexicalEditorStateFromText(restoredText));
+      mockLexical.setEditorState(parsed, { tag: "queued-message-edit" });
+    },
+    simulateUserType(nextText) {
+      const parsed = mockLexical.parseEditorState(sandbox.__MGY_DESKTOP_DRAFTS__.buildLexicalEditorStateFromText(nextText));
+      mockLexical.setEditorState(parsed, {});
+    },
+    simulateWsSend(cascadeId) {
+      const ws = new sandbox.WebSocket("ws://127.0.0.1:58900/connect-websocket");
+      ws.send(JSON.stringify({
+        streamId: "11111111-2222-4333-8444-555555555555",
+        type: "start",
+        procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+        payload: { cascadeId, items: [{ text: "sent" }] }
+      }));
+    }
+  };
+}
+
+(async () => {
+  const cid = "eae286d7-1ab9-45e3-b847-ef136354f556";
+  const sk = "conv:" + cid;
+  const restored = "这里能增加支持点选吗？点选当前屏幕的颜色值？";
+
+  // Scenario A: Replaying an ALREADY-CONSUMED sent tombstone (incomingRev === st.rev)
+  // while user has clicked Edit on a queued message MUST NOT wipe the restored text!
+  {
+    const env = createScenarioSandbox({ cid });
+    await new Promise((r) => setTimeout(r, 30));
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 1433,
+      globalRev: 15568,
+      deleted: true,
+      deletedReason: "sent",
+      updatedByDeviceId: "gateway",
+      updatedAtMs: Date.now() - 5000
+    });
+    assert.strictEqual(env.api.getScopeState(sk).rev, 1433);
+    env.simulateQueuedEditClick(restored);
+    assert.strictEqual(env.getEditorText(), restored);
+
+    // Same rev=1433 sent tombstone returned again by a scopeKey pull before debounce PUT fires
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 1433,
+      globalRev: 15568,
+      deleted: true,
+      deletedReason: "sent",
+      updatedByDeviceId: "gateway",
+      updatedAtMs: Date.now() - 5000
+    });
+    assert.strictEqual(env.getEditorText(), restored, "Scenario A: replaying same-rev sent tombstone must NOT wipe restored queued-edit text");
+    assert.strictEqual(env.api.getScopeState(sk).dirty, true, "Scenario A: restored draft must remain dirty so it syncs");
+  }
+
+  // Scenario B: User sends queued message via /connect-websocket (st.rev=1432), immediately clicks Edit
+  // before Gateway's sent tombstone (rev=1433) arrives, then rev=1433 arrives asynchronously -> MUST NOT wipe!
+  {
+    const env = createScenarioSandbox({ cid });
+    await new Promise((r) => setTimeout(r, 30));
+    const st = env.api.getScopeState(sk);
+    st.rev = 1432;
+    st.text = restored;
+    env.simulateWsSend(cid);
+    env.simulateQueuedEditClick(restored);
+    assert.strictEqual(env.getEditorText(), restored);
+
+    // Late sent tombstone from the just-sent message arrives 200ms after user clicked Edit
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 1433,
+      globalRev: 15568,
+      deleted: true,
+      deletedReason: "sent",
+      updatedByDeviceId: "gateway",
+      updatedAtMs: Date.now()
+    });
+    assert.strictEqual(env.getEditorText(), restored, "Scenario B: late sent tombstone racing queued-message-edit must NOT wipe restored text");
+    assert.strictEqual(env.api.getScopeState(sk).rev, 1433, "Scenario B: st.rev must advance to absorbed tombstone rev=1433");
+    assert.strictEqual(env.api.getScopeState(sk).dirty, true, "Scenario B: restored text must stay dirty to sync as rev=1434");
+  }
+
+  // Scenario C: Stale baseRev=1432 PUT after queued-message-edit gets superseded_by_sent (rev=1433)
+  // -> MUST NOT wipe editor; must advance rev to 1433 and retry PUT cleanly!
+  {
+    const env = createScenarioSandbox({
+      cid,
+      onPut: async (body, callNo) => {
+        if (callNo === 1 && body.baseRev < 1433) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              status: "superseded_by_sent",
+              globalRev: 15568,
+              draft: {
+                scopeKey: sk,
+                rev: 1433,
+                globalRev: 15568,
+                deleted: true,
+                deletedReason: "sent",
+                updatedByDeviceId: "gateway",
+                updatedAtMs: Date.now()
+              }
+            })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            globalRev: 15569,
+            draft: {
+              scopeKey: sk,
+              rev: 1434,
+              globalRev: 15569,
+              text: body.text,
+              textHash: "",
+              attachments: [],
+              updatedAtMs: Date.now(),
+              updatedByDeviceId: body.deviceId,
+              deleted: false
+            }
+          })
+        };
+      }
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    env.api.getScopeState(sk).rev = 1432;
+    env.simulateWsSend(cid);
+    env.simulateQueuedEditClick(restored);
+    await env.api.flush();
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.strictEqual(env.getEditorText(), restored, "Scenario C: superseded_by_sent after queued-message-edit must NOT wipe editor");
+    assert.strictEqual(env.putCalls.length, 2, "Scenario C: must retry PUT once with updated baseRev=1433; got " + JSON.stringify(env.putCalls));
+    assert.strictEqual(env.putCalls[1].baseRev, 1433, "Scenario C: retried PUT must send baseRev=1433");
+    assert.strictEqual(env.api.getScopeState(sk).rev, 1434, "Scenario C: scope rev must reach 1434 after retry");
+  }
+
+  // Scenario D: Regression guard — normal cross-device sent tombstone (NO queued-message-edit) MUST still clear old draft!
+  {
+    const env = createScenarioSandbox({ cid });
+    await new Promise((r) => setTimeout(r, 30));
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 20,
+      globalRev: 200,
+      text: "Draft synced before phone sent it",
+      updatedByDeviceId: "ios-phone",
+      updatedAtMs: Date.now() - 10000,
+      deleted: false
+    });
+    assert.strictEqual(env.getEditorText(), "Draft synced before phone sent it");
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 21,
+      globalRev: 201,
+      deleted: true,
+      deletedReason: "sent",
+      updatedByDeviceId: "gateway",
+      updatedAtMs: Date.now()
+    });
+    assert.strictEqual(env.getEditorText(), "", "Scenario D: legitimate cross-device sent tombstone must still clear editor");
+  }
+
+  // Scenario E: Regression guard — after queued-message-edit, if user re-sends the edited message,
+  // the NEW sent tombstone MUST clear the editor cleanly!
+  {
+    const env = createScenarioSandbox({ cid });
+    await new Promise((r) => setTimeout(r, 30));
+    env.api.getScopeState(sk).rev = 1433;
+    env.simulateQueuedEditClick(restored);
+    assert.strictEqual(env.getEditorText(), restored);
+    env.simulateWsSend(cid);
+    env.api.applyRemoteDraft({
+      scopeKey: sk,
+      rev: 1434,
+      globalRev: 15570,
+      deleted: true,
+      deletedReason: "sent",
+      updatedByDeviceId: "gateway",
+      updatedAtMs: Date.now()
+    });
+    assert.strictEqual(env.getEditorText(), "", "Scenario E: re-sending after queued edit must clear editor when new sent tombstone arrives");
+  }
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("queued message edit preservation test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+
+func TestDesktopDraftsSync_ExtractPlainTextFromLexicalContextScopeItemMention(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+
+class MockStorage {
+  constructor() { this._m = new Map(); }
+  getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }
+  setItem(k, v) { this._m.set(k, String(v)); }
+  removeItem(k) { this._m.delete(k); }
+}
+
+const sandbox = {
+  console,
+  setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+  URLSearchParams, TextEncoder, TextDecoder, Headers,
+  Uint8Array, Uint32Array, DataView, ArrayBuffer,
+  Storage: MockStorage,
+  StorageEvent: class {},
+  WebSocket: class { close() {} },
+  location: { pathname: "/", search: "", protocol: "http:", host: "127.0.0.1:58900" },
+  history: { pushState: () => {}, replaceState: () => {} },
+  document: {
+    readyState: "complete", hidden: false, visibilityState: "visible",
+    head: { appendChild: () => {} }, body: null, documentElement: null, activeElement: null,
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {},
+    createElement: () => ({ setAttribute: () => {}, addEventListener: () => {}, style: {}, dataset: {}, classList: { add(){}, remove(){}, toggle(){} } }),
+  },
+  MutationObserver: class { observe() {} },
+  requestAnimationFrame: (fn) => fn(),
+  localStorage: new MockStorage(),
+  sessionStorage: new MockStorage(),
+  crypto: { randomUUID: () => "11111111-2222-3333-4444-555555555555" },
+  fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  addEventListener: () => {},
+};
+sandbox.window = sandbox;
+vm.runInNewContext(src, sandbox);
+
+const { extractPlainTextFromLexical } = sandbox.window.__MGY_DESKTOP_DRAFTS__;
+
+// 1. Exact Antigravity 2.41+ reproduction: contextScopeItemMention + serialized slashCommand
+const slashLexical = {
+  root: {
+    type: "root",
+    version: 1,
+    children: [{
+      type: "paragraph",
+      version: 1,
+      children: [
+        {
+          trigger: "@",
+          value: "contextScopeItemMention",
+          data: {
+            mentionText: "gemini-app",
+            data: "{\"slashCommand\":{\"info\":{\"name\":\"gemini-app\",\"type\":\"SLASH_COMMAND_TYPE_SKILL\"}}}"
+          },
+          type: "contextScopeItemMention",
+          version: 1
+        },
+        {
+          type: "text",
+          text: " 这里单独做一个 预览 的图标，点击可以预览这张图片（调用统一的预览模块）",
+          version: 1
+        }
+      ]
+    }]
+  }
+};
+const gotSlash = extractPlainTextFromLexical(slashLexical);
+assert.strictEqual(
+  gotSlash,
+  "/gemini-app 这里单独做一个 预览 的图标，点击可以预览这张图片（调用统一的预览模块）",
+  "slashCommand contextScopeItemMention must extract as '/gemini-app ...', got: " + gotSlash
+);
+assert.ok(!gotSlash.includes("contextScopeItemMention"), "must never emit literal @contextScopeItemMention");
+
+// 2. Slash command whose mentionText already starts with '/' must not double-prefix '//'
+const preSlashed = {
+  root: {
+    type: "root",
+    version: 1,
+    children: [{
+      type: "paragraph",
+      version: 1,
+      children: [
+        {
+          trigger: "/",
+          value: "contextScopeItemMention",
+          data: {
+            mentionText: "/code-review",
+            slashCommand: { info: { name: "code-review" } }
+          },
+          type: "contextScopeItemMention",
+          version: 1
+        },
+        { type: "text", text: " 检查这个 PR", version: 1 }
+      ]
+    }]
+  }
+};
+assert.strictEqual(extractPlainTextFromLexical(preSlashed), "/code-review 检查这个 PR");
+
+// 3. Regular contextScopeItemMention (file/symbol mention, NO slashCommand) -> '@<mentionText>'
+const fileContextMention = {
+  root: {
+    type: "root",
+    version: 1,
+    children: [{
+      type: "paragraph",
+      version: 1,
+      children: [
+        {
+          trigger: "@",
+          value: "contextScopeItemMention",
+          data: {
+            mentionText: "internal/proxy/drafts.go",
+            data: "{\"file\":{\"relativePath\":\"internal/proxy/drafts.go\"}}"
+          },
+          type: "contextScopeItemMention",
+          version: 1
+        },
+        { type: "text", text: " 请检查这里的匹配逻辑", version: 1 }
+      ]
+    }]
+  }
+};
+assert.strictEqual(
+  extractPlainTextFromLexical(fileContextMention),
+  "@internal/proxy/drafts.go 请检查这里的匹配逻辑"
+);
+
+// 4. Malformed data.data JSON string must not throw and must still extract '@<mentionText>'
+const malformedInnerJson = {
+  root: {
+    type: "root",
+    version: 1,
+    children: [{
+      type: "paragraph",
+      version: 1,
+      children: [
+        {
+          trigger: "@",
+          value: "contextScopeItemMention",
+          data: {
+            mentionText: "broken-meta.ts",
+            data: "{invalid json slashCommand"
+          },
+          type: "contextScopeItemMention",
+          version: 1
+        },
+        { type: "text", text: " ok", version: 1 }
+      ]
+    }]
+  }
+};
+assert.strictEqual(extractPlainTextFromLexical(malformedInnerJson), "@broken-meta.ts ok");
+
+// 5. Legacy trigger + value mention node remains backward-compatible
+const legacyMention = {
+  root: {
+    type: "root",
+    version: 1,
+    children: [{
+      type: "paragraph",
+      version: 1,
+      children: [
+        { trigger: "@", value: "README.md", type: "mention", version: 1 },
+        { type: "text", text: " update docs", version: 1 }
+      ]
+    }]
+  }
+};
+assert.strictEqual(extractPlainTextFromLexical(legacyMention), "@README.md update docs");
+
+process.stdout.write("OK");
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Lexical contextScopeItemMention extraction test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+
+func TestDesktopDraftsSync_RoutePreemptionNewProjectSendAndOldConvAntiFalsePositive(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+
+function splitPathAndQuery(relPath) {
+  const s = String(relPath || "/");
+  const qIdx = s.indexOf("?");
+  if (qIdx < 0) return { pathname: s || "/", search: "" };
+  return { pathname: s.slice(0, qIdx) || "/", search: s.slice(qIdx) };
+}
+
+function makeRouteEnv(initialRelPath, customFetch) {
+  const storageMap = new Map();
+  const deleteCalls = [];
+  const putCalls = [];
+  const sendRpcCalls = [];
+
+  class MockStorage {
+    getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; }
+    setItem(k, v) { storageMap.set(k, String(v)); }
+    removeItem(k) { storageMap.delete(k); }
+  }
+  const ls = new MockStorage();
+  const ss = new MockStorage();
+
+  class FakeWS {
+    constructor(url) { this.url = url; this.readyState = 1; }
+    send() {}
+    close() {}
+  }
+
+  const initParts = splitPathAndQuery(initialRelPath);
+  const loc = {
+    pathname: initParts.pathname,
+    search: initParts.search,
+    protocol: "http:",
+    host: "127.0.0.1:58900",
+  };
+  const applyRelPathToLocation = (nextRel) => {
+    const parts = splitPathAndQuery(nextRel);
+    loc.pathname = parts.pathname;
+    loc.search = parts.search;
+  };
+
+  const fakeBody = {
+    nodeType: 1,
+    appendChild: () => {},
+    insertBefore: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    classList: { contains: () => false, add() {}, remove() {} },
+    getAttribute: () => null,
+    contains: () => false,
+    dataset: {},
+    style: {},
+  };
+
+  const sandbox = {
+    console,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    Headers,
+    Uint8Array,
+    Uint32Array,
+    DataView,
+    ArrayBuffer,
+    Promise,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    Storage: MockStorage,
+    StorageEvent: class { constructor(t, init) { Object.assign(this, { type: t }, init || {}); } },
+    CustomEvent: function(type, init) { return { type, detail: init && init.detail }; },
+    Event: function(type) { return { type }; },
+    MutationObserver: class { observe() {} disconnect() {} },
+    WebSocket: FakeWS,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    queueMicrotask,
+    localStorage: ls,
+    sessionStorage: ss,
+    navigator: { userAgent: "Mozilla/5.0" },
+    location: loc,
+    history: {
+      pushState(_state, _title, relUrl) { if (relUrl !== undefined) applyRelPathToLocation(relUrl); },
+      replaceState(_state, _title, relUrl) { if (relUrl !== undefined) applyRelPathToLocation(relUrl); },
+    },
+    fetch: async (input, init) => {
+      const url = typeof input === "string" ? input : String((input && input.url) || "");
+      const method = String((init && init.method) || "GET").toUpperCase();
+      if (method === "DELETE" && url.includes("/gateway/drafts")) {
+        deleteCalls.push(url);
+      } else if (method === "PUT" && url.includes("/gateway/drafts")) {
+        const parsed = JSON.parse(String((init && init.body) || "{}"));
+        putCalls.push(parsed);
+        if (customFetch) {
+          const customRes = await customFetch(url, method, parsed, init);
+          if (customRes) return customRes;
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({
+            status: "ok",
+            globalRev: 100 + putCalls.length,
+            draft: {
+              scopeKey: parsed.scopeKey,
+              rev: (parsed.baseRev || 0) + 1,
+              globalRev: 100 + putCalls.length,
+              text: parsed.text || "",
+              attachments: parsed.attachments || [],
+              deleted: Boolean(parsed.clear),
+              deletedReason: parsed.reason || "",
+              updatedByDeviceId: parsed.deviceId,
+              updatedAtMs: Date.now(),
+            },
+          }),
+        };
+      } else if (method === "POST" && url.includes("/SendUserCascadeMessage")) {
+        const rawBody = init && init.body !== undefined ? String(init.body) : "";
+        sendRpcCalls.push({ url, rawBody, parsed: rawBody.startsWith("{") ? JSON.parse(rawBody) : null });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({}),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ globalRev: 10, drafts: {} }),
+      };
+    },
+    document: {
+      readyState: "complete",
+      visibilityState: "visible",
+      cookie: "",
+      documentElement: fakeBody,
+      head: fakeBody,
+      body: fakeBody,
+      activeElement: fakeBody,
+      getElementById: () => null,
+      createElement: () => ({
+        id: "",
+        style: {},
+        dataset: {},
+        classList: { add(){}, remove(){}, toggle(){} },
+        setAttribute(){},
+        getAttribute: () => null,
+        appendChild(){},
+        insertBefore(){},
+        addEventListener(){},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+      }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => {},
+    innerWidth: 1280,
+    innerHeight: 800,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+  return { sandbox, api: sandbox.__MGY_DESKTOP_DRAFTS__, storageMap, deleteCalls, putCalls, sendRpcCalls };
+}
+
+(async () => {
+  // ---- Scenario 1: Route pre-emption before /connect-websocket SendUserCascadeMessage ----
+  {
+    let resolveDelayedPut = null;
+    const delayedPutGate = new Promise((r) => { resolveDelayedPut = r; });
+    const projId = "08a09701-0830-4d4b-b006-8e213f0c9d77";
+    const projScope = "new:project:" + projId;
+    const newCid = "6ae06dda-84ec-44da-8856-826ea5c02a8f";
+
+    const env = makeRouteEnv("/?project=" + projId, async (_url, _method, parsed) => {
+      if (parsed.scopeKey === projScope) {
+        await delayedPutGate;
+      }
+      return null;
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const promptText = "/gemini-app 这里单独做一个 预览 的图标，点击可以预览这张图片（调用统一的预览模块）";
+    env.api.onLiveComposerEdited({ text: promptText, userInitiated: true });
+    env.storageMap.set("conversation-input-drafts", JSON.stringify({
+      "__home__": { editorStateJson: env.api.buildLexicalEditorStateFromText(promptText), media: [] }
+    }));
+
+    // Upstream StartCascade finishes and pre-emptively pushes route /c/<newCid> BEFORE SendUserCascadeMessage!
+    env.sandbox.history.pushState({}, "", "/c/" + newCid);
+
+    // Upstream immediately sends SendUserCascadeMessage over /connect-websocket on the /c/<newCid> route
+    const ws = new env.sandbox.WebSocket("/connect-websocket");
+    ws.send(JSON.stringify({
+      streamId: "9d30cb89-1e81-4611-af70-6199fec34985",
+      type: "start",
+      procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+      payload: { cascadeId: newCid, items: [{ text: " 这里单独做一个 预览 的图标" }] }
+    }));
+
+    // Let the in-flight route-leave PUT resolve AFTER onWsSendDetected — must NOT resurrect draft!
+    resolveDelayedPut();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Gateway broadcasts conv:<newCid> sent tombstone
+    env.api.applyRemoteDraft({
+      scopeKey: "conv:" + newCid,
+      rev: 1,
+      deleted: true,
+      deletedReason: "sent"
+    });
+
+    await new Promise((r) => setTimeout(r, 200));
+
+    const projSt = env.api.getScopeState(projScope);
+    assert.strictEqual(projSt.deleted, true, "Scenario 1: source new:project draft must be marked deleted");
+    assert.strictEqual(projSt.deletedReason, "sent", "Scenario 1: source new:project deletedReason must be 'sent'");
+    assert.ok(
+      env.deleteCalls.some((u) => u.includes("scopeKey=" + encodeURIComponent(projScope)) && u.includes("reason=sent")),
+      "Scenario 1: must send DELETE ?scopeKey=new:project:...&reason=sent; got: " + JSON.stringify(env.deleteCalls)
+    );
+    const lsDrafts = JSON.parse(env.storageMap.get("conversation-input-drafts") || "{}");
+    assert.strictEqual(lsDrafts["__home__"], undefined, "Scenario 1: localStorage __home__ entry must be cleared");
+  }
+
+  // ---- Scenario 2: Route pre-emption before window.fetch JSON SendUserCascadeMessage ----
+  {
+    const projId = "proj-fetch-preempt-2";
+    const projScope = "new:project:" + projId;
+    const newCid = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+    const env = makeRouteEnv("/?project=" + projId);
+    await new Promise((r) => setTimeout(r, 40));
+
+    env.api.applyRemoteDraft({
+      scopeKey: projScope,
+      rev: 3,
+      text: "/gemini-app fetch route preempt test",
+      attachments: [{ attachmentId: "0123456789abcdef", kind: "image", filename: "paste.png", mimeType: "image/png", sha256: "f".repeat(64) }],
+      updatedAtMs: Date.now()
+    });
+    env.storageMap.set("conversation-input-drafts", JSON.stringify({
+      "__home__": { editorStateJson: env.api.buildLexicalEditorStateFromText("/gemini-app fetch route preempt test"), media: [] }
+    }));
+
+    // Pre-emptive route switch to /c/<newCid> without manual editing on /c/<newCid>
+    env.sandbox.history.pushState({}, "", "/c/" + newCid);
+
+    const res = await env.sandbox.fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cascadeId: newCid, items: [{ text: "fetch route preempt test" }] })
+    });
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(env.sendRpcCalls.length, 1);
+    assert.strictEqual(
+      env.sendRpcCalls[0].parsed.draftScopeKey,
+      projScope,
+      "Scenario 2: fetch JSON SendUserCascadeMessage must inject draftScopeKey of pre-empted new:project scope"
+    );
+    assert.deepStrictEqual(
+      env.sendRpcCalls[0].parsed.attachments,
+      [{ id: "0123456789abcdef" }],
+      "Scenario 2: roaming attachment from pre-empted new:project scope must be auto-attached"
+    );
+    const projSt = env.api.getScopeState(projScope);
+    assert.strictEqual(projSt.deleted, true, "Scenario 2: source new:project scope must be marked deleted locally");
+    assert.strictEqual(projSt.deletedReason, "sent");
+  }
+
+  // ---- Scenario 3 (CRITICAL ANTI-FALSE-POSITIVE): Manual switch to existing /c/<oldCid> + user edit ----
+  {
+    const projId = "proj-keep-safe";
+    const projScope = "new:project:" + projId;
+    const oldCid = "12121212-3434-4567-89ab-cdef01234567";
+    const env = makeRouteEnv("/?project=" + projId);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const savedHomeDraft = "留着稍后发送的新建项目草稿，绝不能被旧会话发送误删";
+    env.api.applyRemoteDraft({
+      scopeKey: projScope,
+      rev: 4,
+      text: savedHomeDraft,
+      updatedByDeviceId: "ios-other",
+      updatedAtMs: Date.now()
+    });
+
+    // User clicks existing conversation /c/<oldCid> in sidebar
+    env.sandbox.history.pushState({}, "", "/c/" + oldCid);
+
+    // User types a message in the existing conversation composer -> sets userEditedCurrentRoute = true
+    env.api.onLiveComposerEdited({ text: "在旧会话里新打字回复的内容", userInitiated: true });
+
+    // Send via /connect-websocket + receive conv:<oldCid> sent tombstone
+    const ws = new env.sandbox.WebSocket("/connect-websocket");
+    ws.send(JSON.stringify({
+      streamId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      type: "start",
+      procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+      payload: { cascadeId: oldCid, items: [{ text: "在旧会话里新打字回复的内容" }] }
+    }));
+    env.api.applyRemoteDraft({
+      scopeKey: "conv:" + oldCid,
+      rev: 10,
+      deleted: true,
+      deletedReason: "sent"
+    });
+    await new Promise((r) => setTimeout(r, 220));
+
+    const projStAfterWs = env.api.getScopeState(projScope);
+    assert.strictEqual(projStAfterWs.deleted, false, "Scenario 3 (WS): new:project draft MUST NOT be deleted when user edited on /c/<oldCid>");
+    assert.strictEqual(projStAfterWs.text, savedHomeDraft, "Scenario 3 (WS): new:project draft text must remain intact");
+    assert.strictEqual(
+      env.deleteCalls.some((u) => u.includes(encodeURIComponent(projScope))),
+      false,
+      "Scenario 3 (WS): must NEVER send DELETE for new:project draft; got: " + JSON.stringify(env.deleteCalls)
+    );
+
+    // Repeat check for window.fetch JSON SendUserCascadeMessage after switching from new:project to another old conv and editing
+    env.sandbox.history.pushState({}, "", "/?project=" + projId);
+    const oldCid2 = "23232323-4545-4678-89ab-cdef01234567";
+    env.sandbox.history.pushState({}, "", "/c/" + oldCid2);
+    env.api.onLiveComposerEdited({ text: "第二个旧会话手动输入的内容", userInitiated: true });
+    await env.sandbox.fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cascadeId: oldCid2, items: [{ text: "第二个旧会话手动输入的内容" }] })
+    });
+    assert.strictEqual(env.sendRpcCalls.length, 1);
+    assert.strictEqual(
+      env.sendRpcCalls[0].parsed.draftScopeKey,
+      undefined,
+      "Scenario 3 (fetch): must NEVER inject draftScopeKey when user manually edited on /c/<oldCid>"
+    );
+    assert.strictEqual(env.api.getScopeState(projScope).deleted, false, "Scenario 3 (fetch): new:project draft must remain untouched");
+  }
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("route preemption & anti-false-positive test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}
+
+
+

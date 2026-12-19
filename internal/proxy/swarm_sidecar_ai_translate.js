@@ -46,6 +46,7 @@
     activeRequests: 0,
     scanTimer: null,
     flushTimer: null,
+    microScanPending: false,
     mutating: false,
     observer: null,
     // Memory caches keyed by `${kind}|${lang}|${text}`
@@ -1029,9 +1030,11 @@
         relevant = true;
         break;
       }
-      if (relevant) {
-        // Reapply memory-cached translations synchronously on microtask for zero-flicker 1.5s polls
+      if (relevant && !state.microScanPending) {
+        state.microScanPending = true;
+        // Coalesce bursty MutationObserver deliveries into a single microtask scan
         Promise.resolve().then(() => {
+          state.microScanPending = false;
           if (!state.mutating && isActive()) scanSwarmDOM();
         });
       }
@@ -1084,14 +1087,23 @@
       }
     }, true);
 
+    // Defer heavy feed scans until scrolling rests (`scrollend`), with trailing debounce fallback for Safari < 26.2
     let scrollTimer = null;
-    window.addEventListener("scroll", () => {
-      if (!isActive() || scrollTimer) return;
-      scrollTimer = setTimeout(() => {
-        scrollTimer = null;
+    if (typeof window !== "undefined" && "onscrollend" in window) {
+      window.addEventListener("scrollend", () => {
+        if (!isActive()) return;
         scheduleScan(false);
-      }, 180);
-    }, true);
+      }, { capture: true, passive: true });
+    } else {
+      window.addEventListener("scroll", () => {
+        if (!isActive()) return;
+        if (scrollTimer) clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => {
+          scrollTimer = null;
+          if (isActive()) scheduleScan(false);
+        }, 160);
+      }, { capture: true, passive: true });
+    }
   }
 
   function boot() {

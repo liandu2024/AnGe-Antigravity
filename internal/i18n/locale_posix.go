@@ -4,7 +4,9 @@ package i18n
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -28,18 +30,33 @@ func DetectSystemNativeLocale() string {
 	return detectSystemNativeLocalePosix(runtime.GOOS == "darwin", macOSLocaleReader)
 }
 
-func detectSystemNativeLocalePosix(isDarwin bool, macReader func() string) string {
+// detectSystemNativeLocaleRaw distinguishes a genuinely detected OS/environment locale
+// from an unresolved fallback (such as macOS LaunchAgent cold-start before preferences respond).
+func detectSystemNativeLocaleRaw() (string, bool) {
+	return detectSystemNativeLocaleRawPosix(runtime.GOOS == "darwin", macOSLocaleReader)
+}
+
+func detectSystemNativeLocaleRawPosix(isDarwin bool, macReader func() string) (string, bool) {
 	if native, sawPosixFallback := detectEnvNativeLocale(); native != "" {
-		return native
+		return native, true
 	} else {
 		if isDarwin && macReader != nil {
 			if macLocale := cleanNativeLocaleTag(macReader()); macLocale != "" {
-				return macLocale
+				return macLocale, true
 			}
+			// On macOS, empty macReader means preference lookup failed (not a confirmed English locale).
+			return "", false
 		}
 		if sawPosixFallback {
-			return LangEn
+			return LangEn, true
 		}
+	}
+	return "", false
+}
+
+func detectSystemNativeLocalePosix(isDarwin bool, macReader func() string) string {
+	if native, ok := detectSystemNativeLocaleRawPosix(isDarwin, macReader); ok && native != "" {
+		return native
 	}
 	return LangEn
 }
@@ -65,15 +82,30 @@ func detectSystemLanguagePosix(isDarwin bool, macReader func() string) string {
 }
 
 func readMacOSLocale() string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "defaults", "read", "-g", "AppleLanguages").Output()
+	// 1. Fast, zero-XPC path: read ~/Library/Preferences/.GlobalPreferences.plist directly.
+	// During LaunchAgent boot (RunAtLoad + ProcessType=Background), cfprefsd / `defaults`
+	// frequently stalls past 1s; direct plist reading succeeds immediately from disk.
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		plistPath := filepath.Join(home, "Library", "Preferences", ".GlobalPreferences.plist")
+		if loc := readMacOSGlobalPreferencesFile(plistPath); loc != "" {
+			return loc
+		}
+	}
+
+	// 2. Fallback to `defaults` with independent per-command timeouts so a slow first
+	// command never exhausts the deadline of the fallback command.
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 3*time.Second)
+	out, err := exec.CommandContext(ctx1, "defaults", "read", "-g", "AppleLanguages").Output()
+	cancel1()
 	if err == nil {
 		if first := parseMacOSDefaultsList(string(out)); first != "" {
 			return first
 		}
 	}
-	out, err = exec.CommandContext(ctx, "defaults", "read", "-g", "AppleLocale").Output()
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	out, err = exec.CommandContext(ctx2, "defaults", "read", "-g", "AppleLocale").Output()
+	cancel2()
 	if err == nil {
 		return strings.TrimSpace(string(out))
 	}

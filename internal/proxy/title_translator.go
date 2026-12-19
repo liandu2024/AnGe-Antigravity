@@ -635,6 +635,29 @@ func (p *Proxy) MaybeAutoTranslateSummaries(summaries map[string]map[string]inte
 	p.maybeAutoTranslateSummaries(summaries, nil)
 }
 
+// resolveBackgroundTitleTargetLang resolves the effective target language for background
+// title translation when no HTTP request header is present.
+// Precedence: explicit TitleTranslateLang > explicit UIPreferences.AppLanguage > confirmed host native locale.
+// When host locale detection failed at startup and fell back to default "en", returns ok=false
+// so background auto-translation never destructively rewrites non-English titles into English.
+func (p *Proxy) resolveBackgroundTitleTargetLang(prefs AIAssistPrefs) (string, string, bool) {
+	if explicit := strings.TrimSpace(prefs.TitleTranslateLang); explicit != "" &&
+		!strings.EqualFold(explicit, "auto") && !strings.EqualFold(explicit, "system") {
+		lang, name := normalizeTitleTargetLang(explicit, prefs.TitleTranslateLangName)
+		return lang, name, lang != ""
+	}
+	if appLang := strings.TrimSpace(GetActiveUIPreferences().AppLanguage); appLang != "" &&
+		!strings.EqualFold(appLang, "auto") && !strings.EqualFold(appLang, "system") {
+		lang, name := normalizeTitleTargetLang(appLang, "")
+		return lang, name, lang != ""
+	}
+	if i18n.IsNativeLocaleFallback() {
+		return "", "", false
+	}
+	lang, name := normalizeTitleTargetLang(i18n.GetNativeLocale(), "")
+	return lang, name, lang != ""
+}
+
 func (p *Proxy) maybeAutoTranslateSummaries(summaries map[string]map[string]interface{}, rawTitles map[string]rawSummaryTitles) {
 	if p == nil || len(summaries) == 0 {
 		return
@@ -643,7 +666,10 @@ func (p *Proxy) maybeAutoTranslateSummaries(summaries map[string]map[string]inte
 	if !prefs.TitleTranslateEnabled {
 		return
 	}
-	targetLang, targetLangName := normalizeTitleTargetLang(prefs.TitleTranslateLang, prefs.TitleTranslateLangName)
+	targetLang, targetLangName, okLang := p.resolveBackgroundTitleTargetLang(prefs)
+	if !okLang {
+		return
+	}
 	if !p.IsAIAssistAvailable() {
 		return
 	}
@@ -735,8 +761,9 @@ func (p *Proxy) drainAutoTitleQueue(targetLang, targetLangName string) {
 		if hasMore {
 			prefs := p.AIAssistPrefs()
 			if prefs.TitleTranslateEnabled {
-				l, n := normalizeTitleTargetLang(prefs.TitleTranslateLang, prefs.TitleTranslateLangName)
-				go p.drainAutoTitleQueue(l, n)
+				if l, n, okLang := p.resolveBackgroundTitleTargetLang(prefs); okLang {
+					go p.drainAutoTitleQueue(l, n)
+				}
 			}
 		}
 	}()

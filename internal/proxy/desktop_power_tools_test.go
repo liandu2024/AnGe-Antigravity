@@ -940,3 +940,1070 @@ func TestAboutTab_EcosystemOrderAndAutoUpdateControls(t *testing.T) {
 		t.Fatalf("expected AnGe Market spotlight card to appear before the 2x2 eco grid (marketIdx=%d, gridIdx=%d)", marketIdx, panelCardIdx)
 	}
 }
+
+func TestDesktopSmoothnessOptimizations_PowerToolsGesturesAndAI(t *testing.T) {
+	pt := desktopPowerToolsScriptRaw
+	ai := desktopAIAssistScriptRaw
+	mg := desktopMobileGesturesScriptRaw
+
+	// 1. Structural contracts for zero permanent non-passive touch listeners & layout-thrashing fixes
+	for _, needle := range []string{
+		"function bindDismissShieldTouchEnd()",
+		"function unbindDismissShieldTouchEnd()",
+		"function invalidateDomTurnsCache()",
+		"function findFirstLandingTurn(",
+		"function findLastTurnAtOrAboveProbe(",
+		"function runHeavyDomSweep()",
+		"function scheduleHeavyDomSweep()",
+		"// Phase 1 (READ-ONLY):",
+		"// Phase 2 (WRITE-ONLY):",
+		"contain: layout style paint;",
+		`metaFetchOpts.priority = "low";`,
+		`sidebarFetchOpts.priority = "low";`,
+	} {
+		if !strings.Contains(pt, needle) {
+			t.Fatalf("desktop_power_tools.js missing smoothness optimization marker: %q", needle)
+		}
+	}
+	if strings.Contains(pt, "rememberScrollableFromPointer") {
+		t.Fatalf("desktop_power_tools.js must not retain layout-thrashing rememberScrollableFromPointer")
+	}
+	sbStart := strings.Index(pt, "function installOverlayScrollbarGuard()")
+	sbEnd := strings.Index(pt, "function closeCockpitModal()")
+	if sbStart < 0 || sbEnd <= sbStart {
+		t.Fatalf("could not locate installOverlayScrollbarGuard()")
+	}
+	if strings.Contains(pt[sbStart:sbEnd], `"pointerover"`) {
+		t.Fatalf("installOverlayScrollbarGuard() must not register a global pointerover layout probe")
+	}
+
+	for _, needle := range []string{
+		"function yieldToMain()",
+		`"scheduler" in window`,
+		"window.scheduler.yield",
+		"let domScanGen = 0;",
+		"async function runDomScan()",
+		`"onscrollend" in window`,
+		`document.addEventListener("scrollend"`,
+	} {
+		if !strings.Contains(ai, needle) {
+			t.Fatalf("desktop_ai_assist.js missing Modern Web Guidance INP/scrollend marker: %q", needle)
+		}
+	}
+
+	for _, needle := range []string{
+		"function bindActiveTouchMove()",
+		"function unbindActiveTouchMove()",
+		"function scheduleOverlayHistorySync()",
+		"ensureDraftsPopoverStyleObserver",
+	} {
+		if !strings.Contains(mg, needle) {
+			t.Fatalf("desktop_mobile_gestures.js missing smoothness optimization marker: %q", needle)
+		}
+	}
+	if strings.Contains(mg, "\"aria-expanded\",\n          \"style\",") {
+		t.Fatalf("desktop_mobile_gestures.js must not observe `style` across the entire document subtree")
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
+
+	// 2. Behavioral test: desktop_mobile_gestures.js dynamic non-passive touchmove lifecycle, rAF coalescing,
+	//    pendingSelfPops race fix, mixed-batch #mgy-drafts-popover observer attachment, and capture-strict unbind
+	mgHarness := `
+const assert = require("assert");
+const winListeners = new Map();
+let activeTouchMoveNonPassive = 0;
+let rafQueue = [];
+const observers = [];
+let pushStateCalls = [];
+let backCalls = 0;
+
+function extractCapture(opts) {
+  return typeof opts === "boolean" ? opts : Boolean(opts && opts.capture);
+}
+function addL(type, fn, opts) {
+  if (!winListeners.has(type)) winListeners.set(type, []);
+  const cap = extractCapture(opts);
+  const passive = Boolean(opts && typeof opts === "object" && opts.passive === false) ? false : true;
+  winListeners.get(type).push({ fn, cap, passive });
+  if (type === "touchmove" && passive === false) activeTouchMoveNonPassive++;
+}
+function removeL(type, fn, opts) {
+  const arr = winListeners.get(type);
+  if (!arr) return;
+  const cap = extractCapture(opts);
+  const idx = arr.findIndex((x) => x.fn === fn && x.cap === cap);
+  if (idx >= 0) {
+    const [rem] = arr.splice(idx, 1);
+    if (type === "touchmove" && rem.passive === false) activeTouchMoveNonPassive--;
+  }
+}
+
+class FakeEl {
+  constructor(attrs) {
+    this.nodeType = 1;
+    this.isConnected = true;
+    this.style = {};
+    this.attrs = new Map(Object.entries(attrs || {}));
+    this.id = this.attrs.get("id") || "";
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  closest(sel) {
+    if (sel === '[data-testid="media-modal"]' && this.attrs.get("data-testid") === "media-modal") return this;
+    return null;
+  }
+  querySelector(sel) {
+    if (sel.includes("media-modal-stage") || sel.includes("media-modal-image") || sel === "img") return this._img || null;
+    return null;
+  }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 320, height: 480, right: 320, bottom: 480 }; }
+}
+
+const mediaImg = new FakeEl({ "data-testid": "media-modal-image" });
+const mediaModal = new FakeEl({ "data-testid": "media-modal" });
+mediaModal._img = mediaImg;
+const chatEl = new FakeEl({ "data-testid": "agent-response" });
+const byId = new Map();
+
+global.Element = FakeEl;
+global.HTMLElement = FakeEl;
+global.window = global;
+global.ontouchstart = null;
+global.navigator = { maxTouchPoints: 5, userAgent: "iPhone", platform: "iPhone" };
+global.matchMedia = () => ({ matches: true });
+global.getComputedStyle = (el) => ({
+  display: (el && el.style && el.style.display) || "block",
+  visibility: "visible",
+  opacity: "1",
+  overflowY: "visible"
+});
+global.location = { href: "http://127.0.0.1/c/1", pathname: "/c/1" };
+global.history = {
+  state: {},
+  pushState(s) { this.state = s; pushStateCalls.push(s); },
+  back() { backCalls++; },
+  go() { backCalls++; }
+};
+global.innerHeight = 800;
+global.innerWidth = 390;
+global.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+global.cancelAnimationFrame = (id) => { if (rafQueue[id - 1]) rafQueue[id - 1] = null; };
+global.addEventListener = addL;
+global.removeEventListener = removeL;
+global.MutationObserver = class {
+  constructor(cb) { this.cb = cb; this.calls = []; observers.push(this); }
+  observe(target, opts) { this.calls.push({ target, opts }); }
+  disconnect() {}
+};
+global.document = {
+  readyState: "complete",
+  documentElement: new FakeEl({}),
+  body: new FakeEl({}),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  removeEventListener: () => {}
+};
+` + mg + `
+
+function flushRafs() {
+  const copy = rafQueue.slice();
+  rafQueue = [];
+  for (const fn of copy) {
+    if (typeof fn === "function") fn();
+  }
+}
+
+// Idle boot must register ZERO non-passive touchmove listeners
+assert.strictEqual(activeTouchMoveNonPassive, 0, "idle boot must not attach non-passive touchmove");
+
+// Touching regular chat text must NOT attach non-passive touchmove
+const tsHandlers = winListeners.get("touchstart") || [];
+tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: chatEl }));
+assert.strictEqual(activeTouchMoveNonPassive, 0, "normal chat scroll touch must keep touchmove unbound");
+
+// Touching visible media-modal attaches 1 non-passive touchmove, and touchend detaches it (capture-strict)
+tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: mediaModal }));
+assert.strictEqual(activeTouchMoveNonPassive, 1, "media-modal gesture must bind 1 non-passive touchmove");
+(winListeners.get("touchend") || []).forEach((h) => h.fn({}));
+assert.strictEqual(activeTouchMoveNonPassive, 0, "touchend must unbind non-passive touchmove");
+
+// blur/pagehide also detaches an active gesture cleanly
+tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: mediaModal }));
+assert.strictEqual(activeTouchMoveNonPassive, 1);
+(winListeners.get("pagehide") || []).forEach((h) => h.fn({}));
+assert.strictEqual(activeTouchMoveNonPassive, 0, "pagehide must unbind non-passive touchmove");
+
+// MutationObserver bursts coalesce into a single rAF callback rather than running synchronously per batch
+assert.ok(observers.length >= 1, "overlay observer must be created");
+const rootObs = observers[0];
+assert.ok(!rootObs.calls[0].opts.attributeFilter.includes("style"), "root observer must not filter style attribute");
+rafQueue = [];
+for (let i = 0; i < 10; i++) {
+  rootObs.cb([{ type: "childList", target: chatEl }]);
+}
+assert.strictEqual(rafQueue.length, 1, "10 MutationObserver bursts must coalesce into 1 rAF sync");
+flushRafs();
+
+// Mixed batch: attribute mutation BEFORE childList mounting #mgy-drafts-popover must still attach style observer
+const draftsPop = new FakeEl({ id: "mgy-drafts-popover" });
+draftsPop.style.display = "none";
+byId.set("mgy-drafts-popover", draftsPop);
+const obsCountBefore = observers.length;
+rootObs.cb([
+  { type: "attributes", attributeName: "data-open", target: chatEl },
+  { type: "childList", target: document.body }
+]);
+assert.strictEqual(observers.length, obsCountBefore + 1, "mixed batch with leading attribute record must still attach drafts popover style observer");
+flushRafs();
+
+// Race test: closing Overlay A triggers pendingSelfPops++; opening Overlay B before popstate arrives
+// must NOT have its queued rAF sentinel push cancelled when onPopState consumes pendingSelfPops!
+const overlayA = new FakeEl({ id: "mgy-ctx-popover" });
+byId.set("mgy-ctx-popover", overlayA);
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+assert.ok(pushStateCalls.some((s) => s.__mgyOverlay === "mgy-ctx-popover"), "Overlay A sentinel pushed");
+
+// Close Overlay A via UI -> schedules history.back() (pendingSelfPops = 1)
+byId.delete("mgy-ctx-popover");
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+assert.strictEqual(backCalls, 1, "closing Overlay A must call history.back()");
+
+// Before async popstate arrives, Overlay B opens and queues rAF
+const overlayB = new FakeEl({ id: "mgy-outline-popover" });
+byId.set("mgy-outline-popover", overlayB);
+rootObs.cb([{ type: "childList", target: document.body }]);
+assert.strictEqual(rafQueue.length, 1, "Overlay B sync queued in rAF");
+
+// Async popstate for Overlay A arrives (consumes pendingSelfPops) -> MUST NOT cancel Overlay B's rAF
+(winListeners.get("popstate") || []).forEach((h) => h.fn({}));
+flushRafs();
+assert.ok(pushStateCalls.some((s) => s.__mgyOverlay === "mgy-outline-popover"), "Overlay B sentinel must survive pendingSelfPops popstate");
+
+process.stdout.write("OK");
+process.exit(0);
+`
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(mgHarness)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("desktop_mobile_gestures behavioral test failed: err=%v out=%s", err, string(out))
+	}
+
+	// 3. Behavioral test: binary search + collectDomTurns cache hit / invalidation clearing in desktop_power_tools.js
+	cacheStart := strings.Index(pt, "let domMutationVersion = 0;")
+	bsEnd := strings.Index(pt, "function updateVisibleTurnFromDOM()")
+	if cacheStart < 0 || bsEnd <= cacheStart {
+		t.Fatalf("could not slice domTurnsCache + binary search helpers from desktop_power_tools.js")
+	}
+	bsHarness := `
+const assert = require("assert");
+let domMsgQueries = 0;
+let liveMsgs = [];
+function findChatOverlayHost() { return mockHost; }
+function findChatScrollViewport() { return mockHost; }
+function getDomUserMessages() { domMsgQueries++; return liveMsgs; }
+function resolveElementStepIndex() { return -1; }
+function mapStepToTurn() { return 0; }
+function parseStepIndex() { return -1; }
+const mockHost = { id: "chat-host" };
+` + pt[cacheStart:bsEnd] + `
+
+// Cache hit & invalidation clearing detached DOM references
+const msg1 = { isConnected: true, parentElement: mockHost, querySelectorAll: () => [] };
+const msg2 = { isConnected: true, parentElement: mockHost, querySelectorAll: () => [] };
+liveMsgs = [msg1, msg2];
+const outlineRef = [];
+const first = collectDomTurns(mockHost, outlineRef, 2);
+const second = collectDomTurns(mockHost, outlineRef, 2);
+assert.strictEqual(first, second, "repeated collectDomTurns with unchanged version must return cached array");
+assert.strictEqual(domMsgQueries, 1, "cache hit must avoid re-querying DOM messages");
+invalidateDomTurnsCache();
+assert.strictEqual(domTurnsCache.turns, null, "invalidateDomTurnsCache must release cached turns array");
+assert.strictEqual(domTurnsCache.host, null, "invalidateDomTurnsCache must release cached host node");
+assert.strictEqual(domTurnsCache.outline, null, "invalidateDomTurnsCache must release cached outline ref");
+const third = collectDomTurns(mockHost, outlineRef, 2);
+assert.strictEqual(domMsgQueries, 2, "invalidated cache must recompute fresh DOM turns");
+assert.notStrictEqual(third, first);
+
+let rectCalls = 0;
+function makeTurns(count, hiddenIdx) {
+  const arr = [];
+  for (let i = 0; i < count; i++) {
+    const top = (i - 12) * 200; // turn 13 (idx 12) at top=0, turn 14 (idx 13) at top=200
+    const isHidden = i === hiddenIdx;
+    arr.push({
+      turnIndex: i + 1,
+      userEl: {
+        getBoundingClientRect() {
+          rectCalls++;
+          return isHidden ? { top: 0, width: 0, height: 0 } : { top, width: 300, height: 40 };
+        }
+      },
+      turnEl: {
+        getBoundingClientRect() {
+          rectCalls++;
+          return isHidden ? { top: 0, width: 0, height: 0 } : { top, width: 300, height: 180 };
+        }
+      }
+    });
+  }
+  return arr;
+}
+
+const turns30 = makeTurns(30, -1);
+rectCalls = 0;
+const landing = findFirstLandingTurn(turns30, -24, 140, 24);
+assert.strictEqual(landing.turnIndex, 13, "expected turn 13 in landing zone");
+assert.ok(rectCalls < 15, "binary search landing lookup must check far fewer than N=30 elements, got " + rectCalls);
+
+rectCalls = 0;
+const probe = findLastTurnAtOrAboveProbe(turns30, 150);
+assert.strictEqual(probe.turnIndex, 13, "expected turn 13 as last turn <= probeY=150");
+assert.ok(rectCalls < 10, "binary search probe lookup must be O(log N), got " + rectCalls);
+
+// Hidden midpoint falls back cleanly to linear scan and returns exact visible turn
+const turnsHiddenMid = makeTurns(30, 14);
+const landingFallback = findFirstLandingTurn(turnsHiddenMid, -24, 140, 24);
+assert.strictEqual(landingFallback.turnIndex, 13, "hidden midpoint fallback must still find turn 13");
+const probeFallback = findLastTurnAtOrAboveProbe(turnsHiddenMid, 150);
+assert.strictEqual(probeFallback.turnIndex, 13, "hidden midpoint fallback must still find turn 13");
+
+process.stdout.write("OK");
+`
+	cmd2 := exec.Command(nodeBin, "-")
+	cmd2.Stdin = strings.NewReader(bsHarness)
+	if out, err := cmd2.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("power_tools cache/binary search behavioral test failed: err=%v out=%s", err, string(out))
+	}
+
+	// 4. Behavioral test: desktopDismissShield dynamic non-passive touchend lifecycle (capture-strict)
+	shieldStart := strings.Index(pt, "let activeCustomSelect = null;")
+	shieldEnd := strings.Index(pt, "function closeCustomSelectPopover()")
+	if shieldStart < 0 || shieldEnd <= shieldStart {
+		t.Fatalf("could not slice desktopDismissShield from desktop_power_tools.js")
+	}
+	shieldHarness := `
+const assert = require("assert");
+const docListeners = new Map();
+let activeNonPassiveTouchEnd = 0;
+
+function extractCapture(opts) {
+  return typeof opts === "boolean" ? opts : Boolean(opts && opts.capture);
+}
+global.document = {
+  addEventListener(type, fn, opts) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    const cap = extractCapture(opts);
+    const passive = Boolean(opts && typeof opts === "object" && opts.passive === false) ? false : true;
+    docListeners.get(type).push({ fn, cap, passive });
+    if (type === "touchend" && passive === false) activeNonPassiveTouchEnd++;
+  },
+  removeEventListener(type, fn, opts) {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const cap = extractCapture(opts);
+    const idx = arr.findIndex((x) => x.fn === fn && x.cap === cap);
+    if (idx >= 0) {
+      const [rem] = arr.splice(idx, 1);
+      if (type === "touchend" && rem.passive === false) activeNonPassiveTouchEnd--;
+    }
+  }
+};
+` + pt[shieldStart:shieldEnd] + `
+
+(async () => {
+  // 1. Idle = 0
+  assert.strictEqual(activeNonPassiveTouchEnd, 0, "idle shield must not bind non-passive touchend");
+
+  // 2. Arm shield -> 1 non-passive touchend; swallowing touchend immediately unbinds back to 0
+  armDesktopDismissShield(null, { ended: false, ms: 200 });
+  assert.strictEqual(activeNonPassiveTouchEnd, 1, "armed shield must bind 1 non-passive touchend");
+  let swallowed = false;
+  (docListeners.get("touchend") || []).slice().forEach((h) => h.fn({
+    type: "touchend",
+    cancelable: true,
+    preventDefault() { swallowed = true; },
+    stopPropagation() {},
+    stopImmediatePropagation() {}
+  }));
+  assert.strictEqual(swallowed, true, "touchend must be swallowed while shield is armed");
+  assert.strictEqual(activeNonPassiveTouchEnd, 0, "swallowing touchend must immediately unbind non-passive touchend");
+  clearDesktopDismissShield();
+
+  // 3. pointercancel (ended stays false) followed by next pointerdown clears unconditionally before seq++
+  armDesktopDismissShield(null, { ended: false, ms: 300 });
+  assert.strictEqual(activeNonPassiveTouchEnd, 1);
+  if (desktopDismissShield) clearDesktopDismissShield();
+  desktopShieldSeq += 1;
+  assert.strictEqual(activeNonPassiveTouchEnd, 0, "next pointerdown must clear lingering touchend even if previous gesture cancelled");
+
+  // 4. Expiry timer auto-unbinds even if no touchend or click ever arrives
+  armDesktopDismissShield(null, { ended: false, ms: 40 });
+  assert.strictEqual(activeNonPassiveTouchEnd, 1);
+  await new Promise((r) => setTimeout(r, 110));
+  assert.strictEqual(activeNonPassiveTouchEnd, 0, "shield expiry timer must auto-unbind non-passive touchend");
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd3 := exec.Command(nodeBin, "-")
+	cmd3.Stdin = strings.NewReader(shieldHarness)
+	if out, err := cmd3.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("desktopDismissShield lifecycle test failed: err=%v out=%s", err, string(out))
+	}
+
+	// 5. Behavioral test: syncFloatingScrollbars strict Read-Before-Write order (zero layout thrashing)
+	guardStart := strings.Index(pt, "let overlayScrollbarGuardInstalled = false;")
+	guardEnd := strings.Index(pt, "function closeCockpitModal()")
+	if guardStart < 0 || guardEnd <= guardStart {
+		t.Fatalf("could not slice installOverlayScrollbarGuard from desktop_power_tools.js")
+	}
+	sbHarness := `
+const assert = require("assert");
+const ops = [];
+const docListeners = new Map();
+let rafFn = null;
+
+class FakeNode {
+  constructor(attrs) {
+    this.attrs = new Map(Object.entries(attrs || {}));
+    this.classes = new Set();
+    this.isConnected = true;
+    this.parentElement = null;
+    this.clientTop = 0;
+    this.clientLeft = 0;
+    this.clientWidth = 400;
+    this.clientHeight = 300;
+    this.scrollHeight = 900;
+    this.scrollWidth = 400;
+    const rawStyle = { top: "2px", left: "386px", width: "12px", height: "296px", clipPath: "", pointerEvents: "" };
+    this.style = new Proxy(rawStyle, {
+      get(obj, prop) { return obj[prop]; },
+      set(obj, prop, val) { ops.push("W:" + String(prop)); obj[prop] = val; return true; }
+    });
+  }
+  get offsetWidth() { ops.push("R:offsetWidth"); return 12; }
+  get offsetHeight() { ops.push("R:offsetHeight"); return 296; }
+  getBoundingClientRect() { ops.push("R:rect"); return { top: 0, left: 0, width: 400, height: 300, right: 400, bottom: 300 }; }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(other) { let c = other; while (c) { if (c === this) return true; c = c.parentElement; } return false; }
+  get classList() { return { contains: (c) => this.classes.has(c) }; }
+}
+
+global.HTMLElement = FakeNode;
+const anc = new FakeNode({ id: "outer-scroll" });
+const target1 = new FakeNode({ id: "t1" });
+const target2 = new FakeNode({ id: "t2" });
+target1.parentElement = anc;
+target2.parentElement = anc;
+const sb1 = new FakeNode({ "data-testid": "overlay-scrollbar", "data-orientation": "vertical" });
+sb1.classes.add("fixed");
+const sb2 = new FakeNode({ "data-testid": "overlay-scrollbar", "data-orientation": "vertical" });
+sb2.classes.add("fixed");
+const body = new FakeNode({});
+body.children = [sb1, sb2];
+anc.parentElement = body;
+
+global.window = global;
+global.innerWidth = 1000;
+global.innerHeight = 250; // clips bottom of 300px targets so clipPath writes occur on both scrollbars
+global.getComputedStyle = () => { ops.push("R:cs"); return { overflowY: "auto", overflowX: "hidden" }; };
+global.requestAnimationFrame = (fn) => { rafFn = fn; return 1; };
+global.MutationObserver = class { observe() {} };
+global.document = {
+  documentElement: new FakeNode({}),
+  body,
+  addEventListener(type, fn, opts) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, opts });
+  }
+};
+` + pt[guardStart:guardEnd] + `
+
+installOverlayScrollbarGuard();
+assert.ok(!docListeners.has("pointerover"), "installOverlayScrollbarGuard must not attach pointerover");
+
+// Record targets via passive scroll, then scroll ancestor to trigger reposition + clipPath writes on both scrollbars
+const scrollHandler = docListeners.get("scroll")[0].fn;
+scrollHandler({ target: target1 });
+scrollHandler({ target: target2 });
+scrollHandler({ target: anc });
+ops.length = 0;
+assert.ok(typeof rafFn === "function", "rAF sync must be scheduled");
+rafFn();
+
+const firstWrite = ops.findIndex((x) => x.startsWith("W:"));
+const lastRead = ops.reduce((acc, x, i) => (x.startsWith("R:") ? i : acc), -1);
+assert.ok(firstWrite > 0, "expected batched style writes, ops=" + JSON.stringify(ops));
+assert.ok(lastRead < firstWrite, "all layout reads must precede all style writes (lastRead=" + lastRead + ", firstWrite=" + firstWrite + ", ops=" + JSON.stringify(ops) + ")");
+
+process.stdout.write("OK");
+`
+	cmd4 := exec.Command(nodeBin, "-")
+	cmd4.Stdin = strings.NewReader(sbHarness)
+	if out, err := cmd4.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("syncFloatingScrollbars read-before-write test failed: err=%v out=%s", err, string(out))
+	}
+
+	// 6. Behavioral test: desktop_ai_assist.js yieldToMain (scheduler.yield vs setTimeout), Phase 1+2 50ms budget,
+	//    stale domScanGen cancellation, disconnected node skip, and scrollend vs fallback scroll debounce
+	aiStart := strings.Index(ai, "let scanScheduled = false;")
+	aiEnd := strings.Index(ai, "// ---- Slash Command / Skill / MCP Prompt Visual-Only Description Translation ----")
+	if aiStart < 0 || aiEnd <= aiStart {
+		t.Fatalf("could not slice runDomScan/yieldToMain from desktop_ai_assist.js")
+	}
+	aiHarness := `
+const assert = require("assert");
+let fakeNow = 1000;
+let yieldCalls = 0;
+let queuedNodes = [];
+let resolveYield = null;
+const state = {
+  lastUserActivityAt: Date.now(),
+  prefs: { focusTranslateEnabled: true, stepDetailTranslateEnabled: true, stepPlanTranslateEnabled: false, slashCommandTranslateEnabled: false },
+  userExpandedTriggers: new Set()
+};
+function isDomTranslationActive() { return true; }
+function effectiveTargetLang() { return "zh"; }
+function collectLeafTextNodes(el) { return el._leaves || []; }
+function findThinkingPanel() { return null; }
+function queueProseBlock(n) { queuedNodes.push(n.id); fakeNow += 20; }
+function queueInlineTextNode(n) { queuedNodes.push(n.id); fakeNow += 25; }
+function ensureThoughtUI() {}
+function scanSlashCommandMenus() {}
+
+const leaf1 = { id: "leaf1", isConnected: true, parentElement: null };
+const leaf2 = { id: "leaf2", isConnected: true, parentElement: null };
+const leaf3 = { id: "leaf3", isConnected: true, parentElement: null };
+const loadingBar = {
+  isConnected: true,
+  _leaves: [leaf1, leaf2, leaf3],
+  getBoundingClientRect() { fakeNow += 30; return { top: 10, bottom: 50, width: 200, height: 40 }; }
+};
+
+global.window = global;
+global.innerHeight = 800;
+global.performance = { now: () => fakeNow };
+global.scheduler = {
+  yield: () => {
+    yieldCalls++;
+    return new Promise((r) => { resolveYield = r; });
+  }
+};
+global.requestAnimationFrame = (fn) => fn();
+global.document = {
+  visibilityState: "visible",
+  documentElement: { clientHeight: 800 },
+  querySelectorAll(sel) {
+    if (sel.includes("agent-loading")) return [loadingBar];
+    return [];
+  },
+  querySelector: () => null
+};
+` + ai[aiStart:aiEnd] + `
+
+(async () => {
+  // Phase 1 takes 30ms; leaf1 takes 25ms -> total 55ms >= 50ms budget -> MUST yield after leaf1!
+  const p1 = runDomScan();
+  assert.deepStrictEqual(queuedNodes, ["leaf1"], "first slice must pause right after exceeding 50ms combined Phase 1 + Phase 2 budget");
+  assert.strictEqual(yieldCalls, 1, "must invoke window.scheduler.yield when available");
+
+  // Disconnect leaf2 before resuming, then resume -> leaf2 skipped, leaf3 processed
+  leaf2.isConnected = false;
+  const resume1 = resolveYield;
+  resolveYield = null;
+  resume1();
+  await p1;
+  assert.deepStrictEqual(queuedNodes, ["leaf1", "leaf3"], "disconnected node must be skipped after yield");
+
+  // Stale domScanGen cancellation: start scan A (yields), start scan B (increments domScanGen), resume A -> A aborts
+  queuedNodes = [];
+  leaf2.isConnected = true;
+  fakeNow = 2000;
+  const pA = runDomScan();
+  assert.strictEqual(queuedNodes.length, 1);
+  const resumeA = resolveYield;
+  resolveYield = null;
+  // Start newer scan B
+  fakeNow = 3000;
+  const pB = runDomScan();
+  const resumeB = resolveYield;
+  // Resume stale scan A -> must abort without queueing leaf2/leaf3
+  const countBeforeA = queuedNodes.length;
+  resumeA();
+  await pA;
+  assert.strictEqual(queuedNodes.length, countBeforeA, "stale domScanGen continuation must abort immediately");
+  // Finish scan B (drain any subsequent yields)
+  while (resolveYield) {
+    const fn = resolveYield;
+    resolveYield = null;
+    fn();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  await pB;
+
+  // Fallback when window.scheduler is absent (Safari/WKWebView)
+  delete global.scheduler;
+  let fallbackResolved = false;
+  await yieldToMain().then(() => { fallbackResolved = true; });
+  assert.strictEqual(fallbackResolved, true, "yieldToMain must fall back to setTimeout(0) when scheduler is missing");
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd5 := exec.Command(nodeBin, "-")
+	cmd5.Stdin = strings.NewReader(aiHarness)
+	if out, err := cmd5.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("desktop_ai_assist yieldToMain/domScanGen behavioral test failed: err=%v out=%s", err, string(out))
+	}
+
+	// 7. Behavioral test: desktop_ai_assist.js scrollend vs Safari fallback trailing scroll debounce
+	seStart := strings.Index(ai, `const supportsScrollEnd = typeof window !== "undefined" && "onscrollend" in window;`)
+	seEnd := strings.Index(ai, `document.addEventListener("visibilitychange", () => {`)
+	if seStart < 0 || seEnd <= seStart {
+		t.Fatalf("could not slice scrollend wiring from desktop_ai_assist.js")
+	}
+	seSnippet := ai[seStart:seEnd]
+	for _, withScrollEnd := range []bool{true, false} {
+		flag := "false"
+		if withScrollEnd {
+			flag = "true"
+		}
+		seHarness := `
+const assert = require("assert");
+const docListeners = new Map();
+let scanCalls = 0;
+let activityCalls = 0;
+let scrollScanTimer = null;
+function markActivity() { activityCalls++; }
+function isDomTranslationActive() { return true; }
+function scheduleDomScan() { scanCalls++; }
+global.window = global;
+if (` + flag + `) global.onscrollend = null;
+global.document = {
+  addEventListener(type, fn, opts) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push({ fn, opts });
+  }
+};
+` + seSnippet + `
+(async () => {
+  if (` + flag + `) {
+    const sc = docListeners.get("scroll") || [];
+    const se = docListeners.get("scrollend") || [];
+    assert.strictEqual(sc.length, 1);
+    assert.strictEqual(se.length, 1);
+    assert.deepStrictEqual(se[0].opts, { capture: true, passive: true });
+    sc[0].fn({});
+    assert.strictEqual(scanCalls, 0, "scroll event must not trigger DOM scan when scrollend is supported");
+    assert.strictEqual(activityCalls, 1);
+    se[0].fn({});
+    assert.strictEqual(scanCalls, 1, "scrollend must trigger scheduleDomScan");
+  } else {
+    const sc = docListeners.get("scroll") || [];
+    assert.strictEqual((docListeners.get("scrollend") || []).length, 0);
+    assert.strictEqual(sc.length, 1);
+    assert.deepStrictEqual(sc[0].opts, { capture: true, passive: true });
+    sc[0].fn({});
+    await new Promise((r) => setTimeout(r, 80));
+    assert.strictEqual(scanCalls, 0, "trailing fallback must not fire mid-scroll");
+    sc[0].fn({});
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(scanCalls, 0, "trailing fallback must reset on continued scroll");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(scanCalls, 1, "trailing fallback must fire once after scrolling stops");
+  }
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+		cmd6 := exec.Command(nodeBin, "-")
+		cmd6.Stdin = strings.NewReader(seHarness)
+		if out, err := cmd6.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+			t.Fatalf("desktop_ai_assist scrollend test (withScrollEnd=%v) failed: err=%v out=%s", withScrollEnd, err, string(out))
+		}
+	}
+}
+
+func TestDesktopPowerToolsImageViewerPreviewButton(t *testing.T) {
+	js := desktopPowerToolsScriptRaw
+
+	// 1. Static contract assertions (CSS, SVG, 5-language i18n, testid, unified MediaModal hook).
+	for _, want := range []string{
+		`.mgy-img-preview-btn {`,
+		`previewImage: ` + "`<svg",
+		`previewImage: "Preview image"`,
+		`previewImage: "Resmi önizle"`,
+		`previewImage: "画像をプレビュー"`,
+		`previewImage: "預覽圖片"`,
+		`previewImage: "预览图片"`,
+		`mgy-image-preview-btn`,
+		`window.__mgyOpenMediaModal`,
+		`syncImageViewerPreviewButtons()`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("desktop_power_tools.js missing expected image preview fragment %q", want)
+		}
+	}
+
+	// Ensure .mgy-img-preview-btn is not hidden on mobile viewports.
+	if strings.Contains(js, `.mgy-img-preview-btn {`+"\n          display: none") ||
+		strings.Contains(js, `[data-testid="mobile-layout"] .mgy-img-preview-btn`) {
+		t.Fatalf(".mgy-img-preview-btn must remain visible on both desktop and mobile")
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS syntax and DOM behavioral checks")
+	}
+
+	// 2. Full-file syntax check via Node.
+	syntaxCmd := exec.Command(nodeBin, "--check", "-")
+	syntaxCmd.Stdin = strings.NewReader(js)
+	if out, err := syntaxCmd.CombinedOutput(); err != nil {
+		t.Fatalf("desktop_power_tools.js syntax check failed: %v\n%s", err, string(out))
+	}
+
+	// 3. Slice real Image Viewer Preview implementation and run DOM behavioral scenarios in Node.
+	startMarker := `// ---- Image Viewer Top-Bar Preview Button (Unified MediaModal Lightbox) ----`
+	endMarker := `// ---- Boot & Lifecycle ----`
+	startIdx := strings.Index(js, startMarker)
+	endIdx := strings.Index(js, endMarker)
+	if startIdx < 0 || endIdx <= startIdx {
+		t.Fatalf("could not slice image viewer preview button section from desktop_power_tools.js")
+	}
+	snippet := js[startIdx:endIdx]
+
+	harness := `
+const assert = require("assert");
+
+class MockClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  add(...cs) { for (const c of cs) if (c) this.set.add(c); this.el.attrs.set("class", [...this.set].join(" ")); }
+  contains(c) { return this.set.has(c); }
+}
+
+class MockElement {
+  constructor(tag, doc) {
+    this.nodeType = 1;
+    this.tagName = String(tag || "div").toUpperCase();
+    this.ownerDocument = doc;
+    this.parentElement = null;
+    this.children = [];
+    this.attrs = new Map();
+    this.style = {};
+    this.hidden = false;
+    this.listeners = new Map();
+    this.classList = new MockClassList(this);
+    this._text = "";
+    this._innerHTML = "";
+    this.naturalWidth = 0;
+    this.naturalHeight = 0;
+    this.currentSrc = "";
+  }
+  get parentNode() { return this.parentElement; }
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === this.ownerDocument.body || cur === this.ownerDocument.documentElement) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children.length ? this.children[this.children.length - 1] : null; }
+  get previousElementSibling() {
+    if (!this.parentElement) return null;
+    const idx = this.parentElement.children.indexOf(this);
+    return idx > 0 ? this.parentElement.children[idx - 1] : null;
+  }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const idx = this.parentElement.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentElement.children.length ? this.parentElement.children[idx + 1] : null;
+  }
+  get className() { return this.attrs.get("class") || ""; }
+  set className(v) {
+    this.attrs.set("class", String(v || ""));
+    this.classList.set = new Set(String(v || "").split(/\s+/).filter(Boolean));
+  }
+  get src() { return this.attrs.get("src") || ""; }
+  set src(v) { this.attrs.set("src", String(v || "")); }
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }
+  set textContent(v) { this._text = String(v || ""); }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(v) { this._innerHTML = String(v || ""); }
+  setAttribute(k, v) {
+    if (k === "class") { this.className = v; return; }
+    this.attrs.set(k, String(v));
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  appendChild(child) {
+    if (child.parentElement) child.remove();
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+  insertBefore(node, ref) {
+    if (node.parentElement) node.remove();
+    node.parentElement = this;
+    if (!ref) { this.children.push(node); return node; }
+    const idx = this.children.indexOf(ref);
+    if (idx < 0) this.children.push(node);
+    else this.children.splice(idx, 0, node);
+    return node;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+    this.parentElement = null;
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatchEvent(ev) {
+    const fns = this.listeners.get(ev.type) || [];
+    for (const fn of fns) fn(ev);
+  }
+  click() {
+    let prevented = false, stopped = false;
+    this.dispatchEvent({
+      type: "click",
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+    return { prevented, stopped };
+  }
+  matches(selector) {
+    const parts = selector.split(",").map((s) => s.trim()).filter(Boolean);
+    return parts.some((sel) => matchSingle(this, sel));
+  }
+  closest(selector) {
+    let cur = this;
+    while (cur && cur.nodeType === 1) {
+      if (cur.matches(selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const res = [];
+    const walk = (node) => {
+      for (const ch of node.children) {
+        if (ch.matches(selector)) res.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return res;
+  }
+  querySelector(selector) {
+    const all = this.querySelectorAll(selector);
+    return all.length ? all[0] : null;
+  }
+}
+
+function matchSingle(el, sel) {
+  if (sel.startsWith(".")) return el.classList.contains(sel.slice(1));
+  if (sel.startsWith("[")) {
+    const mEq = sel.match(/^\[([^=\]*~]+)="([^"]*)"\]$/);
+    if (mEq) return el.getAttribute(mEq[1]) === mEq[2];
+    const mSub = sel.match(/^\[([^=\]*~]+)\*="([^"]*)"\]$/);
+    if (mSub) return String(el.getAttribute(mSub[1]) || "").includes(mSub[2]);
+    const mPres = sel.match(/^\[([^\]]+)\]$/);
+    if (mPres) return el.hasAttribute(mPres[1]);
+    return false;
+  }
+  return el.tagName.toLowerCase() === sel.toLowerCase();
+}
+
+const document = {
+  documentElement: null,
+  body: null,
+  createElement(tag) { return new MockElement(tag, document); },
+  querySelectorAll(sel) { return document.body.querySelectorAll(sel); },
+  querySelector(sel) { return document.body.querySelector(sel); },
+};
+document.documentElement = new MockElement("html", document);
+document.body = new MockElement("body", document);
+document.documentElement.appendChild(document.body);
+
+let modalCalls = [];
+let hideTipCount = 0;
+const window = {
+  __mgyOpenMediaModal(opts) { modalCalls.push(opts); },
+};
+const animImgStates = new WeakMap();
+const ICONS = { previewImage: '<svg width="18" height="18"></svg>' };
+const T = { previewImage: "Preview image" };
+function hideGlobalTooltip() { hideTipCount++; }
+function resolveImgTargetSrc(img) {
+  if (!img) return "";
+  const attrSrc = img.getAttribute("src") || "";
+  if (!img.hasAttribute("srcset") && attrSrc) return img.src || attrSrc;
+  return img.currentSrc || attrSrc || "";
+}
+
+` + snippet + `
+
+function el(tag, attrs, children) {
+  const n = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "text") n.textContent = v;
+      else n.setAttribute(k, v);
+    }
+  }
+  if (children) {
+    for (const c of children) n.appendChild(c);
+  }
+  return n;
+}
+
+// Scenario 1: Manager Side Panel image artifact with image-comment-hint + animated image origSrc
+// Includes an intervening find bar between header and body, and an icon-font glyph span before the real title.
+const sideOverflow = el("button", { "data-testid": "more-actions-overflow" });
+const sideRefresh = el("button", { "data-testid": "artifact-refresh" });
+const sideToggle = el("button", { "data-testid": "sidebar-toggle" });
+const sideIconGlyph = el("span", { class: "google-symbols", "aria-hidden": "true", text: "image" });
+const sideTitle = el("span", { class: "truncate", text: "arch_diagram.webp" });
+const sideActions = el("div", {}, [sideOverflow, sideRefresh, sideToggle]);
+const sideHeader = el("div", { class: "browser-hole-opaque" }, [sideIconGlyph, sideTitle, sideActions]);
+const sideFindBar = el("div", { "data-testid": "pane-find-bar" });
+const sideImg = el("img", { src: "blob:http://localhost/poster-frame", alt: "fallback-alt" });
+sideImg.naturalWidth = 800;
+sideImg.naturalHeight = 600;
+animImgStates.set(sideImg, { origSrc: "https://example.local/files/arch_diagram.webp" });
+const sideHint = el("div", { "data-testid": "image-comment-hint", text: "Drag to comment on image" });
+const sideView = el("div", { "data-testid": "artifact-view" }, [sideHint, sideImg]);
+const sideBody = el("div", { "data-side-panel-body": "1" }, [sideView]);
+const sidePanel = el("div", {}, [sideHeader, sideFindBar, sideBody]);
+document.body.appendChild(sidePanel);
+
+syncImageViewerPreviewButtons();
+
+const btn1 = sideActions.querySelector('[data-testid="mgy-image-preview-btn"]');
+assert(btn1, "Scenario 1: preview button must be mounted in side panel header");
+assert.strictEqual(btn1.nextElementSibling, sideOverflow, "Scenario 1: preview button must be immediately before more-actions-overflow");
+assert.strictEqual(btn1.getAttribute("data-mgy-ai-ui"), "1");
+assert.strictEqual(btn1.getAttribute("data-mgy-tip"), "Preview image");
+assert.strictEqual(btn1.getAttribute("aria-label"), "Preview image");
+assert.strictEqual(btn1.getAttribute("title"), null, "Scenario 1: must not set native title attribute");
+
+btn1.click();
+assert.strictEqual(hideTipCount, 1, "Scenario 1: click must hide global tooltip");
+assert.strictEqual(modalCalls.length, 1);
+assert.strictEqual(modalCalls[0].src, "https://example.local/files/arch_diagram.webp", "Scenario 1: must prefer animImgStates.origSrc");
+assert.strictEqual(modalCalls[0].mediaType, "image");
+assert.strictEqual(modalCalls[0].originalFilePath, "arch_diagram.webp");
+assert.strictEqual(modalCalls[0].itemKey, "https://example.local/files/arch_diagram.webp");
+assert.strictEqual(modalCalls[0].finalFocus, btn1);
+
+// Dynamic update in same viewer (switching to another image without recreating button)
+animImgStates.delete(sideImg);
+sideImg.setAttribute("src", "https://example.local/files/diagram_v2.png");
+sideTitle.textContent = "diagram_v2.png";
+syncImageViewerPreviewButtons();
+btn1.click();
+assert.strictEqual(modalCalls.length, 2);
+assert.strictEqual(modalCalls[1].src, "https://example.local/files/diagram_v2.png");
+assert.strictEqual(modalCalls[1].originalFilePath, "diagram_v2.png");
+
+// Scenario 2a: Standalone Editor (artifact-editor-header)
+const edOverflow = el("button", { "data-testid": "more-actions-overflow" });
+const edActions = el("div", {}, [edOverflow]);
+const edTitle = el("span", { text: "standalone_mock.png" });
+const edHeader = el("div", { "data-testid": "artifact-editor-header" }, [el("div", {}, [edTitle, edActions])]);
+const edImg = el("img", { src: "https://example.local/standalone_mock.png", alt: "standalone_mock.png" });
+edImg.naturalWidth = 640;
+edImg.naturalHeight = 480;
+const edView = el("div", { "data-testid": "artifact-view" }, [edHeader, edImg]);
+document.body.appendChild(edView);
+
+// Scenario 2b: Image File Viewer (image-file-viewer)
+const fvOverflow = el("button", { "data-testid": "more-actions-overflow" });
+const fvActions = el("div", {}, [fvOverflow]);
+const fvHeader = el("div", { "aria-label": "file viewer header" }, [el("span", { text: "photo.jpg" }), fvActions]);
+const fvImg = el("img", { src: "https://example.local/photo.jpg", alt: "photo.jpg" });
+fvImg.naturalWidth = 1024;
+fvImg.naturalHeight = 768;
+const fvView = el("div", { "data-testid": "image-file-viewer" }, [fvImg]);
+const fvWrap = el("div", {}, [fvHeader, fvView]);
+document.body.appendChild(fvWrap);
+
+syncImageViewerPreviewButtons();
+
+const btn2a = edActions.querySelector('[data-testid="mgy-image-preview-btn"]');
+assert(btn2a, "Scenario 2a: standalone editor must mount preview button");
+assert.strictEqual(btn2a.nextElementSibling, edOverflow);
+btn2a.click();
+assert.strictEqual(modalCalls[2].src, "https://example.local/standalone_mock.png");
+assert.strictEqual(modalCalls[2].originalFilePath, "standalone_mock.png");
+
+const btn2b = fvActions.querySelector('[data-testid="mgy-image-preview-btn"]');
+assert(btn2b, "Scenario 2b: image-file-viewer must mount preview button");
+assert.strictEqual(btn2b.nextElementSibling, fvOverflow);
+btn2b.click();
+assert.strictEqual(modalCalls[3].src, "https://example.local/photo.jpg");
+assert.strictEqual(modalCalls[3].originalFilePath, "photo.jpg");
+
+// Scenario 3: Markdown Artifact with embedded <img> must NOT mount preview button
+const mdOverflow = el("button", { "data-testid": "more-actions-overflow" });
+const mdActions = el("div", {}, [mdOverflow]);
+const mdHeader = el("div", { "data-testid": "artifact-editor-header" }, [el("div", {}, [el("span", { text: "README.md" }), mdActions])]);
+const mdImg = el("img", { src: "https://example.local/inline_chart.png" });
+mdImg.naturalWidth = 800;
+mdImg.naturalHeight = 400;
+const mdRoot = el("div", { "data-markdown-root": "1" }, [mdImg]);
+const mdView = el("div", { "data-testid": "artifact-view" }, [mdHeader, mdRoot]);
+document.body.appendChild(mdView);
+
+syncImageViewerPreviewButtons();
+assert.strictEqual(mdActions.querySelector('[data-testid="mgy-image-preview-btn"]'), null, "Scenario 3: Markdown artifact must not mount preview button");
+
+// Scenario 4: Switching side panel from image tab to Markdown tab cleans up button in reused header
+sideImg.remove();
+sideHint.remove();
+sideView.appendChild(el("div", { "data-markdown-root": "1" }, [el("p", { text: "Doc content" })]));
+syncImageViewerPreviewButtons();
+assert.strictEqual(sideActions.querySelector('[data-testid="mgy-image-preview-btn"]'), null, "Scenario 4: switching to non-image tab must remove preview button from reused header");
+
+// Also verify hiding standalone image viewer cleans up its button
+fvView.style.display = "none";
+syncImageViewerPreviewButtons();
+assert.strictEqual(fvActions.querySelector('[data-testid="mgy-image-preview-btn"]'), null, "Scenario 4b: hidden image viewer must clean up preview button");
+
+process.stdout.write("OK");
+`
+
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("image viewer preview button DOM behavioral test failed: err=%v out=%s", err, string(out))
+	}
+}

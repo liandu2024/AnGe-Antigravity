@@ -1,4 +1,4 @@
-const CACHE_NAME = "ange-gravity-v1";
+const CACHE_NAME = "ange-gravity-v2";
 const ASSETS = [
   "/js/e2ee.js?v=3",
   "/manifest.json?v=7",
@@ -344,23 +344,34 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  const isJsonAsset = url.pathname.endsWith(".json");
+  const isCacheableResponse = (resp) => {
+    if (!resp || !resp.ok) return false;
+    if (isJsonAsset) {
+      const ct = (resp.headers.get("content-type") || "").toLowerCase();
+      if (!ct.includes("application/json") && !ct.includes("+json")) return false;
+    }
+    return true;
+  };
+
   // Immutable versioned assets (?v=...) use pure Cache-First: zero redundant background SWR fetches
-  // on startup, while on-demand heavy assets (e.g. mermaid.min.js?v=1, jsQR.js) lazy-cache on first use.
+  // on startup, while on-demand heavy assets (e.g. mermaid.min.js?v=1, jsQR.js, /i18n/<locale>.json?v=...) lazy-cache on first use.
   const hasVersionParam = url.searchParams.has("v");
   if (hasVersionParam) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cachedResponse = await cache.match(event.request);
-        if (cachedResponse) return cachedResponse;
+        if (cachedResponse && isCacheableResponse(cachedResponse)) return cachedResponse;
         try {
           const networkResponse = await fetch(event.request);
-          if (networkResponse && networkResponse.ok) {
+          if (isCacheableResponse(networkResponse)) {
             await cache.put(event.request, networkResponse.clone());
           }
           return networkResponse;
         } catch (_) {
           const fallback = await cache.match(event.request, { ignoreSearch: true });
-          return fallback || new Response("Asset not found", { status: 504 });
+          if (fallback && isCacheableResponse(fallback)) return fallback;
+          return new Response("Asset not found", { status: 504 });
         }
       })
     );
@@ -370,10 +381,11 @@ self.addEventListener("fetch", (event) => {
   // Unversioned same-origin shell assets: stale-while-revalidate with offline fallback
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cachedResponse = await cache.match(event.request, { ignoreSearch: true });
+      const cachedRaw = await cache.match(event.request, { ignoreSearch: true });
+      const cachedResponse = cachedRaw && isCacheableResponse(cachedRaw) ? cachedRaw : null;
       const networkFetch = fetch(event.request)
         .then(async (networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
+          if (isCacheableResponse(networkResponse)) {
             await cache.put(event.request, networkResponse.clone());
           }
           return networkResponse;

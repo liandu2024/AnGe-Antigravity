@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,8 @@ func setupIsolatedDraftEnv(t *testing.T) (*Proxy, string) {
 	draftsGlobalRev = 0
 	draftsStore = make(map[string]*RoamingDraft)
 	draftsMu.Unlock()
+
+	resetTaskTimingStore()
 
 	p := &Proxy{wsConns: map[*websocket.Conn]struct{}{}}
 	return p, tmp
@@ -621,3 +624,644 @@ func TestRoamingDrafts_SameDeviceStaleClearRejectedAndHistoryPreserved(t *testin
 		t.Fatalf("expected drafts_history.jsonl to contain cleared text & attachment, got: %s", string(histRaw))
 	}
 }
+
+func TestMarkDraftSentFromPayload_MultilineJSONConnectWebSocketEnvelope(t *testing.T) {
+	p, _ := setupIsolatedDraftEnv(t)
+
+	// Exact reproduction: multiline new:project draft where raw '\n' appears before byte 128,
+	// sent over /connect-websocket as a JSON envelope (where '\n' is JSON-escaped as `\n`).
+	const (
+		projScope      = "new:project:7fd89c8c-ce4d-426d-8ab3-9d63da79b07a"
+		unrelatedScope = "new:project:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		cid            = "63af1892-3ba6-44be-a8a9-6cdb85eb52bf"
+		multilineText  = "/Users/ange/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-review-3307e650.md\n" +
+			"/Users/ange/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-evidence-3307e650.zip\n" +
+			"验证并修复"
+	)
+
+	_ = doDraftPut(t, p, map[string]any{
+		"scopeKey": projScope,
+		"baseRev":  0,
+		"deviceId": "desk-1",
+		"text":     multilineText,
+	})
+	_ = doDraftPut(t, p, map[string]any{
+		"scopeKey": unrelatedScope,
+		"baseRev":  0,
+		"deviceId": "desk-1",
+		"text":     "another draft in another project\nsecond line",
+	})
+
+	// Build a JS-style JSON /connect-websocket frame (unescaped HTML chars, escaped \n, ", \)
+	var envBuf bytes.Buffer
+	enc := json.NewEncoder(&envBuf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(map[string]any{
+		"streamId":  "9d30cb89-1e81-4611-af70-6199fec34985",
+		"type":      "start",
+		"procedure": "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+		"payload": map[string]any{
+			"cascadeId": cid,
+			"items": []map[string]any{
+				{"text": multilineText},
+			},
+		},
+	})
+
+	p.MarkDraftSentFromPayload(cid, envBuf.Bytes())
+
+	draftsMu.Lock()
+	projDraft := cloneDraft(draftsStore[projScope])
+	unrelatedDraft := cloneDraft(draftsStore[unrelatedScope])
+	convDraft := cloneDraft(draftsStore["conv:"+cid])
+	draftsMu.Unlock()
+
+	if convDraft == nil || !convDraft.Deleted || convDraft.DeletedReason != "sent" {
+		t.Fatalf("expected conv draft tombstoned as sent, got %+v", convDraft)
+	}
+	if projDraft == nil || !projDraft.Deleted || projDraft.DeletedReason != "sent" {
+		t.Fatalf("expected multiline new:project draft tombstoned as sent, got %+v", projDraft)
+	}
+	if unrelatedDraft == nil || unrelatedDraft.Deleted {
+		t.Fatalf("unrelated new:project draft must remain intact, got %+v", unrelatedDraft)
+	}
+
+	// Verify special JSON chars (quotes, backslashes, < > &) and truncated 64KB JSON frames also match.
+	const (
+		quoteScope = "new:home"
+		cid2       = "74bf2903-4cb7-45cf-b9ba-7dec96fc63c0"
+		quoteText  = `check "quoted" path C:\work\<tag>&ok` + "\nsecond line"
+	)
+	_ = doDraftPut(t, p, map[string]any{
+		"scopeKey": quoteScope,
+		"baseRev":  0,
+		"deviceId": "desk-1",
+		"text":     quoteText,
+	})
+	var env2 bytes.Buffer
+	enc2 := json.NewEncoder(&env2)
+	enc2.SetEscapeHTML(false)
+	_ = enc2.Encode(map[string]any{
+		"streamId":  "11111111-2222-4333-8444-555555555555",
+		"type":      "start",
+		"procedure": "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+		"payload": map[string]any{
+			"cascadeId": cid2,
+			"items":     []map[string]any{{"text": quoteText}},
+			"trailing":  strings.Repeat("Z", 1024),
+		},
+	})
+	// Simulate 64KB prefix truncation by cutting off closing braces.
+	truncated := env2.Bytes()[:len(env2.Bytes())-200]
+	p.MarkDraftSentFromPayload(cid2, truncated)
+
+	draftsMu.Lock()
+	homeDraft := cloneDraft(draftsStore[quoteScope])
+	draftsMu.Unlock()
+	if homeDraft == nil || !homeDraft.Deleted || homeDraft.DeletedReason != "sent" {
+		t.Fatalf("expected quoted/escaped truncated JSON new:home draft tombstoned as sent, got %+v", homeDraft)
+	}
+
+	// Verify multi-item split payload (e.g. Lexical file mention + text split into separate items) also matches.
+	const (
+		splitScope = "new:project:split-items-proj"
+		cid3       = "85cf3a14-5dc8-46da-bacb-8efd07ad74d1"
+		splitText  = "review docs/api.md\nplease fix edge cases"
+	)
+	_ = doDraftPut(t, p, map[string]any{
+		"scopeKey": splitScope,
+		"baseRev":  0,
+		"deviceId": "desk-1",
+		"text":     splitText,
+	})
+	splitPayload := []byte(`{"streamId":"22222222-3333-4444-8555-666666666666","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","payload":{"cascadeId":"` + cid3 + `","items":[{"text":"review docs/api.md"},{"text":"\nplease fix edge cases"}]}}`)
+	p.MarkDraftSentFromPayload(cid3, splitPayload)
+
+	draftsMu.Lock()
+	splitDraft := cloneDraft(draftsStore[splitScope])
+	draftsMu.Unlock()
+	if splitDraft == nil || !splitDraft.Deleted || splitDraft.DeletedReason != "sent" {
+		t.Fatalf("expected multi-item split new:project draft tombstoned as sent, got %+v", splitDraft)
+	}
+
+	// Idempotent DELETE ?reason=sent on an already-sent tombstone must NOT bump rev again.
+	revBefore := projDraft.Rev
+	delReq := httptest.NewRequest(http.MethodDelete, "/gateway/drafts?scopeKey="+url.QueryEscape(projScope)+"&reason=sent&force=1", nil)
+	delRec := httptest.NewRecorder()
+	p.HandleDrafts(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("idempotent DELETE sent status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	draftsMu.Lock()
+	revAfter := draftsStore[projScope].Rev
+	draftsMu.Unlock()
+	if revAfter != revBefore {
+		t.Fatalf("idempotent DELETE reason=sent bumped rev from %d to %d", revBefore, revAfter)
+	}
+}
+
+func TestMarkDraftSentFromPayload_ContextScopeItemMentionAnd64KBTruncatedImage(t *testing.T) {
+	const (
+		reproProjScope = "new:project:08a09701-0830-4d4b-b006-8e213f0c9d77"
+		reproCid       = "6ae06dda-84ec-44da-8856-826ea5c02a8f"
+		pureBodyText   = "这里单独做一个 预览 的图标，点击可以预览这张图片（调用统一的预览模块）"
+		corruptedText  = "@contextScopeItemMention " + pureBodyText
+		slashSkillText = "/gemini-app " + pureBodyText
+		otherProjScope = "new:project:11111111-2222-4333-8444-999999999999"
+		tinySubScope   = "new:project:tiny-substring-proj"
+		tinyNoMatch    = "new:project:tiny-nomatch-proj"
+	)
+
+	const lexicalPayloadJSON = `{"root":{"type":"root","version":1,"children":[{"type":"paragraph","version":1,"children":[{"trigger":"@","value":"contextScopeItemMention","data":{"mentionText":"gemini-app","data":"{\"slashCommand\":{\"info\":{\"name\":\"gemini-app\",\"type\":\"SLASH_COMMAND_TYPE_SKILL\"}}}"},"type":"contextScopeItemMention","version":1},{"type":"text","text":" 这里单独做一个 预览 的图标，点击可以预览这张图片（调用统一的预览模块）","version":1}]}]}}`
+
+	// Build a realistic /connect-websocket SendUserCascadeMessage JSON frame where:
+	// - /gemini-app is sent as a structured item without "@contextScopeItemMention" or "/gemini-app" in text;
+	// - user prompt body is in items[1].text;
+	// - a 355KB base64 screenshot follows, and ws.go truncates the frame at 64KB (maxBinaryCascadeIDScanBytes).
+	buildTruncated64KBFrame := func(t *testing.T, cid string, bodyText string) []byte {
+		t.Helper()
+		fake355KBBase64 := strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", (355*1024)/24+1)
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(map[string]any{
+			"streamId":  "9d30cb89-1e81-4611-af70-6199fec34985",
+			"type":      "start",
+			"procedure": "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+			"payload": map[string]any{
+				"cascadeId": cid,
+				"items": []map[string]any{
+					{
+						"slashCommand": map[string]any{
+							"info": map[string]any{
+								"name": "gemini-app",
+								"type": "SLASH_COMMAND_TYPE_SKILL",
+							},
+						},
+					},
+					{
+						"text": " " + bodyText,
+					},
+				},
+				"media": []map[string]any{
+					{
+						"mimeType":   "image/png",
+						"inlineData": fake355KBBase64,
+					},
+				},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		raw := buf.Bytes()
+		if len(raw) <= maxBinaryCascadeIDScanBytes {
+			t.Fatalf("expected raw frame > 64KB, got %d", len(raw))
+		}
+		truncated := raw[:maxBinaryCascadeIDScanBytes]
+		var probe map[string]any
+		if err := json.Unmarshal(truncated, &probe); err == nil {
+			t.Fatalf("expected 64KB-truncated JSON to fail standard json.Unmarshal")
+		}
+		return truncated
+	}
+
+	for _, tc := range []struct {
+		name        string
+		draftText   string
+		withLexical bool
+	}{
+		{name: "corrupted_contextScopeItemMention_without_richtext", draftText: corruptedText, withLexical: false},
+		{name: "corrupted_contextScopeItemMention_with_lexical_v1", draftText: corruptedText, withLexical: true},
+		{name: "slash_skill_prefix_text", draftText: slashSkillText, withLexical: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := setupIsolatedDraftEnv(t)
+
+			putBody := map[string]any{
+				"scopeKey": reproProjScope,
+				"baseRev":  0,
+				"deviceId": "desk-repro",
+				"text":     tc.draftText,
+			}
+			if tc.withLexical {
+				putBody["richText"] = map[string]any{
+					"format":      "lexical-v1",
+					"payloadJson": lexicalPayloadJSON,
+				}
+			}
+			if rec := doDraftPut(t, p, putBody); rec.Code != http.StatusOK {
+				t.Fatalf("PUT repro draft failed: %d %s", rec.Code, rec.Body.String())
+			}
+
+			// Seed negative-control drafts that MUST NEVER be collateral-cleared:
+			_ = doDraftPut(t, p, map[string]any{
+				"scopeKey": otherProjScope,
+				"baseRev":  0,
+				"deviceId": "desk-repro",
+				"text":     "@contextScopeItemMention 另一个项目里完全无关的待发草稿",
+			})
+			// Tiny 2-char draft ("预览") that even appears as a substring inside pureBodyText!
+			_ = doDraftPut(t, p, map[string]any{
+				"scopeKey": tinySubScope,
+				"baseRev":  0,
+				"deviceId": "desk-repro",
+				"text":     "预览",
+			})
+			_ = doDraftPut(t, p, map[string]any{
+				"scopeKey": tinyNoMatch,
+				"baseRev":  0,
+				"deviceId": "desk-repro",
+				"text":     "无关",
+			})
+
+			truncatedPayload := buildTruncated64KBFrame(t, reproCid, pureBodyText)
+			p.MarkDraftSentFromPayload(reproCid, truncatedPayload)
+
+			draftsMu.Lock()
+			reproDraft := cloneDraft(draftsStore[reproProjScope])
+			convDraft := cloneDraft(draftsStore["conv:"+reproCid])
+			otherDraft := cloneDraft(draftsStore[otherProjScope])
+			tinySubDraft := cloneDraft(draftsStore[tinySubScope])
+			tinyNoMatchDraft := cloneDraft(draftsStore[tinyNoMatch])
+			draftsMu.Unlock()
+
+			if convDraft == nil || !convDraft.Deleted || convDraft.DeletedReason != "sent" {
+				t.Fatalf("expected conv:%s tombstoned as sent, got %+v", reproCid, convDraft)
+			}
+			if reproDraft == nil || !reproDraft.Deleted || reproDraft.DeletedReason != "sent" {
+				t.Fatalf("expected %s tombstoned as sent, got %+v", reproProjScope, reproDraft)
+			}
+			if otherDraft == nil || otherDraft.Deleted {
+				t.Fatalf("unrelated project draft must NOT be cleared, got %+v", otherDraft)
+			}
+			if tinySubDraft == nil || tinySubDraft.Deleted {
+				t.Fatalf("short 2-char draft ('预览') must NOT be falsely matched by substring, got %+v", tinySubDraft)
+			}
+			if tinyNoMatchDraft == nil || tinyNoMatchDraft.Deleted {
+				t.Fatalf("short 2-char non-matching draft must NOT be cleared, got %+v", tinyNoMatchDraft)
+			}
+		})
+	}
+
+	t.Run("cachedUserText_fallback_matches_leading_mention_and_slash_drafts", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const (
+			cachedCid       = "91ab23cd-45ef-4678-9abc-def012345678"
+			cachedProjScope = "new:project:cached-fallback-proj"
+			otherScope      = "new:project:cached-unrelated-proj"
+			tinyScope       = "new:project:cached-tiny-proj"
+		)
+
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": cachedProjScope,
+			"baseRev":  0,
+			"deviceId": "desk-cached",
+			"text":     "@contextScopeItemMention /gemini-app " + pureBodyText,
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": otherScope,
+			"baseRev":  0,
+			"deviceId": "desk-cached",
+			"text":     "/gemini-app 完全不相关的另一段需求描述",
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": tinyScope,
+			"baseRev":  0,
+			"deviceId": "desk-cached",
+			"text":     "图标",
+		})
+
+		// Seed defaultTrajCache via JSON roundtrip so exact struct fields match upstreamTrajectoryResp.
+		rawTraj, err := json.Marshal(map[string]any{
+			"status": "CASCADE_RUN_STATUS_RUNNING",
+			"trajectory": map[string]any{
+				"steps": []map[string]any{
+					{
+						"type": "CORTEX_STEP_TYPE_USER_INPUT",
+						"userInput": map[string]any{
+							"items": []map[string]any{
+								{"text": pureBodyText},
+							},
+						},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsedTraj upstreamTrajectoryResp
+		if err := json.Unmarshal(rawTraj, &parsedTraj); err != nil {
+			t.Fatal(err)
+		}
+		defaultTrajCache.trajCacheMu.Lock()
+		defaultTrajCache.trajCache[cachedCid] = &trajectoryCacheEntry{
+			fetchedAt: time.Now(),
+			data:      &parsedTraj,
+		}
+		defaultTrajCache.trajCacheMu.Unlock()
+		t.Cleanup(func() { ClearTrajectoryCache(cachedCid) })
+
+		// Call MarkDraftSent WITHOUT payload so cachedUserText fallback is exercised.
+		p.MarkDraftSent(cachedCid)
+
+		draftsMu.Lock()
+		matchedDraft := cloneDraft(draftsStore[cachedProjScope])
+		unrelatedDraft := cloneDraft(draftsStore[otherScope])
+		tinyDraft := cloneDraft(draftsStore[tinyScope])
+		draftsMu.Unlock()
+
+		if matchedDraft == nil || !matchedDraft.Deleted || matchedDraft.DeletedReason != "sent" {
+			t.Fatalf("expected cachedUserText fallback to tombstone %s as sent, got %+v", cachedProjScope, matchedDraft)
+		}
+		if unrelatedDraft == nil || unrelatedDraft.Deleted {
+			t.Fatalf("unrelated draft must NOT be cleared via cachedUserText, got %+v", unrelatedDraft)
+		}
+		if tinyDraft == nil || tinyDraft.Deleted {
+			t.Fatalf("tiny 2-char draft must NOT be cleared via cachedUserText, got %+v", tinyDraft)
+		}
+	})
+}
+
+func seedTestDraftAt(t *testing.T, scopeKey, text string, rev uint64, updatedAt time.Time) {
+	t.Helper()
+	draftsMu.Lock()
+	ensureDraftsLoadedLocked()
+	if rev > draftsGlobalRev {
+		draftsGlobalRev = rev
+	} else {
+		draftsGlobalRev++
+	}
+	draftsStore[scopeKey] = &RoamingDraft{
+		ScopeKey:             scopeKey,
+		Rev:                  rev,
+		GlobalRev:            draftsGlobalRev,
+		Text:                 text,
+		TextHash:             hashDraftText(text),
+		UpdatedAtMs:          updatedAt.UnixMilli(),
+		UpdatedByDeviceID:    "desk-web",
+		UpdatedByDeviceLabel: "Desktop Web",
+		Deleted:              false,
+	}
+	if err := persistDraftsLocked(); err != nil {
+		draftsMu.Unlock()
+		t.Fatalf("persistDraftsLocked: %v", err)
+	}
+	draftsMu.Unlock()
+}
+
+func TestReconcileDrafts_WithSummariesAndTaskTimings(t *testing.T) {
+	t.Run("real_world_repro_1381ddd0_native_desktop_send_and_idempotency", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "1381ddd0-368d-4c98-97a0-9453a8e238b7"
+		scope := "conv:" + cid
+
+		draftAt, err := time.Parse(time.RFC3339Nano, "2026-12-19T13:09:40.911Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedTestDraftAt(t, scope, "继续发版", 118, draftAt)
+
+		var events []DraftChangeEvent
+		SetHubDraftChangeSink(func(ev DraftChangeEvent) {
+			events = append(events, ev)
+		})
+		t.Cleanup(func() { SetHubDraftChangeSink(nil) })
+
+		summaries := map[string]map[string]interface{}{
+			cid: {
+				"lastUserInputTime": "2026-12-19T13:10:25Z",
+				"lastModifiedTime":  "2026-12-19T13:32:19Z",
+				"completedTime":     "2026-12-19T13:32:19Z",
+				"status":            "CASCADE_RUN_STATUS_IDLE",
+			},
+		}
+
+		n := p.ReconcileDraftsWithSummaries(summaries)
+		if n != 1 {
+			t.Fatalf("ReconcileDraftsWithSummaries count = %d, want 1", n)
+		}
+
+		draftsMu.RLock()
+		d := cloneDraft(draftsStore[scope])
+		gRev1 := draftsGlobalRev
+		draftsMu.RUnlock()
+
+		if d == nil || !d.Deleted || d.DeletedReason != "sent" || d.Rev != 119 || d.Text != "" || d.UpdatedByDeviceID != "gateway" {
+			t.Fatalf("unexpected reconciled tombstone: %+v", d)
+		}
+		if len(events) != 1 || events[0].ScopeKey != scope || !events[0].Deleted || events[0].DeletedReason != "sent" || events[0].Rev != 119 {
+			t.Fatalf("expected 1 drafts_changed sent event, got %+v", events)
+		}
+
+		// Second call with identical summaries must be strictly idempotent (no rev bump, no extra broadcast).
+		if n2 := p.ReconcileDraftsWithSummaries(summaries); n2 != 0 {
+			t.Fatalf("second ReconcileDraftsWithSummaries count = %d, want 0", n2)
+		}
+		draftsMu.RLock()
+		d2 := cloneDraft(draftsStore[scope])
+		gRev2 := draftsGlobalRev
+		draftsMu.RUnlock()
+		if d2.Rev != 119 || gRev2 != gRev1 || len(events) != 1 {
+			t.Fatalf("expected idempotent state (rev=119, globalRev=%d, events=1), got rev=%d globalRev=%d events=%d", gRev1, d2.Rev, gRev2, len(events))
+		}
+	})
+
+	t.Run("guard_1_next_turn_draft_preserved_despite_newer_lastModifiedTime_and_completedTime", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "guard-next-turn-cid"
+		scope := "conv:" + cid
+
+		draftAt, _ := time.Parse(time.RFC3339, "2026-12-19T13:15:00Z")
+		seedTestDraftAt(t, scope, "AI 运行期间提前写好的下一轮草稿", 3, draftAt)
+
+		summaries := map[string]map[string]interface{}{
+			cid: {
+				"lastUserInputTime": "2026-12-19T13:10:25Z",
+				"lastModifiedTime":  "2026-12-19T13:20:00Z",
+				"completedTime":     "2026-12-19T13:20:00Z",
+				"status":            "CASCADE_RUN_STATUS_IDLE",
+			},
+		}
+		if n := p.ReconcileDraftsWithSummaries(summaries); n != 0 {
+			t.Fatalf("expected 0 drafts reconciled, got %d", n)
+		}
+		draftsMu.RLock()
+		d := cloneDraft(draftsStore[scope])
+		draftsMu.RUnlock()
+		if d == nil || d.Deleted || d.Rev != 3 || d.Text != "AI 运行期间提前写好的下一轮草稿" {
+			t.Fatalf("next-turn draft was wrongly mutated: %+v", d)
+		}
+	})
+
+	t.Run("guard_2_clock_jitter_2000ms_grace_window", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "guard-grace-window-cid"
+		scope := "conv:" + cid
+
+		t0 := time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC)
+		seedTestDraftAt(t, scope, "边界抖动测试草稿", 5, t0)
+
+		// +1500ms within 2000ms grace -> must NOT reconcile
+		if n := p.ReconcileDraftsWithSummaries(map[string]map[string]interface{}{
+			cid: {"lastUserInputTime": t0.Add(1500 * time.Millisecond).Format(time.RFC3339Nano)},
+		}); n != 0 {
+			t.Fatalf("+1500ms should NOT reconcile, got %d", n)
+		}
+		// Exact +2000ms boundary -> strict '>' requires > UpdatedAtMs + 2000ms, so must NOT reconcile
+		if n := p.ReconcileDraftsWithSummaries(map[string]map[string]interface{}{
+			cid: {"lastUserInputTime": t0.Add(2000 * time.Millisecond).Format(time.RFC3339Nano)},
+		}); n != 0 {
+			t.Fatalf("+2000ms exact boundary should NOT reconcile, got %d", n)
+		}
+		draftsMu.RLock()
+		if draftsStore[scope].Deleted {
+			draftsMu.RUnlock()
+			t.Fatalf("draft should still be active at +2000ms")
+		}
+		draftsMu.RUnlock()
+
+		// +2500ms (> 2000ms grace) -> MUST reconcile as sent
+		if n := p.ReconcileDraftsWithSummaries(map[string]map[string]interface{}{
+			cid: {"lastUserInputTime": t0.Add(2500 * time.Millisecond).Format(time.RFC3339Nano)},
+		}); n != 1 {
+			t.Fatalf("+2500ms MUST reconcile 1 draft, got %d", n)
+		}
+		draftsMu.RLock()
+		d := cloneDraft(draftsStore[scope])
+		draftsMu.RUnlock()
+		if d == nil || !d.Deleted || d.DeletedReason != "sent" || d.Rev != 6 {
+			t.Fatalf("expected sent tombstone at rev=6, got %+v", d)
+		}
+	})
+
+	t.Run("guard_3_reopened_completed_session_new_draft_preserved", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "guard-reopen-cid"
+		scope := "conv:" + cid
+
+		draftAt, _ := time.Parse(time.RFC3339, "2026-12-19T14:00:00Z")
+		seedTestDraftAt(t, scope, "完成后重新打开会话输入的新草稿", 2, draftAt)
+
+		if n := p.ReconcileDraftsWithSummaries(map[string]map[string]interface{}{
+			cid: {
+				"lastUserInputTime": "2026-12-19T13:10:25Z",
+				"lastModifiedTime":  "2026-12-19T13:32:19Z",
+				"status":            "CASCADE_RUN_STATUS_IDLE",
+			},
+		}); n != 0 {
+			t.Fatalf("expected 0 reconciled for post-completion draft, got %d", n)
+		}
+		draftsMu.RLock()
+		d := cloneDraft(draftsStore[scope])
+		draftsMu.RUnlock()
+		if d == nil || d.Deleted || d.Text != "完成后重新打开会话输入的新草稿" {
+			t.Fatalf("post-completion draft must remain intact: %+v", d)
+		}
+	})
+
+	t.Run("guard_4_new_home_and_new_project_drafts_untouched", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		t0 := time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC)
+		seedTestDraftAt(t, "new:home", "首页新对话草稿", 1, t0)
+		seedTestDraftAt(t, "new:project:open-box", "项目新对话草稿", 1, t0)
+		seedTestDraftAt(t, "session:temp-1", "临时会话草稿", 1, t0)
+		seedTestDraftAt(t, "conv:stale-conv-1", "已通过原生端发出的会话草稿", 1, t0)
+
+		n := p.ReconcileDraftsWithSummaries(map[string]map[string]interface{}{
+			"stale-conv-1": {"lastUserInputTime": t0.Add(30 * time.Second).Format(time.RFC3339Nano)},
+		})
+		if n != 1 {
+			t.Fatalf("expected only 1 conv:* draft reconciled, got %d", n)
+		}
+		draftsMu.RLock()
+		home := cloneDraft(draftsStore["new:home"])
+		proj := cloneDraft(draftsStore["new:project:open-box"])
+		sess := cloneDraft(draftsStore["session:temp-1"])
+		conv := cloneDraft(draftsStore["conv:stale-conv-1"])
+		draftsMu.RUnlock()
+
+		if home == nil || home.Deleted || proj == nil || proj.Deleted || sess == nil || sess.Deleted {
+			t.Fatalf("non-conv drafts must never be touched: home=%+v proj=%+v sess=%+v", home, proj, sess)
+		}
+		if conv == nil || !conv.Deleted || conv.DeletedReason != "sent" {
+			t.Fatalf("expected conv:stale-conv-1 tombstoned as sent, got %+v", conv)
+		}
+	})
+
+	t.Run("orphan_deleted_cascade_marked_cleared", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "deleted-orphan-cascade-1"
+		scope := "conv:" + cid
+
+		seedTestDraftAt(t, scope, "孤儿会话残留草稿", 4, time.Now().Add(-1*time.Minute))
+		RecordDeletedCascade(cid)
+		t.Cleanup(func() { RemoveDeletedCascadeTombstone(cid) })
+
+		// Even with empty summaries, deleted cascade tombstone must clean up conv:<cid> as "cleared".
+		if n := p.ReconcileDraftsWithSummaries(nil); n != 1 {
+			t.Fatalf("expected 1 orphan draft reconciled, got %d", n)
+		}
+		draftsMu.RLock()
+		d := cloneDraft(draftsStore[scope])
+		draftsMu.RUnlock()
+		if d == nil || !d.Deleted || d.DeletedReason != "cleared" || d.Rev != 5 {
+			t.Fatalf("expected cleared tombstone at rev=5, got %+v", d)
+		}
+	})
+
+	t.Run("GET_api_v1_drafts_live_reconcile_from_taskTimingRecords", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const (
+			staleCID = "live-get-stale-cid"
+			freshCID = "live-get-fresh-cid"
+		)
+		t0 := time.Date(2026, 12, 19, 13, 9, 40, 0, time.UTC)
+		seedTestDraftAt(t, "conv:"+staleCID, "已被桌面端发送的旧草稿", 7, t0)
+		seedTestDraftAt(t, "conv:"+freshCID, "发送后新编辑的有效草稿", 2, t0.Add(2*time.Minute))
+
+		// Populate taskTimingRecords directly (simulating prior summary/user submit observation before opening drafts box).
+		recordUserSubmitTime(staleCID, t0.Add(45*time.Second))
+		recordUserSubmitTime(freshCID, t0.Add(45*time.Second))
+
+		// 1. Standard GET /api/v1/drafts triggers reconcileDraftsFromTaskTimings() immediately.
+		getReq := httptest.NewRequest(http.MethodGet, "/api/v1/drafts", nil)
+		getRec := httptest.NewRecorder()
+		p.HandleDrafts(getRec, getReq)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/drafts status = %d: %s", getRec.Code, getRec.Body.String())
+		}
+		var listResp struct {
+			GlobalRev uint64                   `json:"globalRev"`
+			Drafts    map[string]*RoamingDraft `json:"drafts"`
+		}
+		if err := json.Unmarshal(getRec.Body.Bytes(), &listResp); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := listResp.Drafts["conv:"+staleCID]; exists {
+			t.Fatalf("expected stale draft excluded from active GET /api/v1/drafts, got %+v", listResp.Drafts["conv:"+staleCID])
+		}
+		if fresh := listResp.Drafts["conv:"+freshCID]; fresh == nil || fresh.Deleted || fresh.Text != "发送后新编辑的有效草稿" {
+			t.Fatalf("expected fresh draft preserved in GET /api/v1/drafts, got %+v", fresh)
+		}
+
+		// 2. GET /api/v1/drafts?includeDeleted=1 exposes the sent tombstone.
+		delReq := httptest.NewRequest(http.MethodGet, "/api/v1/drafts?includeDeleted=1", nil)
+		delRec := httptest.NewRecorder()
+		p.HandleDrafts(delRec, delReq)
+		if delRec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/drafts?includeDeleted=1 status = %d", delRec.Code)
+		}
+		var delResp struct {
+			Drafts map[string]*RoamingDraft `json:"drafts"`
+		}
+		if err := json.Unmarshal(delRec.Body.Bytes(), &delResp); err != nil {
+			t.Fatal(err)
+		}
+		tomb := delResp.Drafts["conv:"+staleCID]
+		if tomb == nil || !tomb.Deleted || tomb.DeletedReason != "sent" || tomb.Rev != 8 {
+			t.Fatalf("expected sent tombstone at rev=8 in includeDeleted=1 response, got %+v", tomb)
+		}
+	})
+}
+
