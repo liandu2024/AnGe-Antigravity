@@ -228,70 +228,59 @@ func (c *WebPushClient) Send(ctx context.Context, payload PushPayload) error {
 
 	cleanTitle := truncateString(SanitizePushText(payload.Title), 80)
 	cleanBody := truncateString(SanitizePushText(payload.Body), 240)
-	openURL := "/"
-	if cascadeID != "" {
-		openURL = "/c/" + cascadeID
-	}
+	nodeID, gwID := extractWebPushRoutingParams(payload)
+	openURL := webPushWorkbenchOpenURLWithRouting(cascadeID, nodeID, gwID)
+	eventID := strings.TrimSpace(payload.EventID)
 
-	var (
-		wg    sync.WaitGroup
-		errCh = make(chan error, len(subs))
-	)
-	for _, sub := range subs {
-		wg.Add(1)
-		go func(s WebPushSubscription) {
-			defer wg.Done()
-			tTitle := cleanTitle
-			tBody := cleanBody
-			if payload.Localize != nil && s.Lang != "" {
-				locTitle, locBody := payload.Localize(s.Lang)
-				if locTitle != "" {
-					tTitle = truncateString(SanitizePushText(locTitle), 80)
-				}
-				if locBody != "" {
-					tBody = truncateString(SanitizePushText(locBody), 240)
-				}
+	return fanOutPush(ctx, "webpush", subs, func(s WebPushSubscription) string { return nonEmpty(s.DeviceID, s.Endpoint) }, func(s WebPushSubscription) error {
+		tTitle := cleanTitle
+		tBody := cleanBody
+		if payload.Localize != nil && s.Lang != "" {
+			locTitle, locBody := payload.Localize(s.Lang)
+			if locTitle != "" {
+				tTitle = truncateString(SanitizePushText(locTitle), 80)
 			}
-			msgBytes, err := json.Marshal(map[string]any{
-				"title":      tTitle,
-				"body":       tBody,
-				"kind":       kind,
-				"cascade_id": cascadeID,
-				"url":        openURL,
-				"tag":        "agy-" + nonEmpty(cascadeID, kind),
-			})
-			if err != nil {
-				errCh <- err
-				return
+			if locBody != "" {
+				tBody = truncateString(SanitizePushText(locBody), 240)
 			}
-			status, sendErr := c.deliverOne(ctx, privKey, pubB64, subject, s, msgBytes, urgency)
-			if sendErr != nil {
-				errCh <- sendErr
-				return
-			}
-			if status == http.StatusNotFound || status == http.StatusGone {
-				slog.Info("[WebPush] 🧹 Removing expired subscription", "device_id", s.DeviceID, "status", status)
-				_ = c.Remove(s.Endpoint)
-				return
-			}
-			if status < 200 || status >= 300 {
-				errCh <- fmt.Errorf("webpush endpoint returned status %d", status)
-				return
-			}
-			slog.Info(fmt.Sprintf("[WebPush] 🔔 推送成功: %s", tTitle), "device_id", s.DeviceID)
-		}(sub)
-	}
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for e := range errCh {
-		errs = append(errs, e)
-	}
-	if len(errs) > 0 && len(errs) == len(subs) {
-		return errs[0]
-	}
-	return nil
+		}
+		msgPayload := map[string]any{
+			"title":      tTitle,
+			"body":       tBody,
+			"kind":       kind,
+			"cascade_id": cascadeID,
+			"url":        openURL,
+			"tag":        "agy-" + nonEmpty(cascadeID, kind),
+		}
+		if nodeID != "" {
+			msgPayload["node"] = nodeID
+		}
+		if gwID != "" {
+			msgPayload["gw"] = gwID
+			msgPayload["gateway_id"] = gwID
+		}
+		if eventID != "" {
+			msgPayload["event_id"] = eventID
+		}
+		msgBytes, err := json.Marshal(msgPayload)
+		if err != nil {
+			return err
+		}
+		status, sendErr := c.deliverOne(ctx, privKey, pubB64, subject, s, msgBytes, urgency)
+		if sendErr != nil {
+			return sendErr
+		}
+		if status == http.StatusNotFound || status == http.StatusGone {
+			slog.Info("[WebPush] 🧹 Removing expired subscription", "device_id", s.DeviceID, "status", status)
+			_ = c.Remove(s.Endpoint)
+			return nil
+		}
+		if status < 200 || status >= 300 {
+			return fmt.Errorf("webpush endpoint returned status %d", status)
+		}
+		slog.Info(fmt.Sprintf("[WebPush] 🔔 推送成功: %s", tTitle), "device_id", s.DeviceID)
+		return nil
+	})
 }
 
 func (c *WebPushClient) deliverOne(
@@ -568,6 +557,66 @@ func (c *WebPushClient) saveSubsLocked() error {
 		return err
 	}
 	return os.Rename(tmp, c.subsPath)
+}
+
+func extractWebPushRoutingParams(payload PushPayload) (nodeID, gwID string) {
+	nodeID = strings.TrimSpace(payload.SourceNodeID)
+	if strings.EqualFold(nodeID, "local") {
+		nodeID = "local"
+	}
+	gwID = strings.TrimSpace(payload.GatewayID)
+
+	if rawURL := strings.TrimSpace(payload.URL); rawURL != "" {
+		if nodeID == "" {
+			if urlNodes := ExtractPushURLNodeValues(rawURL); len(urlNodes) == 1 {
+				nodeID = urlNodes[0]
+			}
+		}
+		if gwID == "" {
+			if urlGWs := extractPushURLGatewayValues(rawURL); len(urlGWs) == 1 {
+				gwID = urlGWs[0]
+			}
+		}
+	}
+	return nodeID, gwID
+}
+
+func webPushWorkbenchOpenURL(cascadeID string) string {
+	return webPushWorkbenchOpenURLWithRouting(cascadeID, "", "")
+}
+
+func webPushWorkbenchOpenURLWithRouting(cascadeID, nodeID, gwID string) string {
+	cid := strings.TrimSpace(cascadeID)
+	nodeID = strings.TrimSpace(nodeID)
+	gwID = strings.TrimSpace(gwID)
+
+	appendRouting := func(basePath string, pairs [][2]string) string {
+		parts := make([]string, 0, len(pairs)+2)
+		for _, kv := range pairs {
+			if kv[1] != "" {
+				parts = append(parts, kv[0]+"="+url.QueryEscape(kv[1]))
+			}
+		}
+		if nodeID != "" {
+			parts = append(parts, "node="+url.QueryEscape(nodeID))
+		}
+		if gwID != "" {
+			parts = append(parts, "gw="+url.QueryEscape(gwID))
+		}
+		if len(parts) == 0 {
+			return basePath
+		}
+		return basePath + "?" + strings.Join(parts, "&")
+	}
+
+	if cid == "" {
+		return appendRouting("/", nil)
+	}
+	if strings.HasPrefix(cid, "cx_") {
+		tid := strings.TrimSpace(strings.TrimPrefix(cid, "cx_"))
+		return appendRouting("/chatgpt", [][2]string{{"thread", tid}})
+	}
+	return appendRouting("/desktop", [][2]string{{"cascade", cid}})
 }
 
 func nonEmpty(a, b string) string {

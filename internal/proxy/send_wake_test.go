@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,6 +83,8 @@ func TestSendUserCascadeMessageUpstreamErrorDoesNotWakeStream(t *testing.T) {
 func TestClearTrajectoryCacheDiscardsInFlightFetch(t *testing.T) {
 	const cid = "cascade-inflight-test"
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
 	calls := 0
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -92,6 +95,7 @@ func TestClearTrajectoryCacheDiscardsInFlightFetch(t *testing.T) {
 		w.Write([]byte(`{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{"steps":[]}}`))
 	}))
 	defer upstream.Close()
+	defer closeRelease()
 	defer ClearTrajectoryCache(cid)
 
 	p := NewProxy(inspector.NewInspector(5 * time.Second))
@@ -106,10 +110,7 @@ func TestClearTrajectoryCacheDiscardsInFlightFetch(t *testing.T) {
 	// Wait until the first fetch is in flight, then invalidate.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		trajFlights.mu.Lock()
-		_, inFlight := trajFlights.calls[cid]
-		trajFlights.mu.Unlock()
-		if inFlight {
+		if trajFlights.hasInFlight(cid) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -119,14 +120,11 @@ func TestClearTrajectoryCacheDiscardsInFlightFetch(t *testing.T) {
 	}
 	ClearTrajectoryCache(cid)
 
-	trajFlights.mu.Lock()
-	_, stillJoinable := trajFlights.calls[cid]
-	trajFlights.mu.Unlock()
-	if stillJoinable {
+	if trajFlights.hasInFlight(cid) {
 		t.Fatal("in-flight fetch should be forgotten after ClearTrajectoryCache")
 	}
 
-	close(release)
+	closeRelease()
 	<-staleDone
 
 	defaultTrajCache.trajCacheMu.RLock()

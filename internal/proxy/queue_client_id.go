@@ -80,20 +80,23 @@ func stepPayloadBytes(pam upstreamAgentMessage) []byte {
 }
 
 // protoFields iterates the length-delimited fields of a protobuf message, skipping scalar fields.
-func protoFields(data []byte, fn func(field uint64, val []byte) bool) {
+func protoFields(data []byte, fn func(field uint64, val []byte) bool) bool {
 	idx := 0
 	for idx < len(data) {
 		tag, n := binary.Uvarint(data[idx:])
 		if n <= 0 {
-			return
+			return false
 		}
 		idx += n
 		field, wire := tag>>3, tag&0x7
+		if field == 0 || field >= (1<<29) {
+			return false
+		}
 		switch wire {
 		case 0:
 			_, n := binary.Uvarint(data[idx:])
 			if n <= 0 {
-				return
+				return false
 			}
 			idx += n
 		case 1:
@@ -103,18 +106,19 @@ func protoFields(data []byte, fn func(field uint64, val []byte) bool) {
 		case 2:
 			length, n := binary.Uvarint(data[idx:])
 			if n <= 0 || uint64(len(data)-idx-n) < length {
-				return
+				return false
 			}
 			idx += n
 			val := data[idx : idx+int(length)]
 			idx += int(length)
 			if !fn(field, val) {
-				return
+				return false
 			}
 		default:
-			return
+			return false
 		}
 	}
+	return idx == len(data)
 }
 
 // extractQueuedClientMessageID reads the mgy-client tag from a pending message (step.user_input.tags),

@@ -15,8 +15,8 @@
   const SPRING = "cubic-bezier(0.22, 1, 0.36, 1)";
   const DISMISS_COMMIT_PX = 92;
   const DISMISS_COMMIT_VY = 0.48;
-  const PAGER_COMMIT_PX = 64;
-  const PAGER_COMMIT_VX = 0.42;
+  const PAGER_COMMIT_PX = 48;
+  const PAGER_COMMIT_VX = 0.35;
   const SHEET_COMMIT_PX = 84;
   const SHEET_COMMIT_VY = 0.48;
 
@@ -455,8 +455,21 @@
     ? history.state.__mgyOverlaySeq
     : 0;
   let pendingSelfPops = 0;
+  let pendingSelfPopCleanUrl = "";
   let closingFromPop = false;
-  let lastHref = location.href;
+  function normalizeOverlayRouteKey(rawHref) {
+    try {
+      const u = new URL(String(rawHref || ""), (typeof location !== "undefined" && location.origin) ? location.origin : "http://localhost");
+      // AntiGravity opens/closes mobile file & image preview bottom sheets by toggling `?tab=file__...` via replaceState.
+      // Treat `?tab=` changes on the same pathname as same-route overlay transitions rather than cross-page navigation!
+      u.searchParams.delete("tab");
+      const qs = u.searchParams.toString();
+      return u.origin + u.pathname + (qs ? "?" + qs : "");
+    } catch (_) {
+      return String(rawHref || "").split("?")[0];
+    }
+  }
+  let lastRouteKey = normalizeOverlayRouteKey(location.href);
   let baselinePanels = new Set();
 
   function getActiveOverlayKeys() {
@@ -488,10 +501,10 @@
   function pushOverlaySentinel(key) {
     try {
       const cur = (history.state && typeof history.state === "object") ? history.state : {};
-      const curIdx = typeof cur.__TSR_index === "number" ? cur.__TSR_index : 0;
       const seq = ++overlaySeq;
+      // Preserve cur.__TSR_index unchanged so TanStack Router never mistakes a same-URL
+      // overlay sentinel push/pop for a route navigation that resets conversation scroll.
       const nextState = Object.assign({}, cur, {
-        __TSR_index: curIdx + 1,
         __mgyOverlay: key,
         __mgyOverlaySeq: seq
       });
@@ -500,14 +513,270 @@
     } catch (_) {}
   }
 
+  let savedScrollAnchors = [];
+  let scrollGuardRafId = 0;
+  let scrollGuardActiveUntil = 0;
+  let scrollGuardTouchOrigin = null;
+  let lastPreviewClosedAt = 0;
+
+  function isExcludedOverlayContainer(el) {
+    if (!el || typeof el.closest !== "function") return false;
+    return Boolean(
+      el.closest('[data-testid="media-modal"]') ||
+      el.closest("#mgy-media-lightbox-root") ||
+      el.closest('[data-bottom-sheet-popup]') ||
+      el.closest("[data-side-panel-body]") ||
+      el.closest("#mgy-draft-lightbox")
+    );
+  }
+
+  function isClosingOrClosedOverlayNode(el) {
+    if (!el || typeof el.closest !== "function") return false;
+    return Boolean(
+      el.closest('[data-bottom-sheet-popup][data-closed], [data-bottom-sheet-popup][data-ending-style], [data-testid="media-modal"][data-closed], [data-testid="media-modal"][data-ending-style], [role="dialog"][data-closed], [role="dialog"][data-ending-style]')
+    );
+  }
+
+  // On iOS Safari / WKWebView, Base UI FocusScope fires bare `.focus()` (without preventScroll)
+  // on off-screen exiting bottom-sheets/media-modals ~550-600ms after close AND calls finalFocus
+  // on background trigger buttons once inert/aria-hidden clears. Both yank the WebKit scroll viewport.
+  if (isMobileTouchDevice && typeof HTMLElement !== "undefined" && HTMLElement.prototype && typeof HTMLElement.prototype.focus === "function" && !HTMLElement.prototype.focus.__mgyPreviewFocusGuard) {
+    try {
+      const origFocus = HTMLElement.prototype.focus;
+      const guardedFocus = function (options) {
+        try {
+          if (this && this.nodeType === 1) {
+            // 1. Never focus an already-closing / off-screen exiting dialog or bottom-sheet
+            if (isClosingOrClosedOverlayNode(this)) {
+              return;
+            }
+            // 2. While preview-close scroll guard is active (920ms after closing media-modal / bottom-sheet),
+            //    skip programmatic focus return onto non-editable background buttons/triggers so iOS WebKit never jumps.
+            const inCloseWindow = Boolean(scrollGuardActiveUntil && Date.now() <= scrollGuardActiveUntil) ||
+              (lastPreviewClosedAt > 0 && (Date.now() - lastPreviewClosedAt) <= 950);
+            if (inCloseWindow && !isTextInputTarget(this)) {
+              const insideActiveOverlay = Boolean(
+                typeof this.closest === "function" &&
+                this.closest('[data-testid="media-modal"]:not([data-closed]):not([data-ending-style]), [data-bottom-sheet-popup]:not([data-closed]):not([data-ending-style]), #mgy-media-lightbox-root')
+              );
+              if (!insideActiveOverlay) {
+                return;
+              }
+            }
+            // 3. On touch devices, force preventScroll:true for any non-input element focus inside overlays/popups
+            if (!isTextInputTarget(this)) {
+              if (!options || typeof options !== "object" || options.preventScroll !== true) {
+                return origFocus.call(this, Object.assign({}, (options && typeof options === "object") ? options : null, { preventScroll: true }));
+              }
+            }
+          }
+        } catch (_) {}
+        return origFocus.apply(this, arguments);
+      };
+      guardedFocus.__mgyPreviewFocusGuard = true;
+      HTMLElement.prototype.focus = guardedFocus;
+    } catch (_) {}
+  }
+
+  function stopMainScrollGuard() {
+    if (scrollGuardRafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scrollGuardRafId);
+    }
+    scrollGuardRafId = 0;
+    scrollGuardActiveUntil = 0;
+    scrollGuardTouchOrigin = null;
+  }
+
+  function findVisualAnchorInViewport(vp) {
+    if (!vp || typeof vp.querySelectorAll !== "function" || typeof vp.getBoundingClientRect !== "function") {
+      return null;
+    }
+    try {
+      const vr = vp.getBoundingClientRect();
+      if (!vr || vr.height <= 0) return null;
+      const items = vp.querySelectorAll('[data-testid="agent-response"], [data-testid="user-message"], [data-turn-id], [data-step-index]');
+      for (let i = 0; i < items.length; i++) {
+        const node = items[i];
+        if (!node || !node.isConnected || typeof node.getBoundingClientRect !== "function") continue;
+        const r = node.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (r.bottom >= vr.top + 8 && r.top <= vr.bottom - 8) {
+          return { anchorEl: node, anchorOffset: r.top - vr.top };
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function collectMainScrollAnchors() {
+    const out = [];
+    if (!document || typeof document.querySelectorAll !== "function") return out;
+    try {
+      const winY = typeof window.scrollY === "number" ? window.scrollY : 0;
+      // Always protect window.scrollY (even when 0!) so iOS WebKit cannot yank the root viewport downward on close.
+      out.push({ isWindow: true, top: winY });
+      const seen = new Set();
+      const pushCandidate = (el) => {
+        if (!el || seen.has(el) || !el.isConnected) return;
+        seen.add(el);
+        if (isExcludedOverlayContainer(el)) return;
+        const sh = Number(el.scrollHeight) || 0;
+        const ch = Number(el.clientHeight) || 0;
+        if (sh <= ch + 20) return;
+        const visual = findVisualAnchorInViewport(el);
+        out.push({
+          el,
+          top: Number(el.scrollTop) || 0,
+          sh,
+          anchorEl: visual ? visual.anchorEl : null,
+          anchorOffset: visual ? visual.anchorOffset : 0
+        });
+      };
+
+      // 1. Primary AntiGravity & ChatGPT conversation viewports (exact selectors first)
+      const primary = document.querySelectorAll('[data-testid="autoscroll-viewport"], #cx-stream-viewport');
+      for (let i = 0; i < primary.length; i++) pushCandidate(primary[i]);
+
+      // 2. Fallback: scrollable ancestor of [data-step-list] inside [data-autoscroll-overlay-host]
+      if (typeof document.querySelector === "function") {
+        const host = document.querySelector("[data-autoscroll-overlay-host]");
+        const stepList = host && typeof host.querySelector === "function" ? host.querySelector("[data-step-list]") : null;
+        let cur = stepList ? stepList.parentElement : null;
+        while (cur && cur !== host) {
+          pushCandidate(cur);
+          cur = cur.parentElement;
+        }
+      }
+
+      // 3. Generic main scrollable containers outside modals/sheets/side-panel
+      const candidates = document.querySelectorAll('[class*="overflow-y-auto"], [class*="overflow-y-scroll"], [class*="overflow-auto"], main, [role="main"]');
+      for (let i = 0; i < candidates.length; i++) pushCandidate(candidates[i]);
+    } catch (_) {}
+    return out;
+  }
+
+  function snapshotMainScrollIfIdle() {
+    if (overlayStack.length === 0) {
+      savedScrollAnchors = collectMainScrollAnchors();
+    }
+  }
+
+  function applyScrollAnchors(anchors) {
+    if (!anchors || !anchors.length) return;
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      try {
+        if (a.isWindow) {
+          if (typeof window.scrollY === "number" && Math.abs(window.scrollY - a.top) > 2 && typeof window.scrollTo === "function") {
+            window.scrollTo(0, a.top);
+          }
+          continue;
+        }
+        if (!a.el || !a.el.isConnected) continue;
+        // Prefer visual DOM anchor comparison so legitimate upstream history prepends (which grow
+        // scrollHeight and shift scrollTop while keeping the visible message stationary) are NEVER fought!
+        if (a.anchorEl && a.anchorEl.isConnected && typeof a.anchorEl.getBoundingClientRect === "function" && typeof a.el.getBoundingClientRect === "function") {
+          const vr = a.el.getBoundingClientRect();
+          const ar = a.anchorEl.getBoundingClientRect();
+          if (vr.height > 0 && ar.width > 0 && ar.height > 0) {
+            const visualDrift = (ar.top - vr.top) - a.anchorOffset;
+            if (Math.abs(visualDrift) > 3) {
+              a.el.scrollTop = Math.max(0, (Number(a.el.scrollTop) || 0) + visualDrift);
+            }
+            continue;
+          }
+        }
+        // Fallback when no visual DOM anchor exists: only restore if scrollHeight did not grow due to prepended history.
+        const curSH = Number(a.el.scrollHeight) || 0;
+        if (a.sh > 0 && Math.abs(curSH - a.sh) > 4) continue;
+        if (Math.abs((Number(a.el.scrollTop) || 0) - a.top) > 3) {
+          a.el.scrollTop = a.top;
+        }
+      } catch (_) {}
+    }
+  }
+
+  function guardMainScrollAfterOverlayClose(anchorsOverride, durationMs) {
+    const anchors = Array.isArray(anchorsOverride) && anchorsOverride.length > 0
+      ? anchorsOverride
+      : (savedScrollAnchors.length > 0 ? savedScrollAnchors : collectMainScrollAnchors());
+    if (!anchors || anchors.length === 0) return;
+    const ms = typeof durationMs === "number" && durationMs > 0 ? durationMs : 920;
+    lastPreviewClosedAt = Date.now();
+    const targetUntil = lastPreviewClosedAt + ms;
+    const prevUntil = scrollGuardActiveUntil;
+    stopMainScrollGuard();
+    // 920ms covers Base UI bottom-sheet exit transition (~550ms) + delayed V.request focus callbacks (~600ms) + async history.back()
+    scrollGuardActiveUntil = Math.max(prevUntil, targetUntil);
+    let remainingFrames = 72;
+    let inSyncTick = false;
+    const tick = () => {
+      scrollGuardRafId = 0;
+      if (inSyncTick || remainingFrames-- <= 0 || Date.now() > scrollGuardActiveUntil) {
+        scrollGuardActiveUntil = 0;
+        return;
+      }
+      inSyncTick = true;
+      applyScrollAnchors(anchors);
+      if (typeof requestAnimationFrame === "function") {
+        scrollGuardRafId = requestAnimationFrame(tick);
+      }
+      inSyncTick = false;
+    };
+    applyScrollAnchors(anchors);
+    if (typeof requestAnimationFrame === "function") {
+      scrollGuardRafId = requestAnimationFrame(tick);
+    }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    // Only yield an active scroll guard once the user actually drags (>10px) or scrolls on main content
+    // (a bare tap to close a modal/sheet must NEVER prematurely cancel the post-close guard!).
+    window.addEventListener("touchstart", (ev) => {
+      if (!scrollGuardActiveUntil) return;
+      const t = ev && ev.target;
+      if (t && typeof t.closest === "function" && (isExcludedOverlayContainer(t) || isClosingOrClosedOverlayNode(t))) {
+        scrollGuardTouchOrigin = null;
+        return;
+      }
+      const pt = ev && ev.touches && ev.touches[0];
+      if (pt) {
+        scrollGuardTouchOrigin = { x: pt.clientX, y: pt.clientY };
+      }
+    }, { passive: true, capture: true });
+    window.addEventListener("touchmove", (ev) => {
+      if (!scrollGuardActiveUntil || !scrollGuardTouchOrigin) return;
+      const pt = ev && ev.touches && ev.touches[0];
+      if (!pt) return;
+      if (Math.abs(pt.clientY - scrollGuardTouchOrigin.y) > 10 || Math.abs(pt.clientX - scrollGuardTouchOrigin.x) > 10) {
+        stopMainScrollGuard();
+      }
+    }, { passive: true, capture: true });
+    window.addEventListener("touchend", () => {
+      scrollGuardTouchOrigin = null;
+    }, { passive: true, capture: true });
+    window.addEventListener("wheel", stopMainScrollGuard, { passive: true, capture: true });
+  }
+
+  function isPreviewLikeOverlayKey(k) {
+    return (
+      k === "media-modal" ||
+      k === "draft-lightbox" ||
+      k === "side-open" ||
+      String(k || "").startsWith("bottom-sheet:")
+    );
+  }
+
   function syncOverlayHistory() {
     if (!isMobileTouchDevice || closingFromPop) return;
     const activeKeys = getActiveOverlayKeys();
     const activeSet = new Set(activeKeys);
 
-    // If the SPA navigated to a brand-new URL, drop previous page's stack cleanly without calling history.back().
-    if (location.href !== lastHref) {
-      lastHref = location.href;
+    // If the SPA navigated to a brand-new route (ignoring `?tab=` preview sheet query toggles),
+    // drop previous page's stack cleanly without calling history.back().
+    const curRouteKey = normalizeOverlayRouteKey(location.href);
+    if (curRouteKey !== lastRouteKey) {
+      lastRouteKey = curRouteKey;
       overlayStack.length = 0;
       baselinePanels = new Set();
       if (activeSet.has("side-open")) baselinePanels.add("side-open");
@@ -521,12 +790,14 @@
 
     // 1. Check if top overlay(s) were closed via UI (not popstate) and clean up matching sentinels
     let popCount = 0;
+    let closedPreviewOverlay = false;
     const curStateSeq = (history.state && typeof history.state.__mgyOverlaySeq === "number")
       ? history.state.__mgyOverlaySeq
       : 0;
 
     while (overlayStack.length > 0 && !activeSet.has(overlayStack[overlayStack.length - 1].key)) {
       const removed = overlayStack.pop();
+      if (isPreviewLikeOverlayKey(removed.key)) closedPreviewOverlay = true;
       // Only unwind history if our sentinel is still at the tip of the history stack
       // (if user navigated to a brand new URL while overlay was open, curStateSeq won't match).
       if (popCount === 0 && curStateSeq === removed.seq) {
@@ -539,20 +810,28 @@
     // Remove any non-top stale entries silently without disturbing history above them
     for (let i = overlayStack.length - 1; i >= 0; i--) {
       if (!activeSet.has(overlayStack[i].key)) {
+        if (isPreviewLikeOverlayKey(overlayStack[i].key)) closedPreviewOverlay = true;
         overlayStack.splice(i, 1);
       }
     }
 
+    if (closedPreviewOverlay && overlayStack.length === 0) {
+      guardMainScrollAfterOverlayClose();
+    }
+
     if (popCount > 0) {
       pendingSelfPops++;
+      pendingSelfPopCleanUrl = location.href;
       setTimeout(() => {
         if (pendingSelfPops > 0) pendingSelfPops--;
+        if (pendingSelfPops === 0) pendingSelfPopCleanUrl = "";
       }, 600);
       try {
         if (popCount === 1) history.back();
         else history.go(-popCount);
       } catch (_) {
         if (pendingSelfPops > 0) pendingSelfPops--;
+        if (pendingSelfPops === 0) pendingSelfPopCleanUrl = "";
       }
     }
 
@@ -570,6 +849,7 @@
       if (cooldownUntil > now) continue;
       if (cooldownUntil) recentlyPoppedUntil.delete(k);
       if (!trackedSet.has(k) && !baselinePanels.has(k)) {
+        if (isPreviewLikeOverlayKey(k)) snapshotMainScrollIfIdle();
         pushOverlaySentinel(k);
         trackedSet.add(k);
       }
@@ -598,15 +878,36 @@
     }
   }
 
-  function onPopState() {
+  function onPopState(ev) {
     if (!isMobileTouchDevice) return;
     if (pendingSelfPops > 0) {
       pendingSelfPops--;
+      const targetCleanUrl = pendingSelfPopCleanUrl;
+      if (pendingSelfPops === 0) pendingSelfPopCleanUrl = "";
+      // If the underlying history entry still carries a stale `?tab=...` from AntiGravity's pre-sentinel replaceState,
+      // scrub it back to the clean post-close URL so a future swipe-back won't resurrect the closed preview sheet.
+      if (targetCleanUrl && location.href !== targetCleanUrl && normalizeOverlayRouteKey(location.href) === normalizeOverlayRouteKey(targetCleanUrl)) {
+        try {
+          if (typeof history.replaceState === "function") {
+            history.replaceState(history.state, "", targetCleanUrl);
+          }
+        } catch (_) {}
+      }
+      // Re-assert saved scroll anchors right after async history.back() completes on iOS WebKit
+      if (savedScrollAnchors.length > 0 && lastPreviewClosedAt > 0 && (Date.now() - lastPreviewClosedAt) < 1200) {
+        guardMainScrollAfterOverlayClose(savedScrollAnchors, 550);
+      }
+      // Consume synthetic overlay-unwind popstate so SPA routers never re-trigger scroll restoration
+      if (ev && typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
       return;
     }
-    if (location.href !== lastHref) {
+    const curRouteKey = normalizeOverlayRouteKey(location.href);
+    if (curRouteKey !== lastRouteKey) {
       cancelScheduledOverlayHistorySync();
-      lastHref = location.href;
+      stopMainScrollGuard();
+      savedScrollAnchors = [];
+      lastRouteKey = curRouteKey;
       overlayStack.length = 0;
       recentlyPoppedUntil.clear();
       baselinePanels = new Set();
@@ -625,6 +926,13 @@
     }
     if (toClose.length === 0) return;
 
+    // Stop propagation before TanStack Router sees this same-URL overlay popstate
+    if (ev && typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+    if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+
+    const preCloseAnchors = savedScrollAnchors.length > 0 ? savedScrollAnchors : collectMainScrollAnchors();
+    const closingPreview = toClose.some((item) => isPreviewLikeOverlayKey(item.key));
+
     cancelScheduledOverlayHistorySync();
     closingFromPop = true;
     const cooldownDeadline = Date.now() + 450;
@@ -636,6 +944,9 @@
     } finally {
       closingFromPop = false;
     }
+    if (closingPreview) {
+      guardMainScrollAfterOverlayClose(preCloseAnchors);
+    }
   }
 
   window.addEventListener("popstate", onPopState, true);
@@ -646,7 +957,7 @@
       const root = document.documentElement;
       if (!root) return;
       // Record any already-open docked side panel at initial page boot as baseline so we don't synthesize extra history on boot
-      lastHref = location.href;
+      lastRouteKey = normalizeOverlayRouteKey(location.href);
       if (isSidePaneOpen()) baselinePanels.add("side-open");
       // Watch #mgy-drafts-popover style toggles directly instead of observing `style` across the entire document subtree
       let draftsPopoverObs = null;
@@ -898,7 +1209,7 @@
   }
 
   function onTouchStart(ev) {
-    if (ev.touches.length !== 1) {
+    if (!ev || !ev.touches || ev.touches.length !== 1) {
       if (g) {
         clearActiveGesture(true, false);
       }
@@ -919,7 +1230,7 @@
     const draftLb = target instanceof Element ? target.closest("#mgy-draft-lightbox") : null;
 
     if (mediaModal && isVisible(mediaModal)) {
-      if (target instanceof Element && target.closest('[data-testid="media-modal-header"], [data-testid="media-modal-zoom-controls"], [data-testid="media-modal-previous"], [data-testid="media-modal-next"], [data-testid="media-modal-footer"], button, a, input')) {
+      if (target instanceof Element && target.closest('[data-testid="media-modal-header"], [data-testid="media-modal-zoom-controls"], [data-testid="mgy-media-modal-reset-default"], [data-testid="media-modal-previous"], [data-testid="media-modal-next"], [data-testid="media-modal-footer"], button, a, input')) {
         return;
       }
       if (getMediaModalZoom(mediaModal) > 1.02) {
@@ -1034,7 +1345,7 @@
         if (dy > 10 && dy > adx * 1.15) {
           g.mode = "mediaDismiss";
           if (g.visualEl) g.visualEl.style.willChange = "transform";
-        } else if (hasPager && adx > 12 && adx > ady * 1.3) {
+        } else if (hasPager && adx > 10 && adx > ady * 1.15) {
           g.mode = "mediaPager";
           if (g.visualEl) g.visualEl.style.willChange = "transform";
         } else if (ady > 16 && dy < 0) {
@@ -1130,11 +1441,15 @@
     const { vx, vy } = getVelocity(state, now);
 
     if (ev && typeof ev.stopPropagation === "function") {
+      // Only suppress the synthetic ghost click emitted by the browser after touch release;
+      // never swallow our own programmatic prevBtn.click() / nextBtn.click()!
       const suppress = (ce) => {
+        if (!ce || ce.isTrusted === false) return;
         ce.stopPropagation();
         ce.preventDefault();
+        window.removeEventListener("click", suppress, true);
       };
-      window.addEventListener("click", suppress, { capture: true, once: true });
+      window.addEventListener("click", suppress, { capture: true });
       setTimeout(() => { window.removeEventListener("click", suppress, true); }, 280);
     }
 
@@ -1206,9 +1521,9 @@
     clearActiveGesture(true, true);
   }
 
-  window.addEventListener("touchstart", onTouchStart, { passive: true, capture: false });
-  window.addEventListener("touchend", onTouchEnd, { passive: true, capture: false });
-  window.addEventListener("touchcancel", onTouchCancel, { passive: true, capture: false });
+  window.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
+  window.addEventListener("touchend", onTouchEnd, { passive: true, capture: true });
+  window.addEventListener("touchcancel", onTouchCancel, { passive: true, capture: true });
   window.addEventListener("blur", onTouchCancel, { passive: true });
   window.addEventListener("pagehide", onTouchCancel, { passive: true });
 })();

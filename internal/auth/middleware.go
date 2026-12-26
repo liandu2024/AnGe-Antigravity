@@ -16,10 +16,11 @@ import (
 // AuthPolicy controls loopback-trust, LAN trust, Hub inter-node auth, and AUTH_DISABLED.
 // Zero value preserves historical local-dev behavior.
 type AuthPolicy struct {
-	TunnelEnabled     bool
-	ListenLoopback    bool
-	TrustLAN          bool
-	HubTokenValidator func(token string) (string, bool)
+	TunnelEnabled         bool
+	ListenLoopback        bool
+	TrustLAN              bool
+	HubTokenValidator     func(token string) (string, bool)
+	AdminSessionValidator func(r *http.Request) bool
 }
 
 type contextKey string
@@ -110,7 +111,9 @@ func isDesktopI18nCatalogPath(path string) bool {
 // IsWhitelistedPath checks if a request path should bypass authentication.
 func IsWhitelistedPath(path string) bool {
 	// Root and standard static web files
-	if path == "/" || path == "/index.html" || path == "/desktop" || path == "/desktop/" || path == "/pwa" || path == "/pwa/" || path == "/onboarding" ||
+	if path == "/" || path == "/index.html" || path == "/desktop" || path == "/desktop/" ||
+		path == "/chatgpt" || path == "/chatgpt/" || strings.HasPrefix(path, "/_chatgpt/") ||
+		path == "/pwa" || path == "/pwa/" || path == "/onboarding" ||
 		path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
 		path == "/manifest-desktop.json" || path == "/manifest-desktop-en.json" || path == "/manifest-desktop-ja.json" || path == "/manifest-desktop-zh-hant.json" || path == "/manifest-desktop-tr.json" ||
 		path == "/sw.js" || strings.HasPrefix(path, "/js/") || path == "/favicon.ico" ||
@@ -354,6 +357,33 @@ func AuthMiddlewareWithPolicy(store *AuthStore, next http.Handler, policy AuthPo
 			}
 		}
 
+		isAdminSharedGatewayAPI := r.URL.Path == "/gateway/ui-prefs" ||
+			r.URL.Path == "/gateway/ui-preferences" ||
+			r.URL.Path == "/gateway/file-limits" ||
+			r.URL.Path == "/gateway/self/update" ||
+			r.URL.Path == "/gateway/self/update/apply"
+		if (!ok || device == nil) && isAdminSharedGatewayAPI && policy.AdminSessionValidator != nil && policy.AdminSessionValidator(r) {
+			hasExplicitAdminHeader := strings.TrimSpace(r.Header.Get(AdminSessionHeaderName)) != ""
+			if (!hasExplicitAdminHeader && !CookieWriteCSRFOK(r)) || (hasExplicitAdminHeader && (r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "") && !CookieWriteCSRFOK(r)) {
+				auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{
+					"error": "forbidden: cross-origin cookie request rejected",
+				})
+				return
+			}
+			device = &PairedDevice{
+				DeviceID:   "admin-session",
+				DeviceName: "Admin Console",
+				Platform:   "web",
+				CreatedAt:  time.Now(),
+				LastSeenAt: time.Now(),
+				LastSeenIP: ExtractClientIP(r),
+			}
+			ok = true
+		}
+
 		if !ok || device == nil {
 			token := ExtractToken(r)
 			if token == "" {
@@ -430,7 +460,9 @@ func AuthMiddlewareWithPolicy(store *AuthStore, next http.Handler, policy AuthPo
 		}
 
 		// P5: non-blocking channel send to background worker — no goroutine spawn per request
-		store.EnqueueLastSeen(device.DeviceID, ExtractClientIP(r))
+		if store != nil && device.DeviceID != "admin-session" {
+			store.EnqueueLastSeen(device.DeviceID, ExtractClientIP(r))
+		}
 
 		// Attach authenticated device to request context
 		ctx := context.WithValue(r.Context(), DeviceContextKey, device)
@@ -454,7 +486,7 @@ var defaultSecurityHeaders = []staticHeaderItem{
 
 const defaultHSTSValue = "max-age=31536000; includeSubDomains"
 
-const sidecarSameOriginCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: ws: wss: blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+const sidecarSameOriginCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: ws: wss: blob: data:; frame-src 'self' https://*.scf.usercontent.goog blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
 
 const mcpAppFrameCSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; font-src data: https:; img-src data: blob: https:; media-src data: blob: https:; connect-src https:; frame-src 'self' about: blob: data: https:; base-uri https:; object-src 'none'; form-action 'none'; frame-ancestors 'self'"
 
@@ -463,10 +495,14 @@ func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		isSidecarUI := strings.HasPrefix(r.URL.Path, "/gateway/sidecar-ui/")
+		isAdminPage := r.URL.Path == "/admin" || r.URL.Path == "/admin/"
+		embedMode := r.URL.Query().Get("mgy_settings_embed")
+		isSettingsEmbedPage := (r.URL.Path == "/chatgpt" && embedMode == "chatgpt") ||
+			(r.URL.Path == "/desktop" && embedMode == "antigravity")
 		isMcpAppFrame := r.URL.Path == "/gateway/mcp/app/frame"
 		for i := 0; i < len(defaultSecurityHeaders); i++ {
 			item := defaultSecurityHeaders[i]
-			if isSidecarUI {
+			if isSidecarUI || isAdminPage || isSettingsEmbedPage {
 				if item.key == "X-Frame-Options" {
 					h.Set(item.key, "SAMEORIGIN")
 					continue
@@ -520,13 +556,13 @@ func MaxBytesMiddlewareFunc(limitForRequest func(*http.Request) int64, next http
 	})
 }
 
-
 // isWebSocketPath reports whether path is a gateway WebSocket endpoint that may authenticate with a
 // one-time ticket or query token (browsers cannot set headers on WebSocket connections).
 func isWebSocketPath(path string) bool {
 	return path == "/connect-websocket" ||
 		path == "/voice/ws" ||
 		path == "/gateway/events" ||
+		path == "/gateway/codex/ws" ||
 		path == "/gateway/rpc-mux" ||
 		path == "/gateway/terminal/stream" ||
 		path == "/gateway/audio/dictate" ||

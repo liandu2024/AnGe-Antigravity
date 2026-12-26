@@ -84,25 +84,24 @@ func TestRenderDarwinPlistValidXML(t *testing.T) {
 		"<string>/Users/alice/.local/bin/mgy</string>",
 		"<string>run</string>",
 		"<string>-qr=false</string>",
+		"<string>-log-file</string>",
+		"<string>/Users/alice/.multigravity/logs/service.log</string>",
 		"<key>RunAtLoad</key>",
 		"<key>KeepAlive</key>",
-		"<string>/Users/alice/.multigravity/logs/service.log</string>",
+		"<string>/dev/null</string>",
+		"<string>/Users/alice/.multigravity/logs/service.boot.err</string>",
 	} {
 		if !strings.Contains(plist, want) {
 			t.Fatalf("plist missing %q:\n%s", want, plist)
 		}
 	}
-	// macOS LaunchAgent uses StandardOutPath/StandardErrorPath, so -log-file should NOT be duplicated.
-	if strings.Contains(plist, "-log-file") {
-		t.Fatalf("darwin plist should not include -log-file to avoid duplicate logging")
-	}
 }
 
 func TestRenderLinuxUnit(t *testing.T) {
 	cfg := InstallConfig{
-		BinaryPath: "/home/alice/.local/bin/mgy",
-		DataDir:    "/home/alice/.multigravity",
-		LogPath:    "/home/alice/.multigravity/logs/service.log",
+		BinaryPath: "/home/alice/.local/bin/aggy",
+		DataDir:    "/home/alice/.agy",
+		LogPath:    "/home/alice/.agy/logs/service.log",
 		Mode:       "node",
 		Name:       "Build Box",
 		HubURL:     "http://192.168.50.10:58900",
@@ -112,15 +111,37 @@ func TestRenderLinuxUnit(t *testing.T) {
 		t.Fatalf("RenderLinuxUnit: %v", err)
 	}
 	for _, want := range []string{
-		"WorkingDirectory=/home/alice/.multigravity",
-		`ExecStart=/home/alice/.local/bin/mgy node -qr=false -name "Build Box" -hub http://192.168.50.10:58900`,
+		"Description=AnGe-Gravity (aggy) Gateway Service",
+		"WorkingDirectory=/home/alice/.agy",
+		`ExecStart=/home/alice/.local/bin/aggy node -qr=false -name "Build Box" -hub http://192.168.50.10:58900 -log-file /home/alice/.agy/logs/service.log`,
 		"Restart=always",
-		"StandardOutput=append:/home/alice/.multigravity/logs/service.log",
+		"StandardOutput=null",
+		"StandardError=append:/home/alice/.agy/logs/service.boot.err",
 		"WantedBy=default.target",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("linux unit missing %q:\n%s", want, unit)
 		}
+	}
+}
+
+func TestPreferWindowsLocalBin(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	winAppsExe := filepath.Join(tmpHome, "AppData", "Local", "Microsoft", "WindowsApps", "aggy.exe")
+	localBinDir := filepath.Join(tmpHome, ".local", "bin")
+	if err := os.MkdirAll(localBinDir, 0755); err != nil {
+		t.Fatalf("mkdir local bin: %v", err)
+	}
+	aggyCanonical := filepath.Join(localBinDir, "aggy.exe")
+	if err := os.WriteFile(aggyCanonical, []byte("stub"), 0755); err != nil {
+		t.Fatalf("write aggy.exe: %v", err)
+	}
+
+	if got := preferWindowsLocalBin(winAppsExe); got != aggyCanonical {
+		t.Fatalf("preferWindowsLocalBin(%q) = %q, want %q", winAppsExe, got, aggyCanonical)
 	}
 }
 

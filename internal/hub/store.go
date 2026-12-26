@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net/url"
 	"os"
@@ -51,8 +52,61 @@ type Store struct {
 	joinCodeExpiresAt time.Time
 	joinCodeTTL       time.Duration
 	nowFn             func() time.Time
+	onNodeChanged     func(nodeID string)
 	activeFilter      string
+	nextRevision      uint64
 	nodes             map[string]NodeConfig
+}
+
+// routingRevision changes on membership, address, identity and capability
+// changes, including removals. A unique-owner proof depends on the entire set.
+func (s *Store) routingRevision() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.nextRevision
+}
+
+// SetOnNodeChanged registers a callback invoked outside the Store lock whenever a node is
+// removed, newly registered, disabled, or has its endpoint/engine capabilities modified.
+func (s *Store) SetOnNodeChanged(fn func(nodeID string)) {
+	s.mu.Lock()
+	s.onNodeChanged = fn
+	s.mu.Unlock()
+}
+
+func equalEngineSetsFold(a, b []string) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	setA := make(map[string]struct{}, len(a))
+	for _, item := range a {
+		if k := strings.ToLower(strings.TrimSpace(item)); k != "" {
+			setA[k] = struct{}{}
+		}
+	}
+	setB := make(map[string]struct{}, len(b))
+	for _, item := range b {
+		if k := strings.ToLower(strings.TrimSpace(item)); k != "" {
+			setB[k] = struct{}{}
+		}
+	}
+	if len(setA) != len(setB) {
+		return false
+	}
+	for k := range setA {
+		if _, ok := setB[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func nodeIdentityOrTargetChanged(prev, next NodeConfig) bool {
+	return prev.Enabled != next.Enabled ||
+		NormalizeBaseURL(prev.BaseURL) != NormalizeBaseURL(next.BaseURL) ||
+		prev.Token != next.Token ||
+		prev.Name != next.Name ||
+		!equalEngineSetsFold(prev.EnabledEngines, next.EnabledEngines)
 }
 
 // NewStore loads or initializes the Hub cluster store under dataDir.
@@ -84,11 +138,20 @@ func NewStore(dataDir, secretOverride string) (*Store, error) {
 			s.hubSecret = strings.TrimSpace(state.HubSecret)
 			s.activeFilter = normalizeFilter(state.ActiveFilter)
 			for _, n := range state.Nodes {
+				if n.ConfigRevision > s.nextRevision {
+					s.nextRevision = n.ConfigRevision
+				}
+			}
+			for _, n := range state.Nodes {
 				if id := SanitizeNodeID(n.ID); id != "" && strings.TrimSpace(n.BaseURL) != "" {
 					n.ID = id
 					n.BaseURL = NormalizeBaseURL(n.BaseURL)
 					if strings.TrimSpace(n.Name) == "" {
 						n.Name = n.ID
+					}
+					if n.ConfigRevision == 0 {
+						s.nextRevision++
+						n.ConfigRevision = s.nextRevision
 					}
 					s.nodes[id] = n
 				}
@@ -216,11 +279,13 @@ func (s *Store) UpsertNode(cfg NodeConfig) (NodeConfig, error) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	shouldInvalidate := false
 	if prev, ok := s.nodes[cfg.ID]; ok {
 		if cfg.Token == "" {
 			cfg.Token = prev.Token
+		}
+		if cfg.Token == "" {
+			cfg.Token = GenerateNodeToken()
 		}
 		if cfg.OS == "" {
 			cfg.OS = prev.OS
@@ -231,47 +296,135 @@ func (s *Store) UpsertNode(cfg NodeConfig) (NodeConfig, error) {
 		if !prev.AddedAt.IsZero() {
 			cfg.AddedAt = prev.AddedAt
 		}
-	}
-	if cfg.Token == "" {
-		cfg.Token = GenerateNodeToken()
+		if !cfg.Enabled || nodeIdentityOrTargetChanged(prev, cfg) {
+			shouldInvalidate = true
+			s.nextRevision++
+			cfg.ConfigRevision = s.nextRevision
+		} else if prev.ConfigRevision > 0 {
+			cfg.ConfigRevision = prev.ConfigRevision
+		} else {
+			s.nextRevision++
+			cfg.ConfigRevision = s.nextRevision
+		}
+	} else {
+		if cfg.Token == "" {
+			cfg.Token = GenerateNodeToken()
+		}
+		shouldInvalidate = true
+		s.nextRevision++
+		cfg.ConfigRevision = s.nextRevision
 	}
 	s.nodes[cfg.ID] = cfg
-	if err := s.saveLocked(); err != nil {
-		return cfg, err
+	saveErr := s.saveLocked()
+	cb := s.onNodeChanged
+	changedID := cfg.ID
+	s.mu.Unlock()
+
+	if shouldInvalidate && cb != nil {
+		cb(changedID)
+	}
+	if saveErr != nil {
+		return cfg, saveErr
 	}
 	return cfg, nil
 }
 
-// RemoveNode deletes a node by ID or name. Returns true if removed.
+// applyProbedEngines commits only the capabilities advertised by the node that
+// was probed. A delayed response must never restore a removed/replaced endpoint.
+// Older gateways omit enabledEngines, leaving the pairing record authoritative.
+func (s *Store) applyProbedEngines(expected NodeConfig, engines []string) (NodeConfig, bool) {
+	s.mu.Lock()
+	current, ok := s.nodes[expected.ID]
+	if !ok || !current.Enabled || current.ConfigRevision != expected.ConfigRevision ||
+		current.Token != expected.Token || current.BaseURL != expected.BaseURL {
+		s.mu.Unlock()
+		return NodeConfig{}, false
+	}
+	if len(engines) == 0 || equalEngineSetsFold(current.EnabledEngines, engines) {
+		s.mu.Unlock()
+		return current, true
+	}
+	s.nextRevision++
+	current.ConfigRevision = s.nextRevision
+	current.EnabledEngines = append([]string(nil), engines...)
+	s.nodes[current.ID] = current
+	err := s.saveLocked()
+	cb := s.onNodeChanged
+	s.mu.Unlock()
+	if err != nil {
+		slog.Warn("[Hub] Could not persist current node capabilities", "node", current.ID, "err", err)
+	}
+	if cb != nil {
+		cb(current.ID)
+	}
+	return current, true
+}
+
+// RemoveNode deletes a node by ID (preferred) or display name fallback. Returns true if removed.
 func (s *Store) RemoveNode(idOrName string) bool {
 	key := strings.TrimSpace(idOrName)
 	if key == "" {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	removedID := ""
 	if _, ok := s.nodes[key]; ok {
-		delete(s.nodes, key)
-		if s.activeFilter == key {
-			s.activeFilter = ""
-		}
-		_ = s.saveLocked()
-		return true
-	}
-	for id, n := range s.nodes {
-		if strings.EqualFold(id, key) || strings.EqualFold(n.Name, key) {
-			delete(s.nodes, id)
-			if s.activeFilter == id {
-				s.activeFilter = ""
+		removedID = key
+	} else {
+		for id := range s.nodes {
+			if strings.EqualFold(id, key) {
+				removedID = id
+				break
 			}
-			_ = s.saveLocked()
-			return true
+		}
+		if removedID == "" {
+			for id, n := range s.nodes {
+				if strings.EqualFold(n.Name, key) {
+					removedID = id
+					break
+				}
+			}
 		}
 	}
-	return false
+	if removedID == "" {
+		s.mu.Unlock()
+		return false
+	}
+	delete(s.nodes, removedID)
+	s.nextRevision++
+	if strings.EqualFold(s.activeFilter, removedID) {
+		s.activeFilter = ""
+	}
+	_ = s.saveLocked()
+	cb := s.onNodeChanged
+	s.mu.Unlock()
+	if cb != nil {
+		cb(removedID)
+	}
+	return true
 }
 
-// GetNode returns a node by exact ID or case-insensitive ID/Name match.
+// GetNodeByID returns a registered node strictly by exact or case-insensitive stable node ID.
+// It NEVER matches display Name, preventing retired node IDs from colliding with new node names.
+func (s *Store) GetNodeByID(id string) (NodeConfig, bool) {
+	key := strings.TrimSpace(id)
+	if key == "" {
+		return NodeConfig{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if n, ok := s.nodes[key]; ok {
+		return n, true
+	}
+	for _, n := range s.nodes {
+		if strings.EqualFold(n.ID, key) {
+			return n, true
+		}
+	}
+	return NodeConfig{}, false
+}
+
+// GetNode returns a node by exact/case-insensitive ID first, falling back to Name only when no ID matches.
 func (s *Store) GetNode(idOrName string) (NodeConfig, bool) {
 	key := strings.TrimSpace(idOrName)
 	if key == "" {
@@ -283,7 +436,12 @@ func (s *Store) GetNode(idOrName string) (NodeConfig, bool) {
 		return n, true
 	}
 	for _, n := range s.nodes {
-		if strings.EqualFold(n.ID, key) || strings.EqualFold(n.Name, key) {
+		if strings.EqualFold(n.ID, key) {
+			return n, true
+		}
+	}
+	for _, n := range s.nodes {
+		if strings.EqualFold(n.Name, key) {
 			return n, true
 		}
 	}
@@ -369,7 +527,6 @@ func (s *Store) RegisterNode(secret, joinCode, reqNodeToken string, cfg NodeConf
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	now := s.now()
 	sec := strings.TrimSpace(secret)
@@ -379,6 +536,7 @@ func (s *Store) RegisterNode(secret, joinCode, reqNodeToken string, cfg NodeConf
 		(s.joinCodeExpiresAt.IsZero() || !now.After(s.joinCodeExpiresAt)) &&
 		ConstantTimeEquals(code, strings.ToUpper(s.joinCode))
 	if !secretOK && !codeOK {
+		s.mu.Unlock()
 		return NodeConfig{}, 401, fmt.Errorf("unauthorized: invalid hub secret or join code")
 	}
 
@@ -398,9 +556,11 @@ func (s *Store) RegisterNode(secret, joinCode, reqNodeToken string, cfg NodeConf
 		}
 	}
 
+	shouldInvalidate := false
 	if existingKey != "" {
 		reqTok := strings.TrimSpace(reqNodeToken)
 		if reqTok == "" || existing.Token == "" || !ConstantTimeEquals(reqTok, existing.Token) {
+			s.mu.Unlock()
 			return NodeConfig{}, 403, fmt.Errorf("forbidden: existing node_id requires matching node_token to re-register")
 		}
 		cfg.ID = existingKey
@@ -416,19 +576,39 @@ func (s *Store) RegisterNode(secret, joinCode, reqNodeToken string, cfg NodeConf
 		} else {
 			cfg.AddedAt = now
 		}
+		if !cfg.Enabled || nodeIdentityOrTargetChanged(existing, cfg) {
+			shouldInvalidate = true
+			s.nextRevision++
+			cfg.ConfigRevision = s.nextRevision
+		} else if existing.ConfigRevision > 0 {
+			cfg.ConfigRevision = existing.ConfigRevision
+		} else {
+			s.nextRevision++
+			cfg.ConfigRevision = s.nextRevision
+		}
 	} else {
 		cfg.Token = GenerateNodeToken()
 		cfg.AddedAt = now
+		shouldInvalidate = true
+		s.nextRevision++
+		cfg.ConfigRevision = s.nextRevision
 	}
 
 	s.nodes[cfg.ID] = cfg
 	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
 		return cfg, 500, err
 	}
 	if codeOK {
 		// Single-use join code: rotate immediately after a successful join.
 		s.joinCode = generateJoinCode(6)
 		s.joinCodeExpiresAt = now.Add(s.effectiveJoinCodeTTL())
+	}
+	cb := s.onNodeChanged
+	changedID := cfg.ID
+	s.mu.Unlock()
+	if shouldInvalidate && cb != nil {
+		cb(changedID)
 	}
 	return cfg, 200, nil
 }

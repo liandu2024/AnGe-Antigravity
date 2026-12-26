@@ -12,6 +12,8 @@ type desktopTasksTabStrings struct {
 	TabTasks                  string            `json:"tabTasks"`
 	TabCompleted              string            `json:"tabCompleted"`
 	TabProjects               string            `json:"tabProjects"`
+	ExpandAllProjects         string            `json:"expandAllProjects"`
+	CollapseAllProjects       string            `json:"collapseAllProjects"`
 	SecInProgress             string            `json:"secInProgress"`
 	SecCompleted              string            `json:"secCompleted"`
 	BadgeWaiting              string            `json:"badgeWaiting"`
@@ -75,34 +77,36 @@ func desktopTasksTabI18N(lang string) desktopTasksTabStrings {
 	switch i18n.NormalizeLang(lang) {
 	case i18n.LangZh:
 		return desktopTasksTabStrings{
-			TabTasks:              "任务",
-			TabCompleted:          "已完成",
-			TabProjects:           "项目",
-			SecInProgress:         "进行中",
-			SecCompleted:          "已完成",
-			BadgeWaiting:          "待审批",
-			EmptyText:             "暂无进行中或未查看的已完成任务",
-			EmptyCompletedText:    "暂无已完成的任务",
-			LoadingText:           "正在加载任务...",
-			ErrorText:             "任务加载失败，点击重试",
-			Untitled:              "未命名会话",
-			JustNow:               "刚刚",
-			MinAgo:                "{n} 分钟前",
-			HourAgo:               "{n} 小时前",
-			DayAgo:                "{n} 天前",
-			TabsAria:              "任务、已完成与项目切换",
-			MoveTo:                "移动到",
-			MoveOut:               "移出项目（所有会话）",
-			MoveNoProjects:        "暂无可用项目",
-			MoveLoading:           "正在加载项目...",
-			MoveFailed:            "移动失败，请重试",
-			CtxThisComputer:       "本机电脑",
-			CtxNoProject:          "无项目",
-			CtxConnected:          "已连接",
-			CtxDisconnected:       "未连接",
-			CtxCopyPath:           "复制路径",
-			CtxCopied:             "已复制",
-			CtxNoPath:             "未关联本地目录",
+			TabTasks:                  "任务",
+			TabCompleted:              "已完成",
+			TabProjects:               "项目",
+			ExpandAllProjects:         "展开全部项目",
+			CollapseAllProjects:       "折叠全部项目",
+			SecInProgress:             "进行中",
+			SecCompleted:              "已完成",
+			BadgeWaiting:              "待审批",
+			EmptyText:                 "暂无进行中或未查看的已完成任务",
+			EmptyCompletedText:        "暂无已完成的任务",
+			LoadingText:               "正在加载任务...",
+			ErrorText:                 "任务加载失败，点击重试",
+			Untitled:                  "未命名会话",
+			JustNow:                   "刚刚",
+			MinAgo:                    "{n} 分钟前",
+			HourAgo:                   "{n} 小时前",
+			DayAgo:                    "{n} 天前",
+			TabsAria:                  "任务、已完成与项目切换",
+			MoveTo:                    "移动到",
+			MoveOut:                   "移出项目（所有会话）",
+			MoveNoProjects:            "暂无可用项目",
+			MoveLoading:               "正在加载项目...",
+			MoveFailed:                "移动失败，请重试",
+			CtxThisComputer:           "本机",
+			CtxNoProject:              "无项目",
+			CtxConnected:              "已连接",
+			CtxDisconnected:           "未连接",
+			CtxCopyPath:               "复制路径",
+			CtxCopied:                 "已复制",
+			CtxNoPath:                 "未关联本地目录",
 			CtxBranchLoading:          "正在加载分支...",
 			CtxNoBranches:             "暂无可用分支",
 			CtxBranchSwitching:        "正在切换分支...",
@@ -156,34 +160,36 @@ func desktopTasksTabI18N(lang string) desktopTasksTabStrings {
 		}
 	case i18n.LangZhHant:
 		return desktopTasksTabStrings{
-			TabTasks:              "任務",
-			TabCompleted:          "已完成",
-			TabProjects:           "專案",
-			SecInProgress:         "進行中",
-			SecCompleted:          "已完成",
-			BadgeWaiting:          "待審批",
-			EmptyText:             "暫無進行中或未檢視的已完成任務",
-			EmptyCompletedText:    "暫無已完成的任務",
-			LoadingText:           "正在載入任務...",
-			ErrorText:             "任務載入失敗，點擊重試",
-			Untitled:              "未命名對話",
-			JustNow:               "剛剛",
-			MinAgo:                "{n} 分鐘前",
-			HourAgo:               "{n} 小時前",
-			DayAgo:                "{n} 天前",
-			TabsAria:              "任務、已完成與專案切換",
-			MoveTo:                "移動到",
-			MoveOut:               "移出專案（所有對話）",
-			MoveNoProjects:        "暫無可用專案",
-			MoveLoading:           "正在載入專案...",
-			MoveFailed:            "移動失敗，請重試",
-			CtxThisComputer:       "這部電腦",
-			CtxNoProject:          "無專案",
-			CtxConnected:          "已連線",
-			CtxDisconnected:       "未連線",
-			CtxCopyPath:           "複製路徑",
-			CtxCopied:             "已複製",
-			CtxNoPath:             "未關聯本機目錄",
+			TabTasks:                  "任務",
+			TabCompleted:              "已完成",
+			TabProjects:               "專案",
+			ExpandAllProjects:         "展開全部專案",
+			CollapseAllProjects:       "摺疊全部專案",
+			SecInProgress:             "進行中",
+			SecCompleted:              "已完成",
+			BadgeWaiting:              "待審批",
+			EmptyText:                 "暫無進行中或未檢視的已完成任務",
+			EmptyCompletedText:        "暫無已完成的任務",
+			LoadingText:               "正在載入任務...",
+			ErrorText:                 "任務載入失敗，點擊重試",
+			Untitled:                  "未命名對話",
+			JustNow:                   "剛剛",
+			MinAgo:                    "{n} 分鐘前",
+			HourAgo:                   "{n} 小時前",
+			DayAgo:                    "{n} 天前",
+			TabsAria:                  "任務、已完成與專案切換",
+			MoveTo:                    "移動到",
+			MoveOut:                   "移出專案（所有對話）",
+			MoveNoProjects:            "暫無可用專案",
+			MoveLoading:               "正在載入專案...",
+			MoveFailed:                "移動失敗，請重試",
+			CtxThisComputer:           "這部電腦",
+			CtxNoProject:              "無專案",
+			CtxConnected:              "已連線",
+			CtxDisconnected:           "未連線",
+			CtxCopyPath:               "複製路徑",
+			CtxCopied:                 "已複製",
+			CtxNoPath:                 "未關聯本機目錄",
 			CtxBranchLoading:          "正在載入分支...",
 			CtxNoBranches:             "暫無可用分支",
 			CtxBranchSwitching:        "正在切換分支...",
@@ -237,34 +243,36 @@ func desktopTasksTabI18N(lang string) desktopTasksTabStrings {
 		}
 	case i18n.LangJa:
 		return desktopTasksTabStrings{
-			TabTasks:              "タスク",
-			TabCompleted:          "完了",
-			TabProjects:           "プロジェクト",
-			SecInProgress:         "進行中",
-			SecCompleted:          "完了",
-			BadgeWaiting:          "承認待ち",
-			EmptyText:             "進行中または未読の完了タスクはありません",
-			EmptyCompletedText:    "完了したタスクはありません",
-			LoadingText:           "タスクを読み込み中...",
-			ErrorText:             "タスクの読み込みに失敗しました。再試行",
-			Untitled:              "無題の会話",
-			JustNow:               "たった今",
-			MinAgo:                "{n}分前",
-			HourAgo:               "{n}時間前",
-			DayAgo:                "{n}日前",
-			TabsAria:              "タスク・完了・プロジェクトの切り替え",
-			MoveTo:                "移動先",
-			MoveOut:               "プロジェクトから移動（すべての会話）",
-			MoveNoProjects:        "利用可能なプロジェクトがありません",
-			MoveLoading:           "プロジェクトを読み込み中...",
-			MoveFailed:            "移動に失敗しました。再試行してください",
-			CtxThisComputer:       "このPC",
-			CtxNoProject:          "プロジェクトなし",
-			CtxConnected:          "接続済み",
-			CtxDisconnected:       "未接続",
-			CtxCopyPath:           "パスをコピー",
-			CtxCopied:             "コピーしました",
-			CtxNoPath:             "ローカルフォルダ未設定",
+			TabTasks:                  "タスク",
+			TabCompleted:              "完了",
+			TabProjects:               "プロジェクト",
+			ExpandAllProjects:         "すべてのプロジェクトを展開",
+			CollapseAllProjects:       "すべてのプロジェクトを折りたたむ",
+			SecInProgress:             "進行中",
+			SecCompleted:              "完了",
+			BadgeWaiting:              "承認待ち",
+			EmptyText:                 "進行中または未読の完了タスクはありません",
+			EmptyCompletedText:        "完了したタスクはありません",
+			LoadingText:               "タスクを読み込み中...",
+			ErrorText:                 "タスクの読み込みに失敗しました。再試行",
+			Untitled:                  "無題の会話",
+			JustNow:                   "たった今",
+			MinAgo:                    "{n}分前",
+			HourAgo:                   "{n}時間前",
+			DayAgo:                    "{n}日前",
+			TabsAria:                  "タスク・完了・プロジェクトの切り替え",
+			MoveTo:                    "移動先",
+			MoveOut:                   "プロジェクトから移動（すべての会話）",
+			MoveNoProjects:            "利用可能なプロジェクトがありません",
+			MoveLoading:               "プロジェクトを読み込み中...",
+			MoveFailed:                "移動に失敗しました。再試行してください",
+			CtxThisComputer:           "このPC",
+			CtxNoProject:              "プロジェクトなし",
+			CtxConnected:              "接続済み",
+			CtxDisconnected:           "未接続",
+			CtxCopyPath:               "パスをコピー",
+			CtxCopied:                 "コピーしました",
+			CtxNoPath:                 "ローカルフォルダ未設定",
 			CtxBranchLoading:          "ブランチを読み込み中...",
 			CtxNoBranches:             "利用可能なブランチがありません",
 			CtxBranchSwitching:        "ブランチを切り替え中...",
@@ -318,34 +326,36 @@ func desktopTasksTabI18N(lang string) desktopTasksTabStrings {
 		}
 	default:
 		return desktopTasksTabStrings{
-			TabTasks:              "Tasks",
-			TabCompleted:          "Completed",
-			TabProjects:           "Projects",
-			SecInProgress:         "In Progress",
-			SecCompleted:          "Completed",
-			BadgeWaiting:          "Needs approval",
-			EmptyText:             "No active or unread completed tasks",
-			EmptyCompletedText:    "No completed tasks",
-			LoadingText:           "Loading tasks...",
-			ErrorText:             "Failed to load tasks, click to retry",
-			Untitled:              "Untitled",
-			JustNow:               "Just now",
-			MinAgo:                "{n}m ago",
-			HourAgo:               "{n}h ago",
-			DayAgo:                "{n}d ago",
-			TabsAria:              "Switch between tasks, completed, and projects",
-			MoveTo:                "Move to",
-			MoveOut:               "Remove from project (All Conversations)",
-			MoveNoProjects:        "No projects available",
-			MoveLoading:           "Loading projects...",
-			MoveFailed:            "Failed to move, please retry",
-			CtxThisComputer:       "This Computer",
-			CtxNoProject:          "No Project",
-			CtxConnected:          "Connected",
-			CtxDisconnected:       "Disconnected",
-			CtxCopyPath:           "Copy path",
-			CtxCopied:             "Copied",
-			CtxNoPath:             "No local folder",
+			TabTasks:                  "Tasks",
+			TabCompleted:              "Completed",
+			TabProjects:               "Projects",
+			ExpandAllProjects:         "Expand all projects",
+			CollapseAllProjects:       "Collapse all projects",
+			SecInProgress:             "In Progress",
+			SecCompleted:              "Completed",
+			BadgeWaiting:              "Needs approval",
+			EmptyText:                 "No active or unread completed tasks",
+			EmptyCompletedText:        "No completed tasks",
+			LoadingText:               "Loading tasks...",
+			ErrorText:                 "Failed to load tasks, click to retry",
+			Untitled:                  "Untitled",
+			JustNow:                   "Just now",
+			MinAgo:                    "{n}m ago",
+			HourAgo:                   "{n}h ago",
+			DayAgo:                    "{n}d ago",
+			TabsAria:                  "Switch between tasks, completed, and projects",
+			MoveTo:                    "Move to",
+			MoveOut:                   "Remove from project (All Conversations)",
+			MoveNoProjects:            "No projects available",
+			MoveLoading:               "Loading projects...",
+			MoveFailed:                "Failed to move, please retry",
+			CtxThisComputer:           "This Computer",
+			CtxNoProject:              "No Project",
+			CtxConnected:              "Connected",
+			CtxDisconnected:           "Disconnected",
+			CtxCopyPath:               "Copy path",
+			CtxCopied:                 "Copied",
+			CtxNoPath:                 "No local folder",
 			CtxBranchLoading:          "Loading branches...",
 			CtxNoBranches:             "No branches available",
 			CtxBranchSwitching:        "Switching branch...",
@@ -393,7 +403,7 @@ func desktopTasksTabI18N(lang string) desktopTasksTabStrings {
 func desktopTasksTabJS(lang string) string {
 	stringsJSON, err := json.Marshal(desktopTasksTabI18N(lang))
 	if err != nil {
-		stringsJSON = []byte(`{"tabTasks":"Tasks","tabCompleted":"Completed","tabProjects":"Projects","secInProgress":"In Progress","secCompleted":"Completed","badgeWaiting":"Needs approval","emptyText":"No active or unread completed tasks","emptyCompletedText":"No completed tasks","loadingText":"Loading tasks...","errorText":"Failed to load tasks, click to retry","untitled":"Untitled","justNow":"Just now","minAgo":"{n}m ago","hourAgo":"{n}h ago","dayAgo":"{n}d ago","tabsAria":"Switch between tasks, completed, and projects","moveTo":"Move to","moveOut":"Remove from project (All Conversations)","moveNoProjects":"No projects available","moveLoading":"Loading projects...","moveFailed":"Failed to move, please retry","ctxThisComputer":"This Computer","ctxNoProject":"No Project","ctxConnected":"Connected","ctxDisconnected":"Disconnected","ctxCopyPath":"Copy path","ctxCopied":"Copied","ctxNoPath":"No local folder","ctxBranchLoading":"Loading branches...","ctxNoBranches":"No branches available","ctxBranchSwitching":"Switching branch...","ctxBranchSwitchFailed":"Failed to switch branch"}`)
+		stringsJSON = []byte(`{"tabTasks":"Tasks","tabCompleted":"Completed","tabProjects":"Projects","expandAllProjects":"Expand all projects","collapseAllProjects":"Collapse all projects","secInProgress":"In Progress","secCompleted":"Completed","badgeWaiting":"Needs approval","emptyText":"No active or unread completed tasks","emptyCompletedText":"No completed tasks","loadingText":"Loading tasks...","errorText":"Failed to load tasks, click to retry","untitled":"Untitled","justNow":"Just now","minAgo":"{n}m ago","hourAgo":"{n}h ago","dayAgo":"{n}d ago","tabsAria":"Switch between tasks, completed, and projects","moveTo":"Move to","moveOut":"Remove from project (All Conversations)","moveNoProjects":"No projects available","moveLoading":"Loading projects...","moveFailed":"Failed to move, please retry","ctxThisComputer":"This Computer","ctxNoProject":"No Project","ctxConnected":"Connected","ctxDisconnected":"Disconnected","ctxCopyPath":"Copy path","ctxCopied":"Copied","ctxNoPath":"No local folder","ctxBranchLoading":"Loading branches...","ctxNoBranches":"No branches available","ctxBranchSwitching":"Switching branch...","ctxBranchSwitchFailed":"Failed to switch branch"}`)
 	}
 	return strings.Replace(desktopTasksTabScriptTemplate, "__MGY_TASKS_I18N__", string(stringsJSON), 1)
 }
@@ -402,6 +412,60 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
       (() => {
         if (window.__MGY_DESKTOP_TASKS_TAB__) return;
         window.__MGY_DESKTOP_TASKS_TAB__ = true;
+
+        // Enforce default "project" grouping, "last_updated" (newest conversation first) project sort,
+        // and default-collapsed projects before upstream React mounts the sidebar list.
+        try {
+          if (window.localStorage) {
+            if (window.localStorage.getItem("projectsGroupBy") !== "project") {
+              window.localStorage.setItem("projectsGroupBy", "project");
+            }
+            if (window.localStorage.getItem("projectsFolderSortBy") !== "last_updated") {
+              window.localStorage.setItem("projectsFolderSortBy", "last_updated");
+            }
+            var initExpandedMap = Object.create(null);
+            try {
+              var rawExp = window.localStorage.getItem("mgy_ag_expanded_projects_v1");
+              if (rawExp) {
+                var parsedExp = JSON.parse(rawExp);
+                if (Array.isArray(parsedExp)) {
+                  for (var ei = 0; ei < parsedExp.length; ei++) {
+                    if (typeof parsedExp[ei] === "string" && parsedExp[ei]) initExpandedMap[parsedExp[ei]] = true;
+                  }
+                }
+              }
+            } catch (_) {}
+            var initCollapsed = [];
+            var initSeen = Object.create(null);
+            var addInitCollapsed = function(id) {
+              if (typeof id !== "string") return;
+              var clean = id.trim();
+              if (!clean || clean === "main-section-header" || initExpandedMap[clean] || initSeen[clean]) return;
+              initSeen[clean] = true;
+              initCollapsed.push(clean);
+            };
+            try {
+              var rawOrd = window.localStorage.getItem("projectsOrder");
+              if (rawOrd) {
+                var parsedOrd = JSON.parse(rawOrd);
+                if (Array.isArray(parsedOrd)) {
+                  for (var oi = 0; oi < parsedOrd.length; oi++) addInitCollapsed(parsedOrd[oi]);
+                }
+              }
+            } catch (_) {}
+            try {
+              var rawPrevCol = window.localStorage.getItem("sidebar_collapsed_sections");
+              if (rawPrevCol) {
+                var parsedPrevCol = JSON.parse(rawPrevCol);
+                if (Array.isArray(parsedPrevCol)) {
+                  for (var pci = 0; pci < parsedPrevCol.length; pci++) addInitCollapsed(parsedPrevCol[pci]);
+                }
+              }
+            } catch (_) {}
+            addInitCollapsed("outside-of-project");
+            window.localStorage.setItem("sidebar_collapsed_sections", JSON.stringify(initCollapsed));
+          }
+        } catch (_) {}
 
         var BRAND_NAME = "AnGe-Gravity";
         var I18N = __MGY_TASKS_I18N__;
@@ -471,6 +535,43 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           }
         }
 
+        function normalizeConversationWidth(raw) {
+          if (typeof raw !== "string") return "";
+          var v = raw.trim().toLowerCase();
+          if (v === "40rem" || v === "2" || v === "compact") return "40rem";
+          if (v === "48rem" || v === "1" || v === "standard" || v === "default") return "48rem";
+          if (v === "60rem" || v === "3" || v === "wide") return "60rem";
+          if (v === "100%" || v === "4" || v === "full") return "100%";
+          return "";
+        }
+
+        function readNativeConversationWidth() {
+          try {
+            if (typeof document !== "undefined" && document && document.documentElement) {
+              var inlineVal = document.documentElement.style && typeof document.documentElement.style.getPropertyValue === "function"
+                ? normalizeConversationWidth(document.documentElement.style.getPropertyValue("--max-conversation-width"))
+                : "";
+              if (inlineVal) return inlineVal;
+              if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+                var csVal = normalizeConversationWidth(window.getComputedStyle(document.documentElement).getPropertyValue("--max-conversation-width"));
+                if (csVal) return csVal;
+              }
+              if (typeof document.querySelectorAll === "function") {
+                var styles = document.querySelectorAll("style");
+                for (var i = styles.length - 1; i >= 0; i--) {
+                  var txt = String((styles[i] && styles[i].textContent) || "");
+                  var m = /--max-conversation-width\s*:\s*([^;}\s]+)/i.exec(txt);
+                  if (m && m[1]) {
+                    var parsed = normalizeConversationWidth(m[1]);
+                    if (parsed) return parsed;
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+          return "";
+        }
+
         function computeCornerRadiusTiers(raw) {
           var r = clampCornerRadius(raw);
           if (r === 0) {
@@ -494,6 +595,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             completedTaskDismissMinutes: DEFAULT_DISMISS_MINUTES,
             globalCornerRadius: DEFAULT_CORNER_RADIUS,
             sendMessageShortcut: "",
+            conversationWidth: "",
             updatedAt: 0
           };
           try {
@@ -510,6 +612,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
                 ? clampCornerRadius(parsed.globalCornerRadius)
                 : DEFAULT_CORNER_RADIUS,
               sendMessageShortcut: normalizeSendMessageShortcut(parsed.sendMessageShortcut),
+              conversationWidth: normalizeConversationWidth(parsed.conversationWidth),
               updatedAt: typeof parsed.updatedAt === "number" && isFinite(parsed.updatedAt) && parsed.updatedAt > 0
                 ? parsed.updatedAt
                 : 0
@@ -529,6 +632,8 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             };
             var shortcut = normalizeSendMessageShortcut(prefs.sendMessageShortcut);
             if (shortcut) out.sendMessageShortcut = shortcut;
+            var cWidth = normalizeConversationWidth(prefs.conversationWidth);
+            if (cWidth) out.conversationWidth = cWidth;
             localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(out));
           } catch (_) {}
         }
@@ -1013,6 +1118,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           completedTaskDismissMinutes: initialPrefs.completedTaskDismissMinutes,
           globalCornerRadius: initialPrefs.globalCornerRadius,
           sendMessageShortcut: normalizeSendMessageShortcut(initialPrefs.sendMessageShortcut) || readNativeSendShortcut(),
+          conversationWidth: normalizeConversationWidth(initialPrefs.conversationWidth) || readNativeConversationWidth(),
           updatedAt: initialPrefs.updatedAt,
           fetching: false,
           pendingFetch: false,
@@ -1085,7 +1191,12 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           dirtyWhileHidden: false,
           lastFetchById: Object.create(null),
           lastRenderSig: "",
-          activeRouteId: extractConversationIdFromPath(location.pathname)
+          activeRouteId: extractConversationIdFromPath(location.pathname),
+          projectsBulkMode: "",
+          seenProjectIds: Object.create(null),
+          programmaticToggleDepth: 0,
+          projectClickBound: false,
+          projectsBulkSweepTimer: null
         };
 
         function applyUIPrefsUpdate(nextPrefs, fromServer) {
@@ -1103,6 +1214,12 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             var normShortcut = normalizeSendMessageShortcut(nextPrefs.sendMessageShortcut);
             if (normShortcut) {
               uiPrefsState.sendMessageShortcut = normShortcut;
+            }
+          }
+          if (typeof nextPrefs.conversationWidth === "string") {
+            var normWidth = normalizeConversationWidth(nextPrefs.conversationWidth);
+            if (normWidth) {
+              uiPrefsState.conversationWidth = normWidth;
             }
           }
           if (typeof nextPrefs.updatedAt === "number" && isFinite(nextPrefs.updatedAt) && nextPrefs.updatedAt > 0) {
@@ -1142,7 +1259,8 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             var hasDismiss = typeof data.completedTaskDismissMinutes === "number";
             var hasRadius = typeof data.globalCornerRadius === "number";
             var serverShortcut = normalizeSendMessageShortcut(data.sendMessageShortcut);
-            if (!hasDismiss && !hasRadius && !serverShortcut) return;
+            var serverWidth = normalizeConversationWidth(data.conversationWidth);
+            if (!hasDismiss && !hasRadius && !serverShortcut && !serverWidth) return;
             if (uiPrefsState.inFlightSaves > 0 || uiPrefsState.pendingPatch) return;
             applyUIPrefsUpdate(data, true);
             if (!serverShortcut) {
@@ -1150,6 +1268,10 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               if (nativeShortcut) {
                 updateUIPrefsLocallyAndSync({ sendMessageShortcut: nativeShortcut }, 0);
               }
+            }
+            var nativeWidth = readNativeConversationWidth();
+            if (nativeWidth && nativeWidth !== serverWidth) {
+              updateUIPrefsLocallyAndSync({ conversationWidth: nativeWidth }, 0);
             }
           }).catch(function() {
           }).finally(function() {
@@ -1194,7 +1316,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             return res.json();
           }).then(function(data) {
             if (mySeq !== uiPrefsState.saveSeq || uiPrefsState.pendingPatch) return;
-            if (data && typeof data === "object" && (typeof data.completedTaskDismissMinutes === "number" || typeof data.globalCornerRadius === "number" || typeof data.sendMessageShortcut === "string")) {
+            if (data && typeof data === "object" && (typeof data.completedTaskDismissMinutes === "number" || typeof data.globalCornerRadius === "number" || typeof data.sendMessageShortcut === "string" || typeof data.conversationWidth === "string")) {
               applyUIPrefsUpdate(data, true);
             }
           }).catch(function() {
@@ -1218,6 +1340,12 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               cleanPatch.sendMessageShortcut = cleanShortcut;
             }
           }
+          if (patch.conversationWidth !== undefined) {
+            var cleanWidth = normalizeConversationWidth(patch.conversationWidth);
+            if (cleanWidth) {
+              cleanPatch.conversationWidth = cleanWidth;
+            }
+          }
           if (Object.keys(cleanPatch).length === 0) return;
           applyUIPrefsUpdate(cleanPatch, false);
 
@@ -1230,6 +1358,9 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           }
           if (cleanPatch.sendMessageShortcut !== undefined) {
             uiPrefsState.pendingPatch.sendMessageShortcut = cleanPatch.sendMessageShortcut;
+          }
+          if (cleanPatch.conversationWidth !== undefined) {
+            uiPrefsState.pendingPatch.conversationWidth = cleanPatch.conversationWidth;
           }
 
           var d = typeof delayMs === "number" ? delayMs : 0;
@@ -1751,6 +1882,42 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='completed'] #" + HOST_ID + " { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }",
             ".bg-sidebar[data-mgy-sidebar-tab='projects'] #" + HOST_ID + ",",
             "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='projects'] #" + HOST_ID + " { display: block; flex: 0 0 auto; }",
+            ".bg-sidebar:not([data-mgy-sidebar-tab='projects']) #mgy-projects-expand-toggle,",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1']:not([data-mgy-sidebar-tab='projects']) #mgy-projects-expand-toggle { display: none !important; }",
+            "#" + HOST_ID + " #mgy-projects-expand-toggle {",
+            "  appearance: none;",
+            "  -webkit-appearance: none;",
+            "  margin: 0 0 5px auto;",
+            "  padding: 0;",
+            "  width: 24px;",
+            "  height: 24px;",
+            "  border: none;",
+            "  border-radius: var(--agy-radius-micro, 6px);",
+            "  background: transparent;",
+            "  color: var(--mgy-t-muted);",
+            "  cursor: pointer;",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  justify-content: center;",
+            "  flex: 0 0 auto;",
+            "  touch-action: manipulation;",
+            "  transition: color 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);",
+            "}",
+            "#" + HOST_ID + " #mgy-projects-expand-toggle:hover {",
+            "  color: var(--mgy-t-fg);",
+            "  background: var(--mgy-t-hover);",
+            "}",
+            "#" + HOST_ID + " #mgy-projects-expand-toggle svg {",
+            "  display: block;",
+            "  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);",
+            "}",
+            "#" + HOST_ID + " #mgy-projects-expand-toggle.is-expanded svg {",
+            "  transform: rotate(180deg);",
+            "}",
+            "[" + MOBILE_SIDEBAR_ATTR + "='1'] #" + HOST_ID + " #mgy-projects-expand-toggle {",
+            "  width: 32px;",
+            "  height: 32px;",
+            "}",
             "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='tasks'],",
             "[" + MOBILE_SIDEBAR_ATTR + "='1'][data-mgy-sidebar-tab='completed'] { overflow-y: hidden !important; padding-bottom: 0 !important; }",
             "[" + MOBILE_SIDEBAR_ATTR + "='1'] #" + HOST_ID + " .mgy-tabs-bar { padding-top: 6px; margin: 0 12px; }",
@@ -2963,22 +3130,24 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             var changedRuntime = lastDesktopThemeEffective !== "" && lastDesktopThemeEffective !== effective;
             lastDesktopThemeEffective = effective;
 
-            var nextPref = null;
-            if (isDark !== osDark) {
-              nextPref = effective;
-            } else if (changedRuntime) {
-              nextPref = effective;
-            }
-            if (!nextPref || nextPref === lastDesktopThemePosted) return;
+            try {
+              if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.setItem === "function") {
+                localStorage.setItem("mgy_ag_live_theme_v1", effective);
+                localStorage.setItem("antigravity_theme", effective);
+                var alignedMode = effective === (osDark ? "dark" : "light") ? "system" : effective;
+                if (changedRuntime || localStorage.getItem("mgy_ui_theme_explicit_v1") !== "1") {
+                  localStorage.setItem("mgy_ui_theme_v1", changedRuntime ? effective : alignedMode);
+                }
+              }
+            } catch (_) {}
+
+            if (!changedRuntime) return;
+            var nextPref = effective;
+            if (nextPref === lastDesktopThemePosted) return;
             lastDesktopThemePosted = nextPref;
 
             try {
               document.cookie = "mgy_theme=" + nextPref + "; Path=/; Max-Age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
-            } catch (_) {}
-            try {
-              if (typeof localStorage !== "undefined" && localStorage && typeof localStorage.setItem === "function") {
-                localStorage.setItem("antigravity_theme", nextPref);
-              }
             } catch (_) {}
             if (typeof fetch === "function") {
               fetch("/gateway/ui-preferences", {
@@ -3245,6 +3414,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
                 if (!parent) continue;
                 if (sidebar && sidebar.contains(parent)) continue;
                 if (parent.closest && parent.closest("#" + HOST_ID)) continue;
+                if (parent.closest && parent.closest("#mgy-ag-engine-switcher, #mgy-ag-engine-popover")) continue;
                 var nextVal = replaceBrandWordmarkText(node.nodeValue || "");
                 if (nextVal !== null && nextVal !== node.nodeValue) {
                   node.nodeValue = nextVal;
@@ -3263,6 +3433,8 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               var walker = document.createTreeWalker(containers[i], NodeFilter.SHOW_TEXT, null);
               var node;
               while ((node = walker.nextNode())) {
+                var p = node.parentElement;
+                if (p && p.closest && p.closest("#" + HOST_ID + ", #mgy-ag-engine-switcher, #mgy-ag-engine-popover")) continue;
                 var trimmed = String(node.nodeValue || "").trim();
                 if (trimmed && BRAND_WORDMARK_EXACT_RE.test(trimmed)) return true;
               }
@@ -3464,9 +3636,25 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           btnCompleted.addEventListener("click", function() { setActiveTab("completed"); });
           btnProjects.addEventListener("click", function() { setActiveTab("projects"); });
 
+          var btnExpandProjects = document.createElement("button");
+          btnExpandProjects.type = "button";
+          btnExpandProjects.id = "mgy-projects-expand-toggle";
+          btnExpandProjects.setAttribute("aria-expanded", "false");
+          btnExpandProjects.setAttribute("aria-label", I18N.expandAllProjects || "Expand all projects");
+          btnExpandProjects.setAttribute("data-mgy-tip", I18N.expandAllProjects || "Expand all projects");
+          btnExpandProjects.innerHTML =
+            '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<polyline points="6 9 12 15 18 9"/>' +
+            "</svg>";
+          btnExpandProjects.addEventListener("click", function(ev) {
+            if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+            toggleAllProjectsExpanded();
+          });
+
           bar.appendChild(btnTasks);
           bar.appendChild(btnCompleted);
           bar.appendChild(btnProjects);
+          bar.appendChild(btnExpandProjects);
 
           var panel = document.createElement("div");
           panel.id = PANEL_ID;
@@ -3475,6 +3663,304 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           host.appendChild(bar);
           host.appendChild(panel);
           return host;
+        }
+
+        var AG_EXPANDED_PROJECTS_KEY = "mgy_ag_expanded_projects_v1";
+
+        function loadAgExpandedProjects() {
+          var map = Object.create(null);
+          try {
+            var raw = window.localStorage && window.localStorage.getItem(AG_EXPANDED_PROJECTS_KEY);
+            if (raw) {
+              var arr = JSON.parse(raw);
+              if (Array.isArray(arr)) {
+                for (var i = 0; i < arr.length; i++) {
+                  if (typeof arr[i] === "string" && arr[i]) map[arr[i]] = true;
+                }
+              }
+            }
+          } catch (_) {}
+          return map;
+        }
+
+        function saveAgExpandedProjects(map) {
+          try {
+            if (!window.localStorage) return;
+            var arr = [];
+            if (map && typeof map === "object") {
+              var keys = Object.keys(map);
+              for (var i = 0; i < keys.length; i++) {
+                if (map[keys[i]] && keys[i] !== "main-section-header") arr.push(keys[i]);
+              }
+            }
+            window.localStorage.setItem(AG_EXPANDED_PROJECTS_KEY, JSON.stringify(arr));
+          } catch (_) {}
+        }
+
+        function getProjectHeaderId(hdr) {
+          if (!hdr) return "";
+          if (typeof hdr.closest === "function") {
+            var dropWrap = hdr.closest("[data-sidebar-section-drop-id]");
+            if (dropWrap) {
+              var dropId = String(dropWrap.getAttribute("data-sidebar-section-drop-id") || "").trim();
+              if (dropId && dropId !== "main-section-header") return dropId;
+            }
+            var secWrap = hdr.closest("[data-section-id]");
+            if (secWrap) {
+              var secId = String(secWrap.getAttribute("data-section-id") || "").trim();
+              if (secId && secId !== "main-section-header") return secId;
+            }
+          }
+          var txt = String(hdr.textContent || "").trim().replace(/\s+/g, " ");
+          return txt ? "name:" + txt.slice(0, 64) : "";
+        }
+
+        function collectKnownProjectIds(sidebar) {
+          var seen = Object.create(null);
+          var out = [];
+          var pushId = function(raw) {
+            if (typeof raw !== "string") return;
+            var clean = raw.trim();
+            if (!clean || clean === "main-section-header" || clean.indexOf("name:") === 0 || seen[clean]) return;
+            seen[clean] = true;
+            out.push(clean);
+          };
+          try {
+            var rawOrd = window.localStorage && window.localStorage.getItem("projectsOrder");
+            if (rawOrd) {
+              var ord = JSON.parse(rawOrd);
+              if (Array.isArray(ord)) {
+                for (var i = 0; i < ord.length; i++) pushId(ord[i]);
+              }
+            }
+          } catch (_) {}
+          try {
+            if (typeof moveState !== "undefined" && moveState && Array.isArray(moveState.projects)) {
+              for (var j = 0; j < moveState.projects.length; j++) {
+                var mp = moveState.projects[j];
+                if (mp && mp.id) pushId(mp.id);
+              }
+            }
+          } catch (_) {}
+          var scope = sidebar || findSidebar() || document;
+          if (scope && typeof scope.querySelectorAll === "function") {
+            var nodes = scope.querySelectorAll('[data-testid="conversation-list-sidebar"] [data-sidebar-section-drop-id]');
+            for (var k = 0; k < nodes.length; k++) {
+              pushId(nodes[k].getAttribute("data-sidebar-section-drop-id"));
+            }
+          }
+          pushId("outside-of-project");
+          return out;
+        }
+
+        function syncSidebarCollapsedStorage(collapsedIds) {
+          try {
+            if (!window.localStorage) return;
+            var clean = [];
+            var seen = Object.create(null);
+            if (Array.isArray(collapsedIds)) {
+              for (var i = 0; i < collapsedIds.length; i++) {
+                var id = typeof collapsedIds[i] === "string" ? collapsedIds[i].trim() : "";
+                if (!id || id === "main-section-header" || seen[id]) continue;
+                seen[id] = true;
+                clean.push(id);
+              }
+            }
+            var nextVal = JSON.stringify(clean);
+            var prevVal = window.localStorage.getItem("sidebar_collapsed_sections");
+            if (prevVal !== nextVal) {
+              window.localStorage.setItem("sidebar_collapsed_sections", nextVal);
+              try {
+                if (typeof StorageEvent === "function") {
+                  window.dispatchEvent(new StorageEvent("storage", {
+                    key: "sidebar_collapsed_sections",
+                    oldValue: prevVal,
+                    newValue: nextVal
+                  }));
+                }
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
+
+        function syncProjectsExpandToggleUI(sidebar) {
+          var btn = document.getElementById("mgy-projects-expand-toggle");
+          if (!btn) return;
+          var scope = sidebar || findSidebar() || document;
+          var list = scope && typeof scope.querySelector === "function"
+            ? scope.querySelector('[data-testid="conversation-list-sidebar"]')
+            : null;
+          var anyExpanded = false;
+          if (list && typeof list.querySelectorAll === "function") {
+            var hdrs = list.querySelectorAll('button[data-testid="project-header"]');
+            if (hdrs.length > 0) {
+              for (var i = 0; i < hdrs.length; i++) {
+                if (hdrs[i].getAttribute("aria-expanded") === "true") {
+                  anyExpanded = true;
+                  break;
+                }
+              }
+            } else {
+              anyExpanded = state.projectsBulkMode === "expanded" || Object.keys(loadAgExpandedProjects()).length > 0;
+            }
+          } else {
+            anyExpanded = state.projectsBulkMode === "expanded" || Object.keys(loadAgExpandedProjects()).length > 0;
+          }
+          btn.classList.toggle("is-expanded", anyExpanded);
+          btn.setAttribute("aria-expanded", anyExpanded ? "true" : "false");
+          var label = anyExpanded
+            ? (I18N.collapseAllProjects || "Collapse all projects")
+            : (I18N.expandAllProjects || "Expand all projects");
+          btn.setAttribute("aria-label", label);
+          btn.setAttribute("data-mgy-tip", label);
+        }
+
+        function clickProjectHeaderProgrammatically(hdr) {
+          if (!hdr || typeof hdr.click !== "function") return;
+          state.programmaticToggleDepth++;
+          try {
+            hdr.click();
+          } finally {
+            state.programmaticToggleDepth = Math.max(0, state.programmaticToggleDepth - 1);
+          }
+        }
+
+        function bindProjectHeaderClickSync() {
+          if (state.projectClickBound || !document || typeof document.addEventListener !== "function") return;
+          state.projectClickBound = true;
+          document.addEventListener("click", function(ev) {
+            if (state.programmaticToggleDepth > 0) return;
+            var tgt = ev && ev.target;
+            if (!tgt || typeof tgt.closest !== "function") return;
+            var hdr = tgt.closest('button[data-testid="project-header"]');
+            if (!hdr) return;
+            state.projectsBulkMode = "";
+            var pid = getProjectHeaderId(hdr);
+            setTimeout(function() {
+              if (pid) {
+                var expMap = loadAgExpandedProjects();
+                var curExpanded = hdr.getAttribute("aria-expanded") === "true";
+                if (curExpanded) expMap[pid] = true;
+                else delete expMap[pid];
+                saveAgExpandedProjects(expMap);
+              }
+              syncProjectsExpandToggleUI();
+            }, 40);
+          }, false);
+        }
+
+        function applyProjectsCollapsePolicy(sidebar) {
+          var scope = sidebar || findSidebar() || document;
+          var list = scope && typeof scope.querySelector === "function"
+            ? scope.querySelector('[data-testid="conversation-list-sidebar"]')
+            : null;
+          if (!list || typeof list.querySelectorAll !== "function") return;
+          var hdrs = list.querySelectorAll('button[data-testid="project-header"]');
+          if (!hdrs || hdrs.length === 0) return;
+
+          var expMap = loadAgExpandedProjects();
+          var mutatedStorage = false;
+          var toCollapse = [];
+          var toExpand = [];
+
+          for (var i = 0; i < hdrs.length; i++) {
+            var hdr = hdrs[i];
+            var pid = getProjectHeaderId(hdr);
+            var isExp = hdr.getAttribute("aria-expanded") === "true";
+            if (state.projectsBulkMode === "collapsed") {
+              if (isExp) toCollapse.push(hdr);
+              if (pid) state.seenProjectIds[pid] = true;
+            } else if (state.projectsBulkMode === "expanded") {
+              if (!isExp) toExpand.push(hdr);
+              if (pid) {
+                state.seenProjectIds[pid] = true;
+                if (!expMap[pid]) {
+                  expMap[pid] = true;
+                  mutatedStorage = true;
+                }
+              }
+            } else if (pid && !state.seenProjectIds[pid]) {
+              state.seenProjectIds[pid] = true;
+              if (!expMap[pid] && isExp) {
+                toCollapse.push(hdr);
+              }
+            }
+          }
+
+          if (mutatedStorage) saveAgExpandedProjects(expMap);
+          for (var ci = 0; ci < toCollapse.length; ci++) {
+            clickProjectHeaderProgrammatically(toCollapse[ci]);
+          }
+          for (var ei = 0; ei < toExpand.length; ei++) {
+            clickProjectHeaderProgrammatically(toExpand[ei]);
+          }
+          if (toCollapse.length > 0 && state.projectsBulkMode !== "expanded") {
+            var known = collectKnownProjectIds(scope);
+            var nextCollapsed = [];
+            for (var ki = 0; ki < known.length; ki++) {
+              if (!expMap[known[ki]]) nextCollapsed.push(known[ki]);
+            }
+            syncSidebarCollapsedStorage(nextCollapsed);
+          }
+          syncProjectsExpandToggleUI(scope);
+        }
+
+        function toggleAllProjectsExpanded() {
+          var sidebar = findSidebar();
+          var scope = sidebar || document;
+          var list = scope && typeof scope.querySelector === "function"
+            ? scope.querySelector('[data-testid="conversation-list-sidebar"]')
+            : null;
+          var hdrs = list && typeof list.querySelectorAll === "function"
+            ? list.querySelectorAll('button[data-testid="project-header"]')
+            : [];
+          var anyExpanded = false;
+          for (var i = 0; i < hdrs.length; i++) {
+            if (hdrs[i].getAttribute("aria-expanded") === "true") {
+              anyExpanded = true;
+              break;
+            }
+          }
+          if (hdrs.length === 0) {
+            anyExpanded = state.projectsBulkMode === "expanded" || Object.keys(loadAgExpandedProjects()).length > 0;
+          }
+
+          var knownIds = collectKnownProjectIds(scope);
+          if (anyExpanded) {
+            state.projectsBulkMode = "collapsed";
+            saveAgExpandedProjects(Object.create(null));
+            syncSidebarCollapsedStorage(knownIds);
+            for (var ci = 0; ci < hdrs.length; ci++) {
+              if (hdrs[ci].getAttribute("aria-expanded") === "true") {
+                clickProjectHeaderProgrammatically(hdrs[ci]);
+              }
+            }
+          } else {
+            state.projectsBulkMode = "expanded";
+            var expMap = Object.create(null);
+            for (var ki = 0; ki < knownIds.length; ki++) expMap[knownIds[ki]] = true;
+            for (var hi = 0; hi < hdrs.length; hi++) {
+              var pid = getProjectHeaderId(hdrs[hi]);
+              if (pid) expMap[pid] = true;
+            }
+            saveAgExpandedProjects(expMap);
+            syncSidebarCollapsedStorage([]);
+            for (var ei = 0; ei < hdrs.length; ei++) {
+              if (hdrs[ei].getAttribute("aria-expanded") !== "true") {
+                clickProjectHeaderProgrammatically(hdrs[ei]);
+              }
+            }
+          }
+
+          syncProjectsExpandToggleUI(scope);
+          if (state.projectsBulkSweepTimer) clearTimeout(state.projectsBulkSweepTimer);
+          state.projectsBulkSweepTimer = setTimeout(function() {
+            state.projectsBulkSweepTimer = null;
+            applyProjectsCollapsePolicy(findSidebar());
+            setTimeout(function() {
+              applyProjectsCollapsePolicy(findSidebar());
+            }, 140);
+          }, 70);
         }
 
         function updateTabButtonsUI(sidebar) {
@@ -3489,6 +3975,36 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             btns[i].classList.toggle("is-active", active);
             btns[i].setAttribute("aria-selected", active ? "true" : "false");
           }
+          syncProjectsExpandToggleUI(sidebar);
+        }
+
+        function enforceProjectsGroupView(sidebar) {
+          try {
+            if (window.localStorage) {
+              if (window.localStorage.getItem("projectsGroupBy") !== "project") {
+                window.localStorage.setItem("projectsGroupBy", "project");
+              }
+              if (window.localStorage.getItem("projectsFolderSortBy") !== "last_updated") {
+                window.localStorage.setItem("projectsFolderSortBy", "last_updated");
+              }
+            }
+          } catch (_) {}
+          bindProjectHeaderClickSync();
+          var scope = sidebar || document;
+          var list = scope && scope.querySelector ? scope.querySelector('[data-testid="conversation-list-sidebar"]') : null;
+          if (!list) return;
+          if (list.getAttribute("data-mgy-hide-main-sec") !== "1") {
+            list.setAttribute("data-mgy-hide-main-sec", "1");
+          }
+          // If the hidden main-section-header was previously collapsed, expand it automatically so projects stay visible.
+          var mainHdr = list.querySelector('[data-testid="section-header"][data-section-id="main-section-header"]');
+          if (mainHdr && mainHdr.getAttribute("data-collapsed") === "true") {
+            var toggleBtn = mainHdr.querySelector("button[aria-expanded]");
+            if (toggleBtn && typeof toggleBtn.click === "function") {
+              toggleBtn.click();
+            }
+          }
+          applyProjectsCollapsePolicy(scope);
         }
 
         function setActiveTab(tab) {
@@ -3504,6 +4020,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               fetchTrajectories(false);
             }
           } else if (tab === "projects") {
+            enforceProjectsGroupView(sidebar);
             syncProjectRunningIndicators(sidebar);
           }
         }
@@ -3933,6 +4450,7 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           var sidebar = findSidebar();
           syncTopBarBrandWordmark(sidebar);
           if (!sidebar) return false;
+          enforceProjectsGroupView(sidebar);
 
           var isMobileHomeSidebar = sidebar.getAttribute(MOBILE_SIDEBAR_ATTR) === "1";
           if (isMobileHomeSidebar && !state.hasSavedTab && state.activeTab === "projects") {
@@ -7466,8 +7984,21 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
           } catch (_) {}
         }
 
+        var conversationWidthSyncTimer = null;
+        function syncNativeConversationWidthNow() {
+          conversationWidthSyncTimer = null;
+          var w = readNativeConversationWidth();
+          if (!w || w === uiPrefsState.conversationWidth) return;
+          updateUIPrefsLocallyAndSync({ conversationWidth: w }, 120);
+        }
+        function scheduleConversationWidthSync() {
+          if (conversationWidthSyncTimer) return;
+          conversationWidthSyncTimer = setTimeout(syncNativeConversationWidthNow, 120);
+        }
+
         function installUIPrefsListeners() {
           installSendMessageShortcutBridge();
+          scheduleConversationWidthSync();
           window.addEventListener("storage", function(e) {
             if (!e) return;
             if (e.key === SEND_SHORTCUT_STORAGE_KEY) {
@@ -7477,6 +8008,13 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
             if (e.key !== UI_PREFS_STORAGE_KEY) return;
             var latest = loadLocalUIPrefs();
             applyUIPrefsUpdate(latest, false);
+          });
+          window.addEventListener("message", function(e) {
+            if (!e || !e.data || typeof e.data !== "object") return;
+            if (window.location && window.location.origin && e.origin && e.origin !== window.location.origin) return;
+            if (e.data.type === "mgy:admin-updated" && e.data.kind === "ui-prefs" && e.data.payload) {
+              applyUIPrefsUpdate(e.data.payload, true);
+            }
           });
         }
 
@@ -7653,6 +8191,9 @@ const desktopTasksTabScriptTemplate = `      // Desktop Workbench Brand Wordmark
               }
               if (!needSync && sawChildList && (hasUnsyncedTopBrandWordmark(sidebar) || hasUnsyncedMobileTitleBar())) {
                 needSync = true;
+              }
+              if (sawChildList) {
+                scheduleConversationWidthSync();
               }
               if (needSync) scheduleMountSync();
             }

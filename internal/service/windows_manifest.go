@@ -31,6 +31,7 @@ const (
 type WindowsUserServiceSpec struct {
 	Backend     string   `json:"backend"`
 	Name        string   `json:"name"`
+	Managed     bool     `json:"managed,omitempty"`
 	BinaryPath  string   `json:"binary_path"`
 	Args        []string `json:"args"`
 	DataDir     string   `json:"data_dir"`
@@ -270,7 +271,7 @@ func RenderWindowsTaskXML(cfg InstallConfig, spec WindowsTaskSpec) (string, erro
 	xmlDoc := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>AnGe-Gravity (agy) Gateway Auto-Start Background Service</Description>
+    <Description>AnGe-Gravity (aggy) Gateway Auto-Start Background Service</Description>
   </RegistrationInfo>
   <Triggers>
 %s  </Triggers>

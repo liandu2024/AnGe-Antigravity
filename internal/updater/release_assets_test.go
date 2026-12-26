@@ -10,8 +10,49 @@ import (
 	"time"
 )
 
+type inMemoryTestServer struct {
+	URL     string
+	handler http.Handler
+}
+
+type handlerRoundTripper struct {
+	handler http.Handler
+}
+
+func (rt handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	rt.handler.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.ContentLength = int64(rec.Body.Len())
+	resp.Request = req
+	return resp, nil
+}
+
+func newInMemoryTestServer(h http.Handler) *inMemoryTestServer {
+	return &inMemoryTestServer{
+		URL:     "https://github.test.local",
+		handler: h,
+	}
+}
+
+func (s *inMemoryTestServer) Close() {}
+
+func (s *inMemoryTestServer) Client() *http.Client {
+	return &http.Client{Transport: handlerRoundTripper{handler: s.handler}}
+}
+
+func (s *inMemoryTestServer) ClientWithTimeout(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: handlerRoundTripper{handler: s.handler},
+		Timeout:   timeout,
+	}
+}
+
 func TestFetchReleaseAssetInfo_SelectsPreferredAPKAndDigest(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/test/repo/releases/tags/v1.6.0" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{
@@ -37,7 +78,7 @@ func TestFetchReleaseAssetInfo_SelectsPreferredAPKAndDigest(t *testing.T) {
 			"https://mirror.example/",
 		},
 		HTTPClientFactory: func(_ string, timeout time.Duration) *http.Client {
-			return &http.Client{Timeout: timeout}
+			return srv.ClientWithTimeout(timeout)
 		},
 	})
 	if err != nil {
@@ -62,8 +103,8 @@ func TestFetchReleaseAssetInfo_SelectsPreferredAPKAndDigest(t *testing.T) {
 
 func TestOpenAndroidAPKStream_DownloadsAPK(t *testing.T) {
 	apkBody := "PK\x03\x04dummy-apk-payload"
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var srv *inMemoryTestServer
+	srv = newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/test/repo/releases/tags/v1.6.1":
 			w.Header().Set("Content-Type", "application/json")
@@ -89,7 +130,7 @@ func TestOpenAndroidAPKStream_DownloadsAPK(t *testing.T) {
 		GitHubBaseURL:  srv.URL,
 		MirrorPrefixes: []string{},
 		HTTPClientFactory: func(_ string, timeout time.Duration) *http.Client {
-			return &http.Client{Timeout: timeout}
+			return srv.ClientWithTimeout(timeout)
 		},
 	})
 	if err != nil {

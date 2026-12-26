@@ -207,6 +207,12 @@ func (p *directAPNsProvider) send(ctx context.Context, httpClient *http.Client, 
 		if v.CascadeID != "" {
 			payloadObj["cascade_id"] = v.CascadeID
 		}
+		if v.NodeID != "" {
+			payloadObj["node_id"] = v.NodeID
+		}
+		if v.EventID != "" {
+			payloadObj["event_id"] = v.EventID
+		}
 		if v.GatewayID != "" {
 			payloadObj["gateway_id"] = v.GatewayID
 		}
@@ -226,6 +232,12 @@ func (p *directAPNsProvider) send(ctx context.Context, httpClient *http.Client, 
 		}
 		if v.CascadeID != "" {
 			payloadObj["cascade_id"] = v.CascadeID
+		}
+		if v.NodeID != "" {
+			payloadObj["node_id"] = v.NodeID
+		}
+		if v.EventID != "" {
+			payloadObj["event_id"] = v.EventID
 		}
 		if v.GatewayID != "" {
 			payloadObj["gateway_id"] = v.GatewayID

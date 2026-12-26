@@ -484,7 +484,7 @@ func TestIssue54_StreamingConnectRPCPostDoesNotBuffer(t *testing.T) {
 		t.Fatalf("NewHub: %v", err)
 	}
 	defer h.Stop()
-	h.indexCascade("cid-stream", "m1")
+	seedCreatedCascade(t, h, "cid-stream", "m1")
 
 	hubSrv := httptest.NewServer(h.WrapHandler(http.NotFoundHandler()))
 	defer hubSrv.Close()

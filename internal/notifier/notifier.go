@@ -2,8 +2,11 @@ package notifier
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -20,23 +23,38 @@ const (
 
 // PushPayload is the unified notification envelope dispatched across APNs and FCM channels.
 type PushPayload struct {
-	Title       string `json:"title"`
-	Body        string `json:"body"`
-	Icon        string `json:"icon,omitempty"`
-	Group       string `json:"group,omitempty"`
-	URL         string `json:"url,omitempty"`
-	Level       string `json:"level,omitempty"` // "active", "timeSensitive", "passive"
-	Sound       string `json:"sound,omitempty"`
-	Badge       int    `json:"badge,omitempty"`
-	Category    string `json:"category,omitempty"`
-	CascadeID   string `json:"cascade_id,omitempty"`
-	GatewayID   string `json:"gateway_id,omitempty"`
-	GatewayName string `json:"gateway_name,omitempty"`
-	Silent      bool   `json:"silent,omitempty"`
-	Action      string `json:"action,omitempty"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	Icon         string `json:"icon,omitempty"`
+	Group        string `json:"group,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Level        string `json:"level,omitempty"` // "active", "timeSensitive", "passive"
+	Sound        string `json:"sound,omitempty"`
+	Badge        int    `json:"badge,omitempty"`
+	Category     string `json:"category,omitempty"`
+	CascadeID    string `json:"cascade_id,omitempty"`
+	EventID      string `json:"event_id,omitempty"`
+	SourceNodeID string `json:"source_node_id,omitempty"`
+	GatewayID    string `json:"gateway_id,omitempty"`
+	GatewayName  string `json:"gateway_name,omitempty"`
+	Silent       bool   `json:"silent,omitempty"`
+	Action       string `json:"action,omitempty"`
+	Forwarded    bool   `json:"-"`
 	// Localize optionally renders Title and Body for a specific device language ("zh"/"zh-Hant"/"en"/"ja"/"tr").
 	// Ignored by JSON serialization and legacy senders that read Title/Body directly.
 	Localize func(lang string) (title, body string) `json:"-"`
+}
+
+// WebAlertEvent carries structured metadata (including business EventID and SourceNodeID)
+// for real-time WebSocket alert fan-out without losing deduplication identity across nodes.
+type WebAlertEvent struct {
+	SourceNodeID string
+	Kind         string
+	CascadeID    string
+	EventID      string
+	Title        string
+	Body         string
+	Forwarded    bool
 }
 
 // NotificationSender defines the interface for dispatching notification payloads.
@@ -44,24 +62,33 @@ type NotificationSender interface {
 	Send(ctx context.Context, payload PushPayload) error
 }
 
+type channelDeliveryFlight struct {
+	done chan struct{}
+	err  error
+}
+
 // Notifier dispatches alerts to push notification channels (APNs, FCM, etc.).
 type Notifier struct {
-	mu               sync.RWMutex
-	cfg              config.NotificationConfig
-	senders          []NotificationSender
-	pushStore        *PushDeviceStore
-	apns             *APNsRelayClient
-	webPush          *WebPushClient
-	liveActivity     *LiveActivityDispatcher
-	dedup            *DedupCache
-	alertPrefs       *AlertPreferencesStore
-	cacheMissAuditor *CacheMissShadowAuditor
-	gatewayID        string
-	gatewayName      string
-	hubRelaySender   NotificationSender
-	hubLiveUpdate    func(details *proxy.TrajectoryDetails)
-	hubLiveEnd       func(cascadeID, title, state string, totalSteps int)
-	webAlertSink     func(kind, cascadeID, title, body string)
+	mu                 sync.RWMutex
+	cfg                config.NotificationConfig
+	senders            []NotificationSender
+	pushStore          *PushDeviceStore
+	apns               *APNsRelayClient
+	webPush            *WebPushClient
+	liveActivity       *LiveActivityDispatcher
+	dedup              *DedupCache
+	channelReceipts    *DedupCache
+	flightMu           sync.Mutex
+	inFlightDeliveries map[string]*channelDeliveryFlight
+	alertPrefs         *AlertPreferencesStore
+	cacheMissAuditor   *CacheMissShadowAuditor
+	gatewayID          string
+	gatewayName        string
+	hubRelaySender     NotificationSender
+	hubLiveUpdate      func(details *proxy.TrajectoryDetails)
+	hubLiveEnd         func(cascadeID, title, state string, totalSteps int)
+	webAlertSink       func(kind, cascadeID, title, body string)
+	webAlertEventSink  func(ev WebAlertEvent)
 }
 
 // NewNotifier creates an initialized Notifier instance with configured push senders (e.g. FCM).
@@ -70,6 +97,7 @@ func NewNotifier(cfg config.NotificationConfig) *Notifier {
 	n := &Notifier{
 		cfg:              cfg,
 		dedup:            NewDedupCache(),
+		channelReceipts:  NewDedupCacheWithCapacity(4000),
 		alertPrefs:       NewAlertPreferencesStore(""),
 		cacheMissAuditor: NewCacheMissShadowAuditor("", ""),
 	}
@@ -85,6 +113,7 @@ func NewNotifierWithSender(cfg config.NotificationConfig, sender NotificationSen
 		cfg:              cfg,
 		senders:          []NotificationSender{sender},
 		dedup:            NewDedupCache(),
+		channelReceipts:  NewDedupCacheWithCapacity(4000),
 		alertPrefs:       NewAlertPreferencesStore(""),
 		cacheMissAuditor: NewCacheMissShadowAuditor("", ""),
 	}
@@ -539,12 +568,22 @@ func (n *Notifier) EmitLiveEnd(ctx context.Context, cascadeID, title, state stri
 }
 
 // DispatchForwardedPush delivers a push notification relayed from a remote LAN node
-// through this Hub's paired APNs/FCM senders, tagging it with the Hub's gateway identity.
+// through this Hub's paired APNs/FCM/WebPush senders, tagging it with the Hub's gateway identity
+// while marking payload.Forwarded so WebAlertEventSink and Hub local-echo credits prevent duplicate broadcasts.
 func (n *Notifier) DispatchForwardedPush(ctx context.Context, payload PushPayload) error {
 	if n == nil || !n.IsEnabled() {
 		return nil
 	}
-	// Always attach the Hub's own gateway identity so tapping the push routes via Hub.
+	payload.SourceNodeID = strings.TrimSpace(payload.SourceNodeID)
+	if strings.EqualFold(payload.SourceNodeID, "local") {
+		payload.SourceNodeID = "local"
+	}
+	payload.CascadeID = strings.TrimSpace(payload.CascadeID)
+	payload.EventID = strings.TrimSpace(payload.EventID)
+	if payload.SourceNodeID == "" && (payload.CascadeID != "" || len(ExtractPushURLNodeValues(payload.URL)) != 0) {
+		return fmt.Errorf("verified source node required for forwarded push")
+	}
+	payload.Forwarded = true
 	n.mu.RLock()
 	hubGWID := n.gatewayID
 	hubGWName := n.gatewayName
@@ -552,10 +591,24 @@ func (n *Notifier) DispatchForwardedPush(ctx context.Context, payload PushPayloa
 	if hubGWID != "" {
 		payload.GatewayID = hubGWID
 	}
+	if payload.CascadeID != "" && strings.TrimSpace(payload.GatewayID) == "" {
+		return fmt.Errorf("verified gateway required for forwarded push")
+	}
 	if payload.GatewayName == "" {
 		payload.GatewayName = hubGWName
 	}
-	return n.sendToAll(ctx, payload)
+
+	fwdKey := ""
+	if strings.TrimSpace(payload.EventID) != "" {
+		fwdKey = fmt.Sprintf("fwd:%s:%s:%s:%s:%s",
+			strings.TrimSpace(payload.GatewayID),
+			strings.TrimSpace(payload.SourceNodeID),
+			strings.TrimSpace(payload.Category),
+			strings.TrimSpace(payload.CascadeID),
+			strings.TrimSpace(payload.EventID),
+		)
+	}
+	return n.sendToAllWithKey(ctx, fwdKey, payload)
 }
 
 // HasLiveActivityTargets reports whether at least one iOS device is subscribed to Live Activity pushes
@@ -593,6 +646,29 @@ func (n *Notifier) SetWebAlertSink(fn func(kind, cascadeID, title, body string))
 	n.mu.Unlock()
 }
 
+// SetWebAlertEventSink registers a structured callback carrying SourceNodeID and EventID
+// alongside Kind/CascadeID/Title/Body for precise cross-node WebSocket alert deduplication.
+func (n *Notifier) SetWebAlertEventSink(fn func(ev WebAlertEvent)) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.webAlertEventSink = fn
+	n.mu.Unlock()
+}
+
+// HasWebAlertEventSink reports whether a structured WebAlertEventSink (which filters Forwarded echoes)
+// is attached to this Notifier.
+func (n *Notifier) HasWebAlertEventSink() bool {
+	if n == nil {
+		return false
+	}
+	n.mu.RLock()
+	has := n.webAlertEventSink != nil
+	n.mu.RUnlock()
+	return has
+}
+
 // IsEnabled reports whether notifications are actively configured and ready to send.
 func (n *Notifier) IsEnabled() bool {
 	if n == nil {
@@ -600,7 +676,7 @@ func (n *Notifier) IsEnabled() bool {
 	}
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	if n.hubRelaySender != nil || n.webAlertSink != nil {
+	if n.hubRelaySender != nil || n.webAlertSink != nil || n.webAlertEventSink != nil {
 		return true
 	}
 	if n.cfg.Enabled && len(n.senders) > 0 {
@@ -615,23 +691,293 @@ func (n *Notifier) IsEnabled() bool {
 	return n.apns != nil && n.apns.HasAlertTargets()
 }
 
-func appendGatewayQueryParam(rawURL, gatewayID string) string {
+func unescapePushQueryToken(raw string, maxPasses int) string {
+	cur := raw
+	for i := 0; i < maxPasses && strings.Contains(cur, "%"); i++ {
+		next, err := url.QueryUnescape(cur)
+		if err != nil || next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func isPushNodeParamKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "node", "mgy_node", "nodeid", "node_id":
+		return true
+	default:
+		return false
+	}
+}
+
+func isPushGatewayParamKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "gw", "gateway_id", "gatewayid":
+		return true
+	default:
+		return false
+	}
+}
+
+// ExtractPushURLNodeValues returns all distinct non-empty node routing parameter values
+// (including node, mgy_node, nodeId, node_id, and percent-encoded keys like mgy%5Fnode) from rawURL.
+func ExtractPushURLNodeValues(rawURL string) []string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.RawQuery == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, seg := range strings.Split(parsed.RawQuery, "&") {
+		if seg == "" {
+			continue
+		}
+		rawK, rawV, _ := strings.Cut(seg, "=")
+		k := unescapePushQueryToken(rawK, 2)
+		if !isPushNodeParamKey(k) {
+			continue
+		}
+		uv := unescapePushQueryToken(rawV, 2)
+		for _, part := range strings.Split(uv, ",") {
+			nid := strings.TrimSpace(part)
+			if nid == "" {
+				continue
+			}
+			if strings.EqualFold(nid, "local") {
+				nid = "local"
+			}
+			if !seen[nid] {
+				seen[nid] = true
+				out = append(out, nid)
+			}
+		}
+	}
+	return out
+}
+
+func extractPushURLGatewayValues(rawURL string) []string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.RawQuery == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, seg := range strings.Split(parsed.RawQuery, "&") {
+		if seg == "" {
+			continue
+		}
+		rawK, rawV, _ := strings.Cut(seg, "=")
+		k := unescapePushQueryToken(rawK, 2)
+		if !isPushGatewayParamKey(k) {
+			continue
+		}
+		uv := unescapePushQueryToken(rawV, 2)
+		for _, part := range strings.Split(uv, ",") {
+			gw := strings.TrimSpace(part)
+			if gw != "" && !seen[gw] {
+				seen[gw] = true
+				out = append(out, gw)
+			}
+		}
+	}
+	return out
+}
+
+// RewriteCanonicalPushURL strips stale/conflicting node & gateway query aliases (node, mgy_node,
+// nodeId, node_id, gw, gateway_id, gatewayId, including percent-encoded variants) and stamps the
+// authoritative sourceNodeID (including "local") and gatewayID.
+func RewriteCanonicalPushURL(rawURL, gatewayID, sourceNodeID string) string {
 	rawURL = strings.TrimSpace(rawURL)
 	gatewayID = strings.TrimSpace(gatewayID)
-	if rawURL == "" || gatewayID == "" {
+	sourceNodeID = strings.TrimSpace(sourceNodeID)
+	if strings.EqualFold(sourceNodeID, "local") {
+		sourceNodeID = "local"
+	}
+	if rawURL == "" {
 		return rawURL
 	}
-	if strings.Contains(rawURL, "gw=") {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	urlNodes := ExtractPushURLNodeValues(rawURL)
+	urlGWs := extractPushURLGatewayValues(rawURL)
+	if gatewayID == "" && sourceNodeID == "" && len(urlNodes) <= 1 && len(urlGWs) <= 1 {
 		return rawURL
 	}
-	if strings.Contains(rawURL, "?") {
-		return rawURL + "&gw=" + gatewayID
+
+	stripNodes := sourceNodeID != "" || len(urlNodes) > 1
+	stripGWs := gatewayID != "" || len(urlGWs) > 1
+
+	var segs []string
+	if parsed.RawQuery != "" {
+		segs = strings.Split(parsed.RawQuery, "&")
 	}
-	return rawURL + "?gw=" + gatewayID
+	changed := false
+	outSegs := make([]string, 0, len(segs)+2)
+	for _, seg := range segs {
+		if seg == "" {
+			changed = true
+			continue
+		}
+		rawK, _, _ := strings.Cut(seg, "=")
+		k := unescapePushQueryToken(rawK, 2)
+		if stripNodes && isPushNodeParamKey(k) {
+			changed = true
+			continue
+		}
+		if stripGWs && isPushGatewayParamKey(k) {
+			changed = true
+			continue
+		}
+		outSegs = append(outSegs, seg)
+	}
+	if sourceNodeID != "" {
+		outSegs = append(outSegs, "node="+url.QueryEscape(sourceNodeID))
+		changed = true
+	}
+	if gatewayID != "" {
+		outSegs = append(outSegs, "gw="+url.QueryEscape(gatewayID))
+		changed = true
+	}
+	if !changed {
+		return rawURL
+	}
+	parsed.RawQuery = strings.Join(outSegs, "&")
+	return parsed.String()
+}
+
+func rewritePushRoutingQueryParams(rawURL, gatewayID, sourceNodeID string) string {
+	return RewriteCanonicalPushURL(rawURL, gatewayID, sourceNodeID)
+}
+
+func channelReceiptKey(deliveryKey, channelID string) string {
+	return deliveryKey + "\x00" + channelID
+}
+
+func deliveryKeyForPayload(dedupKey string, payload PushPayload) string {
+	if k := strings.TrimSpace(dedupKey); k != "" {
+		return k
+	}
+	if evID := strings.TrimSpace(payload.EventID); evID != "" {
+		return fmt.Sprintf("ev:%s:%s:%s:%s:%s",
+			strings.TrimSpace(payload.GatewayID),
+			strings.TrimSpace(payload.SourceNodeID),
+			strings.TrimSpace(payload.Category),
+			strings.TrimSpace(payload.CascadeID),
+			evID,
+		)
+	}
+	return ""
+}
+
+func (n *Notifier) deliverChannelOnce(
+	ctx context.Context,
+	receiptKey string,
+	receiptTTL time.Duration,
+	fn func() error,
+) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if receiptKey == "" || n == nil {
+		return fn()
+	}
+
+	n.flightMu.Lock()
+	if n.channelReceipts != nil && n.channelReceipts.IsNotified(receiptKey, receiptTTL) {
+		n.flightMu.Unlock()
+		return nil
+	}
+	if n.inFlightDeliveries == nil {
+		n.inFlightDeliveries = make(map[string]*channelDeliveryFlight)
+	}
+	if existing, busy := n.inFlightDeliveries[receiptKey]; busy {
+		n.flightMu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	flight := &channelDeliveryFlight{done: make(chan struct{})}
+	n.inFlightDeliveries[receiptKey] = flight
+	n.flightMu.Unlock()
+
+	var sendErr error
+	panicked := true
+	defer func() {
+		if panicked {
+			n.flightMu.Lock()
+			flight.err = fmt.Errorf("notification sender panicked")
+			delete(n.inFlightDeliveries, receiptKey)
+			close(flight.done)
+			n.flightMu.Unlock()
+		}
+	}()
+	sendErr = fn()
+	panicked = false
+
+	n.flightMu.Lock()
+	if sendErr == nil && n.channelReceipts != nil {
+		n.channelReceipts.Record(receiptKey)
+	}
+	flight.err = sendErr
+	delete(n.inFlightDeliveries, receiptKey)
+	close(flight.done)
+	n.flightMu.Unlock()
+	return sendErr
+}
+
+type deliveryReceiptContextKey struct{}
+type deliveryReceipt struct {
+	notifier *Notifier
+	event    string
+	ttl      time.Duration
+}
+
+// fanOutPush records success per stable target. Sender order changes when a
+// device registers at runtime. Never persist the token or endpoint in a key.
+func fanOutPush[T any](ctx context.Context, channel string, targets []T, identity func(T) string, send func(T) error) error {
+	receipt, _ := ctx.Value(deliveryReceiptContextKey{}).(deliveryReceipt)
+	errs := make([]error, len(targets))
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Add(1)
+		go func(i int, t T) {
+			defer wg.Done()
+			if receipt.notifier == nil || receipt.event == "" {
+				errs[i] = send(t)
+				return
+			}
+			key := channelReceiptKey(receipt.event, fmt.Sprintf("%s:%x", channel, sha256.Sum256([]byte(identity(t)))))
+			errs[i] = receipt.notifier.deliverChannelOnce(ctx, key, receipt.ttl, func() error { return send(t) })
+		}(i, target)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // sendToAll dispatches payload to all active notification senders in parallel.
 func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
+	return n.sendToAllWithKey(ctx, "", payload)
+}
+
+func (n *Notifier) sendToAllWithKey(ctx context.Context, dedupKey string, payload PushPayload) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	payload.Title = SanitizePushText(payload.Title)
 	payload.Body = SanitizePushText(payload.Body)
 
@@ -640,6 +986,7 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 	gwName := n.gatewayName
 	redacted := n.cfg.PushRedact
 	webSink := n.webAlertSink
+	webEventSink := n.webAlertEventSink
 	senders := make([]NotificationSender, 0, len(n.senders)+1)
 	if n.cfg.Enabled || (n.pushStore != nil && n.pushStore.HasFCMTargets()) {
 		senders = append(senders, n.senders...)
@@ -655,7 +1002,44 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 	}
 	n.mu.RUnlock()
 
-	if webSink != nil && !payload.Silent {
+	if (payload.Forwarded || payload.GatewayID == "") && gwID != "" {
+		payload.GatewayID = gwID
+	}
+	if !payload.Forwarded {
+		if strings.EqualFold(strings.TrimSpace(payload.SourceNodeID), "local") {
+			payload.SourceNodeID = "local"
+		} else if strings.TrimSpace(payload.SourceNodeID) == "" && gwID != "" && strings.TrimSpace(payload.CascadeID) != "" {
+			payload.SourceNodeID = "local"
+		}
+	}
+	if redacted {
+		payload.GatewayName = ""
+		if payload.Forwarded {
+			payload.Title, payload.Body, payload.Localize = "", "", nil
+			if !payload.Silent {
+				category := payload.Category
+				payload.Localize = func(lang string) (string, string) {
+					return RedactedForwardedText(category, lang)
+				}
+				payload.Title, payload.Body = payload.Localize("")
+			}
+		}
+	} else if payload.GatewayName == "" {
+		payload.GatewayName = gwName
+	}
+	// A forwarded link may be stale, empty, or not even parseable. Rebuild it
+	// from the authenticated source instead of trying to salvage routing fields.
+	if payload.Forwarded && payload.CascadeID != "" && payload.SourceNodeID != "" {
+		payload.URL = webPushWorkbenchOpenURLWithRouting(payload.CascadeID, payload.SourceNodeID, payload.GatewayID)
+	} else if payload.URL != "" {
+		payload.URL = RewriteCanonicalPushURL(payload.URL, payload.GatewayID, payload.SourceNodeID)
+	}
+
+	dKey := deliveryKeyForPayload(dedupKey, payload)
+	const receiptTTL = 2 * time.Hour
+
+	hasWebSink := webEventSink != nil || webSink != nil
+	if hasWebSink && !payload.Silent {
 		var webKind string
 		switch payload.Category {
 		case "antigravity_complete":
@@ -666,24 +1050,31 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 			webKind = "error"
 		}
 		if webKind != "" {
-			webSink(webKind, payload.CascadeID, payload.Title, payload.Body)
+			var webReceiptKey string
+			if dKey != "" {
+				webReceiptKey = channelReceiptKey(dKey, "websink")
+			}
+			_ = n.deliverChannelOnce(ctx, webReceiptKey, receiptTTL, func() error {
+				if webEventSink != nil {
+					webEventSink(WebAlertEvent{
+						SourceNodeID: strings.TrimSpace(payload.SourceNodeID),
+						Kind:         webKind,
+						CascadeID:    payload.CascadeID,
+						EventID:      strings.TrimSpace(payload.EventID),
+						Title:        payload.Title,
+						Body:         payload.Body,
+						Forwarded:    payload.Forwarded,
+					})
+				} else if webSink != nil {
+					webSink(webKind, payload.CascadeID, payload.Title, payload.Body)
+				}
+				return nil
+			})
 		}
 	}
 
-	if payload.GatewayID == "" {
-		payload.GatewayID = gwID
-	}
-	if redacted {
-		payload.GatewayName = ""
-	} else if payload.GatewayName == "" {
-		payload.GatewayName = gwName
-	}
-	if payload.GatewayID != "" && payload.URL != "" {
-		payload.URL = appendGatewayQueryParam(payload.URL, payload.GatewayID)
-	}
-
 	if len(senders) == 0 {
-		if webSink != nil {
+		if hasWebSink || payload.Forwarded {
 			return nil
 		}
 		return fmt.Errorf("no notification senders configured")
@@ -693,13 +1084,26 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 	errCh := make(chan error, len(senders))
 
 	for _, s := range senders {
+		chID := fmt.Sprintf("sender:%T:%p", s, s)
+		var rKey string
+		if dKey != "" {
+			rKey = channelReceiptKey(dKey, chID)
+		}
 		wg.Add(1)
-		go func(sender NotificationSender) {
+		go func(sender NotificationSender, receiptKey string) {
 			defer wg.Done()
-			if err := sender.Send(ctx, payload); err != nil {
+			var err error
+			switch sender.(type) {
+			case *APNsRelayClient, *FCMClient, *WebPushClient:
+				// A fan-out can partially succeed. Only individual targets own receipts.
+				err = sender.Send(context.WithValue(ctx, deliveryReceiptContextKey{}, deliveryReceipt{n, dKey, receiptTTL}), payload)
+			default:
+				err = n.deliverChannelOnce(ctx, receiptKey, receiptTTL, func() error { return sender.Send(ctx, payload) })
+			}
+			if err != nil {
 				errCh <- err
 			}
-		}(s)
+		}(s, rKey)
 	}
 
 	wg.Wait()
@@ -710,8 +1114,11 @@ func (n *Notifier) sendToAll(ctx context.Context, payload PushPayload) error {
 		errs = append(errs, err)
 	}
 
-	if len(errs) > 0 && len(errs) == len(senders) {
-		return fmt.Errorf("all notification senders failed: %w", errs[0])
+	if len(errs) > 0 {
+		if len(errs) == len(senders) {
+			return fmt.Errorf("all notification senders failed: %w", errs[0])
+		}
+		return fmt.Errorf("partial notification senders failed (%d/%d): %w", len(errs), len(senders), errs[0])
 	}
 	return nil
 }
@@ -830,10 +1237,11 @@ func (n *Notifier) NotifyAction(cascadeID, title string, pi *proxy.PendingIntera
 		Sound:     n.cfg.SoundAction,
 		Category:  category,
 		CascadeID: cascadeID,
+		EventID:   fmt.Sprintf("action:%d:%s", pi.StepIndex, pi.Type),
 		Localize:  buildActionCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -874,10 +1282,11 @@ func (n *Notifier) NotifyProceed(cascadeID, title string, totalSteps int) error 
 		Sound:     n.cfg.SoundAction,
 		Category:  "antigravity_proceed",
 		CascadeID: cascadeID,
+		EventID:   fmt.Sprintf("proceed:%d", totalSteps),
 		Localize:  buildProceedCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -905,11 +1314,12 @@ func (n *Notifier) NotifyDismissApproval(cascadeID, dismissKey string) error {
 		URL:       fmt.Sprintf("antigravity://cascade/%s", cascadeID),
 		Category:  "dismiss_approval",
 		CascadeID: cascadeID,
+		EventID:   fmt.Sprintf("dismiss:%s", keySuffix),
 		Silent:    true,
 		Action:    "dismiss_approval",
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -950,10 +1360,11 @@ func (n *Notifier) NotifyCompleted(cascadeID, title string, totalSteps int) erro
 		Sound:     n.cfg.SoundComplete,
 		Category:  "antigravity_complete",
 		CascadeID: cascadeID,
+		EventID:   fmt.Sprintf("done:%d", totalSteps),
 		Localize:  buildCompletedCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -994,10 +1405,11 @@ func (n *Notifier) NotifyFailed(cascadeID, title string, totalSteps int) error {
 		Sound:     "failure",
 		Category:  "antigravity_error",
 		CascadeID: cascadeID,
+		EventID:   fmt.Sprintf("fail:%d", totalSteps),
 		Localize:  buildFailedCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -1042,15 +1454,27 @@ func (n *Notifier) NotifyCockpitStatus(port int, timedOut bool) error {
 	})
 }
 
+// Each cooldown starts a new reminder. A retry within that cycle keeps
+// its event ID so already successful devices (including behind a Hub) skip it.
+func (n *Notifier) sendReminder(key string, cooldown time.Duration, payload PushPayload) error {
+	started, ok := n.dedup.reserveReminder(key, cooldown)
+	if !ok {
+		return nil
+	}
+	payload.EventID = fmt.Sprintf("reminder:%d", started.UnixNano())
+	if err := n.sendToAllWithKey(context.Background(), key+":"+payload.EventID, payload); err != nil {
+		n.dedup.retryReminder(key, started)
+		return err
+	}
+	return nil
+}
+
 func (n *Notifier) notifyCockpitAlert(build func(lang string, redacted bool) (string, string)) error {
 	if !n.IsEnabled() {
 		return nil
 	}
 
 	dedupKey := "cockpit:offline"
-	if !n.dedup.TryNotify(dedupKey, 1*time.Hour) {
-		return nil
-	}
 
 	redacted := n.Redacted()
 	buildCockpitCopy := func(lang string) (string, string) {
@@ -1069,11 +1493,7 @@ func (n *Notifier) notifyCockpitAlert(build func(lang string, redacted bool) (st
 		Localize: buildCockpitCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
-		n.dedup.Remove(dedupKey)
-		return err
-	}
-	return nil
+	return n.sendReminder(dedupKey, time.Hour, payload)
 }
 
 // NotifyQuotaAlert pushes a low-quota alert. key identifies the (account, reset cycle) so a flaky sender retry
@@ -1128,7 +1548,7 @@ func (n *Notifier) notifyQuotaAlertWithLevel(level, key, title, body string, cri
 		payload.Level = "timeSensitive"
 		payload.Sound = n.cfg.SoundAction
 	}
-	if err := n.sendToAll(context.Background(), payload); err != nil {
+	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -1291,9 +1711,6 @@ func (n *Notifier) sendCacheMissPush(cascadeID, title string, streak int, missTo
 	}
 
 	dedupKey := fmt.Sprintf("cache_miss:%s", cascadeID)
-	if !n.dedup.TryNotify(dedupKey, cacheMissAlertCooldown) {
-		return nil
-	}
 
 	compactTokens := formatCompactTokens(missTokens)
 	cleanSessionTitle := SanitizePushText(title)
@@ -1320,11 +1737,7 @@ func (n *Notifier) sendCacheMissPush(cascadeID, title string, streak int, missTo
 		Localize:  buildCacheMissCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
-		n.dedup.Remove(dedupKey)
-		return err
-	}
-	return nil
+	return n.sendReminder(dedupKey, cacheMissAlertCooldown, payload)
 }
 
 // NotifyStallAlert sends a deduplicated alert when a running session has produced no step,
@@ -1336,9 +1749,6 @@ func (n *Notifier) NotifyStallAlert(cascadeID, title string, stalledMinutes, tot
 	}
 
 	dedupKey := fmt.Sprintf("stall:%s:%d", cascadeID, totalSteps)
-	if !n.dedup.TryNotify(dedupKey, stallAlertCooldown) {
-		return nil
-	}
 
 	cleanSessionTitle := SanitizePushText(title)
 	redacted := n.Redacted()
@@ -1364,11 +1774,7 @@ func (n *Notifier) NotifyStallAlert(cascadeID, title string, stalledMinutes, tot
 		Localize:  buildStallCopy,
 	}
 
-	if err := n.sendToAll(context.Background(), payload); err != nil {
-		n.dedup.Remove(dedupKey)
-		return err
-	}
-	return nil
+	return n.sendReminder(dedupKey, stallAlertCooldown, payload)
 }
 
 // OnTrajectoryUpdate handles a real-time trajectory snapshot from WebSocket or polling asynchronously

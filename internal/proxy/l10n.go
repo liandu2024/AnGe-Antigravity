@@ -37,20 +37,20 @@ var reDesktopAppVariantBrand = regexp.MustCompile(`\{nameShort:[A-Za-z0-9_$]+,na
 var reDesktopI18nEnable = regexp.MustCompile(`(\{enabled:)[^}\n]{1,120}(,appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0\})`)
 
 // Anti-flicker patches for Desktop Web conversation switching (language-independent):
-// 1. Expand initial slice from 50 -> 250 steps (and pagination batch 50 -> 250) so switching to a
-//    conversation loads the full visible history in one shot instead of 5-6 sequential waterfalls
-//    that leave content centered/mid-screen before jumping down to the bottom.
+//  1. Expand initial slice from 50 -> 250 steps (and pagination batch 50 -> 250) so switching to a
+//     conversation loads the full visible history in one shot instead of 5-6 sequential waterfalls
+//     that leave content centered/mid-screen before jumping down to the bottom.
 var reInitialStepsSlice = regexp.MustCompile(`(\{startIndex:)-50(\},[a-zA-Z0-9_$]+=\{startIndex:-1\},[a-zA-Z0-9_$]+=\{startIndex:0,endIndexExclusive:0\},[a-zA-Z0-9_$]+=\{expansion:\{)minBatchSize:15,multiplier:\.5,maxBatchSize:50(\})`)
 
-// 2. Stabilize toolGroupCollapsible React key when older steps prepend at r[0] (previously keyed
-//    by r[0], causing React to unmount/remount j4 on every pagination chunk and flash opacity 0->1).
+//  2. Stabilize toolGroupCollapsible React key when older steps prepend at r[0] (previously keyed
+//     by r[0], causing React to unmount/remount j4 on every pagination chunk and flash opacity 0->1).
 var reToolGroupKey = regexp.MustCompile(`(\w+)=(\w+)\((\w+)\[0\]\?\.metadata\);(\w+)\.push\(\{type:"toolGroupCollapsible",key:` + "`tools-\\$\\{\\w+>=0\\?\\w+:`pos\\$\\{(\\w+)\\}`\\}`" + `,steps:\w+,debugMode:(\w+),isActive:(\w+),isRunning:(\w+),focus:(\w+\.focus)\}\)`)
 
 // 3. Stabilize subagentGroupCollapsible React key by last step index instead of first step index.
 var reSubagentGroupKey = regexp.MustCompile(`(\w+)=(\w+)\((\w+)\[0\]\?\.metadata\);(\w+)\.push\(\{type:"subagentGroupCollapsible",key:\w+>=0\?` + "`subagent-group-\\$\\{\\w+\\}`" + `:` + "`subagent-group-pos-\\$\\{\\w+\\.length\\}`" + `,steps:\w+\}\)`)
 
-// 4. Initialize j4 collapsible expanded & opacity state from isActive on mount to eliminate
-//    the 1-frame opacity:0 + translateY(-6px) flash when opening an active conversation.
+//  4. Initialize j4 collapsible expanded & opacity state from isActive on mount to eliminate
+//     the 1-frame opacity:0 + translateY(-6px) flash when opening an active conversation.
 var reJ4InitState = regexp.MustCompile(`var \[(\w+),(\w+)\]=\(0,(\w+)\.useState\)\((\w+)\);(\w+)=typeof \w+==="function"\?\w+\(\w+\):\w+;var (\w+)=(\w+)\?\?\(typeof \w+==="string"\?\w+:void 0\);\w+=\(0,\w+\.useRef\)\(\w+\);\w+&&\(\w+\.current=!0\);var \[(\w+),(\w+)\]=\(0,\w+\.useState\)\(!1\);(\w+)!==void 0&&\w+!==\w+&&\(\w+\(\w+\),\w+\(\w+\)\);`)
 var reJ4OpacityInit = regexp.MustCompile(`var \[(\w+),(\w+)\]=\(0,(\w+)\.useState\)\((\w+)\);\(0,\w+\.useEffect\)\(\(\)=>\{(\w+)\?requestAnimationFrame\(\(\)=>\w+\(!0\)\):\w+\(!1\)\},\[\w+\]\);`)
 
@@ -72,8 +72,9 @@ var reDesktopMediaModalWheelPinch = regexp.MustCompile(`(var \[([A-Za-z0-9_$]+),
 // 8. Bridge upstream MediaModal into the root Provider tree and expose window.__mgyOpenMediaModal /
 // window.__mgyCloseMediaModal so external UI entry points (e.g. image viewer preview button) reuse
 // the exact same unified media lightbox.
-var reDesktopMediaModalDef = regexp.MustCompile(`var ([A-Za-z0-9_$]+)=\(\{media:[A-Za-z0-9_$]+,isOpen:[A-Za-z0-9_$]+,onClose:[A-Za-z0-9_$]+,src:[A-Za-z0-9_$]+,error:[A-Za-z0-9_$]+,mediaType:[A-Za-z0-9_$]+,originalFilePath:[A-Za-z0-9_$]+`)
+var reDesktopMediaModalDef = regexp.MustCompile(`(?:var|let|const|,)\s*([A-Za-z0-9_$]+)=\(\{([^{}()]{0,360})\}\)=>`)
 var reDesktopRootMediaModalHost = regexp.MustCompile(`settingsSyncedState:([A-Za-z0-9_$]+)\.settingsSyncedState\},\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\)`)
+var reDesktopRootMediaModalHostV2 = regexp.MustCompile(`(settingsSyncedState:[A-Za-z0-9_$]+\.settingsSyncedState(?:,[^{}]*)?\},\s*(?:([A-Za-z0-9_$]+)\.createElement\([A-Za-z0-9_$]+,null\),\s*)+)([A-Za-z0-9_$]+)\)`)
 
 // l10nMaxLiteral bounds how far we look for a literal's closing quote.
 const l10nMaxLiteral = 600
@@ -459,20 +460,20 @@ func PatchMainJS(data []byte) []byte {
 	// Bridge upstream MediaModal into the root Provider tree and expose window.__mgyOpenMediaModal /
 	// window.__mgyCloseMediaModal (idempotent and minified-identifier agnostic).
 	if !bytes.Contains(data, []byte("__mgyOpenMediaModal")) {
-		if m := reDesktopMediaModalDef.FindSubmatch(data); len(m) >= 2 && reDesktopRootMediaModalHost.Match(data) {
-			modalIdent := string(m[1])
-			data = reDesktopRootMediaModalHost.ReplaceAllFunc(data, func(match []byte) []byte {
-				sub := reDesktopRootMediaModalHost.FindSubmatch(match)
-				if len(sub) < 7 {
-					return match
-				}
-				settingsObj := string(sub[1])
-				reactIdent := string(sub[2])
-				firstChild := string(sub[3])
-				reactIdent2 := string(sub[4])
-				secondChild := string(sub[5])
-				childrenArg := string(sub[6])
-				hostComp := "(window.__MGY_MEDIA_MODAL_HOST_COMP__||(window.__MGY_MEDIA_MODAL_HOST_COMP__=function(){" +
+		modalIdent := ""
+		for _, cand := range reDesktopMediaModalDef.FindAllSubmatch(data, -1) {
+			if len(cand) >= 3 &&
+				bytes.Contains(cand[2], []byte("media:")) &&
+				bytes.Contains(cand[2], []byte("isOpen:")) &&
+				bytes.Contains(cand[2], []byte("onClose:")) &&
+				bytes.Contains(cand[2], []byte("originalFilePath:")) {
+				modalIdent = string(cand[1])
+				break
+			}
+		}
+		if modalIdent != "" {
+			buildHostComp := func(reactIdent string) string {
+				return "(window.__MGY_MEDIA_MODAL_HOST_COMP__||(window.__MGY_MEDIA_MODAL_HOST_COMP__=function(){" +
 					"var _s=" + reactIdent + ".useState(null),_st=_s[0],_set=_s[1];" +
 					reactIdent + ".useEffect(function(){" +
 					"var _open=function(o){if(!o||typeof o.src!==\"string\"||!o.src){_set(null);return}_set({src:o.src,mediaType:o.mediaType||\"image\",originalFilePath:typeof o.originalFilePath===\"string\"?o.originalFilePath:void 0,title:typeof o.title===\"string\"?o.title:void 0,description:typeof o.description===\"string\"?o.description:void 0,itemKey:o.itemKey||o.src,finalFocus:o.finalFocus})};" +
@@ -482,12 +483,39 @@ func PatchMainJS(data []byte) []byte {
 					"},[]);" +
 					"if(!_st||!_st.src)return null;" +
 					"return " + reactIdent + ".createElement(" + modalIdent + ",{media:null,isOpen:!0,onClose:function(){_set(null)},src:_st.src,mediaType:_st.mediaType,originalFilePath:_st.originalFilePath,caption:_st.title?{title:_st.title,description:_st.description}:void 0,itemKey:_st.itemKey,finalFocus:_st.finalFocus})}))"
-				return []byte("settingsSyncedState:" + settingsObj + ".settingsSyncedState}," +
-					reactIdent + ".createElement(" + firstChild + ",null)," +
-					reactIdent2 + ".createElement(" + secondChild + ",null)," +
-					reactIdent + ".createElement(" + hostComp + ",null)," +
-					childrenArg + ")")
-			})
+			}
+			if reDesktopRootMediaModalHost.Match(data) {
+				data = reDesktopRootMediaModalHost.ReplaceAllFunc(data, func(match []byte) []byte {
+					sub := reDesktopRootMediaModalHost.FindSubmatch(match)
+					if len(sub) < 7 {
+						return match
+					}
+					settingsObj := string(sub[1])
+					reactIdent := string(sub[2])
+					firstChild := string(sub[3])
+					reactIdent2 := string(sub[4])
+					secondChild := string(sub[5])
+					childrenArg := string(sub[6])
+					hostComp := buildHostComp(reactIdent)
+					return []byte("settingsSyncedState:" + settingsObj + ".settingsSyncedState}," +
+						reactIdent + ".createElement(" + firstChild + ",null)," +
+						reactIdent2 + ".createElement(" + secondChild + ",null)," +
+						reactIdent + ".createElement(" + hostComp + ",null)," +
+						childrenArg + ")")
+				})
+			} else if reDesktopRootMediaModalHostV2.Match(data) {
+				data = reDesktopRootMediaModalHostV2.ReplaceAllFunc(data, func(match []byte) []byte {
+					sub := reDesktopRootMediaModalHostV2.FindSubmatch(match)
+					if len(sub) < 4 {
+						return match
+					}
+					prefix := string(sub[1])
+					reactIdent := string(sub[2])
+					childrenArg := string(sub[3])
+					hostComp := buildHostComp(reactIdent)
+					return []byte(prefix + reactIdent + ".createElement(" + hostComp + ",null)," + childrenArg + ")")
+				})
+			}
 		}
 	}
 	return data

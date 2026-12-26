@@ -130,10 +130,10 @@ func StartBackgroundUpdateCheck(ctx context.Context, currentVersion string) {
 			return FetchLatestTag(fctx, Options{CurrentVersion: currentVersion})
 		})
 		if hasUpdate {
-			upgradeCmd := "agy update"
+			upgradeCmd := "aggy update"
 			if resolved, err := ResolveExecutablePath(""); err == nil {
 				if IsHomebrewManagedPath(resolved) {
-					upgradeCmd = "brew upgrade agy"
+					upgradeCmd = "brew upgrade aggy"
 				} else if IsWinGetManagedPath(resolved) {
 					upgradeCmd = "winget upgrade AnGe.Antigravity"
 				}

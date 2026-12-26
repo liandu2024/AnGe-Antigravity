@@ -13,7 +13,7 @@
 | :--- | :--- | :--- |
 | **Installation, Testing & Operations**<br/>全平台安装、自测与运维 | [installation_and_testing_guide.md](installation_and_testing_guide.md) | [installation_and_testing_guide_en.md](installation_and_testing_guide_en.md) |
 | **Reverse Proxy, IPv6 & Native TLS**<br/>反向代理、IPv6 双栈与原生 HTTPS 直连 | [ipv6_direct_guide.md](ipv6_direct_guide.md) | [ipv6_direct_guide_en.md](ipv6_direct_guide_en.md) |
-| **Multi-Host Aggregation (`agy hub`)**<br/>多机私网聚合 Hub | [hub_guide.md](hub_guide.md) | [hub_guide_en.md](hub_guide_en.md) |
+| **Multi-Host Aggregation (`aggy hub`)**<br/>多机私网聚合 Hub | [hub_guide.md](hub_guide.md) | [hub_guide_en.md](hub_guide_en.md) |
 | **Antigravity CLI (`agy`) Integration**<br/>Antigravity CLI 接入与排查 | [agy_cli_guide.md](agy_cli_guide.md) | [agy_cli_guide_en.md](agy_cli_guide_en.md) |
 | **iOS Local Build & Device Debugging**<br/>iOS 本地构建与真机调试 | [ios_build_guide.md](ios_build_guide.md) | [ios_build_guide_en.md](ios_build_guide_en.md) |
 

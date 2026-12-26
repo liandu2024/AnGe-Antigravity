@@ -331,68 +331,73 @@ func IsCockpitInstalled() bool {
 // language-server values (fresher). Otherwise the live account alone is returned.
 // live may be nil if the language server is unreachable.
 func BuildQuotaResponse(live *AccountQuota, liveEmail string) (*CockpitQuotaResponse, error) {
+	var liveCloned *AccountQuota
+	if live != nil {
+		lc := cloneAccountQuota(*live)
+		liveCloned = &lc
+	}
 	installed := IsCockpitInstalled()
 	if installed {
 		resp, err := GetQuotas(liveEmail)
 		if err != nil {
 			return nil, err
 		}
-		out := *resp
-		out.Accounts = append([]AccountQuota(nil), resp.Accounts...) // don't mutate the shared cache
+		outPtr := cloneQuotaResponse(resp)
+		out := *outPtr
 		out.Source = "cockpit"
 		out.CockpitInstalled = true
 		out.AccountEpoch = CurrentAccountEpoch()
 		liveMerged := false
-		if live != nil && out.CurrentAccount != nil &&
-			strings.EqualFold(out.CurrentAccount.Email, live.Email) {
-			merged := *out.CurrentAccount
-			if live.SubscriptionTier != "" {
-				merged.SubscriptionTier = live.SubscriptionTier
+		if liveCloned != nil && out.CurrentAccount != nil &&
+			strings.EqualFold(out.CurrentAccount.Email, liveCloned.Email) {
+			merged := cloneAccountQuota(*out.CurrentAccount)
+			if liveCloned.SubscriptionTier != "" {
+				merged.SubscriptionTier = liveCloned.SubscriptionTier
 			}
-			if live.OrganizationName != "" {
-				merged.OrganizationName = live.OrganizationName
+			if liveCloned.OrganizationName != "" {
+				merged.OrganizationName = liveCloned.OrganizationName
 			}
-			if live.LicenseType != "" {
-				merged.LicenseType = live.LicenseType
+			if liveCloned.LicenseType != "" {
+				merged.LicenseType = liveCloned.LicenseType
 			}
 			if merged.SubscriptionTier == "FREE" {
 				merged.Claude5h = nil
 				merged.Gemini5h = nil
-				if live.ClaudeWeekly != nil {
-					merged.ClaudeWeekly = live.ClaudeWeekly
+				if liveCloned.ClaudeWeekly != nil {
+					merged.ClaudeWeekly = cloneQuotaMetric(liveCloned.ClaudeWeekly)
 				} else {
 					merged.ClaudeWeekly = markCachedFallback(merged.ClaudeWeekly)
 				}
-				if live.GeminiWeekly != nil {
-					merged.GeminiWeekly = live.GeminiWeekly
+				if liveCloned.GeminiWeekly != nil {
+					merged.GeminiWeekly = cloneQuotaMetric(liveCloned.GeminiWeekly)
 				} else {
 					merged.GeminiWeekly = markCachedFallback(merged.GeminiWeekly)
 				}
 			} else {
-				if live.Claude5h != nil {
-					merged.Claude5h = live.Claude5h
+				if liveCloned.Claude5h != nil {
+					merged.Claude5h = cloneQuotaMetric(liveCloned.Claude5h)
 				} else {
 					merged.Claude5h = markCachedFallback(merged.Claude5h)
 				}
-				if live.ClaudeWeekly != nil {
-					merged.ClaudeWeekly = live.ClaudeWeekly
+				if liveCloned.ClaudeWeekly != nil {
+					merged.ClaudeWeekly = cloneQuotaMetric(liveCloned.ClaudeWeekly)
 				} else {
 					merged.ClaudeWeekly = markCachedFallback(merged.ClaudeWeekly)
 				}
-				if live.Gemini5h != nil {
-					merged.Gemini5h = live.Gemini5h
+				if liveCloned.Gemini5h != nil {
+					merged.Gemini5h = cloneQuotaMetric(liveCloned.Gemini5h)
 				} else {
 					merged.Gemini5h = markCachedFallback(merged.Gemini5h)
 				}
-				if live.GeminiWeekly != nil {
-					merged.GeminiWeekly = live.GeminiWeekly
+				if liveCloned.GeminiWeekly != nil {
+					merged.GeminiWeekly = cloneQuotaMetric(liveCloned.GeminiWeekly)
 				} else {
 					merged.GeminiWeekly = markCachedFallback(merged.GeminiWeekly)
 				}
 			}
-			if live.Gemini4Argon != nil {
-				merged.Gemini4Argon = live.Gemini4Argon
-			} else if live.Gemini5h != nil || live.GeminiWeekly != nil {
+			if liveCloned.Gemini4Argon != nil {
+				merged.Gemini4Argon = cloneQuotaMetric(liveCloned.Gemini4Argon)
+			} else if liveCloned.Gemini5h != nil || liveCloned.GeminiWeekly != nil {
 				// Live quota confirmed no separate Argon bucket (e.g. merged into main Gemini pool);
 				// clear any stale cached Argon so it does not trigger duplicate alerts.
 				merged.Gemini4Argon = nil
@@ -402,24 +407,24 @@ func BuildQuotaResponse(live *AccountQuota, liveEmail string) (*CockpitQuotaResp
 			if isArgonMergedIntoGemini(&merged, false, false) {
 				merged.Gemini4Argon = nil
 			}
-			if live.hasLiveBankedResets || len(live.BankedResets) > 0 {
-				merged.BankedResets = live.BankedResets
+			if liveCloned.hasLiveBankedResets || len(liveCloned.BankedResets) > 0 {
+				merged.BankedResets = liveCloned.BankedResets
 			}
-			if len(live.ModelAvailabilities) > 0 {
-				merged.ModelAvailabilities = live.ModelAvailabilities
+			if len(liveCloned.ModelAvailabilities) > 0 {
+				merged.ModelAvailabilities = liveCloned.ModelAvailabilities
 			}
-			merged.UpdatedAt = live.UpdatedAt
+			merged.UpdatedAt = liveCloned.UpdatedAt
 			out.CurrentAccount = &merged
 			for i := range out.Accounts {
 				if out.Accounts[i].ID == merged.ID {
-					out.Accounts[i] = merged
+					out.Accounts[i] = cloneAccountQuota(merged)
 				}
 			}
 			liveMerged = true
-		} else if live != nil && strings.TrimSpace(live.Email) != "" {
+		} else if liveCloned != nil && strings.TrimSpace(liveCloned.Email) != "" {
 			// Active account in Antigravity Language Server is not yet present in Cockpit's index:
 			// keep the live account authoritative for CurrentAccount so panel & alerts follow switches cleanly.
-			liveCopy := *live
+			liveCopy := cloneAccountQuota(*liveCloned)
 			liveCopy.IsCurrent = true
 			for i := range out.Accounts {
 				out.Accounts[i].IsCurrent = false
@@ -435,7 +440,7 @@ func BuildQuotaResponse(live *AccountQuota, liveEmail string) (*CockpitQuotaResp
 		return &out, nil
 	}
 	res := &CockpitQuotaResponse{
-		CurrentAccount:   live,
+		CurrentAccount:   liveCloned,
 		Accounts:         []AccountQuota{},
 		UpdatedAt:        time.Now().UnixMilli(),
 		Source:           "live",
@@ -443,7 +448,7 @@ func BuildQuotaResponse(live *AccountQuota, liveEmail string) (*CockpitQuotaResp
 		CockpitHint:      CockpitInstallHint,
 		AccountEpoch:     CurrentAccountEpoch(),
 	}
-	if live != nil {
+	if liveCloned != nil {
 		ApplyQuotaTokenEstimates(res, time.Now())
 	}
 	return res, nil

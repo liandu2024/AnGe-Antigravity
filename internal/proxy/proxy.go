@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"antigravity-mobile/internal/cockpit"
@@ -40,7 +41,34 @@ const (
 	// from cloud relay / edge 503 errors (gateway_offline / relay_capacity_full).
 	HeaderMgyError             = "X-Mgy-Error"
 	ErrCodeUpstreamUnavailable = "upstream_not_connected"
+	ErrCodeEngineDisabled      = "engine_disabled"
+	ReasonAntigravityDisabled  = "antigravity_disabled"
 )
+
+// GatewayEnginesStatus reports per-engine health, takeover status, and pending approval badges
+// across /gateway/status and /gateway/events hello/beat frames.
+type GatewayEnginesStatus struct {
+	EnabledEngines []string                 `json:"enabledEngines"`
+	DefaultEngine  string                   `json:"defaultEngine"`
+	Antigravity    GatewayAntigravityEngine `json:"antigravity"`
+	ChatGPT        GatewayChatGPTEngine     `json:"chatgpt"`
+}
+
+type GatewayAntigravityEngine struct {
+	Enabled          bool `json:"enabled"`
+	Healthy          bool `json:"healthy"`
+	PendingApprovals int  `json:"pendingApprovals"`
+	RunningCount     int  `json:"runningCount"`
+}
+
+type GatewayChatGPTEngine struct {
+	Enabled          bool   `json:"enabled"`
+	Healthy          bool   `json:"healthy"`
+	TakeoverState    string `json:"takeoverState,omitempty"`
+	PendingApprovals int    `json:"pendingApprovals"`
+	RunningCount     int    `json:"runningCount"`
+	Version          string `json:"version,omitempty"`
+}
 
 // GatewayStatus represents the public status of the gateway.
 type GatewayStatus struct {
@@ -60,7 +88,8 @@ type GatewayStatus struct {
 	Timestamp             time.Time               `json:"timestamp"`
 	UnifiedCursor         *UnifiedCursor          `json:"unified_cursor,omitempty"`
 	// Compat tells the apps which features the running Antigravity still supports.
-	Compat *Compatibility `json:"compat,omitempty"`
+	Compat  *Compatibility        `json:"compat,omitempty"`
+	Engines *GatewayEnginesStatus `json:"engines,omitempty"`
 }
 
 // NotificationSink receives real-time trajectory status updates.
@@ -113,10 +142,15 @@ func (g *flightGroup[T]) do(key string, fn func() (T, error)) (T, error) {
 }
 
 // Proxy routes and proxies HTTP/RPC requests to the Antigravity language_server.
+var nextProxyInstanceID atomic.Uint64
+
 type Proxy struct {
-	insp      inspector.UpstreamDiscoverer
-	transport *http.Transport
-	startTime time.Time
+	insp              inspector.UpstreamDiscoverer
+	transport         *http.Transport
+	startTime         time.Time
+	instanceID        atomic.Uint64
+	upstreamEpoch     atomic.Uint64
+	historyGeneration atomic.Uint64 // unchanged on reconnect to the same process
 
 	// Pre-built HTTP clients with different timeout tiers to avoid repeated construction (H-6)
 	shortClient  *http.Client // 2-5s timeout, for quick status checks
@@ -125,6 +159,7 @@ type Proxy struct {
 	streamClient *http.Client // 0 timeout, for long-lived ConnectRPC streaming subscriptions
 
 	mu                  sync.RWMutex
+	agyEngineDisabled   bool
 	activeProxy         *httputil.ReverseProxy
 	activePort          int
 	activeScheme        string
@@ -133,13 +168,13 @@ type Proxy struct {
 	lastConnectedPort   int
 	lastConnectedScheme string
 	lastConnectedToken  string
-	modelsWarmCancel   context.CancelFunc
-	notifier           NotificationSink
-	gatewayID       string
-	gatewayName     string
-	gatewayVersion  string
-	selfRestartFn   func(binaryPath string)
-	selfRestartMode string
+	modelsWarmCancel    context.CancelFunc
+	notifier            NotificationSink
+	gatewayID           string
+	gatewayName         string
+	gatewayVersion      string
+	selfRestartFn       func(binaryPath string)
+	selfRestartMode     string
 
 	// Gateway self-update job state & test hooks
 	selfUpdate        gatewaySelfUpdateState
@@ -155,7 +190,7 @@ type Proxy struct {
 	slashCache slashCommandCache
 	// disableSlashWarm skips the connect-time "/" menu prefetch (tests that count GetSlashCommands calls).
 	disableSlashWarm bool
-	compat     compatState
+	compat           compatState
 
 	// allTrajectories shares one GetAllCascadeTrajectories response across Watcher, list polls and lookups.
 	allTrajectories allTrajectoriesSnapshot
@@ -191,6 +226,8 @@ type Proxy struct {
 
 	msgDedupMu            sync.Mutex
 	msgDedup              map[string]time.Time
+	sendIdempotencyMu     sync.Mutex
+	sendIdempotency       map[string]*sendMsgIdempotencyEntry
 	supersededClientMsgMu sync.Mutex
 	supersededClientMsgs  map[string]time.Time
 	cascadeDedupMu        sync.Mutex
@@ -261,8 +298,9 @@ type Proxy struct {
 	slashDescTranslator  slashDescTranslatorState
 	translationLogs      translationLogStore
 	nextPrompt           nextPromptEngine
-	lsModelResponseHook func(ctx context.Context, prompt, modelEnum string) (string, error)
-	titleWriteHook      func(ctx context.Context, cascadeID, title string) error
+	lsModelResponseHook  func(ctx context.Context, prompt, modelEnum string) (string, error)
+	titleWriteHook       func(ctx context.Context, cascadeID, title string) error
+	enginesStatusFn      func() *GatewayEnginesStatus
 }
 
 const activeUserStatusTTL = 30 * time.Second
@@ -437,6 +475,9 @@ func (p *Proxy) writeUpstreamUnavailable(w http.ResponseWriter) {
 // bounded on-demand ForceScan when disconnected so users who just opened Antigravity recover
 // immediately without waiting out the background 40s backoff.
 func (p *Proxy) ensureActiveUpstream(ctx context.Context) (int, string, *httputil.ReverseProxy) {
+	if !p.isAntigravityEngineEnabled() {
+		return 0, "", nil
+	}
 	p.mu.RLock()
 	port, token, rp := p.activePort, p.activeToken, p.activeProxy
 	p.mu.RUnlock()
@@ -452,7 +493,14 @@ func (p *Proxy) ensureActiveUpstream(ctx context.Context) (int, string, *httputi
 
 	done := make(chan *inspector.InstanceInfo, 1)
 	go func() {
+		if !p.isAntigravityEngineEnabled() {
+			done <- nil
+			return
+		}
 		info, _ := p.rescanFlights.do("force", func() (*inspector.InstanceInfo, error) {
+			if !p.isAntigravityEngineEnabled() {
+				return nil, nil
+			}
 			return p.triggerForceScan(), nil
 		})
 		done <- info
@@ -460,7 +508,7 @@ func (p *Proxy) ensureActiveUpstream(ctx context.Context) (int, string, *httputi
 
 	select {
 	case info := <-done:
-		if info != nil && info.IsHealthy && info.Port > 0 {
+		if info != nil && info.IsHealthy && info.Port > 0 && p.isAntigravityEngineEnabled() {
 			p.mu.RLock()
 			curPort := p.activePort
 			p.mu.RUnlock()
@@ -474,7 +522,7 @@ func (p *Proxy) ensureActiveUpstream(ctx context.Context) (int, string, *httputi
 	p.mu.RLock()
 	port, token, rp = p.activePort, p.activeToken, p.activeProxy
 	p.mu.RUnlock()
-	if port == 0 {
+	if port == 0 && p.isAntigravityEngineEnabled() {
 		if autoMode := p.effectiveAutoLaunchMode(); autoMode != "off" && p.upstreamFailureReason() == inspector.ReasonAntigravityNotRunning {
 			go p.tryAutoLaunchUpstream(autoMode)
 		}
@@ -485,7 +533,7 @@ func (p *Proxy) ensureActiveUpstream(ctx context.Context) (int, string, *httputi
 // triggerBackgroundRescan kicks off a non-blocking singleflight ForceScan when disconnected
 // (used by SQLite-backed list reads so the list renders immediately while warming upstream).
 func (p *Proxy) triggerBackgroundRescan() {
-	if p.insp == nil {
+	if p.insp == nil || !p.isAntigravityEngineEnabled() {
 		return
 	}
 	p.mu.RLock()
@@ -495,10 +543,16 @@ func (p *Proxy) triggerBackgroundRescan() {
 		return
 	}
 	go func() {
+		if !p.isAntigravityEngineEnabled() {
+			return
+		}
 		info, _ := p.rescanFlights.do("force", func() (*inspector.InstanceInfo, error) {
+			if !p.isAntigravityEngineEnabled() {
+				return nil, nil
+			}
 			return p.triggerForceScan(), nil
 		})
-		if info != nil && info.IsHealthy && info.Port > 0 {
+		if info != nil && info.IsHealthy && info.Port > 0 && p.isAntigravityEngineEnabled() {
 			p.mu.RLock()
 			curPort := p.activePort
 			p.mu.RUnlock()
@@ -647,6 +701,9 @@ func (p *Proxy) InvalidateAllAccountCaches(email, reason string) uint64 {
 	}
 	p.userStatusMu.Unlock()
 	p.invalidateEnrichedListCache()
+	port, _ := p.ActiveUpstream()
+	p.agentStateHub.OnUpstreamChanged(p, port)
+	p.notifyAllStreamTouch()
 	p.BroadcastAccountSwitched(email, epoch, reason)
 	return epoch
 }
@@ -672,6 +729,9 @@ func (p *Proxy) FinalizeAccountSwitch(ctx context.Context, fallbackIdentifier, r
 	}
 	p.userStatusMu.Unlock()
 	p.invalidateEnrichedListCache()
+	port, _ := p.ActiveUpstream()
+	p.agentStateHub.OnUpstreamChanged(p, port)
+	p.notifyAllStreamTouch()
 	p.BroadcastAccountSwitched(resolvedEmail, epoch, reason)
 	return resolvedEmail, epoch
 }
@@ -716,11 +776,19 @@ func NewProxy(insp inspector.UpstreamDiscoverer) *Proxy {
 		},
 		mobileStickyDuration: DefaultMobileStickyDuration,
 	}
+	p.instanceID.Store(nextProxyInstanceID.Add(1))
+	p.upstreamEpoch.Store(1)
 	p.events.rev = uint64(time.Now().UnixNano()&0xfffffff) + 1
 
-	insp.OnUpdate(func(info inspector.InstanceInfo) {
-		p.updateUpstream(info)
-	})
+	if epReg, ok := insp.(inspector.EpochUpdateRegistrar); ok {
+		epReg.OnEpochUpdate(func(epoch uint64, info inspector.InstanceInfo) {
+			p.updateUpstreamForEpoch(true, epoch, info)
+		})
+	} else {
+		insp.OnUpdate(func(info inspector.InstanceInfo) {
+			p.updateUpstream(info)
+		})
+	}
 
 	if cur := insp.Current(); cur != nil && cur.IsHealthy {
 		p.updateUpstream(*cur)
@@ -897,27 +965,57 @@ func (p *Proxy) Shutdown() {
 	}
 }
 
-func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
-	if !info.IsHealthy || info.Port <= 0 {
-		p.mu.Lock()
-		wasConnected := p.activePort != 0
-		prevWarmCancel := p.modelsWarmCancel
-		p.modelsWarmCancel = nil
-		p.activeProxy = nil
-		p.activePort = 0
-		p.activeScheme = ""
-		p.activeToken = ""
-		p.mu.Unlock()
-		if prevWarmCancel != nil {
-			prevWarmCancel()
-		}
-		p.invalidateDesktopRPCCaches()
-		if wasConnected {
-			p.invalidateAllTrajectories()
-			p.invalidateProjectsCache()
-			p.invalidateDesktopRemoteUpdateCache()
-		}
+// ClearUpstream detaches any active Antigravity language_server upstream, immediately terminates
+// persistent reactive summary/agent-state streams, and invalidates cached snapshots.
+func (p *Proxy) ClearUpstream() {
+	if p == nil {
 		return
+	}
+	p.mu.Lock()
+	wasConnected := p.activePort != 0
+	prevWarmCancel := p.modelsWarmCancel
+	p.modelsWarmCancel = nil
+	p.activeProxy = nil
+	p.activePort = 0
+	p.activeScheme = ""
+	p.activeToken = ""
+	p.upstreamEpoch.Add(1)
+	p.mu.Unlock()
+	if prevWarmCancel != nil {
+		prevWarmCancel()
+	}
+	p.agentStateHub.StopAll()
+	p.summariesHub.StopAll()
+	p.invalidateDesktopRPCCaches()
+	if wasConnected {
+		p.invalidateAllTrajectories()
+		p.invalidateProjectsCache()
+		p.invalidateDesktopRemoteUpdateCache()
+		if p.transport != nil {
+			p.transport.CloseIdleConnections()
+		}
+	}
+}
+
+func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
+	p.updateUpstreamForEpoch(false, 0, info)
+}
+
+func (p *Proxy) updateUpstreamForEpoch(hasEpoch bool, pubEpoch uint64, info inspector.InstanceInfo) {
+	if !info.IsHealthy || info.Port <= 0 {
+		p.ClearUpstream()
+		return
+	}
+	if !p.isAntigravityEngineEnabled() {
+		p.ClearUpstream()
+		return
+	}
+	var epReg inspector.EpochUpdateRegistrar
+	if hasEpoch && p.insp != nil {
+		epReg, _ = p.insp.(inspector.EpochUpdateRegistrar)
+		if epReg != nil && !epReg.IsPublishEpochActive(pubEpoch) {
+			return
+		}
 	}
 
 	if info.AppDataDir != "" {
@@ -928,12 +1026,30 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	scheme := info.UpstreamScheme()
 
 	p.mu.Lock()
+	if p.agyEngineDisabled {
+		p.mu.Unlock()
+		return
+	}
+	if epReg != nil && !epReg.IsPublishEpochActive(pubEpoch) {
+		p.mu.Unlock()
+		return
+	}
+	if hasEpoch && p.insp != nil {
+		cur := p.insp.Current()
+		if cur == nil || !cur.IsHealthy || cur.Port != info.Port || cur.UpstreamScheme() != scheme || cur.CSRFToken != info.CSRFToken {
+			p.mu.Unlock()
+			return
+		}
+	}
 
 	targetURL, _ := url.Parse(fmt.Sprintf("%s://127.0.0.1:%d", scheme, info.Port))
 	rp := httputil.NewSingleHostReverseProxy(targetURL)
 	rp.Transport = p.transport
 	rp.FlushInterval = -1 // Flush immediately to deliver streaming responses without buffering
 	rp.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
+		if out := sendTransportOutcomeFromReq(req); out != nil {
+			out.setTransportErr(err)
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(req.Context().Err(), context.Canceled) {
 			// Client disconnected or canceled the request (e.g. page navigation or switching tabs)
 			return
@@ -961,6 +1077,15 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	// Decompress gzip responses from upstream so browsers can parse JSON directly.
 	// The Antigravity language_server (HTTP/2) may compress regardless of Accept-Encoding.
 	rp.ModifyResponse = func(resp *http.Response) error {
+		if resp != nil && resp.Request != nil {
+			if out := sendTransportOutcomeFromReq(resp.Request); out != nil {
+				out.gotHTTPResponse.Store(true)
+				out.httpStatus.Store(int32(resp.StatusCode))
+				if resp.Body != nil {
+					resp.Body = &sendRespBodyErrorTracker{rc: resp.Body, outcome: out}
+				}
+			}
+		}
 		if resp.Request != nil && resp.Request.URL != nil {
 			path := resp.Request.URL.Path
 
@@ -1011,6 +1136,12 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	upstreamSwitched := prevPort != 0 && (prevPort != port || prevScheme != scheme || prevToken != token)
 	endpointChanged := prevPort != port || prevScheme != scheme || prevToken != token
 
+	if !sameProcessInstance {
+		p.historyGeneration.Add(1)
+	}
+	if endpointChanged || !sameProcessInstance {
+		p.upstreamEpoch.Add(1)
+	}
 	p.activeProxy = rp
 	p.activePort = port
 	p.activeScheme = scheme
@@ -1061,13 +1192,21 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 				}()
 			}
 		}
-		go func(prt int) {
+	}
+	// ClearUpstream stops both subscriptions, even if the next discovery
+	// reconnects to the same process. Existing WebSockets keep their refs.
+	if endpointChanged || !sameProcessInstance {
+		go func(prt int, tok string) {
+			curPort, curTok := p.ActiveUpstream()
+			if curPort <= 0 || curPort != prt || curTok != tok || !p.isAntigravityEngineEnabled() {
+				return
+			}
 			p.agentStateHub.OnUpstreamChanged(p, prt)
 			p.summariesHub.OnUpstreamChanged(p, prt)
 			if prt > 0 {
 				p.summariesHub.EnsureStarted(p, prt)
 			}
-		}(port)
+		}(port, token)
 	}
 	if verboseRPC {
 		slog.Info(fmt.Sprintf("[Proxy] Updated upstream proxy to 127.0.0.1:%d", port))
@@ -1081,10 +1220,7 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	// Only reset eager historical trajectory sync state & desktop bundle cache when connecting
 	// to a genuinely new language_server instance. Reconnecting to the exact same PID+Port+CSRFToken
 	// after a transient timeout must NOT re-blast 200 LoadTrajectory RPCs into an overloaded server.
-	if !sameProcessInstance {
-		ResetHistoricalSyncState()
-	}
-	if port > 0 && p.shortClient != nil && (!sameProcessInstance || !HasSyncedHistoricalTrajectories(port)) {
+	if port > 0 && p.shortClient != nil && !p.hasStartedHistoricalSync(port, token) {
 		go func(prt int, tok string) {
 			_ = p.SyncHistoricalTrajectories(prt, tok)
 		}(port, token)
@@ -1115,6 +1251,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/gateway/upstream/launch" {
 		p.HandleUpstreamLaunch(w, r)
+		return
+	}
+	if r.URL.Path == "/gateway/delivery-receipt" {
+		p.HandleDeliveryReceipt(w, r)
 		return
 	}
 	if r.URL.Path == "/gateway/cascade/messages" {
@@ -1640,27 +1780,91 @@ func (p *Proxy) GatewayIdentity() (string, string) {
 	return p.gatewayID, p.gatewayName
 }
 
+// SetAntigravityEngineEnabled updates whether the Antigravity engine is permitted to accept upstream instances.
+func (p *Proxy) SetAntigravityEngineEnabled(enabled bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.agyEngineDisabled = !enabled
+	p.mu.Unlock()
+	if !enabled {
+		p.ClearUpstream()
+	}
+}
+
+func (p *Proxy) isAntigravityEngineEnabled() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.RLock()
+	disabled := p.agyEngineDisabled
+	p.mu.RUnlock()
+	if disabled {
+		return false
+	}
+	snap := p.EnginesStatus()
+	if snap == nil {
+		return true
+	}
+	return snap.Antigravity.Enabled
+}
+
+// SetEnginesStatusProvider wires a multi-engine runtime snapshot provider into /gateway/status and /gateway/events.
+func (p *Proxy) SetEnginesStatusProvider(fn func() *GatewayEnginesStatus) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.enginesStatusFn = fn
+	p.mu.Unlock()
+}
+
+// EnginesStatus returns the current multi-engine runtime status snapshot, or nil when unwired.
+func (p *Proxy) EnginesStatus() *GatewayEnginesStatus {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	fn := p.enginesStatusFn
+	p.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
 func (p *Proxy) handleStatus(w http.ResponseWriter, r *http.Request) {
-	cur := p.insp.Current()
+	var cur *inspector.InstanceInfo
+	if p.insp != nil {
+		cur = p.insp.Current()
+	}
+	agyConnected := cur != nil && cur.IsHealthy
 	status := "disconnected"
 	upstreamReason := ""
 	canLaunchUpstream := false
 	launchTarget := ""
 	launchState := ""
-	if cur != nil && cur.IsHealthy {
-		status = "connected"
-	} else {
-		upstreamReason = p.upstreamFailureReason()
-		capInfo := p.inspectUpstreamLaunchCapability(true)
-		if upstreamReason == inspector.ReasonAntigravityNotRunning && capInfo.CanLaunch {
-			canLaunchUpstream = true
-			launchTarget = capInfo.Target
-			if capInfo.State != "" && capInfo.State != "idle" {
-				launchState = capInfo.State
+
+	enginesSnap := p.EnginesStatus()
+	agyEnabled := enginesSnap == nil || enginesSnap.Antigravity.Enabled
+
+	if agyEnabled {
+		if agyConnected {
+			status = "connected"
+		} else {
+			upstreamReason = p.upstreamFailureReason()
+			capInfo := p.inspectUpstreamLaunchCapability(true)
+			if upstreamReason == inspector.ReasonAntigravityNotRunning && capInfo.CanLaunch {
+				canLaunchUpstream = true
+				launchTarget = capInfo.Target
+				if capInfo.State != "" && capInfo.State != "idle" {
+					launchState = capInfo.State
+				}
+			} else if upstreamReason == inspector.ReasonLSNotReady && capInfo.State == "launching" {
+				launchTarget = capInfo.Target
+				launchState = "launching"
 			}
-		} else if upstreamReason == inspector.ReasonLSNotReady && capInfo.State == "launching" {
-			launchTarget = capInfo.Target
-			launchState = "launching"
 		}
 	}
 
@@ -1668,8 +1872,26 @@ func (p *Proxy) handleStatus(w http.ResponseWriter, r *http.Request) {
 	gwID, gwName := p.GatewayIdentity()
 	wantSummary := r != nil && (r.URL.Query().Get("summary") == "1" || strings.EqualFold(r.URL.Query().Get("summary"), "true"))
 	var summary *GatewaySummary
-	if status == "connected" {
+	if agyEnabled && agyConnected {
 		summary = p.computeGatewaySummary(r.Context(), wantSummary)
+	}
+
+	if enginesSnap != nil {
+		if summary != nil {
+			enginesSnap.Antigravity.PendingApprovals = summary.ActionCount
+			enginesSnap.Antigravity.RunningCount = summary.RunningCount
+		}
+		if (enginesSnap.Antigravity.Enabled && enginesSnap.Antigravity.Healthy) ||
+			(enginesSnap.ChatGPT.Enabled && enginesSnap.ChatGPT.Healthy) {
+			status = "connected"
+		}
+		if summary == nil && enginesSnap.ChatGPT.Enabled && enginesSnap.ChatGPT.Healthy {
+			summary = &GatewaySummary{
+				RunningCount: enginesSnap.ChatGPT.RunningCount,
+				ActionCount:  enginesSnap.ChatGPT.PendingApprovals,
+				TotalActive:  enginesSnap.ChatGPT.RunningCount + enginesSnap.ChatGPT.PendingApprovals,
+			}
+		}
 	}
 
 	data, err := json.Marshal(GatewayStatus{
@@ -1689,6 +1911,7 @@ func (p *Proxy) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Timestamp:             time.Now(),
 		UnifiedCursor:         p.ArbitrateCursor(),
 		Compat:                p.currentCompatibility(cur),
+		Engines:               enginesSnap,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1733,6 +1956,24 @@ func (p *Proxy) handleRescan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !p.isAntigravityEngineEnabled() {
+		data, err := json.Marshal(GatewayStatus{
+			Status:         "disabled",
+			UpstreamReason: ReasonAntigravityDisabled,
+			Engines:        p.EnginesStatus(),
+			Timestamp:      time.Now(),
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(HeaderMgyError, ErrCodeEngineDisabled)
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(data)
+		return
+	}
 	info := p.triggerForceScan()
 	status := "failed"
 	upstreamReason := ""
@@ -1740,17 +1981,11 @@ func (p *Proxy) handleRescan(w http.ResponseWriter, r *http.Request) {
 		status = "connected"
 		p.mu.RLock()
 		curPort := p.activePort
-		sameInst := p.lastConnectedPort == info.Port &&
-			p.lastConnectedToken == info.CSRFToken &&
-			(info.PID == 0 || p.lastConnectedPID == 0 || p.lastConnectedPID == info.PID)
 		p.mu.RUnlock()
+		// The inspector callback owns instance changes. A completed rescan
+		// can already be stale if a newer result was published in parallel.
 		if curPort == 0 {
 			p.updateUpstream(*info)
-		} else if !sameInst {
-			ResetHistoricalSyncState()
-			go func(prt int, tok string) {
-				_ = p.SyncHistoricalTrajectories(prt, tok)
-			}(info.Port, info.CSRFToken)
 		}
 	} else {
 		upstreamReason = p.upstreamFailureReason()

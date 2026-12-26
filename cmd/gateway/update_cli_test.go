@@ -184,25 +184,25 @@ func TestHomebrewUpdateMessages_FourLocales(t *testing.T) {
 	origLang := i18n.GetLang()
 	t.Cleanup(func() { i18n.SetLang(origLang) })
 
-	const cellarPath = "/opt/homebrew/Cellar/mgy/1.3.0/bin/mgy"
+	const cellarPath = "/opt/homebrew/Cellar/aggy/1.3.0/bin/aggy"
 	cases := []struct {
 		lang       string
 		wantNotice string
 		wantBrew   string
 		wantSelf   string
 	}{
-		{lang: i18n.LangZh, wantNotice: "由 Homebrew 管理", wantBrew: "brew upgrade agy", wantSelf: "agy update"},
-		{lang: i18n.LangZhHant, wantNotice: "由 Homebrew 管理", wantBrew: "brew upgrade agy", wantSelf: "agy update"},
-		{lang: i18n.LangEn, wantNotice: "Homebrew-managed", wantBrew: "brew upgrade agy", wantSelf: "agy update"},
-		{lang: i18n.LangJa, wantNotice: "Homebrew で管理", wantBrew: "brew upgrade agy", wantSelf: "agy update"},
-		{lang: i18n.LangTr, wantNotice: "Homebrew tarafından yönetilen", wantBrew: "brew upgrade agy", wantSelf: "agy update"},
+		{lang: i18n.LangZh, wantNotice: "由 Homebrew 管理", wantBrew: "brew upgrade aggy", wantSelf: "aggy update"},
+		{lang: i18n.LangZhHant, wantNotice: "由 Homebrew 管理", wantBrew: "brew upgrade aggy", wantSelf: "aggy update"},
+		{lang: i18n.LangEn, wantNotice: "Homebrew-managed", wantBrew: "brew upgrade aggy", wantSelf: "aggy update"},
+		{lang: i18n.LangJa, wantNotice: "Homebrew で管理", wantBrew: "brew upgrade aggy", wantSelf: "aggy update"},
+		{lang: i18n.LangTr, wantNotice: "Homebrew tarafından yönetilen", wantBrew: "brew upgrade aggy", wantSelf: "aggy update"},
 	}
 
 	for _, tc := range cases {
 		i18n.SetLang(tc.lang)
 
 		notice := formatHomebrewManagedNotice(cellarPath)
-		if !strings.Contains(notice, tc.wantNotice) || !strings.Contains(notice, cellarPath) || !strings.Contains(notice, "brew upgrade agy") || !strings.Contains(notice, "agy update -force") {
+		if !strings.Contains(notice, tc.wantNotice) || !strings.Contains(notice, cellarPath) || !strings.Contains(notice, "brew upgrade aggy") || !strings.Contains(notice, "aggy update -force") {
 			t.Fatalf("lang=%s: unexpected homebrew notice: %q", tc.lang, notice)
 		}
 
@@ -222,7 +222,7 @@ func TestWinGetUpdateMessages_FourLocales(t *testing.T) {
 	origLang := i18n.GetLang()
 	t.Cleanup(func() { i18n.SetLang(origLang) })
 
-	const wingetPath = `C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\AnGe.Antigravity_Microsoft.Winget.Source_8wekyb3d8bbwe\mgy.exe`
+	const wingetPath = `C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\AnGe.Antigravity_Microsoft.Winget.Source_8wekyb3d8bbwe\aggy.exe`
 	cases := []struct {
 		lang       string
 		wantNotice string
@@ -238,7 +238,7 @@ func TestWinGetUpdateMessages_FourLocales(t *testing.T) {
 		i18n.SetLang(tc.lang)
 
 		notice := formatWinGetManagedNotice(wingetPath)
-		if !strings.Contains(notice, tc.wantNotice) || !strings.Contains(notice, wingetPath) || !strings.Contains(notice, "winget upgrade AnGe.Antigravity") || !strings.Contains(notice, "agy update -force") {
+		if !strings.Contains(notice, tc.wantNotice) || !strings.Contains(notice, wingetPath) || !strings.Contains(notice, "winget upgrade AnGe.Antigravity") || !strings.Contains(notice, "aggy update -force") {
 			t.Fatalf("lang=%s: unexpected winget notice: %q", tc.lang, notice)
 		}
 
@@ -390,7 +390,7 @@ func TestFormatUpdateNetworkHint_FourLocalesAndProxyRedaction(t *testing.T) {
 		t.Fatalf("unexpected Windows no-proxy hint: %q", winHint)
 	}
 	unixHint := formatUpdateNetworkHint(context.DeadlineExceeded, "darwin", nil)
-	if !strings.Contains(unixHint, `HTTPS_PROXY=http://127.0.0.1:7890 agy update`) || !strings.Contains(unixHint, "TUN") {
+	if !strings.Contains(unixHint, `HTTPS_PROXY=http://127.0.0.1:7890 aggy update`) || !strings.Contains(unixHint, "TUN") {
 		t.Fatalf("unexpected Unix no-proxy hint: %q", unixHint)
 	}
 }

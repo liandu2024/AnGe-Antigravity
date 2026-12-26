@@ -212,6 +212,10 @@ func (idx *allTrajectoriesParsed) computeListSignature() (uint64, bool) {
 
 type allTrajectoriesFlight struct {
 	done   chan struct{}
+	port   int
+	scheme string
+	token  string
+	gen    uint64
 	body   []byte
 	parsed *allTrajectoriesParsed
 	err    error
@@ -223,6 +227,7 @@ type allTrajectoriesFlight struct {
 type allTrajectoriesSnapshot struct {
 	mu        sync.Mutex
 	port      int
+	scheme    string
 	token     string
 	fetchedAt time.Time
 	entries   map[string]json.RawMessage
@@ -259,10 +264,11 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 	if port == 0 {
 		return nil, nil, fmt.Errorf("antigravity upstream not connected")
 	}
+	scheme := p.ActiveUpstreamScheme()
 	s := &p.allTrajectories
 
 	s.mu.Lock()
-	if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && time.Since(s.fetchedAt) < maxAge {
+	if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme) && time.Since(s.fetchedAt) < maxAge {
 		if needBody && s.body == nil && s.entries != nil {
 			// Copy map header under lock and marshal outside s.mu so large 500+ session
 			// serialization never stalls concurrent readers or reactive summary updates.
@@ -290,14 +296,20 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 		return b, idx, nil
 	}
 	f := s.flight
-	if f == nil {
-		f = &allTrajectoriesFlight{done: make(chan struct{})}
-		s.flight = f
+	if f == nil || f.port != port || f.scheme != scheme || f.token != token || f.gen != s.gen {
 		gen := s.gen
+		f = &allTrajectoriesFlight{
+			done:   make(chan struct{}),
+			port:   port,
+			scheme: scheme,
+			token:  token,
+			gen:    gen,
+		}
+		s.flight = f
 		go func() {
 			// Detached from any single caller's context so one cancelled waiter cannot fail the others;
 			// mediumClient still enforces its own timeout.
-			entries, body, err := p.fetchAllTrajectoriesComplete(context.Background(), port, token)
+			entries, body, disconnectedFresh, err := p.fetchAllTrajectoriesComplete(context.Background(), port, scheme, token)
 			var parsed *allTrajectoriesParsed
 			if err == nil {
 				if entries != nil {
@@ -311,9 +323,15 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 			}
 			s.mu.Lock()
 			if err == nil {
-				if s.gen == gen {
-					s.port, s.token, s.entries, s.body, s.parsed, s.fetchedAt = port, token, entries, body, parsed, time.Now()
-				} else if (s.body != nil || s.entries != nil) && s.port == port && s.token == token {
+				canCommit := s.gen == gen && (s.port == 0 || (s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme)))
+				if canCommit {
+					s.port, s.scheme, s.token, s.entries, s.body, s.parsed, s.fetchedAt = port, scheme, token, entries, body, parsed, time.Now()
+					// Commit disconnected summary-hub sidecar strictly under the same snapshot generation lock
+					// (lock order: allTrajectories.mu -> summariesHub.mu) so invalidated flights never pollute summariesHub.
+					if len(disconnectedFresh) > 0 {
+						p.summariesHub.SyncEntriesWhileDisconnectedForUpstream(port, scheme, token, disconnectedFresh)
+					}
+				} else if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme) {
 					if s.body == nil && s.entries != nil {
 						entriesCopy := make(map[string]json.RawMessage, len(s.entries))
 						for k, v := range s.entries {
@@ -338,7 +356,9 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 				}
 			}
 			f.body, f.parsed, f.err = body, parsed, err
-			s.flight = nil
+			if s.flight == f {
+				s.flight = nil
+			}
 			s.mu.Unlock()
 			close(f.done)
 		}()
@@ -353,13 +373,14 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 	}
 }
 
-// invalidateAllTrajectories drops the cached snapshot; call after RPCs that mutate the list.
+// invalidateAllTrajectories drops the cached snapshot and detaches any pre-mutation in-flight fetch.
 func (p *Proxy) invalidateAllTrajectories() {
 	s := &p.allTrajectories
 	s.mu.Lock()
 	s.entries = nil
 	s.body = nil
 	s.parsed = nil
+	s.flight = nil
 	s.gen++
 	s.mu.Unlock()
 	p.invalidateEnrichedListCache()
@@ -374,76 +395,104 @@ func (p *Proxy) invalidateAllTrajectories() {
 //
 // For older Antigravity builds where JetboxSubscribeToSummaries is explicitly unsupported, missing
 // unloaded sessions are backfilled from local conversation_summaries.db.
-func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, token string) (map[string]json.RawMessage, []byte, error) {
-	if activePort, _ := p.ActiveUpstream(); activePort == port && port > 0 && p.streamingHTTPClient() != nil {
+func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, scheme, token string) (map[string]json.RawMessage, []byte, map[string]json.RawMessage, error) {
+	if activePort, activeTok := p.ActiveUpstream(); activePort == port && activeTok == token && port > 0 && p.streamingHTTPClient() != nil {
 		p.summariesHub.EnsureStarted(p, port)
 		p.summariesHub.WaitReady(ctx, port, 450*time.Millisecond)
 	}
 
-	hubEntries, hasHub := p.summariesHub.SnapshotEntries(port)
+	hubEntries, isHubLive := p.summariesHub.SnapshotEntriesForUpstream(port, scheme, token)
 	gatBody, gatErr := p.fetchAllTrajectoriesUpstream(ctx, port, token)
 
-	if hasHub && len(hubEntries) > 0 {
+	if len(hubEntries) > 0 {
+		if !isHubLive && gatErr != nil {
+			return nil, nil, nil, gatErr
+		}
+		var disconnectedFresh map[string]json.RawMessage
 		if gatErr == nil && len(gatBody) > 0 {
 			var env struct {
 				TrajectorySummaries map[string]json.RawMessage `json:"trajectorySummaries"`
 			}
 			if json.Unmarshal(gatBody, &env) == nil && len(env.TrajectorySummaries) > 0 {
-				for id, raw := range env.TrajectorySummaries {
-					if _, exists := hubEntries[id]; !exists || isCascadeRecentlyMutated(id) {
+				if !isHubLive {
+					// Summary stream is disconnected (in reconnect backoff): merge locally first;
+					// caller commits disconnectedFresh to summariesHub ONLY if flight generation is still valid.
+					for id, raw := range env.TrajectorySummaries {
+						if IsDeletedCascade(id) {
+							delete(hubEntries, id)
+							continue
+						}
 						hubEntries[id] = raw
+					}
+					disconnectedFresh = env.TrajectorySummaries
+					p.backfillLocalSummariesIfOverlapping(ctx, env.TrajectorySummaries, hubEntries)
+				} else {
+					for id, raw := range env.TrajectorySummaries {
+						if _, exists := hubEntries[id]; !exists || isCascadeRecentlyMutated(id) {
+							hubEntries[id] = raw
+						}
 					}
 				}
 			}
 		}
-		return hubEntries, nil, nil
+		return hubEntries, nil, disconnectedFresh, nil
 	}
 
 	if gatErr != nil {
-		return nil, nil, gatErr
+		return nil, nil, nil, gatErr
 	}
 
-	// Fallback for Antigravity builds where JetboxSubscribeToSummaries is explicitly unsupported:
+	// Fallback when JetboxSubscribeToSummaries is unsupported or currently disconnected without warm hub entries:
 	// merge unloaded historical summaries from local conversation_summaries.db underneath RAM entries,
 	// ONLY when localSummaries shares at least one conversation ID with upstream (confirming upstream
 	// is backed by the same local data dir rather than an isolated mock/remote instance).
-	if p.summariesHub.IsUnsupportedForPort(port) {
+	if p.summariesHub.IsUnsupportedForPort(port) || !isHubLive {
 		var env struct {
 			TrajectorySummaries map[string]json.RawMessage `json:"trajectorySummaries"`
 		}
 		if json.Unmarshal(gatBody, &env) == nil && len(env.TrajectorySummaries) > 0 {
-			if localSummaries, lerr := FetchLocalConversationSummaries(ctx); lerr == nil && len(localSummaries) > 0 {
-				hasOverlap := false
-				for id := range env.TrajectorySummaries {
-					if _, ok := localSummaries[id]; ok {
-						hasOverlap = true
-						break
-					}
-				}
-				if hasOverlap {
-					merged := make(map[string]json.RawMessage, len(localSummaries)+len(env.TrajectorySummaries))
-					for id, raw := range env.TrajectorySummaries {
-						merged[id] = raw
-					}
-					added := false
-					for id, item := range localSummaries {
-						if _, exists := merged[id]; exists || IsDeletedCascade(id) {
-							continue
-						}
-						if b, merr := json.Marshal(item); merr == nil {
-							merged[id] = b
-							added = true
-						}
-					}
-					if added {
-						return merged, nil, nil
-					}
-				}
+			merged := make(map[string]json.RawMessage, len(env.TrajectorySummaries))
+			for id, raw := range env.TrajectorySummaries {
+				merged[id] = raw
+			}
+			if p.backfillLocalSummariesIfOverlapping(ctx, env.TrajectorySummaries, merged) {
+				return merged, nil, nil, nil
 			}
 		}
 	}
 
-	return nil, gatBody, nil
+	return nil, gatBody, nil, nil
+}
+
+func (p *Proxy) backfillLocalSummariesIfOverlapping(ctx context.Context, upstreamEntries, dst map[string]json.RawMessage) bool {
+	if len(upstreamEntries) == 0 || dst == nil {
+		return false
+	}
+	localSummaries, err := FetchLocalConversationSummaries(ctx)
+	if err != nil || len(localSummaries) == 0 {
+		return false
+	}
+	hasOverlap := false
+	for id := range upstreamEntries {
+		if _, ok := localSummaries[id]; ok {
+			hasOverlap = true
+			break
+		}
+	}
+	if !hasOverlap {
+		return false
+	}
+	added := false
+	for id, item := range localSummaries {
+		if _, exists := dst[id]; exists || IsDeletedCascade(id) {
+			continue
+		}
+		if b, merr := json.Marshal(item); merr == nil {
+			dst[id] = b
+			added = true
+		}
+	}
+	return added
 }
 
 func (p *Proxy) fetchAllTrajectoriesUpstream(ctx context.Context, port int, token string) ([]byte, error) {
@@ -594,6 +643,7 @@ func (p *Proxy) computeGatewaySummary(ctx context.Context, allowFetch bool) *Gat
 	}
 
 	// Snapshot in-memory parsed trajectory cache for accurate pending interaction / active task signals.
+	curUpstreamKey := p.trajectoryUpstreamKey(port, token)
 	defaultTrajCache.trajCacheMu.RLock()
 	type cachedSnap struct {
 		fetchedAt time.Time
@@ -601,7 +651,7 @@ func (p *Proxy) computeGatewaySummary(ctx context.Context, allowFetch bool) *Gat
 	}
 	cachedByID := make(map[string]cachedSnap, len(defaultTrajCache.trajCache))
 	for cid, entry := range defaultTrajCache.trajCache {
-		if entry != nil && entry.data != nil {
+		if entry != nil && entry.data != nil && entry.matchesUpstream(port, curUpstreamKey) {
 			cachedByID[cid] = cachedSnap{fetchedAt: entry.fetchedAt, data: entry.data}
 		}
 	}

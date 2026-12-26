@@ -5,7 +5,9 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,6 +38,121 @@ func IsDesktopI18nCatalogPath(path string) bool {
 		}
 	}
 	return true
+}
+
+var zhLocalHostCompoundReplacer = strings.NewReplacer(
+	"在此计算机上运行", "在本机运行",
+	"在此计算机运行", "在本机运行",
+	"在本机电脑上运行", "在本机运行",
+	"在本机电脑运行", "在本机运行",
+	"在本地计算机上运行", "在本机运行",
+	"在本地计算机运行", "在本机运行",
+	"在本地电脑上运行", "在本机运行",
+	"在本地电脑运行", "在本机运行",
+
+	"在此计算机上或", "在本机或",
+	"在本机电脑上或", "在本机或",
+	"在本地计算机上或", "在本机或",
+	"在本地电脑上或", "在本机或",
+
+	"在此计算机上的", "在本机的",
+	"在本机电脑上的", "在本机的",
+	"在本地计算机上的", "在本机的",
+	"在本地电脑上的", "在本机的",
+
+	"在此计算机上登录", "在本机登录",
+	"在本机电脑上登录", "在本机登录",
+	"在本地计算机上登录", "在本机登录",
+	"在本地电脑上登录", "在本机登录",
+
+	"在此计算机上检测", "在本机检测",
+	"在本机电脑上检测", "在本机检测",
+	"在本地计算机上检测", "在本机检测",
+	"在本地电脑上检测", "在本机检测",
+
+	"此计算机", "本机",
+	"本机电脑", "本机",
+	"本地计算机", "本机",
+	"本地电脑", "本机",
+)
+
+func containsLegacyZhLocalHostTerm(s string) bool {
+	return strings.Contains(s, "此计算机") ||
+		strings.Contains(s, "本机电脑") ||
+		strings.Contains(s, "本地计算机") ||
+		strings.Contains(s, "本地电脑")
+}
+
+// normalizeZhLocalHostCopy unifies upstream/legacy Chinese labels and compound sentences
+// denoting the current host computer (e.g. "此计算机", "本机电脑", "本地计算机", "本地电脑")
+// to "本机" while preserving natural Chinese grammar.
+func normalizeZhLocalHostCopy(s string) (string, bool) {
+	if !containsLegacyZhLocalHostTerm(s) {
+		return s, false
+	}
+	out := zhLocalHostCompoundReplacer.Replace(s)
+	return out, out != s
+}
+
+func patchZhLocalHostJSONValue(v interface{}) (interface{}, bool) {
+	switch val := v.(type) {
+	case string:
+		return normalizeZhLocalHostCopy(val)
+	case map[string]interface{}:
+		changed := false
+		for k, sub := range val {
+			if next, ok := patchZhLocalHostJSONValue(sub); ok {
+				val[k] = next
+				changed = true
+			}
+		}
+		return val, changed
+	case []interface{}:
+		changed := false
+		for i, sub := range val {
+			if next, ok := patchZhLocalHostJSONValue(sub); ok {
+				val[i] = next
+				changed = true
+			}
+		}
+		return val, changed
+	default:
+		return v, false
+	}
+}
+
+// patchDesktopI18nCatalog rewrites upstream Antigravity /i18n/zh-CN.json entries
+// (including flat strings, {message: "..."} objects, and nested structures) so host labels
+// and compound phrases containing "此计算机" / "本机电脑" are normalized to "本机".
+func patchDesktopI18nCatalog(path string, raw []byte) ([]byte, bool) {
+	if path != "/i18n/zh-CN.json" || len(raw) == 0 {
+		return raw, false
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil || len(top) == 0 {
+		return raw, false
+	}
+	changed := false
+	for k, v := range top {
+		var parsed interface{}
+		if json.Unmarshal(v, &parsed) != nil {
+			continue
+		}
+		if next, ok := patchZhLocalHostJSONValue(parsed); ok {
+			if b, err := json.Marshal(next); err == nil {
+				top[k] = b
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return raw, false
+	}
+	return out, true
 }
 
 // IsDesktopStaticPath checks if a path belongs to upstream desktop workbench static assets.
@@ -182,7 +299,7 @@ type desktopBundleCache struct {
 
 func getDesktopBundle() *desktopBundleCache {
 	desktopBundleOnce.Do(func() {
-		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n" + desktopAttachmentReorderScriptRaw + "\n" + desktopMobileGesturesScriptRaw + "\n")
+		raw := []byte(desktopAIAssistScriptRaw + "\n" + desktopPowerToolsScriptRaw + "\n" + desktopDraftsSyncScriptRaw + "\n" + desktopAttachmentReorderScriptRaw + "\n" + desktopMobileGesturesScriptRaw + "\n" + desktopEngineSwitcherScriptRaw + "\n")
 		sum := sha256.Sum256(raw)
 		ver := fmt.Sprintf("%x", sum[:4])
 		etag := fmt.Sprintf(`"%x"`, sum[:8])
@@ -285,6 +402,8 @@ var reDesktopVideoPlayerNoAutoPlay = regexp.MustCompile(`(\.createElement\("vide
 var reDesktopVideoVisibilityAutoPlay = regexp.MustCompile(`&&\(([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\.current\)&&\(([A-Za-z_$][\w$]*)\?[A-Za-z_$][\w$]*\.play\(\)\?\.catch\(\(\)=>\{\}\):[A-Za-z_$][\w$]*\.pause\(\)\)`)
 var reDesktopMediaModalAutoPlay = regexp.MustCompile(`(if\([A-Za-z_$][\w$]*\)return\s*)[A-Za-z_$][\w$]*\.play\(\)\.catch\([A-Za-z_$][\w$]*=>\{[A-Za-z_$][\w$]* instanceof DOMException&&[A-Za-z_$][\w$]*\.name==="NotAllowedError"&&\([A-Za-z_$][\w$]*\.muted=(?:!0|true),[A-Za-z_$][\w$]*\.play\(\)\.catch\([A-Za-z_$][\w$]*\)\)\}\),(\(\)=>\{[A-Za-z_$][\w$]*\((?:!0|true)\);[A-Za-z_$][\w$]*\.pause\(\)\})`)
 var reDesktopInlineVideoMuted = regexp.MustCompile(`(\.createElement\("video",\{src:[A-Za-z_$][\w$]*,controls:!([A-Za-z_$][\w$]*),)\s*muted:(?:!0|true),(playsInline:(?:!0|true),preload:"metadata")`)
+var reDesktopMainScrollbarPortal = regexp.MustCompile(`(elementBelowRef:[A-Za-z_$][\w$]*,\s*scrollbarPortalContainer:)[A-Za-z_$][\w$]*(,\s*showScrollToTopButton:)`)
+var reDesktopSubScrollbarPortal = regexp.MustCompile(`(showScrollToBottomButton:(?:!0|true),\s*scrollbarPortalContainer:)[A-Za-z_$][\w$]*(,\s*getDistanceFromBottom:)`)
 
 // patchDesktopMediaPlaybackDefaults configures interactive media players (workspace file
 // preview, artifact video viewer, media lightbox modal, and playable inline chat cards) to:
@@ -362,8 +481,22 @@ func patchDesktopMobileHomeComposer(raw []byte) []byte {
 	)
 }
 
+// patchDesktopConversationScrollbar keeps the custom vertical overlay scrollbar mounted inside
+// each conversation's `[data-autoscroll-overlay-host]` (between topbar and composer top edge)
+// instead of portaling it to the outer `[data-testid="conversation-view"]` where it extended down
+// past the bottom composer dock. Without `portalContainer`, upstream `WV`/`vEc` automatically
+// computes thumb size, offset, click, and drag strictly from `autoscroll-viewport.clientHeight`.
+func patchDesktopConversationScrollbar(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	out := reDesktopMainScrollbarPortal.ReplaceAll(raw, []byte(`${1}void 0${2}`))
+	out = reDesktopSubScrollbarPortal.ReplaceAll(out, []byte(`${1}void 0${2}`))
+	return out
+}
+
 func buildMainJSVariant(rawUpstream []byte, lang string) *desktopStaticCacheItem {
-	localized := localizeMainJSCheckedForLang(patchDesktopMediaPlaybackDefaults(patchDesktopOverviewPanel(patchDesktopAttachmentReorder(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang))))))), lang)
+	localized := localizeMainJSCheckedForLang(patchDesktopConversationScrollbar(patchDesktopMediaPlaybackDefaults(patchDesktopOverviewPanel(patchDesktopAttachmentReorder(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang)))))))), lang)
 	h := sha256.Sum256(localized)
 	etag := fmt.Sprintf(`W/"%x-%s"`, h[:8], lang)
 
@@ -434,12 +567,14 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 			if i18nResp, err := p.mediumClient.Do(i18nReq); err == nil {
 				if i18nResp.StatusCode == http.StatusOK {
 					if rawI18n, err := io.ReadAll(i18nResp.Body); err == nil && len(rawI18n) > 0 {
+						patched := false
+						rawI18n, patched = patchDesktopI18nCatalog(i18nPath, rawI18n)
 						cType := i18nResp.Header.Get("Content-Type")
 						if cType == "" {
 							cType = "application/json; charset=utf-8"
 						}
 						etag := i18nResp.Header.Get("Etag")
-						if etag == "" {
+						if etag == "" || patched {
 							h := sha256.Sum256(rawI18n)
 							etag = fmt.Sprintf(`W/"%x"`, h[:8])
 						}
@@ -552,7 +687,7 @@ func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 // desktopStaticCacheControl lets browsers keep static assets for a day, except main.js: its
 // content changes whenever the localization dictionaries or selected language change.
 func desktopStaticCacheControl(path string) string {
-	if path == "/main.js" {
+	if path == "/main.js" || IsDesktopI18nCatalogPath(path) {
 		return "no-cache"
 	}
 	return "public, max-age=86400, stale-while-revalidate=604800"
@@ -661,6 +796,10 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 
+				patched := false
+				if IsDesktopI18nCatalogPath(path) {
+					rawBytes, patched = patchDesktopI18nCatalog(path, rawBytes)
+				}
 				cType := resp.Header.Get("Content-Type")
 				if cType == "" {
 					if strings.HasSuffix(path, ".json") {
@@ -670,7 +809,7 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				etag := resp.Header.Get("Etag")
-				if etag == "" {
+				if etag == "" || patched {
 					h := sha256.Sum256(rawBytes)
 					etag = fmt.Sprintf(`W/"%x"`, h[:8])
 				}
@@ -788,75 +927,248 @@ func desktopManifestHrefForLang(lang string) string {
 	}
 }
 
-func desktopConnectingSplashHTML(lang string) []byte {
-	htmlLang := "en"
-	title := "Starting AnGe-Gravity..."
-	heading := "Connecting to AnGe-Gravity Agent Service..."
-	sub := "The workbench will load automatically once language_server starts"
-	switch i18n.NormalizeLang(lang) {
-	case i18n.LangZh:
-		htmlLang = "zh-CN"
-		title = "AnGe-Gravity 启动中..."
-		heading = "正在连接 AnGe-Gravity 智能体服务..."
-		sub = "language_server 启动后将自动载入工作台"
-	case i18n.LangZhHant:
-		htmlLang = "zh-Hant"
-		title = "AnGe-Gravity 啟動中..."
-		heading = "正在連線至 AnGe-Gravity 智能體服務..."
-		sub = "language_server 啟動後將自動載入工作台"
-	case i18n.LangJa:
-		htmlLang = "ja"
-		title = "AnGe-Gravity を起動中..."
-		heading = "AnGe-Gravity エージェントサービスに接続中..."
-		sub = "language_server の起動後にワークベンチを自動で読み込みます"
-	case i18n.LangTr:
-		htmlLang = "tr"
-		title = "AnGe-Gravity Başlatılıyor..."
-		heading = "AnGe-Gravity Ajan Hizmetine Bağlanılıyor..."
-		sub = "language_server başlatıldığında çalışma alanı otomatik olarak yüklenecek"
-	}
-	return []byte(fmt.Sprintf(`<!DOCTYPE html>
-<html lang="%s">
+// angeGravityOfficialLogoSVG embeds the official AnGe-Gravity vector mark (web/icons/icon.svg)
+// at 48x48 so the connecting screen renders instantaneously even while upstream assets are offline.
+const angeGravityOfficialLogoSVG = `<svg class="splash-logo-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="48" height="48" aria-hidden="true">
+  <defs>
+    <filter id="mg-outer-blur" filterUnits="userSpaceOnUse" x="-128" y="-128" width="768" height="768" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="35"/>
+    </filter>
+    <filter id="mg-inner-blur" filterUnits="userSpaceOnUse" x="0" y="140" width="512" height="360" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+    <linearGradient id="mg-outer-base" x1="15%" y1="95%" x2="85%" y2="10%">
+      <stop offset="0%" stop-color="#4A9BFF"/>
+      <stop offset="50%" stop-color="#3386FF"/>
+      <stop offset="100%" stop-color="#3F8EFF"/>
+    </linearGradient>
+    <linearGradient id="mg-inner-base" x1="15%" y1="90%" x2="85%" y2="10%">
+      <stop offset="0%" stop-color="#4DA2FF"/>
+      <stop offset="50%" stop-color="#2E82FF"/>
+      <stop offset="100%" stop-color="#4A8DFF"/>
+    </linearGradient>
+    <clipPath id="mg-clip-outer">
+      <path d="M 256.00 98.16 C 312.43 98.16, 330.19 176.54, 349.00 254.91 C 362.59 321.79, 402.30 374.04, 416.93 392.85 C 421.11 399.12, 414.84 406.44, 404.39 405.39 C 399.16 405.39, 396.03 403.30, 392.89 401.21 C 316.61 349.53, 323.93 239.24, 256.00 239.24 C 188.07 239.24, 195.39 349.53, 119.11 401.21 C 115.97 403.30, 112.84 405.39, 107.61 405.39 C 97.16 406.44, 90.89 399.12, 95.07 392.85 C 109.70 374.04, 149.41 321.79, 163.00 254.91 C 181.81 176.54, 199.57 98.16, 256.00 98.16 Z"/>
+    </clipPath>
+    <clipPath id="mg-clip-inner">
+      <path d="M 256.00 275.00 C 288.00 275.00, 300.00 312.00, 316.00 348.00 C 326.00 371.00, 342.00 386.00, 351.00 394.00 C 355.00 398.00, 351.00 404.00, 342.00 404.00 C 335.00 404.00, 329.00 400.00, 323.00 394.00 C 296.00 371.00, 286.00 332.00, 256.00 332.00 C 226.00 332.00, 216.00 371.00, 189.00 394.00 C 183.00 400.00, 177.00 404.00, 170.00 404.00 C 161.00 404.00, 157.00 398.00, 161.00 394.00 C 170.00 386.00, 186.00 371.00, 196.00 348.00 C 212.00 312.00, 224.00 275.00, 256.00 275.00 Z"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(256 256) scale(1.3800) translate(-256 -252)">
+    <g clip-path="url(#mg-clip-outer)">
+      <rect x="-128" y="-128" width="768" height="768" fill="url(#mg-outer-base)"/>
+      <g filter="url(#mg-outer-blur)">
+        <ellipse cx="256" cy="283" rx="138" ry="92" fill="#2E83FF" opacity="0.95"/>
+        <ellipse cx="114" cy="384" rx="70" ry="54" fill="#62ACFF" opacity="0.72"/>
+        <ellipse cx="398" cy="380" rx="72" ry="56" fill="#3B8BFF" opacity="0.88"/>
+        <ellipse cx="174" cy="184" rx="60" ry="74" transform="rotate(-14 174 184)" fill="#45CC67"/>
+        <ellipse cx="180" cy="236" rx="46" ry="40" fill="#29B9A6" opacity="0.52"/>
+        <ellipse cx="222" cy="118" rx="56" ry="45" fill="#FBC418"/>
+        <ellipse cx="262" cy="110" rx="50" ry="40" fill="#FC891F"/>
+        <ellipse cx="318" cy="146" rx="62" ry="60" transform="rotate(14 318 146)" fill="#FB4D3A"/>
+        <ellipse cx="324" cy="212" rx="48" ry="38" fill="#6D7DF2" opacity="0.46"/>
+      </g>
+    </g>
+    <g clip-path="url(#mg-clip-inner)">
+      <rect x="120" y="240" width="272" height="190" fill="url(#mg-inner-base)"/>
+      <g filter="url(#mg-inner-blur)">
+        <ellipse cx="208" cy="318" rx="48" ry="40" fill="#2AD0A2" opacity="0.56"/>
+        <ellipse cx="256" cy="283" rx="46" ry="28" fill="#63BCFF" opacity="0.76"/>
+        <ellipse cx="308" cy="320" rx="48" ry="40" fill="#707EF7" opacity="0.46"/>
+        <ellipse cx="256" cy="350" rx="76" ry="44" fill="#2B80FF" opacity="0.84"/>
+      </g>
+    </g>
+  </g>
+</svg>`
+
+const desktopConnectingSplashTemplate = `<!DOCTYPE html>
+<html lang="__HTML_LANG__">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
   <meta name="application-name" content="AnGe-Gravity" />
-  <title>%s</title>
-  <link rel="manifest" href="%s?v=7" />
+  <title>__PAGE_TITLE__</title>
+  <link rel="manifest" href="__MANIFEST_HREF__?v=7" />
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=6" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v=6" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
   <style>
-    body { background: #131c2e; color: #edf2f7; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-    .spinner { width: 36px; height: 36px; border: 3px solid rgba(148,179,218,0.22); border-top-color: #2dd4bf; border-radius: 50%%; animation: spin 0.8s linear infinite; margin-bottom: 16px; }
-    p.sub { color: #94a3b8; font-size: 14px; }
-    @media (prefers-color-scheme: light) {
-      body { background: #f5f5f7; color: #1c1c1e; }
-      .spinner { border-color: rgba(15,23,42,0.12); border-top-color: #007aff; }
-      p.sub { color: #6c6c70; }
+    :root {
+      --splash-bg: #131c2e;
+      --splash-ink: #edf2f7;
+      --splash-status-ink: #e2e8f0;
+      --splash-muted: #94a3b8;
+      --splash-ring-track: rgba(148, 179, 218, 0.24);
+      --splash-ring-head: #2dd4bf;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --splash-bg: #fafafa;
+        --splash-ink: #18181b;
+        --splash-status-ink: #27272a;
+        --splash-muted: #71717a;
+        --splash-ring-track: rgba(24, 24, 27, 0.14);
+        --splash-ring-head: #0f766e;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--splash-bg);
+      color: var(--splash-ink);
+      font-family: "Google Sans Flex", "Google Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      padding: calc(env(safe-area-inset-top, 0px) + 24px) 24px calc(env(safe-area-inset-bottom, 0px) + 24px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .splash-stack {
+      width: 100%;
+      max-width: 320px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .splash-logo {
+      width: 48px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .splash-logo-svg {
+      width: 48px;
+      height: 48px;
+      display: block;
+    }
+    .splash-brand {
+      margin: 12px 0 0;
+      font-size: 21px;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.018em;
+      color: var(--splash-ink);
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .splash-status {
+      margin: 20px 0 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 14.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      color: var(--splash-status-ink);
+    }
+    .splash-ring {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.75px solid var(--splash-ring-track);
+      border-top-color: var(--splash-ring-head);
+      animation: splash-spin 0.85s linear infinite;
+      flex-shrink: 0;
+    }
+    .splash-reason {
+      margin: 8px 0 0;
+      max-width: 300px;
+      font-size: 12.5px;
+      font-weight: 400;
+      line-height: 1.55;
+      color: var(--splash-muted);
+      overflow-wrap: break-word;
+    }
+    @keyframes splash-spin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .splash-ring { animation-duration: 2.4s; }
+    }
   </style>
 </head>
 <body>
-  <div class="spinner"></div>
-  <h2>%s</h2>
-  <p class="sub">%s</p>
+  <main class="splash-stack" role="status" aria-live="polite">
+    <div class="splash-logo" data-row="logo">__LOGO_SVG__</div>
+    <h1 class="splash-brand" data-row="brand">AnGe-Gravity</h1>
+    <div class="splash-status" data-row="status">
+      <span class="splash-ring" aria-hidden="true"></span>
+      <span class="splash-status-text">__STATUS_TEXT__</span>
+    </div>
+    <p class="splash-reason" data-row="reason">__REASON_TEXT__</p>
+  </main>
   <script>setTimeout(() => location.reload(), 2000);</script>
 </body>
-</html>`, htmlLang, title, desktopManifestHrefForLang(lang), heading, sub))
+</html>`
+
+func desktopConnectingSplashHTML(lang string) []byte {
+	return desktopConnectingSplashHTMLWithReason(lang, "")
+}
+
+func desktopConnectingSplashHTMLWithReason(lang, customReason string) []byte {
+	htmlLang := "en"
+	title := "AnGe-Gravity · Connecting…"
+	statusText := "Connecting…"
+	reasonText := "Starting agent service (language_server), entering automatically when ready"
+	switch i18n.NormalizeLang(lang) {
+	case i18n.LangZh:
+		htmlLang = "zh-CN"
+		title = "AnGe-Gravity · 正在连接…"
+		statusText = "正在连接…"
+		reasonText = "智能体服务（language_server）启动中，就绪后自动进入"
+	case i18n.LangZhHant:
+		htmlLang = "zh-Hant"
+		title = "AnGe-Gravity · 正在連線…"
+		statusText = "正在連線…"
+		reasonText = "智能體服務（language_server）啟動中，就緒後自動進入"
+	case i18n.LangJa:
+		htmlLang = "ja"
+		title = "AnGe-Gravity · 接続中…"
+		statusText = "接続中…"
+		reasonText = "エージェントサービス（language_server）を起動中、準備完了後に自動で開きます"
+	case i18n.LangTr:
+		htmlLang = "tr"
+		title = "AnGe-Gravity · Bağlanılıyor…"
+		statusText = "Bağlanılıyor…"
+		reasonText = "Ajan hizmeti (language_server) başlatılıyor, hazır olduğunda otomatik açılacak"
+	}
+	if trimmed := strings.TrimSpace(customReason); trimmed != "" {
+		reasonText = trimmed
+	}
+	rendered := strings.NewReplacer(
+		"__HTML_LANG__", html.EscapeString(htmlLang),
+		"__PAGE_TITLE__", html.EscapeString(title),
+		"__MANIFEST_HREF__", html.EscapeString(desktopManifestHrefForLang(lang)),
+		"__LOGO_SVG__", angeGravityOfficialLogoSVG,
+		"__STATUS_TEXT__", html.EscapeString(statusText),
+		"__REASON_TEXT__", html.EscapeString(reasonText),
+	).Replace(desktopConnectingSplashTemplate)
+	return []byte(rendered)
 }
 
 func desktopTextInterceptorJS(lang string) string {
 	const safeHooksJS = `
-        const UNSAFE_SEL = "code, pre, textarea, input, script, style, [contenteditable='true'], [contenteditable=''], [role='textbox'], [role='combobox'], .monaco-editor, .prism-code";
-        const UNSAFE_ATTR_SEL = "code, pre, script, style, .monaco-editor, .prism-code";
+        const UNSAFE_SEL = "code, pre, textarea, input, script, style, [contenteditable='true'], [contenteditable=''], [role='textbox'], [role='combobox'], [data-markdown-root], [data-markdown-scope], .monaco-editor, .prism-code";
+        const UNSAFE_ATTR_SEL = "code, pre, script, style, [data-markdown-root], [data-markdown-scope], .monaco-editor, .prism-code";
         function isSafeEl(el) {
           if (!el || el.nodeType !== 1) return false;
           if (el.isContentEditable) return false;
@@ -965,8 +1277,43 @@ func desktopTextInterceptorJS(lang string) string {
           "Manual Order": "手动排序",
           "Sort Projects": "项目排序",
           "Sort Workspaces": "工作区排序",
-          "Auto Pin": "自动置顶"
+          "Auto Pin": "自动置顶",
+          "This Computer": "本机",
+          "This computer": "本机",
+          "This Machine": "本机",
+          "This machine": "本机",
+          "Local Computer": "本机",
+          "Local computer": "本机",
+          "Local Machine": "本机",
+          "Local machine": "本机",
+          "此计算机": "本机",
+          "本机电脑": "本机",
+          "本地计算机": "本机",
+          "本地电脑": "本机",
+          "Switch to This Computer": "切换到本机",
+          "Switch to this computer": "切换到本机",
+          "切换到此计算机": "切换到本机",
+          "切换到本机电脑": "切换到本机",
+          "Clone from This Computer": "从本机克隆",
+          "Clone from this computer": "从本机克隆",
+          "从此计算机克隆": "从本机克隆",
+          "从本机电脑克隆": "从本机克隆",
+          "Runs on this computer": "在本机运行",
+          "在此计算机上运行": "在本机运行",
+          "在此计算机运行": "在本机运行",
+          "在本机电脑上运行": "在本机运行",
+          "在本机电脑运行": "在本机运行"
         };
+        const reZhLegacyHost = /(?:此计算机|本机电脑|本地计算机|本地电脑)/;
+        function normalizeZhHostCompound(s) {
+          return s
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)(?:上运行|运行)/g, "在本机运行")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上或/g, "在本机或")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上的/g, "在本机的")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上登录/g, "在本机登录")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上检测/g, "在本机检测")
+            .replace(/(?:此计算机|本机电脑|本地计算机|本地电脑)/g, "本机");
+        }
         const reQuotaUsed = /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/;
         const reQuotaGroup = /^Models within this group: (.+)$/;
         const reYourPlan = /^Your plan: (.+)$/;
@@ -982,6 +1329,10 @@ func desktopTextInterceptorJS(lang string) string {
           const tr = text.trim();
           if (!tr) return text;
           if (dict[tr]) return text.replace(tr, dict[tr]);
+          if (reZhLegacyHost.test(tr)) {
+            const normHost = normalizeZhHostCompound(tr);
+            if (normHost !== tr) return text.replace(tr, normHost);
+          }
           let m;
           const c0 = tr.charCodeAt(0);
           if (c0 === 89) { // 'Y'
@@ -1968,7 +2319,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
     <style id="mgy-system-fonts-css">:root,body{--agy-font-sans:"Google Sans Flex","Google Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;--agy-font-mono:"Google Sans Code","SF Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;--font-sans:var(--agy-font-sans);--font-mono:var(--agy-font-mono);--font-family:var(--agy-font-sans);}body{font-family:var(--agy-font-sans);}</style>
-    <script src="/js/e2ee.js?v=3"></script>
+    <script src="/js/e2ee.js?v=6"></script>
     <script>
       window.__MGY_DESKTOP_LANG__ = ` + strconv.Quote(lang) + `;
       // Sync remote browser clock offset against this gateway host so live elapsed timers (0s / Thinking for Ns) never freeze when client/server clocks differ.
@@ -1992,11 +2343,17 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
           }
         } catch (_) {}
       })();
-      // Normalize legacy /desktop or /pwa entry paths to / before TanStack Router boots.
+      // Normalize legacy /desktop or /pwa entry paths (and /desktop/c/<cid> cross-engine deep links) to / or /c/<cid> before TanStack Router boots.
       (() => {
+        window.__MGY_ENTRY_PATH__ = location.pathname;
+        window.__MGY_ENTRY_SEARCH__ = location.search || "";
         if (location.pathname === "/desktop" || location.pathname === "/desktop/" || location.pathname === "/pwa" || location.pathname === "/pwa/") {
           try {
             history.replaceState(history.state, "", "/" + (location.search || "") + (location.hash || ""));
+          } catch (_) {}
+        } else if (location.pathname.indexOf("/desktop/c/") === 0) {
+          try {
+            history.replaceState(history.state, "", location.pathname.slice("/desktop".length) + (location.search || "") + (location.hash || ""));
           } catch (_) {}
         }
       })();
@@ -2130,7 +2487,37 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
     </script>
     <script>` + themePresetFix + desktopSidecarIframeFixJS + desktopRPCMuxJS + `</script>` + powertoolsNativeI18nScriptTag(lang) + `
     <script defer src="/gateway/desktop-bundle.js?v=` + bundleVer + `"></script>`
-	desktopUnifiedThemeCSS := `<style id="mgy-desktop-unified-theme-css">
+	if reDesktopFavicon.MatchString(htmlStr) {
+		htmlStr = reDesktopFavicon.ReplaceAllLiteralString(htmlStr, multigravityIconsMeta)
+	} else {
+		htmlStr = strings.Replace(htmlStr, "<head>", "<head>\n"+multigravityIconsMeta, 1)
+	}
+	if strings.Contains(htmlStr, "</head>") {
+		htmlStr = strings.Replace(htmlStr, "</head>", desktopUnifiedThemeCSS+"\n</head>", 1)
+	} else {
+		htmlStr += desktopUnifiedThemeCSS
+	}
+
+	htmlBytes := []byte(htmlStr)
+	desktopIndexCacheMu.Lock()
+	if desktopIndexCachePort != port || desktopIndexCacheToken != token {
+		desktopIndexCacheHTML = make(map[string][]byte)
+		desktopIndexCachePort = port
+		desktopIndexCacheToken = token
+	}
+	desktopIndexCacheHTML[cacheKey] = htmlBytes
+	desktopIndexCacheMu.Unlock()
+
+	outBytes := bytes.Replace(htmlBytes, []byte("__MGY_SRV_MS__"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	w.Header().Set("Vary", "Cookie, Accept-Language")
+	w.Header().Set("Content-Length", strconv.Itoa(len(outBytes)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(outBytes)
+}
+
+const desktopUnifiedThemeCSS = `<style id="mgy-desktop-unified-theme-css">
 /* AnGe-Gravity PC Workbench — Unified Swiss Editorial Theme (Aligned with .stitch/DESIGN.md, Global Corner Radius & Unified Font Stack) */
 :root,
 html,
@@ -2443,9 +2830,97 @@ html.dark body[data-agy-theme] .agy-floating-composer-expanded .surface-composer
   margin: 0 !important;
   border-radius: max(0px, calc(var(--agy-radius-panel, 21px) - 1px)) max(0px, calc(var(--agy-radius-panel, 21px) - 1px)) 0 0 !important;
 }
+/* Align AntiGravity Slash (/) & Mention (@) Palette 1:1 with ChatGPT .cx-composer-palette
+   (height, typography, row spacing, rounded pills, solid opaque elevation & anti-overlap z-index) */
+div.relative:has([role="listbox"][data-mention-menu]),
+.surface-composer:has([role="listbox"][data-mention-menu]) {
+  z-index: 65 !important;
+}
 .surface-composer [role="listbox"] {
   padding: 8px !important;
   box-sizing: border-box !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] {
+  bottom: calc(100% + 8px) !important;
+  margin-bottom: 0 !important;
+  padding: 0 !important;
+  z-index: 65 !important;
+  background-color: var(--popover, var(--card, #ffffff)) !important;
+  color: var(--popover-foreground, var(--foreground, #18181b)) !important;
+  border: 1px solid var(--popover-border, var(--border, #e4e4e7)) !important;
+  border-radius: var(--agy-radius-card, 19px) !important;
+  box-shadow: 0 14px 34px -6px rgba(24, 24, 27, 0.14), 0 4px 10px -3px rgba(24, 24, 27, 0.06) !important;
+  box-sizing: border-box !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] > div.overflow-y-auto,
+.surface-composer [role="listbox"][data-mention-menu] > div:first-child {
+  max-height: min(360px, 48vh) !important;
+  padding: 6px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  overscroll-behavior: contain;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+  border-radius: 0 !important;
+  box-sizing: border-box !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] {
+  border-radius: var(--agy-radius-field, 14px) !important;
+  flex-shrink: 0 !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] > div {
+  min-height: 36px !important;
+  padding: 7px 10px !important;
+  gap: 9px !important;
+  border-radius: var(--agy-radius-field, 14px) !important;
+  align-items: center !important;
+  transition: background-color 120ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+  box-sizing: border-box !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"][aria-selected="true"] > div,
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] > div:hover {
+  background-color: var(--sidebar-muted, rgba(24, 24, 27, 0.045)) !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] > div > span:first-child {
+  width: 16px !important;
+  height: 16px !important;
+  justify-content: center !important;
+  color: var(--muted-foreground) !important;
+  flex-shrink: 0 !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"][aria-selected="true"] > div > span:first-child,
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] > div:hover > span:first-child {
+  color: var(--foreground) !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [role="option"] svg {
+  width: 16px !important;
+  height: 16px !important;
+  flex-shrink: 0 !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [data-testid="menu-option-label"] {
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+  color: var(--foreground) !important;
+}
+.surface-composer [role="listbox"][data-mention-menu] [data-testid="menu-option-description"] {
+  font-size: 12.5px !important;
+  font-weight: 400 !important;
+  line-height: 1.4 !important;
+  color: var(--muted-foreground) !important;
+  opacity: 1 !important;
+}
+@media (max-width: 839px) {
+  .surface-composer [role="listbox"][data-mention-menu] > div.overflow-y-auto,
+  .surface-composer [role="listbox"][data-mention-menu] > div:first-child {
+    max-height: min(260px, 38dvh) !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .surface-composer [role="listbox"][data-mention-menu] [role="option"] > div {
+    min-height: 40px !important;
+    padding: 8px 10px !important;
+  }
 }
 /* Align New & Existing Conversation composer bottom & horizontal min-margins (narrow/split) to uniform 8px,
    while preserving upstream --conversation-nav-reserve (Full Width dot rail) and --overview-panel-reserve (sibling Overview panel) */
@@ -2468,6 +2943,11 @@ html.dark body[data-agy-theme] .agy-floating-composer-expanded .surface-composer
   padding-top: 8px !important;
   padding-left: calc(var(--conversation-nav-reserve, 0px) + 8px) !important;
   padding-right: calc(var(--overview-panel-reserve, 0px) + 8px) !important;
+}
+[data-testid="bottom-sheet-backdrop"],
+[data-testid="modal-backdrop"] {
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 /* Align plain text, tables & icon toolbars flush to conversation column edges, while keeping safe horizontal padding inside rounded pills & hover bars */
 [data-testid="planner-response-text"],
@@ -3172,6 +3652,13 @@ body.theme-dark .surface-composer,
   padding-top: 0 !important;
   padding-bottom: 0 !important;
 }
+/* Projects tab defaults to fixed project-grouped view: hide redundant section header + add/customize controls (TanStack Virtual collapses its 0px slot automatically) */
+[data-testid="conversation-list-sidebar"] [data-sidebar-section-drop-id="main-section-header"],
+[data-testid="conversation-list-sidebar"] [data-testid="section-header"][data-section-id="main-section-header"],
+[data-testid="conversation-list-sidebar"] [data-testid="sidebar-add-project-button"],
+[data-testid="conversation-list-sidebar"] [data-testid="customize-sidebar-button"] {
+  display: none !important;
+}
 .agy-inset-shell .bg-sidebar:has([data-testid="sidebar-navigation-items"]) [data-testid="conversation-list-sidebar"] [data-index] {
   padding-top: 0 !important;
   padding-bottom: 8px !important;
@@ -3462,16 +3949,18 @@ body.dark .agy-user-bubble {
   }
   [data-testid="media-modal-previous"],
   [data-testid="media-modal-next"] {
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;
+    top: 50% !important;
+    bottom: auto !important;
+    transform: translateY(-50%) !important;
     width: 38px !important;
     height: 38px !important;
     z-index: 25 !important;
   }
   [data-testid="media-modal-previous"] {
-    left: max(16px, calc(env(safe-area-inset-left, 0px) + 16px)) !important;
+    left: max(10px, calc(env(safe-area-inset-left, 0px) + 10px)) !important;
   }
   [data-testid="media-modal-next"] {
-    right: max(16px, calc(env(safe-area-inset-right, 0px) + 16px)) !important;
+    right: max(10px, calc(env(safe-area-inset-right, 0px) + 10px)) !important;
   }
 }
 [data-testid="media-modal-header"] button:hover:not(:disabled),
@@ -3543,6 +4032,26 @@ html[data-ios-standalone="1"] [data-testid="mobile-title-bar"] {
 html[data-ios-standalone="1"] [data-testid="mobile-title-bar"][data-mobile-titlebar-nested="true"] {
   height: calc(60px + env(safe-area-inset-top, 0px) + 12px) !important;
 }
+/* Mobile-wide hide for "Local Checkout" (environment-selector-trigger) & empty outer flex wrappers (vge / Xae),
+   leaving desktop (>560px fine-pointer outside [data-testid="mobile-layout"]) completely untouched */
+[data-testid="mobile-layout"] [data-testid="environment-selector-trigger"],
+[data-testid="mobile-layout"] div:has(
+  > [data-testid="environment-selector-trigger"],
+  > div > [data-testid="environment-selector-trigger"],
+  > div > div > [data-testid="environment-selector-trigger"]
+):not([data-testid="mobile-layout"]):not([data-testid="conversation-view"]):not([data-testid="input-box-bottom-toolbar"]):not(#mgy-convo-context-bar):not([data-mgy-context-bar="1"]):not(.surface-composer):not(.surface-composer-card):not(.agy-composer-footer):not(:has([data-testid="location-selector-trigger"])):not(:has([data-testid="project-selector-trigger"])):not(:has([data-testid="workspace-selector-trigger"])):not(:has([data-testid="mgy-convo-location-trigger"])):not(:has([data-testid="mgy-convo-project-trigger"])):not(:has([data-lexical-editor="true"])):not(:has([data-testid="send-button"])):not(:has(input, textarea, select, a, [contenteditable="true"])):not(:has(button:not([data-testid="environment-selector-trigger"]))):not(:has([role="button"]:not([data-testid="environment-selector-trigger"]))) {
+  display: none !important;
+}
+@media (hover: none) and (pointer: coarse) {
+  [data-testid="environment-selector-trigger"],
+  div:has(
+    > [data-testid="environment-selector-trigger"],
+    > div > [data-testid="environment-selector-trigger"],
+    > div > div > [data-testid="environment-selector-trigger"]
+  ):not([data-testid="mobile-layout"]):not([data-testid="conversation-view"]):not([data-testid="input-box-bottom-toolbar"]):not(#mgy-convo-context-bar):not([data-mgy-context-bar="1"]):not(.surface-composer):not(.surface-composer-card):not(.agy-composer-footer):not(:has([data-testid="location-selector-trigger"])):not(:has([data-testid="project-selector-trigger"])):not(:has([data-testid="workspace-selector-trigger"])):not(:has([data-testid="mgy-convo-location-trigger"])):not(:has([data-testid="mgy-convo-project-trigger"])):not(:has([data-lexical-editor="true"])):not(:has([data-testid="send-button"])):not(:has(input, textarea, select, a, [contenteditable="true"])):not(:has(button:not([data-testid="environment-selector-trigger"]))):not(:has([role="button"]:not([data-testid="environment-selector-trigger"]))) {
+    display: none !important;
+  }
+}
 /* Portrait phone composer declutter (uses max-width:560px so iOS virtual keyboard height resize never reverts portrait rules) */
 @media (max-width: 560px) {
   [data-testid="mobile-layout"] #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"],
@@ -3550,37 +4059,14 @@ html[data-ios-standalone="1"] [data-testid="mobile-title-bar"][data-mobile-title
   [data-testid="mobile-layout"] .surface-composer [data-testid="jj-worktree-selector-trigger"],
   .surface-composer #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"],
   .surface-composer [data-testid="branch-pill-trigger"],
-  .surface-composer [data-testid="jj-worktree-selector-trigger"] {
+  .surface-composer [data-testid="jj-worktree-selector-trigger"],
+  [data-testid="environment-selector-trigger"],
+  div:has(
+    > [data-testid="environment-selector-trigger"],
+    > div > [data-testid="environment-selector-trigger"],
+    > div > div > [data-testid="environment-selector-trigger"]
+  ):not([data-testid="mobile-layout"]):not([data-testid="conversation-view"]):not([data-testid="input-box-bottom-toolbar"]):not(#mgy-convo-context-bar):not([data-mgy-context-bar="1"]):not(.surface-composer):not(.surface-composer-card):not(.agy-composer-footer):not(:has([data-testid="location-selector-trigger"])):not(:has([data-testid="project-selector-trigger"])):not(:has([data-testid="workspace-selector-trigger"])):not(:has([data-testid="mgy-convo-location-trigger"])):not(:has([data-testid="mgy-convo-project-trigger"])):not(:has([data-lexical-editor="true"])):not(:has([data-testid="send-button"])):not(:has(input, textarea, select, a, [contenteditable="true"])):not(:has(button:not([data-testid="environment-selector-trigger"]):not([data-testid="branch-pill-trigger"]):not([data-testid="jj-worktree-selector-trigger"]))):not(:has([role="button"]:not([data-testid="environment-selector-trigger"]):not([data-testid="branch-pill-trigger"]):not([data-testid="jj-worktree-selector-trigger"]))) {
     display: none !important;
   }
 }
 </style>`
-	if reDesktopFavicon.MatchString(htmlStr) {
-		htmlStr = reDesktopFavicon.ReplaceAllLiteralString(htmlStr, multigravityIconsMeta)
-	} else {
-		htmlStr = strings.Replace(htmlStr, "<head>", "<head>\n"+multigravityIconsMeta, 1)
-	}
-	if strings.Contains(htmlStr, "</head>") {
-		htmlStr = strings.Replace(htmlStr, "</head>", desktopUnifiedThemeCSS+"\n</head>", 1)
-	} else {
-		htmlStr += desktopUnifiedThemeCSS
-	}
-
-	htmlBytes := []byte(htmlStr)
-	desktopIndexCacheMu.Lock()
-	if desktopIndexCachePort != port || desktopIndexCacheToken != token {
-		desktopIndexCacheHTML = make(map[string][]byte)
-		desktopIndexCachePort = port
-		desktopIndexCacheToken = token
-	}
-	desktopIndexCacheHTML[cacheKey] = htmlBytes
-	desktopIndexCacheMu.Unlock()
-
-	outBytes := bytes.Replace(htmlBytes, []byte("__MGY_SRV_MS__"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 1)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Content-Length", strconv.Itoa(len(outBytes)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(outBytes)
-}

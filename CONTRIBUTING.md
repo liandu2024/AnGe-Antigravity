@@ -6,7 +6,7 @@ Thank you for your interest in contributing to **AnGe-Antigravity** (`https://gi
 
 | Path | Description |
 | :--- | :--- |
-| `cmd/gateway/` | Local `agy` gateway CLI entrypoint, pairing, service manager, updater, and runtime bootstrap |
+| `cmd/gateway/` | Local `aggy` gateway CLI entrypoint, pairing, service manager, updater, and runtime bootstrap |
 | `internal/` | Go gateway core (`auth`, `proxy`, `e2ee`, `hub`, `cockpit`, `notifier`, `inspector`, `netutil`, `localtls`, `updater`, etc.) |
 | `web/` | Embedded PC Desktop Workbench, Mobile Web/PWA, and `/admin` console (vanilla HTML/CSS/JS) |
 | `android/` | Native Kotlin + Jetpack Compose Android client |
@@ -26,9 +26,9 @@ Thank you for your interest in contributing to **AnGe-Antigravity** (`https://gi
 # Go gateway
 go vet ./...
 go build ./...
-go test ./...
+go test -race -count=1 ./...
 
-# Web / PWA
-for f in web/js/*.js web/sw.js; do node --check "$f"; done
-node --test web/media_render_test.mjs
+# Web / Workbench
+for f in web/js/*.js web/sw.js web/admin.js web/_chatgpt/assets/*.js internal/proxy/*.js; do node --check "$f" || exit 1; done
+node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs
 ```

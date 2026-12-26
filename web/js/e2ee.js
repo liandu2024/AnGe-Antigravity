@@ -50,7 +50,7 @@
   const enc = new TextEncoder();
   const dec = new TextDecoder();
 
-  let forceE2EEOrigin = false;
+  let forceE2EEOrigin = Boolean(typeof window !== "undefined" && window.__MGY_FORCE_E2EE__ === true);
   let cachedGatewayPub = null;
   let cachedAesKey = null;
   let cachedAesKeyB64 = null;
@@ -106,6 +106,7 @@
   }
 
   function isRelayOrigin() {
+    if (window.__MGY_FORCE_E2EE__ === true) return true;
     if (window.location.protocol !== "https:") return false;
     const h = (window.location.hostname || "").toLowerCase();
     if (isLocalHost(h)) return false;
@@ -239,7 +240,7 @@
   }
 
   async function syncCredsToSW() {
-    if (!("serviceWorker" in navigator) || !isRelayOrigin()) return;
+    if (typeof navigator === "undefined" || !navigator || !("serviceWorker" in navigator) || !isRelayOrigin()) return;
     const creds = getStoredCreds();
     const msg = { type: "MGY_E2EE_CREDS", creds: creds || null };
     try {
@@ -324,10 +325,111 @@
     return null;
   }
 
+  function extractPairCodeInfoFromBody(rawBodyStr) {
+    let code = "";
+    let hasExplicitCode = false;
+    if (typeof rawBodyStr === "string" && rawBodyStr.trim()) {
+      try {
+        const parsed = JSON.parse(rawBodyStr);
+        if (parsed && typeof parsed === "object") {
+          const keys = ["pairing_code", "pair_code", "code"];
+          for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (
+              Object.prototype.hasOwnProperty.call(parsed, k) &&
+              parsed[k] !== undefined &&
+              parsed[k] !== null
+            ) {
+              hasExplicitCode = true;
+              code = String(parsed[k]).trim();
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (code && /^(?:agy|multigravity|antigravity|https?):\/\//i.test(code)) {
+      const m = code.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
+      if (m && m[1]) code = m[1].trim();
+    }
+    return { code, hasExplicitCode };
+  }
+
+  const HEADER_RELAY_OUTER_ERROR = "X-Mgy-Relay-Outer-Error";
+
+  function notifyNativePairOutcome(codeInfo, status, extra) {
+    if (typeof window.__agyNotifyPairAttemptResult === "function") {
+      try {
+        const opts = extra && typeof extra === "object" ? extra : {};
+        const innerExecuted = opts.innerExecuted !== false;
+        const relayOuterError = Boolean(opts.relayOuterError);
+        window.__agyNotifyPairAttemptResult({
+          code: codeInfo ? codeInfo.code : "",
+          hasExplicitCode: Boolean(codeInfo && codeInfo.hasExplicitCode),
+          status: innerExecuted && typeof status === "number" ? status : 0,
+          gateway_id: opts.gatewayID || "",
+          innerExecuted,
+          relayOuterError,
+          outerStatus: typeof opts.outerStatus === "number" ? opts.outerStatus : 0,
+        });
+      } catch (_) {}
+    }
+  }
+
+  async function notifyDirectPairOutcome(codeInfo, response) {
+    if (!response || response.redirected ||
+        (response.headers && response.headers.get(HEADER_RELAY_OUTER_ERROR) === "1")) return;
+    if (!response.ok) {
+      notifyNativePairOutcome(codeInfo, response.status, { innerExecuted: true });
+      return;
+    }
+    if (typeof window.__agyNotifyPairAttemptResult !== "function") return;
+    try {
+      const body = await response.clone().json();
+      if (!body.device_id || !body.gateway_id) return;
+      notifyNativePairOutcome(codeInfo, response.status, {
+        innerExecuted: true,
+        gatewayID: body.gateway_id,
+      });
+    } catch (_) {
+      // Never consume an incomplete response or interfere with the caller's copy.
+    }
+  }
+
+  async function wrapRelayOuterErrorResponse(outerResp) {
+    const hdrs = new Headers(outerResp && outerResp.headers ? outerResp.headers : undefined);
+    hdrs.set(HEADER_RELAY_OUTER_ERROR, "1");
+    let bodyBytes = null;
+    if (outerResp && typeof outerResp.arrayBuffer === "function") {
+      try {
+        bodyBytes = await outerResp.arrayBuffer();
+      } catch (_) {}
+    } else if (outerResp && typeof outerResp.text === "function") {
+      try {
+        bodyBytes = await outerResp.text();
+      } catch (_) {}
+    }
+    const st = outerResp && typeof outerResp.status === "number" ? outerResp.status : 502;
+    return new Response(st === 204 || st === 304 ? null : bodyBytes, {
+      status: st,
+      statusText: (outerResp && outerResp.statusText) || "",
+      headers: hdrs,
+    });
+  }
+
   async function handleEncryptedPairFetch(options) {
+    const rawBodyInput = options && typeof options.body === "string" ? options.body : "";
+    const codeInfo = extractPairCodeInfoFromBody(rawBodyInput);
     const gwPub = await fetchGatewayPubKey();
     if (!gwPub) {
-      return await nativeFetch("/api/v1/auth/pair", options);
+      try {
+        const directResp = await nativeFetch("/api/v1/auth/pair", options);
+        await notifyDirectPairOutcome(codeInfo, directResp);
+        return directResp;
+      } catch (err) {
+        notifyNativePairOutcome(codeInfo, 0, { innerExecuted: false });
+        throw err;
+      }
     }
 
     const kp = await generateEphemeralKeyPair();
@@ -339,7 +441,7 @@
     );
     const pairAes = await importAesKey(pairKeyRaw);
 
-    let plainBodyStr = typeof options.body === "string" ? options.body : "{}";
+    let plainBodyStr = rawBodyInput || "{}";
     try {
       const parsed = JSON.parse(plainBodyStr);
       if (!parsed.e2ee_pub) parsed.e2ee_pub = kp.publicKeyB64;
@@ -352,28 +454,53 @@
       pairFrameAad(kp.publicKeyB64, "c2s")
     );
 
-    const outerResp = await nativeFetch("/api/v1/e2ee/pair", {
-      method: "POST",
-      credentials: "omit",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_pub: kp.publicKeyB64,
-        ciphertext: b64StdEncode(cipherFrame),
-      }),
-    });
-
-    if (!outerResp.ok) {
-      return outerResp;
+    let outerResp;
+    try {
+      outerResp = await nativeFetch("/api/v1/e2ee/pair", {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_pub: kp.publicKeyB64,
+          ciphertext: b64StdEncode(cipherFrame),
+        }),
+      });
+    } catch (err) {
+      notifyNativePairOutcome(codeInfo, 0, {
+        innerExecuted: false,
+        relayOuterError: true,
+        outerStatus: 0,
+      });
+      throw err;
     }
 
-    const outerJson = await outerResp.json();
-    const respCipher = b64DecodeFlexible(outerJson.ciphertext || "");
-    const wrappedPlain = await aesDecrypt(
-      pairAes,
-      respCipher,
-      pairFrameAad(kp.publicKeyB64, "s2c")
-    );
-    const wrapped = JSON.parse(dec.decode(wrappedPlain));
+    if (!outerResp.ok) {
+      notifyNativePairOutcome(codeInfo, 0, {
+        innerExecuted: false,
+        relayOuterError: true,
+        outerStatus: outerResp.status,
+      });
+      return await wrapRelayOuterErrorResponse(outerResp);
+    }
+
+    let wrapped;
+    try {
+      const outerJson = await outerResp.json();
+      const respCipher = b64DecodeFlexible(outerJson.ciphertext || "");
+      const wrappedPlain = await aesDecrypt(
+        pairAes,
+        respCipher,
+        pairFrameAad(kp.publicKeyB64, "s2c")
+      );
+      wrapped = JSON.parse(dec.decode(wrappedPlain));
+    } catch (err) {
+      notifyNativePairOutcome(codeInfo, 0, {
+        innerExecuted: false,
+        relayOuterError: true,
+        outerStatus: outerResp.status,
+      });
+      throw err;
+    }
     const status = wrapped.status || 200;
     const bodyObj = wrapped.body || {};
 
@@ -388,6 +515,12 @@
       saveStoredCreds(bodyObj.device_id, b64UrlEncode(devKeyRaw), bodyObj.device_token || "");
     }
 
+    notifyNativePairOutcome(codeInfo, status, {
+      gatewayID: bodyObj.device_id ? bodyObj.gateway_id : "",
+      innerExecuted: true,
+      relayOuterError: false,
+      outerStatus: outerResp.status,
+    });
     return new Response(JSON.stringify(bodyObj), {
       status,
       headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -431,10 +564,11 @@
       } catch (_) {}
     }
     const signal = (init && init.signal) || (isReq ? input.signal : undefined);
-    return { method, headers: hdrs, bodyBytes, signal };
+    const redirect = String((init && init.redirect) || (isReq && input.redirect) || "follow").toLowerCase();
+    return { method, headers: hdrs, bodyBytes, signal, redirect };
   }
 
-  async function executeEncryptedRPC(parsedUrl, reqNorm, creds, retriedClockSkew) {
+  async function executeEncryptedRPC(parsedUrl, reqNorm, creds, retriedClockSkew, redirectHops) {
     const method = reqNorm.method || "GET";
     const pathWithQuery = (parsedUrl.pathname || "/") + (parsedUrl.search || "");
     const headersObj = {};
@@ -560,9 +694,50 @@
     if (status === 401) {
       const innerPath = parsedUrl?.pathname || "";
       const isUpstreamSubroute = /^\/gateway\/(?:plugins|mcp|oauth|marketplace|desktop|self)(?:\/|$)/.test(innerPath) ||
-        /^\/api\/v1\/cockpit(?:\/|$)/.test(innerPath);
+        /^\/api\/v1\/cockpit(?:\/|$)/.test(innerPath) ||
+        /^\/api\/v1\/admin(?:\/|$)/.test(innerPath);
       if (!isUpstreamSubroute) {
         clearStoredCreds();
+      }
+    }
+    if (
+      (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) &&
+      reqNorm.redirect !== "manual" &&
+      (method === "GET" || method === "HEAD") &&
+      (redirectHops || 0) < 3
+    ) {
+      const rawLoc = String(respHeaders.get("Location") || "").trim();
+      if (rawLoc && !rawLoc.startsWith("//")) {
+        try {
+          const nextUrl = new URL(rawLoc, window.location.origin);
+          if (
+            nextUrl.origin === window.location.origin &&
+            nextUrl.pathname.startsWith("/") &&
+            !nextUrl.pathname.startsWith("//")
+          ) {
+            ["thread", "cascade", "gw"].forEach((k) => {
+              if (!nextUrl.searchParams.has(k) && parsedUrl.searchParams.has(k)) {
+                nextUrl.searchParams.set(k, parsedUrl.searchParams.get(k));
+              }
+            });
+            const followed = await executeEncryptedRPC(
+              nextUrl,
+              reqNorm,
+              creds,
+              retriedClockSkew,
+              (redirectHops || 0) + 1
+            );
+            try {
+              if (!followed.headers.get("X-Mgy-Final-Url")) {
+                followed.headers.set(
+                  "X-Mgy-Final-Url",
+                  nextUrl.pathname + (nextUrl.search || "") + (nextUrl.hash || "")
+                );
+              }
+            } catch (_) {}
+            return followed;
+          }
+        } catch (_) {}
       }
     }
     return new Response(status === 204 || status === 304 ? null : respBody, {
@@ -575,8 +750,9 @@
     if (!pathname) return true;
     if (pathname === "/healthz" || pathname.startsWith("/api/v1/e2ee/")) return true;
     if (
-      pathname === "/" ||
       pathname === "/index.html" ||
+      pathname === "/admin.css" ||
+      pathname === "/admin.js" ||
       pathname === "/style.css" ||
       pathname === "/antigravity-parity.css" ||
       pathname === "/sw.js" ||
@@ -589,6 +765,7 @@
       pathname === "/diff_worker.js" ||
       pathname === "/audio_processor.js" ||
       pathname === "/icon.png" ||
+      pathname.startsWith("/_chatgpt/") ||
       pathname.startsWith("/js/") ||
       pathname.startsWith("/icons/") ||
       pathname.startsWith("/symbols-icons/") ||
@@ -600,8 +777,10 @@
     return false;
   }
 
+  const underlyingPairHooked = Boolean(window.fetch && window.fetch.__agyPairHooked);
+
   // Wrap window.fetch transparently
-  window.fetch = async function (input, init) {
+  const e2eeFetch = async function (input, init) {
     const rawUrl = typeof input === "string" ? input : input && input.url ? input.url : "";
     let parsedUrl = null;
     try {
@@ -646,8 +825,18 @@
       return await executeEncryptedRPC(parsedUrl, reqNorm, creds);
     }
 
+    let directPairCodeInfo = null;
+    if (!underlyingPairHooked && parsedUrl.pathname === "/api/v1/auth/pair") {
+      try {
+        const reqClone = typeof Request !== "undefined" && input instanceof Request ? input.clone() : input;
+        const reqNorm = await normalizeFetchRequest(reqClone, init);
+        const bodyStr = reqNorm.bodyBytes.length > 0 ? dec.decode(reqNorm.bodyBytes) : "{}";
+        if (reqNorm.method === "POST") directPairCodeInfo = extractPairCodeInfoFromBody(bodyStr);
+      } catch (_) {}
+    }
+
     const resp = await nativeFetch(input, init);
-    if (resp.status === 426) {
+    if (resp && resp.status === 426) {
       forceE2EEOrigin = true;
       if (parsedUrl.pathname === "/api/v1/auth/pair") {
         const reqNorm = await normalizeFetchRequest(input, init);
@@ -659,8 +848,11 @@
         return await executeEncryptedRPC(parsedUrl, reqNorm, creds);
       }
     }
+    if (directPairCodeInfo) await notifyDirectPairOutcome(directPairCodeInfo, resp);
     return resp;
   };
+  e2eeFetch.__agyPairHooked = true;
+  window.fetch = e2eeFetch;
 
   // Transparent E2EE WebSocket wrapper for relay origins
   class E2EEWebSocket extends EventTarget {
@@ -803,6 +995,14 @@
     }
 
     send(data) {
+      if (typeof window.__MGY_ON_WS_SEND__ === "function") {
+        try {
+          const nextData = window.__MGY_ON_WS_SEND__(this.url, data, this);
+          if (typeof nextData === "string" && typeof data === "string") {
+            data = nextData;
+          }
+        } catch (_) {}
+      }
       if (this.readyState !== NativeWebSocket.OPEN) {
         this._pendingSends.push(data);
         return;
@@ -879,15 +1079,104 @@
   window.WebSocket.CLOSED = NativeWebSocket.CLOSED;
   window.WebSocket.prototype = NativeWebSocket.prototype;
 
+  function finalizeRelayInitialCascadeConsumed(cid, liveParams, entryParams) {
+    window.__MGY_INITIAL_CASCADE_CONSUMED__ = cid;
+    if (liveParams && liveParams.has("cascade")) {
+      liveParams.delete("cascade");
+      const nextSearch = liveParams.toString();
+      const nextUrl =
+        String(window.location.pathname || "/") +
+        (nextSearch ? "?" + nextSearch : "") +
+        String(window.location.hash || "");
+      try {
+        window.history.replaceState(window.history.state, "", nextUrl);
+      } catch (_) {}
+    }
+    if (typeof window.__MGY_ENTRY_SEARCH__ === "string" && entryParams && entryParams.has("cascade")) {
+      entryParams.delete("cascade");
+      const nextEntry = entryParams.toString();
+      window.__MGY_ENTRY_SEARCH__ = nextEntry ? "?" + nextEntry : "";
+    }
+  }
+
+  function consumeRelayInitialCascade(attempt) {
+    if (window.__MGY_INITIAL_CASCADE_CONSUMED__ || window.__MGY_INITIAL_CASCADE_INFLIGHT__) return;
+    let cid = "";
+    const nextAttempt = (attempt || 0) + 1;
+    const scheduleRetry = () => {
+      window.__MGY_INITIAL_CASCADE_INFLIGHT__ = false;
+      if (nextAttempt <= 40) {
+        setTimeout(() => consumeRelayInitialCascade(nextAttempt), 120);
+      }
+    };
+    try {
+      const liveParams = new URLSearchParams(String(window.location.search || ""));
+      const entryParams = new URLSearchParams(
+        typeof window.__MGY_ENTRY_SEARCH__ === "string" ? window.__MGY_ENTRY_SEARCH__ : ""
+      );
+      cid = String(liveParams.get("cascade") || entryParams.get("cascade") || "").trim();
+      if (!cid) return;
+      if (typeof window.__agyOpenCascade !== "function") {
+        scheduleRetry();
+        return;
+      }
+      window.__MGY_INITIAL_CASCADE_INFLIGHT__ = true;
+      let res;
+      try {
+        res = window.__agyOpenCascade(cid);
+      } catch (_) {
+        scheduleRetry();
+        return;
+      }
+      if (res === false || res === "PENDING") {
+        scheduleRetry();
+        return;
+      }
+      if (res && (typeof res === "object" || typeof res === "function") && typeof res.then === "function") {
+        res.then(
+          (ok) => {
+            window.__MGY_INITIAL_CASCADE_INFLIGHT__ = false;
+            if (ok === false || ok === "PENDING") {
+              scheduleRetry();
+              return;
+            }
+            finalizeRelayInitialCascadeConsumed(cid, liveParams, entryParams);
+          },
+          () => {
+            scheduleRetry();
+          }
+        );
+        return;
+      }
+      window.__MGY_INITIAL_CASCADE_INFLIGHT__ = false;
+      finalizeRelayInitialCascadeConsumed(cid, liveParams, entryParams);
+    } catch (_) {
+      window.__MGY_INITIAL_CASCADE_INFLIGHT__ = false;
+    }
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => consumeRelayInitialCascade(0), { once: true });
+    } else {
+      setTimeout(() => consumeRelayInitialCascade(0), 0);
+    }
+  }
+
   window.__MGY_E2EE__ = {
     getCreds: getStoredCreds,
     clearCreds: clearStoredCreds,
     syncSW: syncCredsToSW,
     isRelayOrigin: isRelayOrigin,
+    enableRelayOrigin: () => {
+      forceE2EEOrigin = true;
+    },
     autoHealOnOffline: autoHealOnOffline,
     getOfficialPortalOrigin: getOfficialPortalOrigin,
     tryPortalSSO: tryPortalSSO,
     syncCredsToPortal: syncCredsToPortal,
     isPortalRedirecting: () => portalRedirecting,
+    consumeInitialCascade: () => consumeRelayInitialCascade(0),
+    E2EEWebSocket: E2EEWebSocket,
   };
 })();

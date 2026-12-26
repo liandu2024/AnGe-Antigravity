@@ -452,9 +452,15 @@ class YoooclawAppAdapter(BasePlatformAdapter):
         logger.info("Accepted YoooClaw APP message chat_id=%s message_id=%s user_id=%s chars=%d", message.chat_id, message.message_id, message.user_id, len(message.text))
         # --- Direct Antigravity Interception & Routing ---
         try:
-            from .antigravity_bridge import dispatch_to_antigravity
+            from .antigravity_bridge import AntigravityDeliveryUnknownError, dispatch_to_antigravity
             if await dispatch_to_antigravity(message, adapter=self):
                 return
+        except AntigravityDeliveryUnknownError as unknown_err:
+            logger.warning(
+                "[AntigravityBridge] delivery outcome UNKNOWN; suppressing Hermes fallback to prevent duplicate replies: %s",
+                unknown_err,
+            )
+            return
         except Exception as bridge_err:
             logger.warning("[AntigravityBridge] dispatch error, fallback to Hermes: %s", bridge_err, exc_info=True)
         # -------------------------------------------------

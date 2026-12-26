@@ -107,3 +107,9 @@ scripts/video/
 # --- Local Stitch design drafts & screenshots ---
 .stitch/designs/
 .stitch/metadata*.json
+.gemini-task/
+
+# --- Local audit / review scratch outputs ---
+docs/reviews/
+__pycache__/
+*.pyc

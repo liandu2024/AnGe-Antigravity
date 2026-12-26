@@ -443,17 +443,22 @@ func parseTranscriptFileCached(filePath, convID, source string, cache *tokenHist
 		backfillThinkingFromGenMetadata(records, convID, source, cache)
 	}
 
-	// Feed recent (<= 8d) timestamped records into the quota pool usage event log so
-	// bucket token estimates calibrate even across restarts without extra disk scans.
+	// Feed recent (<= 8d) timestamped records into the quota pool usage event log as unattributed
+	// ("unknown") history so transcript backfill never pollutes a newly switched active account.
 	recentCutoff := time.Now().Add(-poolUsageRetention)
+	fedHistorical := false
 	for _, r := range records {
 		if !r.ts.IsZero() && r.ts.After(recentCutoff) && r.model != "" {
-			rid := r.callID
+			rid := strings.TrimSpace(r.callID)
 			if rid == "" && convID != "" && r.stepIndex >= 0 {
-				rid = convID + ":" + strconv.Itoa(r.stepIndex)
+				rid = poolUsageUntrustedRIDPrefix + convID + ":" + strconv.Itoa(r.stepIndex)
 			}
-			RecordPoolUsageEvent(r.ts, r.model, r.input, r.cacheRead, r.output, rid)
+			RecordHistoricalPoolUsageEvent(r.ts, r.model, r.input, r.cacheRead, r.output, rid)
+			fedHistorical = true
 		}
+	}
+	if fedHistorical {
+		SchedulePoolUsagePersist()
 	}
 
 	return records

@@ -125,7 +125,7 @@ func launchWindowsHelperDirect(helperEncodedCmd string, breakaway bool) (int, er
 
 // performSelfRestart hands off restart to an out-of-job helper that waits for the current PID
 // to exit (releasing listening ports) and then restarts either the Windows scheduled service
-// or mgy.exe directly. When under Windows Task Scheduler, all relaunch helpers are spawned
+// or aggy.exe directly. When under Windows Task Scheduler, all relaunch helpers are spawned
 // outside the Task Scheduler Job Object so they survive old process exit.
 func performSelfRestart(binaryPath string) {
 	if exitCode := performSelfRestartWithTask(binaryPath, service.DefaultWindowsTaskName, os.Args[1:]); exitCode != 0 {
@@ -141,7 +141,7 @@ func performSelfRestartWithTask(binaryPath, taskName string, args []string) int 
 		}
 	}
 	if target == "" {
-		slog.Error("❌ [SelfRestart] 无法解析新版本可执行文件路径，请手动重启 mgy.exe")
+		slog.Error("❌ [SelfRestart] 无法解析新版本可执行文件路径，请手动重启 aggy.exe")
 		return 1
 	}
 
@@ -173,7 +173,7 @@ func performSelfRestartWithTask(binaryPath, taskName string, args []string) int 
 				"binary", target, "service", true, "strategy", "oneshot_task", "once_task", onceTaskName)
 			return 0
 		} else {
-			slog.Error("❌ [SelfRestart] 无法在计划任务 Job Object 外拉起新版本重启助手，请手动执行 mgy service start",
+			slog.Error("❌ [SelfRestart] 无法在计划任务 Job Object 外拉起新版本重启助手，请手动执行 aggy service start",
 				"task", taskName, "err", err)
 			return 1
 		}
@@ -199,7 +199,7 @@ func performSelfRestartWithTask(binaryPath, taskName string, args []string) int 
 			"binary", target, "service", false, "strategy", "direct", "helper_pid", helperPID)
 		return 0
 	} else {
-		slog.Error("❌ [SelfRestart] 拉起新版本重启助手失败，请手动重启 mgy.exe", "err", err)
+		slog.Error("❌ [SelfRestart] 拉起新版本重启助手失败，请手动重启 aggy.exe", "err", err)
 		return 1
 	}
 }

@@ -3736,14 +3736,16 @@
     const ts = Date.parse(resetTimeIso);
     if (!Number.isFinite(ts)) return "";
     const nowMs = window.__mgyServerNow ? window.__mgyServerNow() : Date.now();
-    const diffSec = Math.max(0, Math.floor((ts - nowMs) / 1000));
-    if (diffSec < 60) return "";
+    const diffMs = ts - nowMs;
+    if (diffMs <= 0) return "";
+    const diffSec = Math.floor(diffMs / 1000);
+    const uMin = IS_EN ? "m" : (IS_TR ? "dk" : "分");
+    if (diffSec < 60) return "<1" + uMin;
     const days = Math.floor(diffSec / 86400);
     const hours = Math.floor((diffSec % 86400) / 3600);
     const mins = Math.floor((diffSec % 3600) / 60);
     const uDay = IS_EN ? "d" : (IS_TR ? "g" : (IS_JA ? "日" : "天"));
     const uHour = IS_EN ? "h" : (IS_TR ? "sa" : (IS_JA ? "時間" : (IS_ZH_HANT ? "時" : "时")));
-    const uMin = IS_EN ? "m" : (IS_TR ? "dk" : "分");
     if (days > 0) return days + uDay + (hours > 0 ? (hours + uHour) : "");
     if (hours > 0) return hours + uHour + (mins > 0 ? (mins + uMin) : "");
     return mins + uMin;
@@ -3758,7 +3760,7 @@
     const unit = isFiveH ? "5h" : "7d";
     const unitMs = isFiveH ? 3600000 : 86400000;
     const frac = typeof bucket.remainingFraction === "number" ? bucket.remainingFraction : null;
-    const pct = frac !== null ? Math.max(0, Math.min(100, Math.round(frac * 100))) : null;
+    const isFullUnconsumed = frac !== null && frac >= 1;
     if (bucket.resetTime) {
       const ts = Date.parse(bucket.resetTime);
       if (Number.isFinite(ts)) {
@@ -3768,10 +3770,10 @@
           const rem = Math.min(total, Math.max(0, Math.floor(diffMs / unitMs)));
           return rem + "/" + unit;
         }
-        return (pct !== null && pct >= 100 ? total : 0) + "/" + unit;
+        return (isFullUnconsumed ? total : 0) + "/" + unit;
       }
     }
-    if (pct !== null && pct >= 100) {
+    if (isFullUnconsumed) {
       return total + "/" + unit;
     }
     return unit;
@@ -3885,19 +3887,19 @@
       .mgy-dock-qtitle-btn {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 5px;
         min-width: 0;
         flex: 1 1 auto;
         background: transparent;
         border: none;
         padding: 0;
-        color: var(--foreground, var(--mgy-dock-ink));
+        color: var(--mgy-dock-ink-2);
         cursor: pointer;
         text-align: left;
         font-family: inherit;
-        font-size: var(--text-base, 0.875rem);
-        line-height: var(--text-base--line-height, calc(1.25 / 0.875));
-        font-weight: 400;
+        font-size: calc(12.5px * var(--app-font-scale, 1));
+        line-height: 1.35;
+        font-weight: 500;
         white-space: nowrap;
         overflow: hidden;
         transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -3907,8 +3909,8 @@
       }
       #mgy-desktop-quota-chevron {
         flex: 0 0 auto;
-        width: 16px;
-        height: 16px;
+        width: 15px;
+        height: 15px;
         opacity: 0.88;
         display: inline-flex;
         align-items: center;
@@ -3916,8 +3918,8 @@
         transition: transform 280ms cubic-bezier(0.34, 1.32, 0.64, 1), opacity 160ms ease;
       }
       #mgy-desktop-quota-chevron svg {
-        width: 16px;
-        height: 16px;
+        width: 15px;
+        height: 15px;
         display: block;
       }
       #mgy-desktop-quota-card.is-collapsed #mgy-desktop-quota-chevron {
@@ -3977,14 +3979,14 @@
         color: var(--mgy-dock-ink-2);
       }
       .mgy-dock-qcompact-unit {
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-size: calc(11px * var(--app-font-scale, 1));
         font-weight: 400;
         color: var(--mgy-dock-ink-3);
         min-width: 2.35em;
         text-align: left;
       }
       .mgy-dock-qcompact-empty {
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-size: calc(12px * var(--app-font-scale, 1));
         line-height: 1.35;
         color: var(--mgy-dock-ink-3);
       }
@@ -4040,8 +4042,8 @@
       #mgy-desktop-quota-body {
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        padding-top: 8px;
+        gap: 6px;
+        padding-top: 7px;
         padding-bottom: 0;
         opacity: 1;
         transform: translateY(0);
@@ -4055,13 +4057,14 @@
       .mgy-dock-qgroup {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 6px;
       }
       .mgy-dock-qgroup-name {
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-size: calc(11px * var(--app-font-scale, 1));
         font-weight: 600;
         letter-spacing: 0.01em;
-        color: var(--mgy-dock-ink-2);
+        color: var(--mgy-dock-ink-3);
+        margin-top: 2px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -4072,7 +4075,7 @@
         align-items: center;
         column-gap: 6px;
         width: 100%;
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-size: calc(11.5px * var(--app-font-scale, 1));
         line-height: 1.3;
         font-variant-numeric: tabular-nums;
       }
@@ -4100,8 +4103,8 @@
         min-width: 0;
         text-align: right;
         font-variant-numeric: tabular-nums;
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
-        font-weight: 600;
+        font-size: calc(11.5px * var(--app-font-scale, 1));
+        font-weight: 500;
         color: var(--mgy-dock-ink-2);
         white-space: nowrap;
       }
@@ -4110,7 +4113,7 @@
       }
       .mgy-dock-qcd {
         text-align: right;
-        font-size: var(--mgy-fs-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-size: calc(11.5px * var(--app-font-scale, 1));
         color: var(--mgy-dock-ink-3);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
@@ -4256,7 +4259,7 @@
 
     if (!groups.length) {
       const empty = document.createElement("div");
-      empty.style.cssText = "font-size:calc(11px * var(--app-font-scale, 1));color:var(--mgy-dock-ink-3);padding:2px 0;";
+      empty.style.cssText = "font-size:calc(12px * var(--app-font-scale, 1));color:var(--mgy-dock-ink-3);padding:2px 0;";
       empty.textContent = quotaState.loading ? QL.loading : (quotaState.error || QL.unavailable);
       body.appendChild(empty);
       return;
@@ -4288,7 +4291,7 @@
         const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
         const win = String(bk.window || bk.bucketId || "").toLowerCase();
         const winLabel = win.includes("5h") ? QL.w5h : (win.includes("week") ? QL.wWeek : (bk.displayName || win));
-        const cd = pct < 100 ? formatShortCountdown(bk.resetTime) : "";
+        const cd = formatShortCountdown(bk.resetTime);
         const color = quotaBarColor(pct);
 
         const row = document.createElement("div");
@@ -4382,7 +4385,7 @@
     qTitleBtn.className = "mgy-dock-qtitle-btn";
     const qChevron = document.createElement("span");
     qChevron.id = "mgy-desktop-quota-chevron";
-    qChevron.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+    qChevron.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
     const qTitleTxt = document.createElement("span");
     qTitleTxt.id = "mgy-desktop-quota-title";
     qTitleTxt.textContent = quotaState.collapsed ? QL.titleShort : QL.title;
@@ -4397,7 +4400,7 @@
     qRefresh.type = "button";
     qRefresh.setAttribute("data-mgy-tip", QL.refresh);
     qRefresh.setAttribute("aria-label", QL.refresh);
-    qRefresh.innerHTML = `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`;
+    qRefresh.innerHTML = `<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`;
     qRefresh.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();

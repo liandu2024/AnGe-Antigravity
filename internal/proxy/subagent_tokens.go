@@ -227,6 +227,9 @@ func (p *Proxy) fetchSubagentLiveUsage(subID string, port int, token string, fal
 	if port <= 0 || subID == "" {
 		return nil
 	}
+	accountEpoch := cockpit.CurrentAccountEpoch()
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
+	cacheKey := upstreamKey + "\x00" + subID
 	ttl := subagentIdleCacheTTL
 	if isSubagentMarkedRunning(subID) {
 		ttl = subagentActiveCacheTTL
@@ -235,10 +238,13 @@ func (p *Proxy) fetchSubagentLiveUsage(subID string, port int, token string, fal
 	reqOffset := 0
 	var prevSteps []sessionStepUsage
 	subagentLiveUsageMu.Lock()
-	if ent, ok := subagentLiveUsageCache[subID]; ok {
+	if ent, ok := subagentLiveUsageCache[cacheKey]; ok {
 		if time.Since(ent.at) < ttl {
 			cached := ent.usage
 			subagentLiveUsageMu.Unlock()
+			if accountEpoch != cockpit.CurrentAccountEpoch() || upstreamKey != p.trajectoryUpstreamKey(port, token) {
+				return nil
+			}
 			return cached
 		}
 		reqOffset = ent.nextOffset
@@ -318,11 +324,14 @@ func (p *Proxy) fetchSubagentLiveUsage(subID string, port int, token string, fal
 		}
 	}
 
+	if cockpit.CurrentAccountEpoch() != accountEpoch || p.trajectoryUpstreamKey(port, token) != upstreamKey {
+		return nil
+	}
 	subagentLiveUsageMu.Lock()
 	if len(subagentLiveUsageCache) >= 2048 {
 		subagentLiveUsageCache = make(map[string]subagentLiveUsageEntry)
 	}
-	subagentLiveUsageCache[subID] = subagentLiveUsageEntry{
+	subagentLiveUsageCache[cacheKey] = subagentLiveUsageEntry{
 		usage:      resolved,
 		at:         time.Now(),
 		nextOffset: nextOffset,

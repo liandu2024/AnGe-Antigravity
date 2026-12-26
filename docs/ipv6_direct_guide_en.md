@@ -1,10 +1,10 @@
-# AnGe-Antigravity (`agy` / `mgy`) Reverse Proxy, IPv6 & Native TLS Guide
+# AnGe-Antigravity (`aggy`) Reverse Proxy, IPv6 & Native TLS Guide
 
 > 🌐 [简体中文](ipv6_direct_guide.md) | **English**
 
 If your home broadband, campus network, office intranet, or self-hosted server supports **IPv6** or a **reverse proxy (Nginx / Caddy / Traefik / Lucky)**, you can enable **IPv4/IPv6 dual-stack listening**, **reverse-proxy forwarding**, and an optional **native HTTPS port** on the AnGe-Antigravity gateway—delivering low-latency, high-throughput access across private networks (LAN / Tailscale / WireGuard) and your own reverse proxy with zero third-party public relay dependencies.
 
-> **Version requirements**: Desktop gateway `mgy >= v1.3.0` (first introduced in `v1.2.9-hotfix.1` and now built into all stable releases). **Disabled by default (IPv4-only `tcp4`)**, opt-in with zero impact on existing users.  
+> **Version requirements**: Desktop gateway `aggy >= v1.3.0` (first introduced in `v1.2.9-hotfix.1` and now built into all stable releases). **Disabled by default (IPv4-only `tcp4`)**, opt-in with zero impact on existing users.\
 > **Mobile apps**: iOS / Android work out-of-the-box with **DDNS + HTTPS** direct connections.
 
 ---
@@ -26,20 +26,20 @@ If your home broadband, campus network, office intranet, or self-hosted server s
 
 ## 1. Upgrade the Gateway
 
-Run the following command on the computer hosting `mgy`:
+Run the following command on the computer hosting `aggy`:
 
 ```bash
 # Update to the latest stable release (v1.3.0+, with built-in IPv6 dual-stack & native TLS)
-mgy update
+aggy update
 
 # Confirm the installed version
-mgy version
+aggy version
 ```
 
 Verify that the new flags are available:
 
 ```bash
-mgy help | grep -E "ipv6|tls-"
+aggy help | grep -E "ipv6|tls-"
 ```
 
 You should see `-ipv6`, `-tls-cert`, `-tls-key`, and `-tls-port`.
@@ -50,7 +50,7 @@ You should see `-ipv6`, `-tls-cert`, `-tls-key`, and `-tls-port`.
 
 | Mode | Best For | Domain & TLS Cert Needed? | Recommendation |
 | :--- | :--- | :--- | :--- |
-| **Option 1: DDNS + Native Gateway HTTPS** | You already have a domain & ACME cert and don't want to run Nginx/Caddy | Yes (served directly by `mgy` with automatic cert hot-reload) | ⭐⭐⭐⭐⭐ Simplest |
+| **Option 1: DDNS + Native Gateway HTTPS** | You already have a domain & ACME cert and don't want to run Nginx/Caddy | Yes (served directly by `aggy` with automatic cert hot-reload) | ⭐⭐⭐⭐⭐ Simplest |
 | **Option 2: DDNS + Caddy / Nginx / Lucky** | You already run a reverse proxy on your host, NAS, or router | Managed automatically by your reverse proxy | ⭐⭐⭐⭐⭐ Best if you already have a proxy |
 | **Option 3: Tailscale / Private IPv6** | You use Tailscale mesh VPN or only need private LAN IPv6 | No (encrypted tunnel or local network) | ⭐⭐⭐⭐ Zero-domain setup |
 
@@ -87,7 +87,7 @@ Most residential routers and ISP ONTs enable an **IPv6 Firewall** by default, bl
 
 ## 4. Option 1 (Recommended): DDNS + Native Gateway HTTPS (No Reverse Proxy)
 
-`mgy` can serve **native TLS 1.2+** directly on a dedicated port (default `58943`) while keeping the main HTTP port (`58900`) untouched for local CLI commands (`mgy pair` / `list` / `clear`) and Wi-Fi LAN access.
+`aggy` can serve **native TLS 1.2+** directly on a dedicated port (default `58943`) while keeping the main HTTP port (`58900`) untouched for local CLI commands (`aggy pair` / `list` / `clear`) and Wi-Fi LAN access.
 
 ### Step 1: Prepare a DDNS AAAA Record & PEM Certificate
 
@@ -96,9 +96,9 @@ Most residential routers and ISP ONTs enable an **IPv6 Firewall** by default, bl
   - Full certificate chain: `fullchain.pem` (**always use the full chain, not a leaf-only `cert.pem`**)
   - Private key: `privkey.pem`
 
-### Step 2: Edit `~/.multigravity/.env`
+### Step 2: Edit `~/.agy/.env`
 
-Open (or create) `~/.multigravity/.env` (on Windows: `%USERPROFILE%\.multigravity\.env`) and add:
+Open (or create) `~/.agy/.env` (on Windows: `%USERPROFILE%\.agy\.env`) and add:
 
 ```env
 # Enable IPv4 / IPv6 dual-stack listening
@@ -116,12 +116,12 @@ DDNS_HOST=home.example.com
 You can also test temporarily via CLI flags:
 
 ```bash
-mgy -ipv6 -tls-cert /path/to/fullchain.pem -tls-key /path/to/privkey.pem -tls-port 58943 -ddns home.example.com
+aggy -ipv6 -tls-cert /path/to/fullchain.pem -tls-key /path/to/privkey.pem -tls-port 58943 -ddns home.example.com
 ```
 
 ### Step 3: Restart the Gateway & Check the Startup Banner
 
-After restarting `mgy`, the startup banner displays two confirmation lines:
+After restarting `aggy`, the startup banner displays two confirmation lines:
 
 ```text
   ➜  Listen Stack: IPv4 / IPv6 dual-stack enabled (:58900 | Tailscale/proxy/DDNS direct ready)
@@ -138,18 +138,18 @@ curl -6 -i https://home.example.com:58943/healthz
 
 An `HTTP/2 200` (or `HTTP/1.1 200`) response with `{"status":"ok", ...}` confirms your IPv6 HTTPS direct path is working end-to-end.
 
-> **Automatic certificate renewal**: `mgy` checks cert/key file mtime and size every 30 seconds and hot-reloads renewed ACME certificates automatically **without restarting the gateway**. If a file is momentarily half-written during renewal, the previous valid certificate is safely retained.
+> **Automatic certificate renewal**: `aggy` checks cert/key file mtime and size every 30 seconds and hot-reloads renewed ACME certificates automatically **without restarting the gateway**. If a file is momentarily half-written during renewal, the previous valid certificate is safely retained.
 
 ---
 
 ## 5. Option 2: DDNS + Reverse Proxy (Caddy / Nginx / Lucky)
 
-If you already run Caddy, Nginx, or Lucky for HTTPS termination and automatic certificate renewal, simply reverse proxy to `mgy` on port `58900`.
+If you already run Caddy, Nginx, or Lucky for HTTPS termination and automatic certificate renewal, simply reverse proxy to `aggy` on port `58900`.
 
 ### Step 1: Decide Whether Dual-Stack Listening Is Needed
 
-- **Reverse proxy runs on the same computer as `mgy`**: Proxy straight to `http://127.0.0.1:58900`—you don't even need `MULTIGRAVITY_ENABLE_IPV6=1`.
-- **Reverse proxy runs on another device (router / NAS) connecting to `mgy` over IPv6**: Add the following to `~/.multigravity/.env` on the computer running `mgy`:
+- **Reverse proxy runs on the same computer as `aggy`**: Proxy straight to `http://127.0.0.1:58900`—you don't even need `MULTIGRAVITY_ENABLE_IPV6=1`.
+- **Reverse proxy runs on another device (router / NAS) connecting to `aggy` over IPv6**: Add the following to `~/.agy/.env` on the computer running `aggy`:
   ```env
   MULTIGRAVITY_ENABLE_IPV6=1
   ```
@@ -216,20 +216,20 @@ server {
 
 If you use Tailscale and want to connect via a Tailscale IPv6 address (`fd7a:115c:a1e0::/48`) or a private LAN ULA IPv6 address (`fc00::/7`):
 
-1. Enable dual-stack listening (or bind exclusively to your Tailscale IPv6 address) in `~/.multigravity/.env`:
+1. Enable dual-stack listening (or bind exclusively to your Tailscale IPv6 address) in `~/.agy/.env`:
    ```env
    MULTIGRAVITY_ENABLE_IPV6=1
    # Optional: bind exclusively to your Tailscale IPv6 interface:
    # MULTIGRAVITY_HOST=fd7a:115c:a1e0::xxxx
    ```
-2. Restart `mgy`;
+2. Restart `aggy`;
 3. In the mobile app's **Custom Server Address**, enter `http://[fd7a:115c:a1e0::xxxx]:58900` (or continue using Tailscale IPv4 `http://100.x.x.x:58900` / MagicDNS `http://your-host.tailxxxx.ts.net:58900`).
 
 ---
 
 ## 7. Mobile App Setup & Automatic Routing Priority
 
-1. If you haven't paired yet, pair your phone as usual by scanning the QR code printed by `mgy` (or `mgy pair`);
+1. If you haven't paired yet, pair your phone as usual by scanning the QR code printed by `aggy` (or `aggy pair`);
 2. Open **Settings → Network → Custom Server Address** in the mobile app;
 3. Enter your HTTPS direct URL and save, for example:
    ```text
@@ -269,15 +269,15 @@ MGY_FORCE_E2EE=1
 
 All external / proxied requests will require zero-knowledge E2EE (iOS and Android automatically detect `HTTP 426` and upgrade transparently, while local CLI and LAN direct connections remain unaffected).
 
-### 8.3 Using with `mgy service` Auto-Start Daemon
+### 8.3 Using with `aggy service` Auto-Start Daemon
 
-- If you put the settings in `~/.multigravity/.env`, simply restart the background service:
+- If you put the settings in `~/.agy/.env`, simply restart the background service:
   ```bash
-  mgy service restart
+  aggy service restart
   ```
 - You can also bake `-ipv6` directly into the service manifest on install:
   ```bash
-  mgy service install -ipv6
+  aggy service install -ipv6
   ```
 
 ---
@@ -312,7 +312,7 @@ All external / proxied requests will require zero-knowledge E2EE (iOS and Androi
 3. **Mobile app says public addresses do not allow cleartext HTTP?**
    - By design (iOS ATS and Android `LanCleartextSecurityInterceptor`), cleartext HTTP is forbidden on public addresses. Configure HTTPS via Option 1 or Option 2 and use `https://`.
 4. **Why can't `-tls-port` be the same as `-port` (e.g. both `58900`)?**
-   - Keeping a dedicated HTTPS port ensures local CLI tools (`mgy pair`, `mgy list`, `mgy clear`, `mgy service status`) and LAN Wi-Fi HTTP continue working seamlessly, while letting you expose only the HTTPS port in your router's IPv6 firewall.
+   - Keeping a dedicated HTTPS port ensures local CLI tools (`aggy pair`, `aggy list`, `aggy clear`, `aggy service status`) and LAN Wi-Fi HTTP continue working seamlessly, while letting you expose only the HTTPS port in your router's IPv6 firewall.
 5. **After enabling `-ipv6`, do IPv4 LAN and `127.0.0.1` still work?**
    - Yes. With `-host ""` or `-host ::`, Go binds a standard **IPv4/IPv6 dual-stack socket**, so `127.0.0.1`, `192.168.x.x`, and IPv6 clients all connect simultaneously.
 6. **How do I connect on an IPv4-only office Wi-Fi?**

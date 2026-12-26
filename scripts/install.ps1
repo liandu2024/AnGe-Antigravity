@@ -1,4 +1,4 @@
-﻿# Multigravity (mgy) Windows One-Line Installer (zh / en / ja)
+# AnGe-Gravity (aggy) Windows One-Line Installer (zh / en / ja)
 # Usage:
 #   irm https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/install.ps1 | iex
 #   $env:MGY_LANG="ja"; irm https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/install.ps1 | iex
@@ -74,9 +74,9 @@ if ($env:MGY_USE_MIRROR -match '^(?i)(1|true|yes)$') {
 
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host (Get-Msg `
-    "  📱 Multigravity (mgy) - Windows 一键安装与配置  " `
-    "  📱 Multigravity (mgy) - Windows Installer       " `
-    "  📱 Multigravity (mgy) - Windows インストーラー   ") -ForegroundColor Cyan
+    "  📱 AnGe-Gravity (aggy) - Windows 一键安装与配置 " `
+    "  📱 AnGe-Gravity (aggy) - Windows Installer      " `
+    "  📱 AnGe-Gravity (aggy) - Windows インストーラー  ") -ForegroundColor Cyan
 Write-Host "==================================================" -ForegroundColor Cyan
 
 # 2. 架构检测 (Windows 优先使用 amd64 预编译包，ARM64 系统通过内置仿真无缝运行)
@@ -91,9 +91,9 @@ Write-Host (Get-Msg `
     "🖥️  Detected architecture: $archDesc ($pkgArch)" `
     "🖥️  システムアーキテクチャを検出: $archDesc ($pkgArch)") -ForegroundColor Cyan
 
-# 3. 准备安装与配置目录 (收紧当前用户专属 ACL 权限)
+# 3. 准备安装与配置目录 (收紧当前用户专属 ACL 权限，100% 沿用 ~/.agy)
 $installDir = "$HOME\.local\bin"
-$confDir = "$HOME\.multigravity"
+$confDir = "$HOME\.agy"
 if (!(Test-Path $installDir)) { New-Item -ItemType Directory -Path $installDir -Force | Out-Null }
 if (!(Test-Path "$confDir\logs")) { New-Item -ItemType Directory -Path "$confDir\logs" -Force | Out-Null }
 try {
@@ -106,8 +106,8 @@ try {
 if (!(Test-Path "$confDir\.env")) {
     if ($uiLang -eq "zh") {
         $defaultEnv = @"
-# Multigravity 全局环境变量配置文件
-# 保存路径: ~/.multigravity/.env
+# AnGe-Gravity 全局环境变量配置文件
+# 保存路径: ~/.agy/.env
 
 # 网关监听端口 (默认 58900)
 MULTIGRAVITY_PORT=58900
@@ -473,41 +473,57 @@ foreach ($url in $urls) {
     }
 }
 
-$wasServiceRunning = $false
+$hasManagedService = $false
+if (Test-Path "$confDir\windows-user-service.json") {
+    $hasManagedService = $true
+}
 if ($downloadSuccess) {
     Write-Host (Get-Msg `
-        "📦 校验通过，正在定向提取 mgy.exe..." `
-        "📦 Verified. Extracting mgy.exe..." `
-        "📦 検証完了。mgy.exe を展開しています...") -ForegroundColor Green
+        "📦 校验通过，正在定向提取 aggy.exe..." `
+        "📦 Verified. Extracting aggy.exe..." `
+        "📦 検証完了。aggy.exe を展開しています...") -ForegroundColor Green
 
-    # 若已注册后台自启任务且正在运行，先暂停防止升级期间文件被占用或触发重启
-    try {
-        $mgyTask = Get-ScheduledTask -TaskName "MultigravityGateway" -ErrorAction SilentlyContinue
-        if ($mgyTask -and ($mgyTask.State -eq "Running")) {
-            $wasServiceRunning = $true
-            Stop-ScheduledTask -TaskName "MultigravityGateway" -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 300
-        }
-    } catch {}
+    # 若已注册本项目后台自启任务，先标记并在运行中时暂停防止升级期间文件占用锁（严格校验归属特征，绝不误触无关同名任务）
+    foreach ($tName in @("AgyGateway", "MultigravityGateway")) {
+        try {
+            $taskXmlRaw = & schtasks.exe /Query /TN $tName /XML 2>$null
+            if ($LASTEXITCODE -eq 0 -and $taskXmlRaw) {
+                $joinedXml = ($taskXmlRaw -join "`n")
+                if ($joinedXml -match "(?i)(AnGe-Gravity|Multigravity|-qr=false|\\\.agy|/\.agy|\\\.multigravity|/\.multigravity)") {
+                    $hasManagedService = $true
+                    $svcTask = Get-ScheduledTask -TaskName $tName -ErrorAction SilentlyContinue
+                    if ($svcTask -and ($svcTask.State -eq "Running")) {
+                        Stop-ScheduledTask -TaskName $tName -ErrorAction SilentlyContinue
+                        Start-Sleep -Milliseconds 300
+                    } else {
+                        & schtasks.exe /End /TN $tName *> $null
+                    }
+                }
+            }
+        } catch {}
+    }
 
-    # 停止旧版本 mgy 进程以防文件占用锁
-    Get-Process -Name mgy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    # 停止旧版本本网关进程以防文件占用锁（绝不终止官方 agy.exe）
+    Get-Process -Name aggy, mgy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 200
 
-    # HIGH-02: 仅定向提取单一 mgy.exe 条目，防止 Zip-Slip 路径穿越
+    # HIGH-02: 仅定向提取单一网关二进制条目（优先 aggy.exe，兼容 agy.exe / mgy.exe / gateway.exe），防止 Zip-Slip 路径穿越
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipFile)
     try {
-        $targetEntry = $archive.Entries | Where-Object { ($_.Name -ieq "agy.exe" -or $_.Name -ieq "mgy.exe") -and $_.FullName -notmatch "\.\." } | Select-Object -First 1
+        $targetEntry = $archive.Entries | Where-Object { ($_.Name -ieq "aggy.exe") -and $_.FullName -notmatch "\.\." } | Select-Object -First 1
+        if (-not $targetEntry) {
+            $targetEntry = $archive.Entries | Where-Object { ($_.Name -ieq "agy.exe" -or $_.Name -ieq "mgy.exe" -or $_.Name -ieq "gateway.exe") -and $_.FullName -notmatch "\.\." } | Select-Object -First 1
+        }
         if (-not $targetEntry) {
             throw (Get-Msg `
-                "归档中未找到合法的 mgy.exe" `
-                "Valid mgy.exe not found in archive" `
-                "アーカイブ内に有効な mgy.exe が見つかりませんでした")
+                "归档中未找到合法的 aggy.exe" `
+                "Valid aggy.exe not found in archive" `
+                "アーカイブ内に有効な aggy.exe が見つかりませんでした")
         }
-        $stagedExe = "$installDir\mgy.exe.tmp"
+        $stagedExe = "$installDir\aggy.exe.tmp"
         [System.IO.Compression.ZipFileExtensions]::ExtractToFile($targetEntry, $stagedExe, $true)
-        Move-Item -Path $stagedExe -Destination "$installDir\mgy.exe" -Force
+        Move-Item -Path $stagedExe -Destination "$installDir\aggy.exe" -Force
     } finally {
         $archive.Dispose()
     }
@@ -524,35 +540,58 @@ if ($downloadSuccess) {
     exit 1
 }
 
-# 6. 安装到 WindowsApps (Windows 默认已在 PATH 中的用户级目录，免重启即生效)
+# 6. 新安装只保留主程序。已有 WindowsApps 副本仍需同步，兼容旧终端的 PATH。
 $windowsApps = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
-if (Test-Path $windowsApps) {
-    try {
-        Copy-Item -Path "$installDir\mgy.exe" -Destination "$windowsApps\mgy.exe" -Force
-    } catch {}
+foreach ($legacyCopy in @("$installDir\mgy.exe", "$windowsApps\aggy.exe", "$windowsApps\mgy.exe")) {
+    if (Test-Path -LiteralPath $legacyCopy -PathType Leaf) {
+        try {
+            $item = Get-Item -LiteralPath $legacyCopy -Force
+            if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Copy-Item -LiteralPath "$installDir\aggy.exe" -Destination $legacyCopy -Force
+            }
+        } catch {
+            Write-Warning (Get-Msg "未能同步旧副本 $legacyCopy，当前主程序在 $installDir" "Could not refresh $legacyCopy. Use $installDir instead." "旧コピー $legacyCopy を更新できませんでした。$installDir を使用してください。")
+        }
+    }
 }
 
-# 若升级前后台自启服务正在运行，自动恢复启动新版
-if ($wasServiceRunning) {
+# 若检测到已安装本项目后台服务，通过新二进制自动迁移旧二进制路径（如 agy.exe / mgy.exe / gateway.exe）并重启生效
+if ($hasManagedService) {
     try {
-        Start-ScheduledTask -TaskName "MultigravityGateway" -ErrorAction SilentlyContinue
+        & "$installDir\aggy.exe" service restart *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host (Get-Msg `
+                "🔄 已自动迁移后台自启服务配置并重启切换至新版 aggy.exe" `
+                "🔄 Automatically migrated and restarted background service with new aggy.exe" `
+                "🔄 バックグラウンドサービス設定を更新し新しい aggy.exe で再起動しました") -ForegroundColor Green
+        } else {
+            Write-Host (Get-Msg `
+                "⚠️  检测到已提权的后台自启任务，请以管理员身份运行: aggy service restart" `
+                "⚠️  Elevated background task detected; run 'aggy service restart' as Administrator to apply the new binary." `
+                "⚠️  昇格された自動起動タスクを検出しました。管理者として 'aggy service restart' を実行してください。") -ForegroundColor Yellow
+        }
+    } catch {
         Write-Host (Get-Msg `
-            "🔄 已自动重启后台自启服务 (MultigravityGateway)" `
-            "🔄 Automatically restarted background service (MultigravityGateway)" `
-            "🔄 バックグラウンドサービス (MultigravityGateway) を自動再起動しました") -ForegroundColor Green
-    } catch {}
+            "⚠️  检测到已有后台服务，请执行 `aggy service restart` 完成新版切换" `
+            "⚠️  Existing background service detected; run 'aggy service restart' to finish switching." `
+            "⚠️  既存のバックグラウンドサービスがあります。'aggy service restart' を実行してください。") -ForegroundColor Yellow
+    }
 }
 
-# 7. 确保 ~/.local/bin 写入系统用户 PATH 环境变量
+# 7. 让新终端和当前会话都优先使用后台服务的主程序，避免命中旧副本。
 try {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($userPath -notlike "*$installDir*") {
-        [Environment]::SetEnvironmentVariable("Path", "$userPath;$installDir", "User")
+    $otherDirs = @($userPath -split ";" | Where-Object { $_ -and $_.Trim().TrimEnd('\') -ine $installDir })
+    $newPath = (@($installDir) + $otherDirs) -join ";"
+    if ($newPath -ne $userPath) {
+        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
     }
-} catch {}
+} catch {
+    Write-Warning (Get-Msg "无法写入用户 PATH，请从 $installDir 运行 aggy" "Could not update user PATH. Run aggy from $installDir." "ユーザー PATH を更新できませんでした。$installDir から aggy を実行してください。")
+}
 
 # 刷新当前会话的 PATH
-$env:PATH = "$installDir;$windowsApps;$env:PATH"
+$env:PATH = "$installDir;$env:PATH"
 
 # 8.5 首次安装交互式安全向导：局域网配对策略配置
 $envFile = "$confDir\.env"
@@ -660,8 +699,8 @@ if (-not $lanPrefConfigured -or ($env:FORCE_CONFIG -eq "1")) {
 }
 
 # 9. 验证与打印完成信息
-$installedVer = & "$installDir\mgy.exe" version 2>$null
-if (!$installedVer) { $installedVer = "Multigravity (mgy)" }
+$installedVer = & "$installDir\aggy.exe" version 2>$null
+if (!$installedVer) { $installedVer = "AnGe-Gravity (aggy)" }
 
 Write-Host ""
 Write-Host "==================================================" -ForegroundColor Cyan
@@ -671,9 +710,9 @@ Write-Host (Get-Msg `
     "🎉 インストールが完了しました！ $installedVer") -ForegroundColor Green
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host (Get-Msg `
-    "📍 二进制安装位置:   $installDir\mgy.exe" `
-    "📍 Binary path:      $installDir\mgy.exe" `
-    "📍 バイナリ配置先:   $installDir\mgy.exe")
+    "📍 二进制安装位置:   $installDir\aggy.exe" `
+    "📍 Binary path:      $installDir\aggy.exe" `
+    "📍 バイナリ配置先:   $installDir\aggy.exe")
 Write-Host (Get-Msg `
     "📁 全局配置与数据:   $confDir\" `
     "📁 Config & data:    $confDir\" `
@@ -684,14 +723,14 @@ Write-Host (Get-Msg `
     "📄 設定ファイル:     $confDir\.env")
 Write-Host ""
 Write-Host (Get-Msg "🚀 常用指令:" "🚀 Common commands:" "🚀 主なコマンド:") -ForegroundColor Yellow
-Write-Host (Get-Msg "   • 启动网关主服务:   mgy"                 "   • Start gateway server:     mgy"                 "   • ゲートウェイを起動:       mgy") -ForegroundColor White
-Write-Host (Get-Msg "   • 开机后台自动接管: mgy service install" "   • Auto-start on boot:       mgy service install" "   • 自動起動サービス登録:     mgy service install") -ForegroundColor White
-Write-Host (Get-Msg "   • 终端打印配对码:   mgy pair"            "   • Show pairing QR code:     mgy pair"            "   • ペアリング QR を表示:     mgy pair") -ForegroundColor White
-Write-Host (Get-Msg "   • 配置座舱报表:     mgy cockpit"    "   • Configure Cockpit sync:   mgy cockpit"    "   • Cockpit レポート設定:     mgy cockpit") -ForegroundColor White
-Write-Host (Get-Msg "   • 配置私网策略:     agy lan" "   • Configure private LAN:    agy lan" "   • プライベートLAN設定:      agy lan") -ForegroundColor White
-Write-Host (Get-Msg "   • 查看已连接设备:   mgy list"       "   • List paired devices:      mgy list"       "   • ペアリング済み端末一覧:   mgy list") -ForegroundColor White
-Write-Host (Get-Msg "   • 清空已配对设备:   mgy clear all"  "   • Revoke all devices:       mgy clear all"  "   • 全ペアリング端末を解除:   mgy clear all") -ForegroundColor White
-Write-Host (Get-Msg "   • 查看命令帮助:     mgy help"       "   • Show CLI help:            mgy help"       "   • コマンドヘルプを表示:     mgy help") -ForegroundColor White
+Write-Host (Get-Msg "   • 启动网关主服务:   aggy"                 "   • Start gateway server:     aggy"                 "   • ゲートウェイを起動:       aggy") -ForegroundColor White
+Write-Host (Get-Msg "   • 开机后台自动接管: aggy service install" "   • Auto-start on boot:       aggy service install" "   • 自動起動サービス登録:     aggy service install") -ForegroundColor White
+Write-Host (Get-Msg "   • 终端打印配对码:   aggy pair"            "   • Show pairing QR code:     aggy pair"            "   • ペアリング QR を表示:     aggy pair") -ForegroundColor White
+Write-Host (Get-Msg "   • 配置座舱报表:     aggy cockpit"    "   • Configure Cockpit sync:   aggy cockpit"    "   • Cockpit レポート設定:     aggy cockpit") -ForegroundColor White
+Write-Host (Get-Msg "   • 配置私网策略:     aggy lan" "   • Configure private LAN:    aggy lan" "   • プライベートLAN設定:      aggy lan") -ForegroundColor White
+Write-Host (Get-Msg "   • 查看已连接设备:   aggy list"       "   • List paired devices:      aggy list"       "   • ペアリング済み端末一覧:   aggy list") -ForegroundColor White
+Write-Host (Get-Msg "   • 清空已配对设备:   aggy clear all"  "   • Revoke all devices:       aggy clear all"  "   • 全ペアリング端末を解除:   aggy clear all") -ForegroundColor White
+Write-Host (Get-Msg "   • 查看命令帮助:     aggy help"       "   • Show CLI help:            aggy help"       "   • コマンドヘルプを表示:     aggy help") -ForegroundColor White
 Write-Host (Get-Msg `
     "   💡 非 C 盘项目: 先在桌面端 Antigravity 打开一次，或在 $confDir\.env 配置 ALLOWED_WORKSPACE_ROOTS=~;D:\Projects" `
     "   💡 Non-C: projects: Open once in desktop Antigravity, or set ALLOWED_WORKSPACE_ROOTS=~;D:\Projects in $confDir\.env" `

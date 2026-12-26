@@ -222,6 +222,21 @@ func TestMakeMetricFullQuotaWithoutResetTimeIsReady(t *testing.T) {
 	if mFuture == nil || mFuture.ResetFriendly != "2h 15m" || mFuture.ResetTime != future {
 		t.Errorf("expected explicit future resetTime to be preserved, got %+v", mFuture)
 	}
+
+	// Near-100% fractions (e.g. 0.99641347 -> 99.6%, 0.99910337 -> 99.9%) preserve 1-decimal RemainingPercent and future ResetTime / ResetFriendly.
+	near5h := 0.99641347
+	reset5h := time.Now().Add(4*time.Hour + 27*time.Minute + 30*time.Second).Format(time.RFC3339)
+	mNear5h := makeMetric(&near5h, reset5h)
+	if mNear5h == nil || mNear5h.RemainingPercent != 99.6 || mNear5h.ResetTime != reset5h || mNear5h.ResetFriendly != "4h 27m" {
+		t.Errorf("expected 99.6%% with preserved future resetTime '4h 27m', got %+v", mNear5h)
+	}
+
+	nearWeekly := 0.99910337
+	resetWeekly := time.Now().Add(6*24*time.Hour + 22*time.Hour + 40*time.Minute + 30*time.Second).Format(time.RFC3339)
+	mNearWeekly := makeMetric(&nearWeekly, resetWeekly)
+	if mNearWeekly == nil || mNearWeekly.RemainingPercent != 99.9 || mNearWeekly.ResetTime != resetWeekly || mNearWeekly.ResetFriendly != "6d 22h 40m" {
+		t.Errorf("expected 99.9%% with preserved future resetTime '6d 22h 40m', got %+v", mNearWeekly)
+	}
 }
 
 func TestEnsureCockpitAntigravityConfig_AlignsConfig(t *testing.T) {

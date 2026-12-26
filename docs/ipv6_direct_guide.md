@@ -1,10 +1,10 @@
-# Multigravity (`mgy`) IPv6 直连配置指南
+# AnGe-Antigravity (`aggy`) IPv6 直连配置指南
 
 > 🌐 **简体中文** | [English](ipv6_direct_guide_en.md)
 
 如果你所在的家庭宽带、校园网、公司内网或自建服务器具备 **IPv6** 或**反向代理（Nginx / Caddy / Traefik / Lucky）**，可以通过本指南为 AnGe-Antigravity 网关开启 **IPv4/IPv6 双栈监听**、**反向代理接入**以及可选的**免反代原生 HTTPS 端口**，在私网（LAN / Tailscale / WireGuard）与自建反代环境下获得低延迟、高带宽且零第三方公网中继依赖的稳定连接。
 
-> **适用版本**：网关 `mgy >= v1.3.0`（最早引入于 `v1.2.9-hotfix.1`，现已完整内置于正式版），**默认保持纯 IPv4 (`tcp4`) 关闭状态**，按需手动开启，对现有用户零影响。  
+> **适用版本**：网关 `aggy >= v1.3.0`（最早引入于 `v1.2.9-hotfix.1`，现已完整内置于正式版），**默认保持纯 IPv4 (`tcp4`) 关闭状态**，按需手动开启，对现有用户零影响。\
 > **手机端**：iOS / Android 无需额外配置即可直接使用 **DDNS + HTTPS** 方式直连。
 
 ---
@@ -26,20 +26,20 @@
 
 ## 1. 先升级网关
 
-在运行 `mgy` 的电脑终端执行：
+在运行 `aggy` 的电脑终端执行：
 
 ```bash
 # 升级到最新正式版（v1.3.0+，内置 IPv6 双栈与原生 TLS 支持）
-mgy update
+aggy update
 
 # 查看当前版本号
-mgy version
+aggy version
 ```
 
 验证新参数已就绪：
 
 ```bash
-mgy help | grep -E "ipv6|tls-"
+aggy help | grep -E "ipv6|tls-"
 ```
 
 看到 `-ipv6`、`-tls-cert`、`-tls-key`、`-tls-port` 即表示版本正确。
@@ -87,7 +87,7 @@ mgy help | grep -E "ipv6|tls-"
 
 ## 4. 方式一（推荐）：DDNS + 网关原生 HTTPS（免反代）
 
-这种方式无需部署任何反向代理。`mgy` 会在独立端口（默认 `58943`）启用原生 **TLS 1.2+**，同时保留原 `58900` HTTP 端口供本机 CLI（`mgy pair` / `list` / `clear`）与 Wi-Fi 局域网使用。
+这种方式无需部署任何反向代理。`aggy` 会在独立端口（默认 `58943`）启用原生 **TLS 1.2+**，同时保留原 `58900` HTTP 端口供本机 CLI（`aggy pair` / `list` / `clear`）与 Wi-Fi 局域网使用。
 
 ### 步骤 1：准备 DDNS（AAAA 记录）与 PEM 证书
 
@@ -96,15 +96,15 @@ mgy help | grep -E "ipv6|tls-"
   - 完整证书链：`fullchain.pem`（**注意用完整链，不要只用单张 `cert.pem`**）
   - 私钥：`privkey.pem`
 
-### 步骤 2：写入 `~/.multigravity/.env`
+### 步骤 2：写入 `~/.agy/.env`
 
-打开（或新建）配置文件 `~/.multigravity/.env`（Windows 位于 `%USERPROFILE%\.multigravity\.env`），添加：
+打开（或新建）配置文件 `~/.agy/.env`（Windows 位于 `%USERPROFILE%\.agy\.env`），添加：
 
 ```env
 # 开启 IPv4 / IPv6 双栈监听
 MULTIGRAVITY_ENABLE_IPV6=1
 
-# 启用独立原生 HTTPS 端口（支持 ACME 证书自动热重载，续期无需重启 mgy）
+# 启用独立原生 HTTPS 端口（支持 ACME 证书自动热重载，续期无需重启 aggy）
 MGY_TLS_CERT=/path/to/fullchain.pem
 MGY_TLS_KEY=/path/to/privkey.pem
 MGY_TLS_PORT=58943
@@ -116,12 +116,12 @@ DDNS_HOST=home.example.com
 也可以直接通过命令行参数临时体验：
 
 ```bash
-mgy -ipv6 -tls-cert /path/to/fullchain.pem -tls-key /path/to/privkey.pem -tls-port 58943 -ddns home.example.com
+aggy -ipv6 -tls-cert /path/to/fullchain.pem -tls-key /path/to/privkey.pem -tls-port 58943 -ddns home.example.com
 ```
 
 ### 步骤 3：重启网关并确认启动看板
 
-重启 `mgy` 后，终端看板中会出现两行提示：
+重启 `aggy` 后，终端看板中会出现两行提示：
 
 ```text
   ➜  双栈监听:   IPv4 / IPv6 双栈已开启 (:58900 | 支持 Tailscale/反代/DDNS 直连)
@@ -138,18 +138,18 @@ curl -6 -i https://home.example.com:58943/healthz
 
 返回 `HTTP/2 200`（或 `HTTP/1.1 200`）和 `{"status":"ok", ...}` 即说明公网 IPv6 HTTPS 直连已彻底打通。
 
-> **关于证书自动续期**：`mgy` 每 30 秒自动检查证书文件的修改时间与大小，当 `acme.sh` / `certbot` 续期覆盖证书后会自动热重载，**无需重启网关**；即便写入瞬间文件短暂不完整，也会安全保留旧证书不中断连接。
+> **关于证书自动续期**：`aggy` 每 30 秒自动检查证书文件的修改时间与大小，当 `acme.sh` / `certbot` 续期覆盖证书后会自动热重载，**无需重启网关**；即便写入瞬间文件短暂不完整，也会安全保留旧证书不中断连接。
 
 ---
 
 ## 5. 方式二：DDNS + 反向代理（Lucky / Caddy / Nginx）
 
-如果你已经在用 Lucky、Caddy 或 Nginx 做域名反代与自动签证书，直接把反代转发给 `mgy` 的 `58900` 端口即可。
+如果你已经在用 Lucky、Caddy 或 Nginx 做域名反代与自动签证书，直接把反代转发给 `aggy` 的 `58900` 端口即可。
 
 ### 步骤 1：决定是否开启双栈监听
 
-- **反代和 `mgy` 在同一台电脑上**：反代直接转发到 `http://127.0.0.1:58900` 即可，其实连 `MULTIGRAVITY_ENABLE_IPV6=1` 都不必开。
-- **反代在路由器 / NAS 等另一台设备上，需要通过 IPv6 访问电脑上的 `mgy`**：在电脑的 `~/.multigravity/.env` 中开启：
+- **反代和 `aggy` 在同一台电脑上**：反代直接转发到 `http://127.0.0.1:58900` 即可，其实连 `MULTIGRAVITY_ENABLE_IPV6=1` 都不必开。
+- **反代在路由器 / NAS 等另一台设备上，需要通过 IPv6 访问电脑上的 `aggy`**：在电脑的 `~/.agy/.env` 中开启：
   ```env
   MULTIGRAVITY_ENABLE_IPV6=1
   ```
@@ -219,20 +219,20 @@ server {
 
 如果你已经在使用 Tailscale，且希望通过 Tailscale IPv6（`fd7a:115c:a1e0::/48`）或局域网 ULA IPv6（`fc00::/7`）直连：
 
-1. 在电脑 `~/.multigravity/.env` 中开启双栈监听（或直接仅绑定 Tailscale IPv6）：
+1. 在电脑 `~/.agy/.env` 中开启双栈监听（或直接仅绑定 Tailscale IPv6）：
    ```env
    MULTIGRAVITY_ENABLE_IPV6=1
    # 如希望网关仅绑定在 Tailscale IPv6 接口上，也可直接指定：
    # MULTIGRAVITY_HOST=fd7a:115c:a1e0::xxxx
    ```
-2. 重启 `mgy`；
+2. 重启 `aggy`；
 3. 手机端在「自定义地址」填入 `http://[fd7a:115c:a1e0::xxxx]:58900`（需手机端支持 Tailscale IPv6 明文放行；也可继续使用 Tailscale IPv4 `http://100.x.x.x:58900` 或 MagicDNS `http://你的机器名.tailxxxx.ts.net:58900`）。
 
 ---
 
 ## 7. 手机端配置与自动路由优先级
 
-1. 如果尚未配对，先用手机扫描 `mgy` 启动时（或 `mgy pair`）生成的二维码完成配对；
+1. 如果尚未配对，先用手机扫描 `aggy` 启动时（或 `aggy pair`）生成的二维码完成配对；
 2. 打开手机端 **设置 → 网络连接 → 自定义地址**；
 3. 填入你的直连地址并保存，例如：
    ```text
@@ -272,15 +272,15 @@ MGY_FORCE_E2EE=1
 
 开启后，所有经由反代或公网来源的请求都必须走端到端加密通道（iOS / Android 会自动识别 `HTTP 426` 并无缝切换 E2EE，本机 CLI 与局域网直连不受影响）。
 
-### 8.3 配合 `mgy service` 开机后台自启
+### 8.3 配合 `aggy service` 开机后台自启
 
-- 如果参数都写在 `~/.multigravity/.env` 中，只需执行一次重启即可生效：
+- 如果参数都写在 `~/.agy/.env` 中，只需执行一次重启即可生效：
   ```bash
-  mgy service restart
+  aggy service restart
   ```
 - 如果希望把 `-ipv6` 直接写进后台服务启动参数，可在安装服务时带上 `-ipv6`：
   ```bash
-  mgy service install -ipv6
+  aggy service install -ipv6
   ```
 
 ---
@@ -315,7 +315,7 @@ MGY_FORCE_E2EE=1
 3. **手机提示「公网地址不支持明文 HTTP」？**
    - 手机端出于安全策略（iOS ATS / Android 拦截器）禁止公网明文 HTTP，请配置域名证书或反代并使用 `https://` 地址。
 4. **为什么不能把 `-tls-port` 设成和 `-port` 一样（例如都用 `58900`）？**
-   - 保持独立 HTTPS 端口可以让本机 `mgy pair` / `mgy list` / `mgy clear`、`mgy service status` 健康检查以及 Wi-Fi 局域网 HTTP 零干扰正常运行，同时方便你在路由器防火墙里只暴露 HTTPS 端口、把 HTTP 端口留在内网。
+   - 保持独立 HTTPS 端口可以让本机 `aggy pair` / `aggy list` / `aggy clear`、`aggy service status` 健康检查以及 Wi-Fi 局域网 HTTP 零干扰正常运行，同时方便你在路由器防火墙里只暴露 HTTPS 端口、把 HTTP 端口留在内网。
 5. **开启 `-ipv6` 后，原有的 IPv4 局域网和 `127.0.0.1` 还能连吗？**
    - 可以。未指定具体 IPv6 地址（`-host ""` 或 `-host ::`）时，Go 网关绑定的是标准 **IPv4/IPv6 双栈套接字**，`127.0.0.1`、`192.168.x.x` 与 IPv6 会同时正常工作。
 6. **在没有 IPv6 的公司 Wi-Fi 下如何访问？**

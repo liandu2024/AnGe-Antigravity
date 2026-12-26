@@ -169,6 +169,30 @@ func recordUserSubmitTime(cascadeID string, at time.Time) {
 	pruneTaskTimingRecordsLocked(ts)
 }
 
+// recordCascadeActivityWithoutUserInput refreshes running/liveness tracking for preserved-draft tool
+// operations (such as /compact with X-Mgy-Preserve-Draft: 1) WITHOUT advancing lastUserSubmitAt so
+// subsequent GET /gateway/drafts calls never mistake the tool command for a draft-sending user turn.
+func recordCascadeActivityWithoutUserInput(cascadeID string, at time.Time) {
+	id := strings.TrimSpace(cascadeID)
+	if id == "" || at.IsZero() {
+		return
+	}
+	ts := at.UTC()
+	taskTimingMu.Lock()
+	defer taskTimingMu.Unlock()
+
+	rec := taskTimingRecords[id]
+	if rec == nil {
+		rec = &taskTimingRecord{}
+		taskTimingRecords[id] = rec
+	}
+	rec.wasRunning = true
+	rec.completedAt = time.Time{}
+	rec.seenUnreadCompletedAt = time.Time{}
+	rec.lastSeenAt = ts
+	pruneTaskTimingRecordsLocked(ts)
+}
+
 func resetTaskTimingStore() {
 	taskTimingMu.Lock()
 	taskTimingRecords = make(map[string]*taskTimingRecord)

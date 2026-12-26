@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"antigravity-mobile/internal/cockpit"
 )
 
 var (
@@ -110,6 +112,17 @@ type CascadeMessagesMetaResponse struct {
 	LastModifiedTime        string            `json:"lastModifiedTime,omitempty"`
 }
 
+// A trajectory response combines several independent RPCs. Discard the entire
+// snapshot if the account or upstream changed while any of them was running.
+type trajectoryGeneration struct {
+	account  uint64
+	upstream uint64
+}
+
+func (p *Proxy) trajectoryGeneration() trajectoryGeneration {
+	return trajectoryGeneration{account: cockpit.CurrentAccountEpoch(), upstream: p.upstreamEpoch.Load()}
+}
+
 func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 	cascadeID := r.URL.Query().Get("cascadeId")
 	if cascadeID == "" {
@@ -148,7 +161,12 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 		slog.Info("[Proxy] CascadeMessages", "cascadeId", cascadeID, "limit", limit, "offset", offset, "fromOffset", fromOffset)
 	}
 
-	port, token, _ := p.ensureActiveUpstream(r.Context())
+	if port, _, _ := p.ensureActiveUpstream(r.Context()); port == 0 {
+		p.writeUpstreamUnavailable(w)
+		return
+	}
+	generation := p.trajectoryGeneration()
+	port, token := p.ActiveUpstream()
 	if port == 0 {
 		p.writeUpstreamUnavailable(w)
 		return
@@ -257,18 +275,7 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		sum := sha256.Sum256(respBytes)
-		etag := fmt.Sprintf(`"mgy-%x"`, sum[:12])
-		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", "private, no-cache")
-		if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Length", strconv.Itoa(len(respBytes)))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(respBytes)
+		p.writeCascadeMessagesSnapshot(w, r, generation, respBytes)
 		return
 	}
 
@@ -374,7 +381,18 @@ func (p *Proxy) handleCascadeMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	p.writeCascadeMessagesSnapshot(w, r, generation, respBytes)
+}
+
+func (p *Proxy) writeCascadeMessagesSnapshot(w http.ResponseWriter, r *http.Request, generation trajectoryGeneration, respBytes []byte) {
 	sum := sha256.Sum256(respBytes)
+	if generation != p.trajectoryGeneration() {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"account or upstream changed","retryable":true}`))
+		return
+	}
 	etag := fmt.Sprintf(`"mgy-%x"`, sum[:12])
 
 	w.Header().Set("ETag", etag)

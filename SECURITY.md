@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are shipped on the latest minor release line of **AnGe-Antigravity** (`agy` gateway and Web/PWA client):
+Security fixes are shipped on the latest minor release line of **AnGe-Antigravity** (`aggy` gateway and Web/PWA client):
 
 | Version | Supported |
 | :--- | :---: |
@@ -18,7 +18,7 @@ Instead, report vulnerabilities privately through GitHub Private Vulnerability R
 - https://github.com/liandu2024/AnGe-Antigravity/security/advisories/new
 
 Please include:
-- Affected component (`gateway/agy`, `web`, `android`, or `ios`) and version/commit
+- Affected component (`gateway/aggy`, `web`, `android`, or `ios`) and version/commit
 - Steps to reproduce or proof of concept
 - Potential security impact
 

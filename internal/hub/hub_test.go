@@ -687,7 +687,7 @@ func TestPhase2AttachmentLazyReplication(t *testing.T) {
 		t.Fatalf("NewHub: %v", err)
 	}
 	defer h.Stop()
-	h.indexCascade("cid-remote-att", "m1")
+	seedCreatedCascade(t, h, "cid-remote-att", "m1")
 	handler := h.WrapHandler(localMux)
 
 	// 1. Mobile uploads file (with CJK filename) to Hub before targeting M1
@@ -807,7 +807,7 @@ func TestPhase2CrossNodeFilesSearchTasksAndPermissions(t *testing.T) {
 		t.Fatalf("NewHub: %v", err)
 	}
 	defer h.Stop()
-	h.indexCascade("aaaaaaaa-1111-2222-3333-444444444444", "m1")
+	seedCreatedCascade(t, h, "aaaaaaaa-1111-2222-3333-444444444444", "m1")
 	handler := h.WrapHandler(localMux)
 
 	// 1. File reading via brain/<cascadeId>
@@ -1329,9 +1329,9 @@ func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
 		t.Fatalf("NewHub: %v", err)
 	}
 	defer h.Stop()
-	h.indexCascade("parent-m1", "m1")
-	h.indexCascade("side-m1", "m1")
-	h.indexCascade("parent-local", LocalNodeID)
+	seedCreatedCascade(t, h, "parent-m1", "m1")
+	seedCreatedCascade(t, h, "side-m1", "m1")
+	seedCreatedCascade(t, h, "parent-local", LocalNodeID)
 	handler := h.WrapHandler(localMux)
 
 	// 1. Upload attachment to Hub inbox, then send /gateway/btw/reply to remote side-m1 -> must replicate!
@@ -1689,7 +1689,7 @@ func TestHubForwardSendUserCascadeMessageUsesStreamClient(t *testing.T) {
 	}
 	defer h.Stop()
 	h.rpcClient.Timeout = 30 * time.Millisecond
-	h.indexCascade("cid-remote-slow-video", "m1")
+	seedCreatedCascade(t, h, "cid-remote-slow-video", "m1")
 
 	handler := h.WrapHandler(http.NewServeMux())
 	req := httptest.NewRequest(

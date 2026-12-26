@@ -29,6 +29,8 @@ const (
 	autoSwitchConfigFilename = "auto_switch_config.json"
 	autoSwitchStateFilename  = "auto_switch_state.json"
 	autoSwitchFloatEps       = 1e-6
+	autoSwitchMaxQuotaAge    = 30 * time.Minute
+	autoSwitchMaxFutureSkew  = 5 * time.Minute
 )
 
 // AutoSwitchConfig stores user-configured threshold auto-switching preferences (default disabled).
@@ -74,12 +76,13 @@ type AutoSwitchResponse struct {
 	CockpitInstalled bool             `json:"cockpit_installed"`
 }
 
-// AutoSwitchRuntime injects side-effect dependencies (switching, busy check, push notification).
+// AutoSwitchRuntime injects side-effect dependencies (switching, single-account refresh, busy check, push notification).
 type AutoSwitchRuntime struct {
-	IsBusy        func() bool
-	SwitchAccount func(accountID string) error
-	Notify        func(QuotaAlert)
-	Now           func() time.Time
+	IsBusy         func() bool
+	SwitchAccount  func(accountID string) error
+	RefreshAccount func(accountID string) (*AccountQuota, error)
+	Notify         func(QuotaAlert)
+	Now            func() time.Time
 }
 
 type autoSwitchStore struct {
@@ -92,6 +95,7 @@ type autoSwitchStore struct {
 	debounceKey   string
 	debounceSince time.Time
 	switching     bool
+	cfgGen        uint64
 }
 
 var defaultAutoSwitch = &autoSwitchStore{}
@@ -213,7 +217,7 @@ func (s *autoSwitchStore) saveConfigLocked() error {
 	if err != nil {
 		return err
 	}
-	_ = os.MkdirAll(filepath.Dir(s.cfgPath), 0700)
+	_ = os.MkdirAll(filepath.Dir(s.cfgPath), 0o700)
 	return writeFileAtomic0600(s.cfgPath, append(b, '\n'))
 }
 
@@ -225,7 +229,7 @@ func (s *autoSwitchStore) saveStateLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(s.statePath), 0700)
+	_ = os.MkdirAll(filepath.Dir(s.statePath), 0o700)
 	_ = writeFileAtomic0600(s.statePath, append(b, '\n'))
 }
 
@@ -238,6 +242,7 @@ func ResetAutoSwitchForTest() {
 	defaultAutoSwitch.debounceKey = ""
 	defaultAutoSwitch.debounceSince = time.Time{}
 	defaultAutoSwitch.switching = false
+	defaultAutoSwitch.cfgGen++
 	defaultAutoSwitch.mu.Unlock()
 }
 
@@ -286,6 +291,7 @@ func UpdateAutoSwitchConfig(patch AutoSwitchConfigPatch) (AutoSwitchResponse, er
 	}
 	cfg = normalizeAutoSwitchConfig(cfg)
 	defaultAutoSwitch.cfg = cfg
+	defaultAutoSwitch.cfgGen++
 
 	// Reset debounce when rule changes.
 	defaultAutoSwitch.debounceKey = ""
@@ -342,47 +348,216 @@ func autoSwitchBucketDisplayTitle(bucketKey string) string {
 	}
 }
 
+// isMeasuredAutoSwitchMetric reports whether m carries a real, non-stale measured quota value
+// (excluding nil metrics, synthetic 100% "就绪" placeholders, and stale disk-cache fallbacks).
+func isMeasuredAutoSwitchMetric(m *QuotaMetric) bool {
+	if m == nil || m.IsPlaceholder || m.IsCachedFallback || m.IsStale {
+		return false
+	}
+	if m.RemainingPercent != m.RemainingPercent || m.RemainingFraction != m.RemainingFraction {
+		return false
+	}
+	// Guard against JSON round-tripped synthetic placeholderReadyMetric() where json:"-" omitted IsPlaceholder.
+	if strings.TrimSpace(m.ResetTime) == "" && strings.TrimSpace(m.ResetFriendly) == "就绪" && m.RemainingPercent >= 99.9 {
+		return false
+	}
+	return true
+}
+
+func autoSwitchFreshnessLimit() time.Duration {
+	if interval := GetAutoRefreshInterval(autoSwitchMaxQuotaAge); interval > autoSwitchMaxQuotaAge && interval <= 2*time.Hour {
+		return interval
+	}
+	return autoSwitchMaxQuotaAge
+}
+
+func isAutoSwitchUpdatedAtFresh(updatedAtRaw int64, now time.Time) bool {
+	updatedAt := parseCacheUpdatedAt(updatedAtRaw)
+	if updatedAt.IsZero() {
+		return false
+	}
+	age := now.Sub(updatedAt)
+	return age <= autoSwitchFreshnessLimit() && age >= -autoSwitchMaxFutureSkew
+}
+
+func isAutoSwitchResetTimeFresh(resetRaw string, now time.Time) bool {
+	resetAt, ok := parseQuotaResetTime(resetRaw)
+	if !ok {
+		return false
+	}
+	return resetAt.After(now)
+}
+
+func isCurrentAutoSwitchDecisionStale(cur *AccountQuota, metric *QuotaMetric, now time.Time) bool {
+	if cur == nil || metric == nil {
+		return true
+	}
+	resetStr := strings.TrimSpace(metric.ResetTime)
+	if resetStr != "" && !isAutoSwitchResetTimeFresh(resetStr, now) {
+		return true
+	}
+	if cur.UpdatedAt > 0 && !isAutoSwitchUpdatedAtFresh(cur.UpdatedAt, now) {
+		return true
+	}
+	if cur.UpdatedAt <= 0 && resetStr == "" {
+		return true
+	}
+	return false
+}
+
+func sameAccountIdentity(expected, got *AccountQuota) bool {
+	if expected == nil || got == nil {
+		return false
+	}
+	expID := strings.TrimSpace(expected.ID)
+	gotID := strings.TrimSpace(got.ID)
+	expEmail := strings.TrimSpace(expected.Email)
+	gotEmail := strings.TrimSpace(got.Email)
+	if expID != "" && gotID != "" && expID == gotID {
+		return true
+	}
+	if expEmail != "" && gotEmail != "" && strings.EqualFold(expEmail, gotEmail) {
+		return true
+	}
+	return false
+}
+
+func accountRefreshLookupKey(acc *AccountQuota) string {
+	if acc == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(acc.ID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(acc.Email)
+}
+
+// isEligibleAutoSwitchCandidate validates that a backup account is neither disabled nor forbidden
+// and possesses a fresh, active-cycle measured quota reading on targetBucket at time.Now().
+func isEligibleAutoSwitchCandidate(acc *AccountQuota, targetBucket string) (*QuotaMetric, bool) {
+	return isEligibleAutoSwitchCandidateAt(acc, targetBucket, time.Now())
+}
+
+// isEligibleAutoSwitchCandidateAt validates candidate flags, UpdatedAt freshness, and active targetBucket ResetTime at now.
+func isEligibleAutoSwitchCandidateAt(acc *AccountQuota, targetBucket string, now time.Time) (*QuotaMetric, bool) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if acc == nil || acc.Disabled || acc.IsForbidden {
+		return nil, false
+	}
+	if !isAutoSwitchUpdatedAtFresh(acc.UpdatedAt, now) {
+		return nil, false
+	}
+	m := quotaMetricForBucketKey(acc, targetBucket)
+	if !isMeasuredAutoSwitchMetric(m) {
+		return nil, false
+	}
+	if !isAutoSwitchResetTimeFresh(m.ResetTime, now) {
+		return nil, false
+	}
+	return m, true
+}
+
 func selectAutoSwitchCandidate(resp *CockpitQuotaResponse, cfg AutoSwitchConfig, curRemPct float64) (*AccountQuota, float64) {
+	return selectAutoSwitchCandidateAt(resp, cfg, curRemPct, time.Now(), nil)
+}
+
+func selectAutoSwitchCandidateAt(
+	resp *CockpitQuotaResponse,
+	cfg AutoSwitchConfig,
+	curRemPct float64,
+	now time.Time,
+	refreshFn func(accountID string) (*AccountQuota, error),
+) (*AccountQuota, float64) {
 	if resp == nil || resp.CurrentAccount == nil {
 		return nil, 0
 	}
-	cur := resp.CurrentAccount
+	if now.IsZero() {
+		now = time.Now()
+	}
+	cur := cloneAccountQuota(*resp.CurrentAccount)
 	minRequired := cfg.ThresholdPercent + 10.0
 	if curRemPct+10.0 > minRequired {
 		minRequired = curRemPct + 10.0
 	}
 
+	var allowSet map[string]bool
+	if len(cfg.Candidates) > 0 {
+		allowSet = make(map[string]bool, len(cfg.Candidates))
+		for _, want := range cfg.Candidates {
+			k := strings.ToLower(strings.TrimSpace(want))
+			if k != "" {
+				allowSet[k] = true
+			}
+		}
+	}
+
 	byKey := make(map[string]*AccountQuota, len(resp.Accounts)*2)
 	eligible := make([]AccountQuota, 0, len(resp.Accounts))
 	for i := range resp.Accounts {
-		acc := resp.Accounts[i]
+		acc := cloneAccountQuota(resp.Accounts[i])
 		if acc.IsCurrent || acc.ID == cur.ID || (cur.Email != "" && strings.EqualFold(acc.Email, cur.Email)) {
 			continue
 		}
-		m := quotaMetricForBucketKey(&acc, cfg.TargetBucket)
-		if m == nil {
+		if acc.Disabled || acc.IsForbidden {
+			continue
+		}
+		if allowSet != nil {
+			idKey := strings.ToLower(strings.TrimSpace(acc.ID))
+			emailKey := strings.ToLower(strings.TrimSpace(acc.Email))
+			if !allowSet[idKey] && (emailKey == "" || !allowSet[emailKey]) {
+				continue
+			}
+		}
+
+		m, ok := isEligibleAutoSwitchCandidateAt(&acc, cfg.TargetBucket, now)
+		if !ok && refreshFn != nil {
+			if key := accountRefreshLookupKey(&acc); key != "" {
+				if refreshed, rErr := refreshFn(key); rErr == nil && refreshed != nil && sameAccountIdentity(&acc, refreshed) {
+					acc = cloneAccountQuota(*refreshed)
+					m, ok = isEligibleAutoSwitchCandidateAt(&acc, cfg.TargetBucket, now)
+				}
+			}
+		}
+		if !ok || m == nil {
 			continue
 		}
 		if m.RemainingPercent+autoSwitchFloatEps < minRequired {
 			continue
 		}
-		eligible = append(eligible, acc)
-		accCopy := acc
-		byKey[strings.ToLower(strings.TrimSpace(acc.ID))] = &accCopy
-		if acc.Email != "" {
-			byKey[strings.ToLower(strings.TrimSpace(acc.Email))] = &accCopy
+
+		accCopy := cloneAccountQuota(acc)
+		eligible = append(eligible, accCopy)
+		storedCopy := cloneAccountQuota(acc)
+		if idKey := strings.ToLower(strings.TrimSpace(acc.ID)); idKey != "" {
+			byKey[idKey] = &storedCopy
+		}
+		if emailKey := strings.ToLower(strings.TrimSpace(acc.Email)); emailKey != "" {
+			byKey[emailKey] = &storedCopy
 		}
 	}
 	if len(eligible) == 0 {
 		return nil, 0
 	}
 
-	// Filter to explicit candidates when user configured a non-empty list.
+	// Filter to explicit candidates when user configured a non-empty list, preserving candidate list order.
 	var pool []AccountQuota
 	if len(cfg.Candidates) > 0 {
+		seenChosen := make(map[string]bool, len(eligible))
 		for _, want := range cfg.Candidates {
 			if matched, ok := byKey[strings.ToLower(strings.TrimSpace(want))]; ok && matched != nil {
-				pool = append(pool, *matched)
+				dedupID := strings.ToLower(strings.TrimSpace(matched.ID))
+				if dedupID == "" {
+					dedupID = strings.ToLower(strings.TrimSpace(matched.Email))
+				}
+				if dedupID != "" && seenChosen[dedupID] {
+					continue
+				}
+				if dedupID != "" {
+					seenChosen[dedupID] = true
+				}
+				pool = append(pool, cloneAccountQuota(*matched))
 			}
 		}
 		if len(pool) == 0 {
@@ -393,7 +568,7 @@ func selectAutoSwitchCandidate(resp *CockpitQuotaResponse, cfg AutoSwitchConfig,
 	}
 
 	if cfg.Strategy == AutoSwitchStrategyCandidateOrder && len(cfg.Candidates) > 0 {
-		chosen := pool[0]
+		chosen := cloneAccountQuota(pool[0])
 		m := quotaMetricForBucketKey(&chosen, cfg.TargetBucket)
 		return &chosen, m.RemainingPercent
 	}
@@ -407,7 +582,7 @@ func selectAutoSwitchCandidate(resp *CockpitQuotaResponse, cfg AutoSwitchConfig,
 		}
 		return accountTierSortRank(pool[i]) < accountTierSortRank(pool[j])
 	})
-	chosen := pool[0]
+	chosen := cloneAccountQuota(pool[0])
 	return &chosen, quotaMetricForBucketKey(&chosen, cfg.TargetBucket).RemainingPercent
 }
 
@@ -444,6 +619,29 @@ func buildAutoSwitchAlert(lang, bucketKey, fromEmail, toEmail string, toRemPct f
 	}
 }
 
+func commitWatchingState(gen uint64, nowMs int64, state, reason string, clearDebounce bool) (AutoSwitchStatus, bool) {
+	defaultAutoSwitch.mu.Lock()
+	defer defaultAutoSwitch.mu.Unlock()
+	defaultAutoSwitch.ensureLoadedLocked()
+	if !defaultAutoSwitch.cfg.Enabled {
+		defaultAutoSwitch.status.State = "disabled"
+		defaultAutoSwitch.status.Reason = ""
+		return defaultAutoSwitch.status, false
+	}
+	if defaultAutoSwitch.switching || defaultAutoSwitch.cfgGen != gen {
+		return defaultAutoSwitch.status, false
+	}
+	defaultAutoSwitch.status.LastCheckAt = nowMs
+	defaultAutoSwitch.status.State = state
+	defaultAutoSwitch.status.Reason = reason
+	if clearDebounce {
+		defaultAutoSwitch.debounceKey = ""
+		defaultAutoSwitch.debounceSince = time.Time{}
+	}
+	defaultAutoSwitch.saveStateLocked()
+	return defaultAutoSwitch.status, true
+}
+
 // EvaluateAutoSwitch runs one safe evaluation tick against a fresh CockpitQuotaResponse.
 func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwitchRuntime) AutoSwitchStatus {
 	nowFn := rt.Now
@@ -453,9 +651,15 @@ func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwi
 	now := nowFn()
 	nowMs := now.UnixMilli()
 
+	refreshFn := rt.RefreshAccount
+	if refreshFn == nil {
+		refreshFn = RefreshSingleAccountQuota
+	}
+
 	defaultAutoSwitch.mu.Lock()
 	defaultAutoSwitch.ensureLoadedLocked()
 	cfg := defaultAutoSwitch.cfg
+	evalGen := defaultAutoSwitch.cfgGen
 
 	if !cfg.Enabled {
 		defaultAutoSwitch.status.State = "disabled"
@@ -469,56 +673,81 @@ func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwi
 		defaultAutoSwitch.mu.Unlock()
 		return st
 	}
-
 	defaultAutoSwitch.status.LastCheckAt = nowMs
+	defaultAutoSwitch.mu.Unlock()
 
-	if resp == nil || resp.CurrentAccount == nil || !resp.CockpitInstalled {
-		defaultAutoSwitch.status.State = "watching"
-		defaultAutoSwitch.status.Reason = "cockpit_or_snapshot_unavailable"
-		defaultAutoSwitch.debounceKey = ""
-		defaultAutoSwitch.debounceSince = time.Time{}
-		defaultAutoSwitch.saveStateLocked()
-		st := defaultAutoSwitch.status
-		defaultAutoSwitch.mu.Unlock()
+	snap := cloneQuotaResponse(resp)
+	if snap == nil || snap.CurrentAccount == nil || !snap.CockpitInstalled {
+		st, _ := commitWatchingState(evalGen, nowMs, "watching", "cockpit_or_snapshot_unavailable", true)
 		return st
 	}
 
-	cur := resp.CurrentAccount
+	cur := cloneAccountQuota(*snap.CurrentAccount)
 	if strings.TrimSpace(liveEmail) != "" && cur.Email != "" && !strings.EqualFold(strings.TrimSpace(liveEmail), strings.TrimSpace(cur.Email)) {
-		defaultAutoSwitch.status.State = "watching"
-		defaultAutoSwitch.status.Reason = "active_email_mismatch"
-		defaultAutoSwitch.debounceKey = ""
-		defaultAutoSwitch.debounceSince = time.Time{}
-		defaultAutoSwitch.saveStateLocked()
-		st := defaultAutoSwitch.status
-		defaultAutoSwitch.mu.Unlock()
+		st, _ := commitWatchingState(evalGen, nowMs, "watching", "active_email_mismatch", true)
 		return st
 	}
 
-	metric := quotaMetricForBucketKey(cur, cfg.TargetBucket)
-	if metric == nil || metric.IsPlaceholder || metric.IsCachedFallback {
-		defaultAutoSwitch.status.State = "watching"
-		defaultAutoSwitch.status.Reason = "target_bucket_missing"
-		defaultAutoSwitch.debounceKey = ""
-		defaultAutoSwitch.debounceSince = time.Time{}
-		defaultAutoSwitch.saveStateLocked()
-		st := defaultAutoSwitch.status
-		defaultAutoSwitch.mu.Unlock()
+	metric := quotaMetricForBucketKey(&cur, cfg.TargetBucket)
+	if !isMeasuredAutoSwitchMetric(metric) {
+		st, _ := commitWatchingState(evalGen, nowMs, "watching", "target_bucket_missing", true)
 		return st
 	}
 
 	if metric.RemainingPercent-autoSwitchFloatEps > cfg.ThresholdPercent {
-		defaultAutoSwitch.debounceKey = ""
-		defaultAutoSwitch.debounceSince = time.Time{}
-		defaultAutoSwitch.status.State = "watching"
+		st, _ := commitWatchingState(evalGen, nowMs, "watching", "", true)
+		return st
+	}
+
+	// Verify current-account freshness before triggering debounce or switching on stale/already-reset readings.
+	if isCurrentAutoSwitchDecisionStale(&cur, metric, now) {
+		confirmedFresh := false
+		if refreshFn != nil {
+			if curKey := accountRefreshLookupKey(&cur); curKey != "" {
+				if refreshedCur, rErr := refreshFn(curKey); rErr == nil && refreshedCur != nil && sameAccountIdentity(&cur, refreshedCur) {
+					candCur := cloneAccountQuota(*refreshedCur)
+					if strings.TrimSpace(liveEmail) == "" || candCur.Email == "" || strings.EqualFold(strings.TrimSpace(liveEmail), strings.TrimSpace(candCur.Email)) {
+						candMetric := quotaMetricForBucketKey(&candCur, cfg.TargetBucket)
+						if isMeasuredAutoSwitchMetric(candMetric) &&
+							isAutoSwitchUpdatedAtFresh(candCur.UpdatedAt, now) &&
+							isAutoSwitchResetTimeFresh(candMetric.ResetTime, now) {
+							cur = candCur
+							cur.IsCurrent = true
+							snap.CurrentAccount = &cur
+							metric = candMetric
+							confirmedFresh = true
+						}
+					}
+				}
+			}
+		}
+		if !confirmedFresh {
+			st, _ := commitWatchingState(evalGen, nowMs, "watching", "current_quota_stale", true)
+			return st
+		}
+		if metric.RemainingPercent-autoSwitchFloatEps > cfg.ThresholdPercent {
+			st, _ := commitWatchingState(evalGen, nowMs, "watching", "", true)
+			return st
+		}
+	}
+
+	// Cooldown & debounce check under store lock (no external I/O or callbacks inside lock).
+	defaultAutoSwitch.mu.Lock()
+	defaultAutoSwitch.ensureLoadedLocked()
+	if !defaultAutoSwitch.cfg.Enabled {
+		defaultAutoSwitch.status.State = "disabled"
 		defaultAutoSwitch.status.Reason = ""
-		defaultAutoSwitch.saveStateLocked()
 		st := defaultAutoSwitch.status
 		defaultAutoSwitch.mu.Unlock()
 		return st
 	}
+	if defaultAutoSwitch.switching || defaultAutoSwitch.cfgGen != evalGen {
+		st := defaultAutoSwitch.status
+		defaultAutoSwitch.mu.Unlock()
+		return st
+	}
+	defaultAutoSwitch.status.LastCheckAt = nowMs
 
-	// Cooldown guard
 	if defaultAutoSwitch.status.LastSwitchAt > 0 && now.Sub(time.UnixMilli(defaultAutoSwitch.status.LastSwitchAt)) < time.Duration(cfg.CooldownSec)*time.Second {
 		defaultAutoSwitch.status.State = "cooldown"
 		defaultAutoSwitch.status.Reason = "cooldown_active"
@@ -528,8 +757,11 @@ func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwi
 		return st
 	}
 
-	// Debounce guard
-	dbKey := strings.ToLower(cur.Email) + "|" + cfg.TargetBucket
+	dbIdentity := strings.ToLower(strings.TrimSpace(cur.Email))
+	if dbIdentity == "" {
+		dbIdentity = strings.ToLower(strings.TrimSpace(cur.ID))
+	}
+	dbKey := dbIdentity + "|" + cfg.TargetBucket
 	if defaultAutoSwitch.debounceKey != dbKey || defaultAutoSwitch.debounceSince.IsZero() {
 		defaultAutoSwitch.debounceKey = dbKey
 		defaultAutoSwitch.debounceSince = now
@@ -549,24 +781,18 @@ func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwi
 		defaultAutoSwitch.mu.Unlock()
 		return st
 	}
+	defaultAutoSwitch.mu.Unlock()
 
-	// Idle-safe guard: never interrupt an in-flight generation.
+	// Idle-safe guard (invoked outside lock): never interrupt an in-flight generation.
 	if cfg.WaitUntilIdle && rt.IsBusy != nil && rt.IsBusy() {
-		defaultAutoSwitch.status.State = "waiting_idle"
-		defaultAutoSwitch.status.Reason = "generation_in_progress"
-		defaultAutoSwitch.saveStateLocked()
-		st := defaultAutoSwitch.status
-		defaultAutoSwitch.mu.Unlock()
+		st, _ := commitWatchingState(evalGen, nowMs, "waiting_idle", "generation_in_progress", false)
 		return st
 	}
 
-	target, targetRem := selectAutoSwitchCandidate(resp, cfg, metric.RemainingPercent)
+	// Select and verify/refresh candidate outside store lock.
+	target, targetRem := selectAutoSwitchCandidateAt(snap, cfg, metric.RemainingPercent, now, refreshFn)
 	if target == nil {
-		defaultAutoSwitch.status.State = "no_candidates"
-		defaultAutoSwitch.status.Reason = "no_healthy_backup_account"
-		defaultAutoSwitch.saveStateLocked()
-		st := defaultAutoSwitch.status
-		defaultAutoSwitch.mu.Unlock()
+		st, _ := commitWatchingState(evalGen, nowMs, "no_candidates", "no_healthy_backup_account", false)
 		return st
 	}
 
@@ -575,6 +801,20 @@ func EvaluateAutoSwitch(resp *CockpitQuotaResponse, liveEmail string, rt AutoSwi
 		switchFn = SwitchAccount
 	}
 
+	defaultAutoSwitch.mu.Lock()
+	defaultAutoSwitch.ensureLoadedLocked()
+	if !defaultAutoSwitch.cfg.Enabled {
+		defaultAutoSwitch.status.State = "disabled"
+		defaultAutoSwitch.status.Reason = ""
+		st := defaultAutoSwitch.status
+		defaultAutoSwitch.mu.Unlock()
+		return st
+	}
+	if defaultAutoSwitch.switching || defaultAutoSwitch.cfgGen != evalGen {
+		st := defaultAutoSwitch.status
+		defaultAutoSwitch.mu.Unlock()
+		return st
+	}
 	defaultAutoSwitch.switching = true
 	fromEmail := cur.Email
 	toID := target.ID

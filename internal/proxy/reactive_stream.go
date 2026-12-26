@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"antigravity-mobile/internal/cockpit"
 )
 
 var (
@@ -20,19 +22,27 @@ var (
 )
 
 type liveContextUsageSnapshot struct {
-	usedTokens int64
-	maxTokens  int64
-	updatedAt  time.Time
+	usedTokens    int64
+	maxTokens     int64
+	updatedAt     time.Time
+	port          int
+	upstreamEpoch uint64
+	accountEpoch  uint64
+	connGen       uint64
 }
 
 type agentStateStreamSlot struct {
-	cascadeID   string
-	refs        int
-	live        bool
-	cancel      context.CancelFunc
-	lingerTimer *time.Timer
-	usage       *liveContextUsageSnapshot
-	port        int
+	cascadeID     string
+	refs          int
+	live          bool
+	cancel        context.CancelFunc
+	lingerTimer   *time.Timer
+	usage         *liveContextUsageSnapshot
+	port          int
+	upstreamEpoch uint64
+	accountEpoch  uint64
+	connGen       uint64
+	proxy         *Proxy
 }
 
 // reactiveAgentStateHub maintains at most one long-lived upstream StreamAgentStateUpdates
@@ -63,9 +73,18 @@ func (h *reactiveAgentStateHub) Acquire(p *Proxy, cascadeID string) func() {
 		slot.lingerTimer.Stop()
 		slot.lingerTimer = nil
 	}
+	slot.proxy = p
 	port, _ := p.ActiveUpstream()
+	curEpoch := p.upstreamEpoch.Load()
+	if slot.cancel != nil && (slot.port != port || slot.upstreamEpoch != curEpoch || slot.accountEpoch != cockpit.CurrentAccountEpoch()) {
+		slot.cancel()
+		slot.cancel = nil
+		slot.usage = nil
+		slot.live = false
+		slot.connGen++
+	}
 	if slot.cancel == nil && port > 0 {
-		h.startSlotLocked(p, slot, port)
+		h.startSlotLocked(p, slot, port, curEpoch)
 	}
 	h.mu.Unlock()
 
@@ -77,13 +96,18 @@ func (h *reactiveAgentStateHub) Acquire(p *Proxy, cascadeID string) func() {
 	}
 }
 
-func (h *reactiveAgentStateHub) startSlotLocked(p *Proxy, slot *agentStateStreamSlot, port int) {
+func (h *reactiveAgentStateHub) startSlotLocked(p *Proxy, slot *agentStateStreamSlot, port int, upstreamEpoch uint64) {
 	ctx, cancel := context.WithCancel(context.Background())
+	slot.connGen++
+	myGen := slot.connGen
 	slot.cancel = cancel
 	slot.port = port
+	slot.upstreamEpoch = upstreamEpoch
+	slot.accountEpoch = cockpit.CurrentAccountEpoch()
+	slot.proxy = p
 	slot.live = false
 	cid := slot.cascadeID
-	go h.runSlot(ctx, p, slot, cid)
+	go h.runSlot(ctx, p, slot, cid, myGen)
 }
 
 func (h *reactiveAgentStateHub) release(cascadeID string) {
@@ -141,31 +165,43 @@ func (h *reactiveAgentStateHub) StopAll() {
 			slot.cancel()
 			slot.cancel = nil
 		}
+		slot.usage = nil
 		slot.live = false
+		slot.connGen++
 		if slot.refs == 0 {
 			delete(h.slots, id)
 		}
 	}
 }
 
-// OnUpstreamChanged restarts active streams when language_server port changes.
+// OnUpstreamChanged purges stale live usage and restarts active streams when language_server port or epoch changes.
 func (h *reactiveAgentStateHub) OnUpstreamChanged(p *Proxy, newPort int) {
+	var newEpoch uint64
+	if p != nil {
+		newEpoch = p.upstreamEpoch.Load()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, slot := range h.slots {
-		if slot.port == newPort && slot.cancel != nil {
+		if p != nil {
+			slot.proxy = p
+		}
+		if slot.port == newPort && slot.upstreamEpoch == newEpoch && slot.accountEpoch == cockpit.CurrentAccountEpoch() && slot.cancel != nil {
 			continue
 		}
 		if slot.cancel != nil {
 			slot.cancel()
 			slot.cancel = nil
 		}
+		slot.usage = nil
 		slot.live = false
+		slot.connGen++
 		if slot.refs > 0 && newPort > 0 {
-			h.startSlotLocked(p, slot, newPort)
+			h.startSlotLocked(p, slot, newPort, newEpoch)
 		} else if slot.refs == 0 {
 			if slot.lingerTimer != nil {
 				slot.lingerTimer.Stop()
+				slot.lingerTimer = nil
 			}
 			delete(h.slots, id)
 		}
@@ -201,7 +237,8 @@ func (h *reactiveAgentStateHub) IsLive(cascadeID string) bool {
 	return false
 }
 
-// LiveContextUsage returns the latest contextWindowUsage pushed by StreamAgentStateUpdates, if fresh.
+// LiveContextUsage returns the latest contextWindowUsage pushed by StreamAgentStateUpdates
+// for the currently active upstream port and epoch, if fresh.
 func (h *reactiveAgentStateHub) LiveContextUsage(cascadeID string, maxAge time.Duration) (usedTokens int64, maxTokens int64, ok bool) {
 	if cascadeID == "" {
 		return 0, 0, false
@@ -212,37 +249,61 @@ func (h *reactiveAgentStateHub) LiveContextUsage(cascadeID string, maxAge time.D
 	if !exists || slot.usage == nil {
 		return 0, 0, false
 	}
+	if slot.usage.accountEpoch != cockpit.CurrentAccountEpoch() || slot.usage.connGen != slot.connGen || slot.usage.port != slot.port || slot.usage.upstreamEpoch != slot.upstreamEpoch {
+		slot.usage = nil
+		return 0, 0, false
+	}
+	if slot.proxy != nil {
+		curPort, _ := slot.proxy.ActiveUpstream()
+		curEpoch := slot.proxy.upstreamEpoch.Load()
+		if slot.usage.port != curPort || slot.usage.upstreamEpoch != curEpoch {
+			slot.usage = nil
+			return 0, 0, false
+		}
+	}
 	if maxAge > 0 && time.Since(slot.usage.updatedAt) > maxAge {
 		return 0, 0, false
 	}
 	return slot.usage.usedTokens, slot.usage.maxTokens, slot.usage.usedTokens > 0 || slot.usage.maxTokens > 0
 }
 
-func (h *reactiveAgentStateHub) setSlotLive(slot *agentStateStreamSlot, live bool) {
+func (h *reactiveAgentStateHub) setSlotLive(slot *agentStateStreamSlot, expectedGen uint64, live bool) {
 	h.mu.Lock()
-	if cur, ok := h.slots[slot.cascadeID]; ok && cur == slot {
+	if cur, ok := h.slots[slot.cascadeID]; ok && cur == slot && slot.connGen == expectedGen {
 		slot.live = live
 	}
 	h.mu.Unlock()
 }
 
-func (h *reactiveAgentStateHub) setSlotUsage(slot *agentStateStreamSlot, used, max int64) {
+func (h *reactiveAgentStateHub) setSlotUsage(p *Proxy, slot *agentStateStreamSlot, expectedGen uint64, port int, reqEpoch, accountEpoch uint64, used, max int64) {
 	if used <= 0 && max <= 0 {
 		return
 	}
 	h.mu.Lock()
-	if cur, ok := h.slots[slot.cascadeID]; ok && cur == slot {
-		slot.usage = &liveContextUsageSnapshot{
-			usedTokens: used,
-			maxTokens:  max,
-			updatedAt:  time.Now(),
+	defer h.mu.Unlock()
+	cur, ok := h.slots[slot.cascadeID]
+	if !ok || cur != slot || slot.connGen != expectedGen || slot.port != port || slot.upstreamEpoch != reqEpoch || accountEpoch != cockpit.CurrentAccountEpoch() {
+		return
+	}
+	if p != nil {
+		curPort, _ := p.ActiveUpstream()
+		if curPort != port || p.upstreamEpoch.Load() != reqEpoch || cockpit.CurrentAccountEpoch() != accountEpoch {
+			return
 		}
 	}
-	h.mu.Unlock()
+	slot.usage = &liveContextUsageSnapshot{
+		usedTokens:    used,
+		maxTokens:     max,
+		updatedAt:     time.Now(),
+		port:          port,
+		upstreamEpoch: reqEpoch,
+		accountEpoch:  accountEpoch,
+		connGen:       expectedGen,
+	}
 }
 
-func (h *reactiveAgentStateHub) runSlot(ctx context.Context, p *Proxy, slot *agentStateStreamSlot, cascadeID string) {
-	defer h.setSlotLive(slot, false)
+func (h *reactiveAgentStateHub) runSlot(ctx context.Context, p *Proxy, slot *agentStateStreamSlot, cascadeID string, myGen uint64) {
+	defer h.setSlotLive(slot, myGen, false)
 
 	backoff := reactiveRetryBaseDelay
 	for {
@@ -250,6 +311,7 @@ func (h *reactiveAgentStateHub) runSlot(ctx context.Context, p *Proxy, slot *age
 			return
 		}
 		port, token := p.ActiveUpstream()
+		reqEpoch := p.upstreamEpoch.Load()
 		if port <= 0 {
 			if !sleepContext(ctx, backoff) {
 				return
@@ -257,7 +319,7 @@ func (h *reactiveAgentStateHub) runSlot(ctx context.Context, p *Proxy, slot *age
 			continue
 		}
 
-		framesRead, supported := h.streamOnce(ctx, p, slot, cascadeID, port, token)
+		framesRead, supported := h.streamOnce(ctx, p, slot, cascadeID, myGen, port, token, reqEpoch)
 		if ctx.Err() != nil {
 			return
 		}
@@ -287,9 +349,12 @@ func (h *reactiveAgentStateHub) streamOnce(
 	p *Proxy,
 	slot *agentStateStreamSlot,
 	cascadeID string,
+	myGen uint64,
 	port int,
 	token string,
+	reqEpoch uint64,
 ) (frames int, supported bool) {
+	accountEpoch := cockpit.CurrentAccountEpoch()
 	reqPayload := map[string]interface{}{
 		"conversationId":                      cascadeID,
 		"subscriberId":                        fmt.Sprintf("mgy-live-%s-%d", shortCascadeID(cascadeID), time.Now().UnixNano()),
@@ -352,9 +417,15 @@ func (h *reactiveAgentStateHub) streamOnce(
 		if err := json.Unmarshal(body, &state); err != nil {
 			continue
 		}
+		if p != nil {
+			curPort, _ := p.ActiveUpstream()
+			if curPort != port || p.upstreamEpoch.Load() != reqEpoch || cockpit.CurrentAccountEpoch() != accountEpoch {
+				return frames, frames > 0
+			}
+		}
 		frames++
 		if frames == 1 {
-			h.setSlotLive(slot, true)
+			h.setSlotLive(slot, myGen, true)
 		}
 
 		// 1. Update live pending/queued messages cache directly from stream frame.
@@ -365,7 +436,7 @@ func (h *reactiveAgentStateHub) streamOnce(
 
 		// 2. Capture live contextWindowUsage tokens if pushed by Antigravity 2.32+.
 		if cwu := state.Update.ContextWindowUsage; cwu != nil {
-			h.setSlotUsage(slot, int64(cwu.EstimatedTokensUsed), int64(cwu.MaxContextTokens))
+			h.setSlotUsage(p, slot, myGen, port, reqEpoch, accountEpoch, int64(cwu.EstimatedTokensUsed), int64(cwu.MaxContextTokens))
 		}
 
 		// 3. On live delta frames (frames > 1), expire trajectory cache freshness and wake all WS stream listeners immediately.
@@ -465,16 +536,40 @@ var summariesBurstIdleDelay = 120 * time.Millisecond
 // it accumulates the full chunked initial summary burst atomically and streams incremental deltas
 // so the gateway always has the complete conversation list (even beyond upstream's 200-item RAM window).
 type reactiveSummariesHub struct {
-	mu          sync.Mutex
-	subs        map[*summarySub]struct{}
-	keepAlive   bool
-	live        bool
-	ready       bool
-	unsupported bool
-	readyCh     chan struct{}
-	port        int
-	cancel      context.CancelFunc
-	entries     map[string]json.RawMessage
+	mu            sync.Mutex
+	subs          map[*summarySub]struct{}
+	keepAlive     bool
+	liveConnected bool
+	ready         bool
+	unsupported   bool
+	readyCh       chan struct{}
+	streamGen     uint64
+	port          int
+	scheme        string
+	token         string
+	cancel        context.CancelFunc
+	entries       map[string]json.RawMessage
+}
+
+func normalizeHubScheme(scheme string) string {
+	if strings.EqualFold(strings.TrimSpace(scheme), "http") {
+		return "http"
+	}
+	return "https"
+}
+
+func (p *Proxy) resolveHubUpstreamIdentity(port int) (scheme, token string) {
+	if p == nil {
+		return "https", ""
+	}
+	p.mu.RLock()
+	actPort, actScheme, actTok := p.activePort, p.activeScheme, p.activeToken
+	p.mu.RUnlock()
+	scheme = normalizeHubScheme(actScheme)
+	if actPort == port {
+		token = actTok
+	}
+	return scheme, token
 }
 
 // SubscribeSummaryUpdates registers a listener for real-time summary updates via JetboxSubscribeToSummaries.
@@ -490,11 +585,38 @@ func (p *Proxy) IsReactiveSummariesLive() bool {
 func (h *reactiveSummariesHub) IsLive() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.live
+	return h.liveConnected
+}
+
+func (h *reactiveSummariesHub) isCurrentStreamLocked(gen uint64, port int, scheme, token string) bool {
+	if gen == 0 || h.streamGen != gen || h.port != port {
+		return false
+	}
+	if h.scheme != "" && scheme != "" && normalizeHubScheme(h.scheme) != normalizeHubScheme(scheme) {
+		return false
+	}
+	if h.token != token {
+		return false
+	}
+	return true
+}
+
+func (h *reactiveSummariesHub) matchesUpstreamLocked(port int, scheme, token string) bool {
+	if h.port != port {
+		return false
+	}
+	if h.scheme != "" && scheme != "" && normalizeHubScheme(h.scheme) != normalizeHubScheme(scheme) {
+		return false
+	}
+	if h.token != "" && token != "" && h.token != token {
+		return false
+	}
+	return true
 }
 
 func (h *reactiveSummariesHub) resetStateLocked() {
-	h.live = false
+	h.streamGen++
+	h.liveConnected = false
 	h.ready = false
 	h.unsupported = false
 	h.entries = nil
@@ -529,35 +651,76 @@ func (h *reactiveSummariesHub) EnsureStarted(p *Proxy, port int) {
 	if p == nil || port <= 0 {
 		return
 	}
+	scheme, token := p.resolveHubUpstreamIdentity(port)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.keepAlive = true
 	if h.cancel != nil && h.port == port {
-		return
+		if h.streamGen == 0 && h.scheme == "" && h.token == "" {
+			h.scheme = scheme
+			h.token = token
+			return
+		}
+		if normalizeHubScheme(h.scheme) == scheme && h.token == token {
+			return
+		}
 	}
 	if h.cancel != nil {
 		h.cancel()
 		h.cancel = nil
 	}
 	h.resetStateLocked()
-	h.startLocked(p, port)
+	h.startLocked(p, port, scheme, token)
 }
 
-// SnapshotEntries returns a shallow copy of the complete JetboxSubscribeToSummaries map for port.
+// SnapshotEntries returns a shallow copy of the cached JetboxSubscribeToSummaries map for port
+// along with isLive indicating whether the upstream subscription stream is currently connected.
+// When disconnected (reconnect backoff), historical entries are still returned with isLive=false
+// so callers overwrite loaded trajectories from GetAllCascadeTrajectories while preserving unloaded history.
 func (h *reactiveSummariesHub) SnapshotEntries(port int) (map[string]json.RawMessage, bool) {
+	return h.SnapshotEntriesForUpstream(port, "", "")
+}
+
+func (h *reactiveSummariesHub) SnapshotEntriesForUpstream(port int, scheme, token string) (map[string]json.RawMessage, bool) {
 	if port <= 0 {
 		return nil, false
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.port != port || !h.ready || len(h.entries) == 0 {
+	if !h.matchesUpstreamLocked(port, scheme, token) || !h.ready || len(h.entries) == 0 {
 		return nil, false
 	}
 	cp := make(map[string]json.RawMessage, len(h.entries))
 	for k, v := range h.entries {
 		cp[k] = v
 	}
-	return cp, true
+	return cp, h.liveConnected
+}
+
+// SyncEntriesWhileDisconnected refreshes loaded entries in h.entries while the summary stream is
+// disconnected so stale RUNNING statuses cannot resurface before a new stream commits its burst.
+func (h *reactiveSummariesHub) SyncEntriesWhileDisconnected(port int, fresh map[string]json.RawMessage) {
+	h.SyncEntriesWhileDisconnectedForUpstream(port, "", "", fresh)
+}
+
+func (h *reactiveSummariesHub) SyncEntriesWhileDisconnectedForUpstream(port int, scheme, token string, fresh map[string]json.RawMessage) {
+	if port <= 0 || len(fresh) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.matchesUpstreamLocked(port, scheme, token) || h.liveConnected || h.entries == nil {
+		return
+	}
+	for id, raw := range fresh {
+		if IsDeletedCascade(id) {
+			delete(h.entries, id)
+			continue
+		}
+		cp := make(json.RawMessage, len(raw))
+		copy(cp, raw)
+		h.entries[id] = cp
+	}
 }
 
 // WaitReady blocks until the initial chunked summary burst finishes for port, unsupported is detected,
@@ -624,15 +787,21 @@ func (h *reactiveSummariesHub) DeleteEntry(id string) {
 
 func (h *reactiveSummariesHub) Acquire(p *Proxy) (<-chan struct{}, func()) {
 	sub := &summarySub{wake: make(chan struct{}, 1)}
+	var port int
+	var token string
+	scheme := "https"
+	if p != nil {
+		port, token = p.ActiveUpstream()
+		scheme = p.ActiveUpstreamScheme()
+	}
 	h.mu.Lock()
 	if h.subs == nil {
 		h.subs = make(map[*summarySub]struct{})
 	}
 	h.subs[sub] = struct{}{}
-	port, _ := p.ActiveUpstream()
 	if h.cancel == nil && len(h.subs) > 0 && port > 0 {
 		h.resetStateLocked()
-		h.startLocked(p, port)
+		h.startLocked(p, port, scheme, token)
 	}
 	h.mu.Unlock()
 
@@ -653,15 +822,19 @@ func (h *reactiveSummariesHub) Acquire(p *Proxy) (<-chan struct{}, func()) {
 	}
 }
 
-func (h *reactiveSummariesHub) startLocked(p *Proxy, port int) {
+func (h *reactiveSummariesHub) startLocked(p *Proxy, port int, scheme, token string) {
 	ctx, cancel := context.WithCancel(context.Background())
+	h.streamGen++
+	gen := h.streamGen
 	h.cancel = cancel
 	h.port = port
-	h.live = false
+	h.scheme = normalizeHubScheme(scheme)
+	h.token = token
+	h.liveConnected = false
 	if h.readyCh == nil {
 		h.readyCh = make(chan struct{})
 	}
-	go h.run(ctx, p, port)
+	go h.run(ctx, p, port, h.scheme, token, gen)
 }
 
 func (h *reactiveSummariesHub) StopAll() {
@@ -673,13 +846,16 @@ func (h *reactiveSummariesHub) StopAll() {
 		h.cancel = nil
 	}
 	h.port = 0
+	h.scheme = ""
+	h.token = ""
 	h.resetStateLocked()
 }
 
 func (h *reactiveSummariesHub) OnUpstreamChanged(p *Proxy, newPort int) {
+	scheme, token := p.resolveHubUpstreamIdentity(newPort)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.port == newPort && h.cancel != nil {
+	if h.port == newPort && normalizeHubScheme(h.scheme) == scheme && h.token == token && h.cancel != nil {
 		return
 	}
 	if h.cancel != nil {
@@ -687,16 +863,46 @@ func (h *reactiveSummariesHub) OnUpstreamChanged(p *Proxy, newPort int) {
 		h.cancel = nil
 	}
 	h.port = newPort
+	h.scheme = scheme
+	h.token = token
 	h.resetStateLocked()
 	if newPort > 0 && (h.keepAlive || len(h.subs) > 0) {
-		h.startLocked(p, newPort)
+		h.startLocked(p, newPort, scheme, token)
 	}
 }
 
 func (h *reactiveSummariesHub) setLive(live bool) {
 	h.mu.Lock()
-	h.live = live
+	h.liveConnected = live
 	h.mu.Unlock()
+}
+
+func (h *reactiveSummariesHub) setLiveForGen(gen uint64, port int, scheme, token string, live bool) {
+	h.mu.Lock()
+	if h.isCurrentStreamLocked(gen, port, scheme, token) {
+		h.liveConnected = live
+	}
+	h.mu.Unlock()
+}
+
+func (h *reactiveSummariesHub) markDisconnected() bool {
+	h.mu.Lock()
+	wasLive := h.liveConnected
+	h.liveConnected = false
+	h.mu.Unlock()
+	return wasLive
+}
+
+func (h *reactiveSummariesHub) markDisconnectedForGen(gen uint64, port int, scheme, token string) (wasLive bool, current bool) {
+	h.mu.Lock()
+	if !h.isCurrentStreamLocked(gen, port, scheme, token) {
+		h.mu.Unlock()
+		return false, false
+	}
+	wasLive = h.liveConnected
+	h.liveConnected = false
+	h.mu.Unlock()
+	return wasLive, true
 }
 
 func (h *reactiveSummariesHub) broadcast() {
@@ -710,29 +916,37 @@ func (h *reactiveSummariesHub) broadcast() {
 	}
 }
 
-func (h *reactiveSummariesHub) run(ctx context.Context, p *Proxy, expectedPort int) {
-	defer h.setLive(false)
+func (h *reactiveSummariesHub) run(ctx context.Context, p *Proxy, expectedPort int, expectedScheme, expectedToken string, streamGen uint64) {
+	defer h.setLiveForGen(streamGen, expectedPort, expectedScheme, expectedToken, false)
 
 	backoff := reactiveRetryBaseDelay
 	for {
 		if ctx.Err() != nil {
 			return
 		}
+		h.mu.Lock()
+		stillCurrentGen := h.isCurrentStreamLocked(streamGen, expectedPort, expectedScheme, expectedToken)
+		h.mu.Unlock()
+		if !stillCurrentGen {
+			return
+		}
+
 		port, token := p.ActiveUpstream()
-		if port <= 0 || (expectedPort > 0 && port != expectedPort) {
+		scheme := p.ActiveUpstreamScheme()
+		if port <= 0 || (expectedPort > 0 && port != expectedPort) || scheme != expectedScheme || token != expectedToken {
 			if !sleepContext(ctx, backoff) {
 				return
 			}
 			continue
 		}
 
-		framesRead, supported := h.streamSummariesOnce(ctx, p, port, token)
+		framesRead, supported := h.streamSummariesOnceForGen(ctx, p, port, scheme, token, streamGen)
 		if ctx.Err() != nil {
 			return
 		}
 		if !supported {
 			h.mu.Lock()
-			if h.port == port {
+			if h.isCurrentStreamLocked(streamGen, port, scheme, token) {
 				h.signalReadyLocked(false, true)
 			}
 			h.mu.Unlock()
@@ -756,6 +970,39 @@ func (h *reactiveSummariesHub) run(ctx context.Context, p *Proxy, expectedPort i
 }
 
 func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy, port int, token string) (frames int, supported bool) {
+	scheme := "https"
+	if p != nil {
+		scheme = p.ActiveUpstreamScheme()
+	}
+	return h.streamSummariesOnceForGen(ctx, p, port, scheme, token, 0)
+}
+
+func (h *reactiveSummariesHub) streamSummariesOnceForGen(ctx context.Context, p *Proxy, port int, scheme, token string, streamGen uint64) (frames int, supported bool) {
+	scheme = normalizeHubScheme(scheme)
+	if streamGen == 0 {
+		h.mu.Lock()
+		if h.port != 0 && h.port != port {
+			h.mu.Unlock()
+			return 0, false
+		}
+		h.streamGen++
+		streamGen = h.streamGen
+		h.port = port
+		h.scheme = scheme
+		h.token = token
+		h.mu.Unlock()
+	}
+
+	// Outer defer runs LAST on stream exit/error: ONLY if this stream generation is still current,
+	// immediately clear liveConnected and invalidate p.allTrajectories so subsequent list polls fetch fresh state.
+	defer func() {
+		wasLive, isCurrent := h.markDisconnectedForGen(streamGen, port, scheme, token)
+		if isCurrent && (wasLive || frames > 0) && p != nil {
+			p.invalidateAllTrajectories()
+			h.broadcast()
+		}
+	}()
+
 	reqBytes := encodeConnectEnvelope([]byte("{}"))
 	url := p.upstreamLSURL(port, "JetboxSubscribeToSummaries")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(reqBytes))
@@ -786,10 +1033,11 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 	var (
 		burstMu        sync.Mutex
 		burstCommitted bool
+		streamClosing  bool
 		burstTimer     *time.Timer
 		staging        = make(map[string]json.RawMessage)
 	)
-	commitBurstLocked := func() {
+	commitBurstLocked := func(stillConnected bool) {
 		if burstCommitted {
 			return
 		}
@@ -798,16 +1046,33 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 			burstTimer.Stop()
 			burstTimer = nil
 		}
-		snapCopy := make(map[string]json.RawMessage, len(staging))
-		for k, v := range staging {
-			snapCopy[k] = v
-		}
+		var (
+			snapCopy    map[string]json.RawMessage
+			committedOK bool
+		)
 		h.mu.Lock()
-		if h.port == port {
-			h.entries = staging
-			h.signalReadyLocked(true, false)
+		if h.isCurrentStreamLocked(streamGen, port, scheme, token) {
+			if stillConnected && ctx.Err() == nil {
+				h.entries = staging
+				h.liveConnected = true
+				h.signalReadyLocked(true, false)
+				snapCopy = make(map[string]json.RawMessage, len(staging))
+				for k, v := range staging {
+					snapCopy[k] = v
+				}
+				committedOK = true
+			} else if h.entries == nil && len(staging) > 0 {
+				// Cold-start partial burst before premature EOF: seed historical entries without marking liveConnected.
+				h.entries = staging
+				h.liveConnected = false
+				h.signalReadyLocked(true, false)
+				committedOK = true
+			}
 		}
 		h.mu.Unlock()
+		if !committedOK {
+			return
+		}
 		if len(snapCopy) > 0 {
 			p.applyReactiveSummarySnapshot(port, token, snapCopy)
 		}
@@ -815,12 +1080,13 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 	}
 	defer func() {
 		burstMu.Lock()
+		streamClosing = true
 		if burstTimer != nil {
 			burstTimer.Stop()
 			burstTimer = nil
 		}
 		if !burstCommitted && len(staging) > 0 && ctx.Err() == nil {
-			commitBurstLocked()
+			commitBurstLocked(false)
 		}
 		burstMu.Unlock()
 	}()
@@ -844,9 +1110,6 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 			continue
 		}
 		frames++
-		if frames == 1 {
-			h.setLive(true)
-		}
 
 		burstMu.Lock()
 		if !burstCommitted {
@@ -861,7 +1124,7 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 				staging[id] = cp
 			}
 			if len(env.Updates) < summariesInitialChunkSize {
-				commitBurstLocked()
+				commitBurstLocked(!streamClosing)
 			} else {
 				delay := summariesBurstIdleDelay
 				if delay <= 0 {
@@ -871,8 +1134,8 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 					burstTimer = time.AfterFunc(delay, func() {
 						burstMu.Lock()
 						defer burstMu.Unlock()
-						if !burstCommitted && ctx.Err() == nil {
-							commitBurstLocked()
+						if !burstCommitted && !streamClosing && ctx.Err() == nil {
+							commitBurstLocked(true)
 						}
 					})
 				} else {
@@ -887,7 +1150,9 @@ func (h *reactiveSummariesHub) streamSummariesOnce(ctx context.Context, p *Proxy
 		if len(env.Updates) == 0 {
 			continue
 		}
-		p.applyReactiveSummaryUpdates(port, token, env.Updates, false)
+		if !p.applyReactiveSummaryUpdatesForGen(streamGen, scheme, port, token, env.Updates, false) {
+			return frames, frames > 0
+		}
 		h.broadcast()
 	}
 }
@@ -943,6 +1208,10 @@ func (p *Proxy) applyReactiveSummarySnapshot(port int, token string, snapshot ma
 // in O(|delta|) JSON work (without unmarshaling/re-marshaling the entire conversation map on every frame)
 // and marks s.body dirty for lazy serialization only when raw JSON bytes are requested.
 func (p *Proxy) applyReactiveSummaryUpdates(port int, token string, updates map[string]json.RawMessage, isInitial bool) {
+	_ = p.applyReactiveSummaryUpdatesForGen(0, "", port, token, updates, isInitial)
+}
+
+func (p *Proxy) applyReactiveSummaryUpdatesForGen(streamGen uint64, scheme string, port int, token string, updates map[string]json.RawMessage, isInitial bool) bool {
 	// Pre-parse ONLY the |delta| entries outside any snapshot lock.
 	deltaRaw := make(map[string]json.RawMessage, len(updates))
 	deltaSigs := make(map[string]uint64, len(updates))
@@ -987,6 +1256,10 @@ func (p *Proxy) applyReactiveSummaryUpdates(port int, token string, updates map[
 	h := &p.summariesHub
 	var initialSnapshot map[string]json.RawMessage
 	h.mu.Lock()
+	if streamGen > 0 && !h.isCurrentStreamLocked(streamGen, port, scheme, token) {
+		h.mu.Unlock()
+		return false
+	}
 	if h.entries == nil || isInitial {
 		h.entries = make(map[string]json.RawMessage, len(deltaRaw))
 	}
@@ -1063,6 +1336,7 @@ func (p *Proxy) applyReactiveSummaryUpdates(port int, token string, updates map[
 	for _, dh := range driftHeals {
 		p.scheduleProjectOverrideHeal(dh.id, dh.patched, dh.isCloud)
 	}
+	return true
 }
 
 func buildTrajectoriesIndexFromMap(summaries map[string]json.RawMessage) *allTrajectoriesParsed {

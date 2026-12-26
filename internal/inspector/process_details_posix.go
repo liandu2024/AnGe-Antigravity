@@ -33,6 +33,13 @@ func readProcCmdline(pid int) string {
 	return strings.TrimSpace(string(bytes.ReplaceAll(raw, []byte{0}, []byte{' '})))
 }
 
+func runPSOutput(ctx context.Context, args ...string) ([]byte, error) {
+	if testPSOutputHook != nil {
+		return testPSOutputHook(args)
+	}
+	return exec.CommandContext(ctx, "ps", args...).Output()
+}
+
 func lookupProcessDetails(pid int) ProcessDetails {
 	if !pidAlive(pid) {
 		return ProcessDetails{}
@@ -58,7 +65,7 @@ func lookupProcessDetails(pid int) ProcessDetails {
 
 	// macOS: `ps -o comm=` prints the full executable path (including spaces).
 	if d.ExecutablePath == "" {
-		if out, err := exec.CommandContext(ctx, "ps", "-p", fmt.Sprint(pid), "-o", "comm=").Output(); err == nil {
+		if out, err := runPSOutput(ctx, "-p", fmt.Sprint(pid), "-o", "comm="); err == nil {
 			if p := strings.TrimSpace(string(out)); strings.HasPrefix(p, "/") {
 				d.ExecutablePath = p
 			}
@@ -66,7 +73,7 @@ func lookupProcessDetails(pid int) ProcessDetails {
 	}
 
 	if d.CommandLine == "" {
-		if out, err := exec.CommandContext(ctx, "ps", "-ww", "-p", fmt.Sprint(pid), "-o", "command=").Output(); err == nil {
+		if out, err := runPSOutput(ctx, "-ww", "-p", fmt.Sprint(pid), "-o", "command="); err == nil {
 			d.CommandLine = strings.TrimSpace(string(out))
 			d.Version = VersionFromCommandLine(d.CommandLine)
 		}
@@ -141,7 +148,7 @@ func lookupProcessCmdlinesBatch(pids []int) map[int]string {
 
 	// `ps -ww -p p1,p2,...` may exit non-zero if one PID exited mid-flight while still printing
 	// remaining live PIDs to stdout, so parse any non-empty output defensively.
-	out, _ := exec.CommandContext(ctx, "ps", "-ww", "-p", strings.Join(needPS, ","), "-o", "pid=,command=").Output()
+	out, _ := runPSOutput(ctx, "-ww", "-p", strings.Join(needPS, ","), "-o", "pid=,command=")
 	for pid, cmd := range parsePSPidCommandLines(out) {
 		res[pid] = cmd
 		setCachedCmdline(pid, cmd, 30*time.Second)

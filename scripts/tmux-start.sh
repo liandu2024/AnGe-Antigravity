@@ -2,9 +2,9 @@
 set -euo pipefail
 umask 077
 
-SESSION_NAME="${MGY_TMUX_SESSION:-mgy}"
+SESSION_NAME="${MGY_TMUX_SESSION:-aggy}"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DATA_DIR="${MULTIGRAVITY_DATA_DIR:-${HOME}/.multigravity}"
+DATA_DIR="${AGY_DATA_DIR:-${MULTIGRAVITY_DATA_DIR:-${HOME}/.agy}}"
 DATA_DIR="${DATA_DIR/#\~/$HOME}"
 LOG_DIR="${PROJECT_DIR}/logs"
 LOG_FILE="${LOG_DIR}/gateway.log"
@@ -46,14 +46,14 @@ if ! [[ "${PORT}" =~ ^[0-9]+$ ]] || [ "${PORT}" -lt 1 ] || [ "${PORT}" -gt 65535
 fi
 
 BIN_CMD=""
-if [ -x "${PROJECT_DIR}/bin/mgy" ]; then
-    BIN_CMD="${PROJECT_DIR}/bin/mgy"
+if [ -x "${PROJECT_DIR}/bin/aggy" ]; then
+    BIN_CMD="${PROJECT_DIR}/bin/aggy"
 elif [ -x "${PROJECT_DIR}/bin/gateway" ]; then
     BIN_CMD="${PROJECT_DIR}/bin/gateway"
-elif command -v mgy >/dev/null 2>&1; then
-    BIN_CMD="$(command -v mgy)"
+elif command -v aggy >/dev/null 2>&1; then
+    BIN_CMD="$(command -v aggy)"
 else
-    echo "❌ Gateway binary not found (expected ./bin/mgy or mgy in PATH)." >&2
+    echo "❌ Gateway binary not found (expected ./bin/aggy or aggy in PATH)." >&2
     exit 1
 fi
 
@@ -65,7 +65,7 @@ if tmux has-session -t "${SESSION_NAME}" 2>/dev/null; then
     exit 0
 fi
 
-echo "🚀 Starting Multigravity Gateway on port ${PORT} in tmux session '${SESSION_NAME}'..."
+echo "🚀 Starting AnGe-Gravity Gateway on port ${PORT} in tmux session '${SESSION_NAME}'..."
 tmux new-session -d -s "${SESSION_NAME}" -c "${PROJECT_DIR}"
 
 # MED-05: Quote all paths safely and disable automatic startup QR code dumping into log files.
@@ -78,7 +78,7 @@ if tmux has-session -t "${SESSION_NAME}" 2>/dev/null; then
     echo "✅ Gateway started successfully!"
     echo "   Local URL: http://127.0.0.1:${PORT}"
     echo "   Log file:  ${LOG_FILE} (mode 0600)"
-    echo "   Pair CLI:  mgy pair -port ${PORT}"
+    echo "   Pair CLI:  aggy pair -port ${PORT}"
     echo "   Attach:    tmux attach -t ${SESSION_NAME}"
     echo "   Stop:      ./scripts/tmux-stop.sh"
 else

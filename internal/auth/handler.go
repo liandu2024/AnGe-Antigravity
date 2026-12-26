@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1045,44 +1043,39 @@ func (h *AuthHandler) HandleNewPairingSession(w http.ResponseWriter, r *http.Req
 	ssl := h.ssl
 	publicURL := h.publicURL
 	origDDNSHost := h.ddnsHost
+	gatewayID := h.gatewayID
 	h.mu.RUnlock()
 
+	effectiveLAN := lanHost
 	var ddnsHost string
-	if publicURL != "" {
-		raw := publicURL
-		if !strings.Contains(raw, "://") {
-			raw = "https://" + raw
+	if publicURL == "" {
+		if ssl {
+			// Cert is issued for DDNS_HOST only; IP literals fail iOS ATS/trust.
+			effectiveLAN = ""
 		}
-		if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
-			primaryHost = strings.Trim(u.Hostname(), "[]")
-			ssl = strings.EqualFold(u.Scheme, "https")
-			if u.Port() != "" {
-				if p, err := strconv.Atoi(u.Port()); err == nil && p > 0 && p <= 65535 {
-					port = p
-				}
-			} else if ssl {
-				port = 443
-			} else {
-				port = 80
-			}
-		}
-	} else if ssl {
-		// Cert is issued for DDNS_HOST only; IP literals fail iOS ATS/trust.
-		lanHost = ""
-		ddnsHost = origDDNSHost
-	} else {
 		ddnsHost = origDDNSHost
 	}
 
-	uri := GenerateMultiHostPairingURI(MultiHostPairingParams{
-		PrimaryHost: primaryHost,
-		Port:        port,
+	norm := normalizePairingEndpoints(pairingEndpointNormalizeInput{
+		PublicURL:    publicURL,
+		FallbackHost: primaryHost,
+		FallbackPort: port,
+		FallbackSSL:  ssl,
+		LANHost:      effectiveLAN,
+		GatewayPort:  port,
+	})
+
+	params := MultiHostPairingParams{
+		GatewayID:   gatewayID,
+		PrimaryHost: norm.PrimaryHost,
+		Port:        norm.PrimaryPort,
 		Code:        session.Code,
-		SSL:         ssl,
-		LANHost:     lanHost,
+		SSL:         norm.PrimarySSL,
+		LANHost:     norm.LANParam,
 		DDNSHost:    ddnsHost,
 		E2EEPubKey:  h.E2EEPubKey(),
-	})
+	}
+	uri := GenerateMultiHostPairingURI(params)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1091,15 +1084,8 @@ func (h *AuthHandler) HandleNewPairingSession(w http.ResponseWriter, r *http.Req
 		"uri":        uri,
 	})
 
-	// Also print QR code to gateway console/log
-	var extraHosts []string
-	if lanHost != "" && lanHost != primaryHost {
-		extraHosts = append(extraHosts, lanHost)
-	}
-	if publicURL == "" && ddnsHost != "" && ddnsHost != primaryHost {
-		extraHosts = append(extraHosts, ddnsHost)
-	}
-	PrintPairingQRCode(primaryHost, port, session.Code, ssl, extraHosts...)
+	// Print QR code using the exact normalized multi-endpoint pairing parameters
+	PrintMultiHostPairingQRCode(params)
 }
 
 // isAuthorizedAdmin checks if the request carries a valid admin token,

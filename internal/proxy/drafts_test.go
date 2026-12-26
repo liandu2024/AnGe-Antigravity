@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -549,7 +550,7 @@ func TestExtractCascadeIDFromBinaryBody_64KBWindowAndNewHomeCleanup(t *testing.T
 		"text":     "completely unrelated draft",
 	})
 
-	p.MarkDraftSentFromPayload(cid, buf)
+	p.MarkDraftSentFromPayload(cid, buf, "new:home")
 
 	draftsMu.Lock()
 	home := cloneDraft(draftsStore["new:home"])
@@ -634,8 +635,8 @@ func TestMarkDraftSentFromPayload_MultilineJSONConnectWebSocketEnvelope(t *testi
 		projScope      = "new:project:7fd89c8c-ce4d-426d-8ab3-9d63da79b07a"
 		unrelatedScope = "new:project:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 		cid            = "63af1892-3ba6-44be-a8a9-6cdb85eb52bf"
-		multilineText  = "/Users/ange/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-review-3307e650.md\n" +
-			"/Users/ange/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-evidence-3307e650.zip\n" +
+		multilineText  = "/opt/codex-fixture/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-review-3307e650.md\n" +
+			"/opt/codex-fixture/.codex/visualizations/2026/12/14/01a2747a-91e1-7602-9920-b9be2b1fb35e/Open-Box-evidence-3307e650.zip\n" +
 			"验证并修复"
 	)
 
@@ -668,7 +669,7 @@ func TestMarkDraftSentFromPayload_MultilineJSONConnectWebSocketEnvelope(t *testi
 		},
 	})
 
-	p.MarkDraftSentFromPayload(cid, envBuf.Bytes())
+	p.MarkDraftSentFromPayload(cid, envBuf.Bytes(), projScope)
 
 	draftsMu.Lock()
 	projDraft := cloneDraft(draftsStore[projScope])
@@ -713,7 +714,7 @@ func TestMarkDraftSentFromPayload_MultilineJSONConnectWebSocketEnvelope(t *testi
 	})
 	// Simulate 64KB prefix truncation by cutting off closing braces.
 	truncated := env2.Bytes()[:len(env2.Bytes())-200]
-	p.MarkDraftSentFromPayload(cid2, truncated)
+	p.MarkDraftSentFromPayload(cid2, truncated, quoteScope)
 
 	draftsMu.Lock()
 	homeDraft := cloneDraft(draftsStore[quoteScope])
@@ -735,7 +736,7 @@ func TestMarkDraftSentFromPayload_MultilineJSONConnectWebSocketEnvelope(t *testi
 		"text":     splitText,
 	})
 	splitPayload := []byte(`{"streamId":"22222222-3333-4444-8555-666666666666","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","payload":{"cascadeId":"` + cid3 + `","items":[{"text":"review docs/api.md"},{"text":"\nplease fix edge cases"}]}}`)
-	p.MarkDraftSentFromPayload(cid3, splitPayload)
+	p.MarkDraftSentFromPayload(cid3, splitPayload, splitScope)
 
 	draftsMu.Lock()
 	splitDraft := cloneDraft(draftsStore[splitScope])
@@ -875,7 +876,7 @@ func TestMarkDraftSentFromPayload_ContextScopeItemMentionAnd64KBTruncatedImage(t
 			})
 
 			truncatedPayload := buildTruncated64KBFrame(t, reproCid, pureBodyText)
-			p.MarkDraftSentFromPayload(reproCid, truncatedPayload)
+			p.MarkDraftSentFromPayload(reproCid, truncatedPayload, reproProjScope)
 
 			draftsMu.Lock()
 			reproDraft := cloneDraft(draftsStore[reproProjScope])
@@ -963,7 +964,7 @@ func TestMarkDraftSentFromPayload_ContextScopeItemMentionAnd64KBTruncatedImage(t
 		t.Cleanup(func() { ClearTrajectoryCache(cachedCid) })
 
 		// Call MarkDraftSent WITHOUT payload so cachedUserText fallback is exercised.
-		p.MarkDraftSent(cachedCid)
+		p.MarkDraftSent(cachedCid, cachedProjScope)
 
 		draftsMu.Lock()
 		matchedDraft := cloneDraft(draftsStore[cachedProjScope])
@@ -1265,3 +1266,393 @@ func TestReconcileDrafts_WithSummariesAndTaskTimings(t *testing.T) {
 	})
 }
 
+func TestRoamingDrafts_TombstoneAndOutOfOrderPutNeverResurrects(t *testing.T) {
+	t.Run("explicit_delete_tombstone_rejects_late_inflight_put", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		nowMs := time.Now().UnixMilli()
+
+		// 1. Initial PUT creates new:home rev=1
+		rec1 := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           0,
+			"clientUpdatedAtMs": nowMs - 600,
+			"clientSeq":         4,
+			"deviceId":          "desk-win-1",
+			"deviceLabel":       "Desktop Web",
+			"text":              "已经准备提交的首页任务提示词",
+		})
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("initial PUT status=%d body=%s", rec1.Code, rec1.Body.String())
+		}
+
+		// 2. Submit/delete arrives first -> creates rev=2 tombstone (reason=deleted)
+		delURL := "/gateway/drafts?scopeKey=new%3Ahome&reason=deleted&baseRev=1&force=1&deviceId=desk-win-1&deviceLabel=Desktop+Web&clientTsMs=" +
+			strings.TrimSpace(jsonNumberString(nowMs)) + "&clientSeq=6"
+		delReq := httptest.NewRequest(http.MethodDelete, delURL, nil)
+		delRec := httptest.NewRecorder()
+		p.HandleDrafts(delRec, delReq)
+		if delRec.Code != http.StatusOK {
+			t.Fatalf("DELETE status=%d body=%s", delRec.Code, delRec.Body.String())
+		}
+
+		// 3. In-flight PUT issued 200ms BEFORE DELETE arrives late on server (stale baseRev=1, older clientSeq=5, older clientUpdatedAtMs)
+		recLate := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           1,
+			"clientUpdatedAtMs": nowMs - 200,
+			"clientSeq":         5,
+			"deviceId":          "desk-win-1",
+			"deviceLabel":       "Desktop Web",
+			"text":              "已经准备提交的首页任务提示词（防抖保存晚到包）",
+		})
+		if recLate.Code != http.StatusOK {
+			t.Fatalf("late PUT status=%d body=%s", recLate.Code, recLate.Body.String())
+		}
+		var lateResp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		if err := json.Unmarshal(recLate.Body.Bytes(), &lateResp); err != nil {
+			t.Fatal(err)
+		}
+		if lateResp.Status != "superseded_by_delete" || lateResp.Draft == nil || !lateResp.Draft.Deleted || lateResp.Draft.DeletedReason != "deleted" {
+			t.Fatalf("expected superseded_by_delete tombstone, got %+v", lateResp)
+		}
+
+		// Active GET /gateway/drafts MUST NOT list resurrected new:home!
+		getReq := httptest.NewRequest(http.MethodGet, "/gateway/drafts", nil)
+		getRec := httptest.NewRecorder()
+		p.HandleDrafts(getRec, getReq)
+		var listResp struct {
+			Drafts map[string]*RoamingDraft `json:"drafts"`
+		}
+		_ = json.Unmarshal(getRec.Body.Bytes(), &listResp)
+		if d, exists := listResp.Drafts["new:home"]; exists {
+			t.Fatalf("deleted new:home draft was resurrected: %+v", d)
+		}
+
+		// 4. Typing a genuinely new draft AFTER deletion (adopting rev=2 and newer clientUpdatedAtMs/clientSeq) succeeds cleanly
+		recFresh := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           lateResp.Draft.Rev,
+			"clientUpdatedAtMs": nowMs + 1500,
+			"clientSeq":         7,
+			"deviceId":          "desk-win-1",
+			"deviceLabel":       "Desktop Web",
+			"text":              "36分钟后全新输入的新任务草稿",
+		})
+		if recFresh.Code != http.StatusOK {
+			t.Fatalf("fresh post-delete PUT status=%d body=%s", recFresh.Code, recFresh.Body.String())
+		}
+		var freshResp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		_ = json.Unmarshal(recFresh.Body.Bytes(), &freshResp)
+		if freshResp.Status != "ok" || freshResp.Draft == nil || freshResp.Draft.Deleted || freshResp.Draft.Text != "36分钟后全新输入的新任务草稿" {
+			t.Fatalf("expected fresh active draft after delete tombstone, got %+v", freshResp)
+		}
+	})
+
+	t.Run("reverse_order_race_send_before_initial_put_tombstones_late_new_home_put", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const (
+			cid        = "a1b2c3d4-e5f6-4789-8abc-def012345678"
+			promptText = "快速输入未满800ms防抖就直接按回车发送的新建对话任务"
+		)
+
+		// User submits within <800ms debounce so SendUserCascadeMessage completes on server
+		// BEFORE any PUT /gateway/drafts for new:home ever existed!
+		sendPayload, _ := json.Marshal(map[string]any{
+			"cascadeId": cid,
+			"items":     []map[string]any{{"text": promptText}},
+		})
+		sentBeforeMs := time.Now().UnixMilli()
+		p.MarkDraftSentFromPayload(cid, sendPayload, "new:home")
+
+		// Milliseconds later, a keepalive/focusout/route-leave PUT (baseRev=0) for new:home arrives late!
+		recLate := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           0,
+			"clientUpdatedAtMs": sentBeforeMs - 120,
+			"clientSeq":         1,
+			"deviceId":          "desk-win-pwa",
+			"deviceLabel":       "Desktop Web",
+			"text":              promptText,
+		})
+		if recLate.Code != http.StatusOK {
+			t.Fatalf("reverse-race PUT status=%d body=%s", recLate.Code, recLate.Body.String())
+		}
+		var lateResp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		if err := json.Unmarshal(recLate.Body.Bytes(), &lateResp); err != nil {
+			t.Fatal(err)
+		}
+		if lateResp.Status != "superseded_by_sent" || lateResp.Draft == nil || !lateResp.Draft.Deleted || lateResp.Draft.DeletedReason != "sent" {
+			t.Fatalf("expected reverse-race PUT to be tombstoned as superseded_by_sent, got %+v", lateResp)
+		}
+
+		// Unrelated draft with DIFFERENT text arriving right after MUST NOT be collateral-tombstoned!
+		recDifferent := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:project:another-proj",
+			"baseRev":           0,
+			"clientUpdatedAtMs": sentBeforeMs - 50,
+			"clientSeq":         2,
+			"deviceId":          "desk-win-pwa",
+			"deviceLabel":       "Desktop Web",
+			"text":              "完全不相关的另一个新建项目草稿内容",
+		})
+		var diffResp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		_ = json.Unmarshal(recDifferent.Body.Bytes(), &diffResp)
+		if diffResp.Status != "ok" || diffResp.Draft == nil || diffResp.Draft.Deleted {
+			t.Fatalf("unrelated draft must NOT match recentSentDrafts ledger, got %+v", diffResp)
+		}
+	})
+
+	t.Run("same_device_monotonic_client_seq_ignores_out_of_order_put", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		nowMs := time.Now().UnixMilli()
+
+		// Newer seq=10 arrives first
+		recNewer := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           0,
+			"clientUpdatedAtMs": nowMs,
+			"clientSeq":         10,
+			"deviceId":          "desk-seq-1",
+			"deviceLabel":       "Desktop Web",
+			"text":              "最新版本草稿全文 ABCDEF",
+		})
+		if recNewer.Code != http.StatusOK {
+			t.Fatalf("newer PUT failed: %d", recNewer.Code)
+		}
+
+		// Older seq=9 arrives later over the network -> must NOT overwrite seq=10!
+		recOlder := doDraftPut(t, p, map[string]any{
+			"scopeKey":          "new:home",
+			"baseRev":           0,
+			"clientUpdatedAtMs": nowMs - 180,
+			"clientSeq":         9,
+			"deviceId":          "desk-seq-1",
+			"deviceLabel":       "Desktop Web",
+			"text":              "旧版本草稿 ABC",
+		})
+		if recOlder.Code != http.StatusOK {
+			t.Fatalf("older PUT status=%d", recOlder.Code)
+		}
+		draftsMu.RLock()
+		cur := cloneDraft(draftsStore["new:home"])
+		draftsMu.RUnlock()
+		if cur == nil || cur.Text != "最新版本草稿全文 ABCDEF" || cur.ClientSeq != 10 {
+			t.Fatalf("expected seq=10 draft preserved against out-of-order seq=9, got %+v", cur)
+		}
+	})
+}
+
+func jsonNumberString(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func TestHandleSendUserCascadeMessage_RequiresDraftProvenance(t *testing.T) {
+	mockUpstreamOK := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	t.Run("http_json_without_provenance_preserves_even_matching_home_and_conv", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const (
+			newCid     = "f1e2d3c4-b5a6-4987-8765-43210fedcba9"
+			otherConvA = "11111111-aaaa-4bbb-8ccc-222222222222"
+			draftText  = "彻底排查跨端草稿箱新建对话残留问题\n补充前后端纵深防御与回归单测"
+			// Upstream Lexical serializer often emits "\n\n" between paragraphs while plain text has "\n"
+			sentWireText = "  彻底排查跨端草稿箱新建对话残留问题\n\n补充前后端纵深防御与回归单测  "
+		)
+
+		// Seed matching new:home, conv:<newCid>, unrelated conv:A, and unrelated new:project:*
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "new:home", "baseRev": 0, "deviceId": "desk-1", "deviceLabel": "Desktop Web",
+			"text": draftText,
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "conv:" + newCid, "baseRev": 0, "deviceId": "desk-1", "deviceLabel": "Desktop Web",
+			"text": draftText,
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "conv:" + otherConvA, "baseRev": 0, "deviceId": "desk-1", "deviceLabel": "Desktop Web",
+			"text": "对话 A 里写了一半没发的草稿",
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "new:project:unrelated-proj", "baseRev": 0, "deviceId": "desk-1", "deviceLabel": "Desktop Web",
+			"text": "另一个项目下未提交的新建草稿",
+		})
+
+		// SendUserCascadeMessage WITHOUT draftScopeKey (simulating native/E2EE/early-fetch send)
+		reqBody, _ := json.Marshal(map[string]any{
+			"cascadeId": newCid,
+			"items":     []map[string]any{{"text": sentWireText}},
+		})
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+			bytes.NewReader(reqBody),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		p.handleSendUserCascadeMessage(rec, req, mockUpstreamOK, req.URL.Path, 0, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("handleSendUserCascadeMessage status=%d body=%s", rec.Code, rec.Body.String())
+		}
+
+		draftsMu.RLock()
+		home := cloneDraft(draftsStore["new:home"])
+		convNew := cloneDraft(draftsStore["conv:"+newCid])
+		convA := cloneDraft(draftsStore["conv:"+otherConvA])
+		projOther := cloneDraft(draftsStore["new:project:unrelated-proj"])
+		draftsMu.RUnlock()
+
+		if home == nil || home.Deleted || home.Rev != 1 || home.Text != draftText {
+			t.Fatalf("legacy request changed home draft, got %+v", home)
+		}
+		if convNew == nil || convNew.Deleted || convNew.Rev != 1 || convNew.Text != draftText {
+			t.Fatalf("legacy request changed conv:%s, got %+v", newCid, convNew)
+		}
+		if convA == nil || convA.Deleted || convA.Text != "对话 A 里写了一半没发的草稿" {
+			t.Fatalf("unrelated conv:A draft must NOT be touched, got %+v", convA)
+		}
+		if projOther == nil || projOther.Deleted || projOther.Text != "另一个项目下未提交的新建草稿" {
+			t.Fatalf("unrelated new:project draft must NOT be touched, got %+v", projOther)
+		}
+	})
+
+	t.Run("sending_in_conv_B_never_clears_modified_different_new_home_draft", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const convB = "bbbbbbbb-2222-4333-8444-cccccccccccc"
+
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "new:home", "baseRev": 0, "deviceId": "desk-1",
+			"text": "用户在首页重新改写的一份完全不同的新任务草稿",
+		})
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "conv:" + convB, "baseRev": 0, "deviceId": "desk-1", "writerId": "writer-desk",
+			"text": "在对话 B 中准备回复的消息",
+		})
+
+		reqBody, _ := json.Marshal(map[string]any{
+			"cascadeId": convB,
+			"items":     []map[string]any{{"text": "在对话 B 中准备回复的消息"}},
+		})
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+			bytes.NewReader(reqBody),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(HeaderMgyDraftBaseRev, "1")
+		req.Header.Set(HeaderMgyDraftOriginWriter, "writer-desk")
+		req.Header.Set("Connect-Protocol-Version", "1")
+		rec := httptest.NewRecorder()
+		p.handleSendUserCascadeMessage(rec, req, mockUpstreamOK, req.URL.Path, 0, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d", rec.Code)
+		}
+
+		draftsMu.RLock()
+		home := cloneDraft(draftsStore["new:home"])
+		bDraft := cloneDraft(draftsStore["conv:"+convB])
+		draftsMu.RUnlock()
+
+		if bDraft == nil || !bDraft.Deleted || bDraft.DeletedReason != "sent" {
+			t.Fatalf("expected conv:B draft cleared as sent, got %+v", bDraft)
+		}
+		if home == nil || home.Deleted || home.Text != "用户在首页重新改写的一份完全不同的新任务草稿" {
+			t.Fatalf("different new:home draft must NEVER be cleared when sending in conv:B, got %+v", home)
+		}
+	})
+
+	t.Run("binary_send_without_proof_preserves_home_and_explicit_local_mark_clears_it", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const (
+			binCid  = "99998888-7777-4666-8555-444433332222"
+			binText = "通过二进制 Connect-RPC Protobuf 发送的首页新建任务"
+		)
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "new:home", "baseRev": 0, "deviceId": "desk-bin",
+			"text": binText,
+		})
+
+		// Binary Protobuf wire frame: [field 1 string cascadeId][field 2 nested string binText]
+		var protoFrame []byte
+		protoFrame = append(protoFrame, 0x0a, byte(len(binCid)))
+		protoFrame = append(protoFrame, []byte(binCid)...)
+		protoFrame = append(protoFrame, 0x12, byte(len(binText)+2), 0x0a, byte(len(binText)))
+		protoFrame = append(protoFrame, []byte(binText)...)
+
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+			bytes.NewReader(protoFrame),
+		)
+		req.Header.Set("Content-Type", "application/proto")
+		rec := httptest.NewRecorder()
+		p.handleSendUserCascadeMessage(rec, req, mockUpstreamOK, req.URL.Path, 0, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("binary handleSendUserCascadeMessage status=%d", rec.Code)
+		}
+
+		draftsMu.RLock()
+		homeAfterBin := cloneDraft(draftsStore["new:home"])
+		convAfterBin := cloneDraft(draftsStore["conv:"+binCid])
+		draftsMu.RUnlock()
+		if homeAfterBin == nil || homeAfterBin.Deleted || homeAfterBin.Rev != 1 || homeAfterBin.Text != binText {
+			t.Fatalf("legacy binary request changed new:home, got %+v", homeAfterBin)
+		}
+		if convAfterBin != nil {
+			t.Fatalf("legacy binary request invented a tombstone for conv:%s, got %+v", binCid, convAfterBin)
+		}
+
+		// Connect-WebSocket JSON envelope carrying base64 "data" field (must extract inner cascadeId, NOT streamId!)
+		const (
+			streamUUID = "11111111-2222-4333-8444-555555555555"
+			b64Cid     = "deadbeef-cafe-4bab-8bad-f00d12345678"
+			b64Prompt  = "通过 Connect-WebSocket base64 data 信封发送的新建对话任务"
+		)
+		_ = doDraftPut(t, p, map[string]any{
+			"scopeKey": "new:home", "baseRev": homeAfterBin.Rev, "deviceId": "desk-ws-b64",
+			"text": b64Prompt,
+		})
+		innerJSON, _ := json.Marshal(map[string]any{
+			"cascadeId": b64Cid,
+			"items":     []map[string]any{{"text": b64Prompt}},
+		})
+		wsEnv, _ := json.Marshal(map[string]any{
+			"streamId":  streamUUID,
+			"type":      "start",
+			"procedure": "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+			"data":      base64.StdEncoding.EncodeToString(innerJSON),
+		})
+		gotCID := extractCascadeIDFromBinaryBody(wsEnv)
+		if gotCID != b64Cid {
+			t.Fatalf("extractCascadeIDFromBinaryBody(base64 data env) = %q, want %q (must NOT return streamId %q)", gotCID, b64Cid, streamUUID)
+		}
+		p.MarkDraftSentFromPayload(gotCID, wsEnv, "new:home")
+
+		draftsMu.RLock()
+		homeAfterB64 := cloneDraft(draftsStore["new:home"])
+		convAfterB64 := cloneDraft(draftsStore["conv:"+b64Cid])
+		draftsMu.RUnlock()
+		if homeAfterB64 == nil || !homeAfterB64.Deleted || homeAfterB64.DeletedReason != "sent" {
+			t.Fatalf("expected base64 Connect-WS SendUserCascadeMessage to tombstone new:home, got %+v", homeAfterB64)
+		}
+		if convAfterB64 == nil || !convAfterB64.Deleted || convAfterB64.DeletedReason != "sent" {
+			t.Fatalf("expected base64 Connect-WS SendUserCascadeMessage to tombstone conv:%s, got %+v", b64Cid, convAfterB64)
+		}
+	})
+}

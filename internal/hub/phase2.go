@@ -70,24 +70,280 @@ func AppendNodeHintToURI(rawURI, nodeID string) string {
 	return u.String()
 }
 
-// StripNodeHintFromURI extracts and strips ?mgy_node=<nodeID> from a URI.
-func StripNodeHintFromURI(rawURI string) (cleanURI string, nodeID string, found bool) {
+func unescapeQueryTokenMulti(raw string, maxPasses int) string {
+	cur := raw
+	for i := 0; i < maxPasses && strings.Contains(cur, "%"); i++ {
+		next, err := url.QueryUnescape(cur)
+		if err != nil || next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func isNodeRoutingParamKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "node", "mgy_node", "nodeid", "node_id":
+		return true
+	default:
+		return false
+	}
+}
+
+// ExtractAndStripNodeHintsFromURI extracts ALL node routing query values (including mgy_node,
+// node, nodeId, node_id, percent-encoded keys like mgy%5Fnode, repeated parameters, and
+// comma-separated values) from rawURI and strips those routing parameters from the returned URI.
+func ExtractAndStripNodeHintsFromURI(rawURI string) (cleanURI string, nodeIDs []string, found bool) {
 	rawURI = strings.TrimSpace(rawURI)
-	if rawURI == "" || !strings.Contains(rawURI, nodeURIQueryParam) {
-		return rawURI, "", false
+	if rawURI == "" || !strings.Contains(rawURI, "?") {
+		return rawURI, nil, false
 	}
 	u, err := url.Parse(rawURI)
-	if err != nil {
+	if err != nil || u.RawQuery == "" {
+		return rawURI, nil, false
+	}
+	segs := strings.Split(u.RawQuery, "&")
+	keptSegs := make([]string, 0, len(segs))
+	matchedParam := false
+	for _, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		rawK, rawV, _ := strings.Cut(seg, "=")
+		k := unescapeQueryTokenMulti(rawK, 2)
+		if isNodeRoutingParamKey(k) {
+			matchedParam = true
+			v := unescapeQueryTokenMulti(rawV, 2)
+			for _, part := range strings.Split(v, ",") {
+				if nid := strings.TrimSpace(part); nid != "" {
+					nodeIDs = append(nodeIDs, nid)
+				}
+			}
+			continue
+		}
+		keptSegs = append(keptSegs, seg)
+	}
+	if !matchedParam {
+		return rawURI, nil, false
+	}
+	u.RawQuery = strings.Join(keptSegs, "&")
+	if len(nodeIDs) == 0 {
+		return u.String(), nil, false
+	}
+	return u.String(), nodeIDs, true
+}
+
+// StripNodeHintFromURI extracts the first node routing hint from a URI and strips all node hints.
+func StripNodeHintFromURI(rawURI string) (cleanURI string, nodeID string, found bool) {
+	clean, ids, ok := ExtractAndStripNodeHintsFromURI(rawURI)
+	if !ok || len(ids) == 0 {
 		return rawURI, "", false
 	}
-	q := u.Query()
-	nid := strings.TrimSpace(q.Get(nodeURIQueryParam))
-	if nid == "" {
-		return rawURI, "", false
+	return clean, ids[0], true
+}
+
+func mapLookupFold(m map[string]any, targetKey string) (string, any, bool) {
+	if m == nil {
+		return "", nil, false
 	}
-	q.Del(nodeURIQueryParam)
-	u.RawQuery = q.Encode()
-	return u.String(), nid, true
+	if v, ok := m[targetKey]; ok {
+		return targetKey, v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, targetKey) {
+			return k, v, true
+		}
+	}
+	return "", nil, false
+}
+
+func queryValuesFold(q url.Values, targetKey string) ([]string, []string) {
+	if len(q) == 0 {
+		return nil, nil
+	}
+	var keys []string
+	var vals []string
+	for rawK, vv := range q {
+		k := unescapeQueryTokenMulti(rawK, 2)
+		if strings.EqualFold(strings.TrimSpace(k), targetKey) {
+			keys = append(keys, rawK)
+			vals = append(vals, vv...)
+		}
+	}
+	return keys, vals
+}
+
+var repoRootAliasKeys = []string{
+	"repoPath", "repoUri", "workspaceUri", "workspacePath", "cwd",
+}
+
+func validateConsistentRepoWorkspaceSelectors(q url.Values, rawMap map[string]any) error {
+	checkSingleScope := func(qv url.Values, m map[string]any) error {
+		firstNorm := ""
+		firstKey := ""
+		record := func(keyName, rawVal string) error {
+			norm := normalizeWorkspaceKey(rawVal)
+			if norm == "" {
+				return nil
+			}
+			if firstNorm == "" {
+				firstNorm = norm
+				firstKey = keyName
+				return nil
+			}
+			if norm != firstNorm {
+				return fmt.Errorf("conflicting workspace/repository selectors (%s=%q vs %s=%q)", firstKey, firstNorm, keyName, norm)
+			}
+			return nil
+		}
+		for _, rk := range repoRootAliasKeys {
+			if qv != nil {
+				_, qVals := queryValuesFold(qv, rk)
+				for _, v := range qVals {
+					if err := record(rk, v); err != nil {
+						return err
+					}
+				}
+			}
+			if m != nil {
+				if actualK, rawV, ok := mapLookupFold(m, rk); ok {
+					if s, sOK := rawV.(string); sOK {
+						if err := record(actualK, s); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+
+	if err := checkSingleScope(q, rawMap); err != nil {
+		return err
+	}
+	if rawMap != nil {
+		if _, rawCalls, ok := mapLookupFold(rawMap, "calls"); ok {
+			if calls, ok := rawCalls.([]any); ok {
+				for _, c := range calls {
+					if cm, ok := c.(map[string]any); ok {
+						if _, rawSub, ok := mapLookupFold(cm, "body"); ok {
+							if subBody, ok := rawSub.(map[string]any); ok {
+								if err := checkSingleScope(nil, subBody); err != nil {
+									return err
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type nodeOwnershipProof struct {
+	NodeID         string
+	BaseURL        string
+	Token          string
+	ConfigRevision uint64
+}
+
+func proofFromLocalNode() nodeOwnershipProof {
+	return nodeOwnershipProof{NodeID: LocalNodeID}
+}
+
+func proofFromNodeConfig(n NodeConfig) nodeOwnershipProof {
+	return nodeOwnershipProof{
+		NodeID:         n.ID,
+		BaseURL:        NormalizeBaseURL(n.BaseURL),
+		Token:          n.Token,
+		ConfigRevision: n.ConfigRevision,
+	}
+}
+
+func (h *Hub) proofMatchesCurrentNode(proof nodeOwnershipProof) bool {
+	id := strings.TrimSpace(proof.NodeID)
+	if id == "" {
+		return false
+	}
+	if strings.EqualFold(id, LocalNodeID) {
+		return !h.opts.Headless
+	}
+	cur, ok := h.store.GetNodeByID(id)
+	if !ok || !cur.Enabled {
+		return false
+	}
+	if NormalizeBaseURL(cur.BaseURL) != NormalizeBaseURL(proof.BaseURL) {
+		return false
+	}
+	if cur.Token != proof.Token {
+		return false
+	}
+	if proof.ConfigRevision != 0 && cur.ConfigRevision != proof.ConfigRevision {
+		return false
+	}
+	return true
+}
+
+func (h *Hub) resolveProvenTargetNode(proof nodeOwnershipProof, local http.Handler) (remote NodeConfig, useRemote bool, errStatus int, errMsg string) {
+	if strings.EqualFold(strings.TrimSpace(proof.NodeID), LocalNodeID) {
+		return h.resolveExplicitTargetNode(LocalNodeID, local)
+	}
+	cur, ok := h.store.GetNodeByID(proof.NodeID)
+	if !ok || !cur.Enabled || !h.proofMatchesCurrentNode(proof) {
+		return NodeConfig{}, false, http.StatusConflict, fmt.Sprintf("target node %s configuration changed during ownership verification; retry request", proof.NodeID)
+	}
+	return cur, true, 0, ""
+}
+
+func (h *Hub) resolveProvenCodexTargetNode(proof nodeOwnershipProof, local http.Handler) (remote NodeConfig, useRemote bool, errStatus int, errMsg string) {
+	remote, useRemote, errStatus, errMsg = h.resolveProvenTargetNode(proof, local)
+	if errStatus != 0 {
+		return NodeConfig{}, false, errStatus, errMsg
+	}
+	if useRemote && !nodeSupportsEngine(remote, "chatgpt") {
+		return NodeConfig{}, false, http.StatusServiceUnavailable, fmt.Sprintf("codex engine is disabled on target node %s", remote.ID)
+	}
+	return remote, useRemote, 0, ""
+}
+
+func looksLikeHTMLBody(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if trimmed[0] == '<' {
+		return true
+	}
+	lower := strings.ToLower(string(trimmed))
+	return strings.Contains(lower, "<html") || strings.Contains(lower, "<!doctype")
+}
+
+func parseValidProjectsProbeResponse(code int, body []byte) ([]proxy.ProjectItem, bool) {
+	if code != http.StatusOK {
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 2 || trimmed[0] != '[' {
+		return nil, false
+	}
+	var rows []struct {
+		proxy.ProjectItem
+		Error json.RawMessage `json:"error"`
+		OK    *bool           `json:"ok"`
+	}
+	if json.Unmarshal(trimmed, &rows) != nil {
+		return nil, false
+	}
+	items := make([]proxy.ProjectItem, 0, len(rows))
+	for _, row := range rows {
+		if len(row.Error) != 0 || (row.OK != nil && !*row.OK) || (strings.TrimSpace(row.ID) == "" && strings.TrimSpace(row.Path) == "" && strings.TrimSpace(row.URI) == "") {
+			return nil, false
+		}
+		items = append(items, row.ProjectItem)
+	}
+	return items, true
 }
 
 func normalizeWorkspaceKey(raw string) string {
@@ -150,14 +406,15 @@ func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, l
 		wg.Add(1)
 		go func(node NodeConfig) {
 			defer wg.Done()
+			proof := proofFromNodeConfig(node)
 			ctx, cancel := context.WithTimeout(r.Context(), h.listTimeout)
 			defer cancel()
 			code, _, body, err := h.doNodeRequest(ctx, h.listClient, node, http.MethodGet, "/gateway/projects", "", nil, "")
 			if err != nil || code != http.StatusOK {
 				return
 			}
-			var items []proxy.ProjectItem
-			if json.Unmarshal(body, &items) == nil {
+			items, valid := parseValidProjectsProbeResponse(code, body)
+			if valid && h.proofMatchesCurrentNode(proof) {
 				mu.Lock()
 				results = append(results, projResult{
 					nodeID:   node.ID,
@@ -174,13 +431,15 @@ func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, l
 	for _, res := range results {
 		for _, item := range res.items {
 			if item.URI != "" {
-				h.indexWorkspace(item.URI, res.nodeID)
+				h.indexWorkspaceObserved(item.URI, res.nodeID)
 			} else if item.Path != "" {
-				h.indexWorkspace(item.Path, res.nodeID)
+				h.indexWorkspaceObserved(item.Path, res.nodeID)
 			}
 			if item.ID != "" {
 				h.indexProjectID(item.ID, res.nodeID)
 			}
+			item.NodeID = res.nodeID
+			item.NodeName = res.nodeName
 
 			if multiNode {
 				prefix := "[" + res.nodeName + "] "
@@ -250,6 +509,10 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 			if prj == nil {
 				continue
 			}
+			prj["nodeId"] = nodeID
+			if nodeName != "" {
+				prj["nodeName"] = nodeName
+			}
 			if pid, _ := prj["projectId"].(string); pid != "" {
 				h.indexProjectID(pid, nodeID)
 				if nodeID != LocalNodeID {
@@ -259,7 +522,7 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 			if uris, ok := prj["workspaceUris"].([]any); ok {
 				for idx, u := range uris {
 					if us, _ := u.(string); us != "" {
-						h.indexWorkspace(us, nodeID)
+						h.indexWorkspaceObserved(us, nodeID)
 						if nodeID != LocalNodeID {
 							uris[idx] = AppendNodeHintToURI(us, nodeID)
 						}
@@ -294,6 +557,7 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 		wg.Add(1)
 		go func(node NodeConfig) {
 			defer wg.Done()
+			proof := proofFromNodeConfig(node)
 			ctx, cancel := context.WithTimeout(r.Context(), h.listTimeout)
 			defer cancel()
 			code, _, respBody, reqErr := h.doNodeRequest(
@@ -301,7 +565,7 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 				"/api/exa.language_server_pb.LanguageServerService/ReadProjects",
 				"", bodyBytes, "application/json",
 			)
-			if reqErr == nil && code == http.StatusOK {
+			if reqErr == nil && code == http.StatusOK && !looksLikeHTMLBody(respBody) && h.proofMatchesCurrentNode(proof) {
 				appendRaw(node.ID, node.Name, respBody)
 			}
 		}(n)
@@ -319,136 +583,691 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(respBytes)
 }
 
-// handleWorkspaceOrCreationRoute handles StartCascade, /gateway/cascade/new, /gateway/worktree/*,
-// /gateway/git/*, /gateway/projects/alias|trust, and /gateway/search/code|files.
-// It resolves the target node from encoded projectId / ?mgy_node= URI hints / cascadeId / workspaceIndex,
-// strips Hub-internal markers before forwarding, and indexes newly created cascadeIds immediately.
-func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Request, local http.Handler) {
-	var bodyBytes []byte
-	var rawMap map[string]any
-	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
-		var err error
-		bodyBytes, err = io.ReadAll(io.LimitReader(r.Body, 5<<20))
+const (
+	maxHubJSONBodyBytes = 5 << 20
+	headerMgyNode       = "X-Mgy-Node"
+)
+
+var (
+	hubExplicitQueryPathKeys = []string{
+		"workspaceUri", "workspace", "uri", "repoUri", "path",
+		"cwd", "repoPath", "parentDir", "parentDirUri", "parentPath",
+		"targetWorkspaceUri", "worktreeDirUri", "workspacePath", "logUri",
+	}
+	hubExplicitJSONPathKeys = []string{
+		"workspaceUri", "repoUri", "worktreeDirUri", "targetWorkspaceUri",
+		"workspacePath", "path", "cwd", "repoPath", "uri",
+		"parentDir", "parentDirUri", "parentPath", "logUri",
+	}
+	hubExplicitJSONSlicePathKeys = []string{
+		"workspaceUris", "uris", "paths", "files",
+	}
+)
+
+func isBinaryRPCContentType(contentType string) bool {
+	base := strings.TrimSpace(strings.ToLower(contentType))
+	if idx := strings.IndexByte(base, ';'); idx >= 0 {
+		base = strings.TrimSpace(base[:idx])
+	}
+	if base == "" {
+		return false
+	}
+	if strings.HasPrefix(base, "application/grpc") {
+		return true
+	}
+	switch base {
+	case "application/connect+proto",
+		"application/proto",
+		"application/x-protobuf",
+		"application/protobuf",
+		"application/octet-stream":
+		return true
+	default:
+		return false
+	}
+}
+
+// isLanguageServerBinaryRPCPath reports whether path is a binary Connect/gRPC LanguageServer
+// endpoint rather than a /gateway/* JSON endpoint.
+func isLanguageServerBinaryRPCPath(path string) bool {
+	return strings.HasPrefix(path, "/exa.language_server_pb.") ||
+		strings.HasPrefix(path, "/exa.browser_viewer_pb.") ||
+		strings.HasPrefix(path, "/exa.remoting.") ||
+		strings.HasPrefix(path, "/product.v1.") ||
+		strings.HasPrefix(path, "/api/exa.") ||
+		strings.HasPrefix(path, "/api/product.")
+}
+
+func isCaseSensitiveProtectedJSONKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "node", "mgy_node", "nodeid", "node_id",
+		"repopath", "repouri", "workspaceuri", "workspacepath", "workspace", "uri", "path", "cwd",
+		"parentdir", "parentdiruri", "parentpath", "targetworkspaceuri", "worktreediruri", "loguri",
+		"workspaceuris", "uris", "paths", "files", "projectid", "id",
+		"cascadeid", "cascade_id", "threadid", "thread_id", "conversationid", "conversation_id",
+		"trajectoryid", "trajectory_id", "approvalkey", "approval_key", "calls", "body":
+		return true
+	default:
+		return false
+	}
+}
+
+// validateNoDuplicateJSONKeys scans a valid JSON token stream and rejects any JSON object
+// containing duplicate field names (or case-colliding top-level / routing / selector field names).
+func validateNoDuplicateJSONKeys(trimmed []byte) error {
+	type jsonScope struct {
+		isObj      bool
+		expectKey  bool
+		exactKeys  map[string]struct{}
+		foldedKeys map[string]string
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	var stack []jsonScope
+	finishValue := func() {
+		if len(stack) > 0 && stack[len(stack)-1].isObj {
+			stack[len(stack)-1].expectKey = true
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+			return err
+		}
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '{':
+				stack = append(stack, jsonScope{
+					isObj:      true,
+					expectKey:  true,
+					exactKeys:  make(map[string]struct{}),
+					foldedKeys: make(map[string]string),
+				})
+			case '[':
+				stack = append(stack, jsonScope{isObj: false})
+			case '}', ']':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+				finishValue()
+			}
+			continue
+		}
+		if len(stack) > 0 && stack[len(stack)-1].isObj && stack[len(stack)-1].expectKey {
+			key, _ := tok.(string)
+			top := &stack[len(stack)-1]
+			if _, dup := top.exactKeys[key]; dup {
+				return fmt.Errorf("duplicate JSON key %q in request body", key)
+			}
+			top.exactKeys[key] = struct{}{}
+			folded := strings.ToLower(key)
+			if prev, collision := top.foldedKeys[folded]; collision && (len(stack) == 1 || isCaseSensitiveProtectedJSONKey(key)) {
+				return fmt.Errorf("duplicate case-insensitive JSON key %q (conflicts with %q) in request body", key, prev)
+			}
+			top.foldedKeys[folded] = key
+			top.expectKey = false
+			continue
+		}
+		finishValue()
+	}
+}
+
+func (h *Hub) readAndValidateHubBody(w http.ResponseWriter, r *http.Request, maxBytes int64, requireValidJSON bool) ([]byte, map[string]any, bool) {
+	if r.Body == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodDelete) {
+		return nil, nil, true
+	}
+	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+		return nil, nil, false
+	}
+	if int64(len(bodyBytes)) > maxBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body exceeds 5 MiB limit")
+		return nil, nil, false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	r.ContentLength = int64(len(bodyBytes))
+
+	trimmed := bytes.TrimSpace(bodyBytes)
+	if len(trimmed) == 0 {
+		return bodyBytes, nil, true
+	}
+	isBinaryCT := isBinaryRPCContentType(r.Header.Get("Content-Type"))
+	if isBinaryCT && isLanguageServerBinaryRPCPath(r.URL.Path) {
+		return bodyBytes, nil, true
+	}
+	if !json.Valid(trimmed) {
+		if requireValidJSON || strings.HasPrefix(r.URL.Path, "/gateway/") {
+			if isBinaryCT {
+				writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported binary media type on JSON endpoint")
+			} else {
+				writeJSONError(w, http.StatusBadRequest, "invalid JSON request body")
+			}
+			return nil, nil, false
+		}
+		return bodyBytes, nil, true
+	}
+	if dupErr := validateNoDuplicateJSONKeys(trimmed); dupErr != nil {
+		writeJSONError(w, http.StatusBadRequest, dupErr.Error())
+		return nil, nil, false
+	}
+	var rawMap map[string]any
+	if uErr := json.Unmarshal(trimmed, &rawMap); uErr != nil {
+		if requireValidJSON {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON request body")
+			return nil, nil, false
+		}
+		return bodyBytes, nil, true
+	}
+	return bodyBytes, rawMap, true
+}
+
+func (h *Hub) normalizeExplicitNodeID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return ""
+	}
+	if strings.EqualFold(id, LocalNodeID) {
+		return LocalNodeID
+	}
+	if (h.hubID != "" && strings.EqualFold(id, h.hubID)) ||
+		(strings.TrimSpace(h.opts.HubID) != "" && strings.EqualFold(id, strings.TrimSpace(h.opts.HubID))) {
+		return LocalNodeID
+	}
+	if node, ok := h.store.GetNodeByID(id); ok {
+		return node.ID
+	}
+	return strings.ToLower(id)
+}
+
+// collectAndStripExplicitTargets executes Phase 1 of N01 routing: collects ALL explicit node
+// selectors across headers, query parameters, encoded project IDs, URI hints, and JSON body
+// fields while stripping Hub-internal routing markers and NEVER consulting cached indices.
+func (h *Hub) collectAndStripExplicitTargets(r *http.Request, q url.Values, rawMap map[string]any) (targets []string, queryModified bool, bodyModified bool, errMsg string) {
+	seen := make(map[string]bool)
+	addTarget := func(raw string) {
+		norm := h.normalizeExplicitNodeID(raw)
+		if norm == "" || seen[norm] {
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		r.ContentLength = int64(len(bodyBytes))
-		if len(bodyBytes) > 0 {
-			_ = json.Unmarshal(bodyBytes, &rawMap)
+		seen[norm] = true
+		targets = append(targets, norm)
+	}
+	addTargets := func(ids []string) {
+		for _, id := range ids {
+			addTarget(id)
+		}
+	}
+	isProjectsSubroute := r != nil && strings.HasPrefix(r.URL.Path, "/gateway/projects/")
+
+	if r != nil {
+		if hdrVals := r.Header.Values(headerMgyNode); len(hdrVals) > 0 {
+			for _, hv := range hdrVals {
+				for _, part := range strings.Split(hv, ",") {
+					addTarget(part)
+				}
+			}
+			r.Header.Del(headerMgyNode)
 		}
 	}
 
-	targetNodeID := ""
-	modifiedBody := false
-
-	// 1. Explicit query parameter (?node= / ?mgy_node=)
-	if explicit := firstNonEmpty(r.URL.Query().Get("node"), r.URL.Query().Get(nodeURIQueryParam)); explicit != "" {
-		targetNodeID = explicit
-	}
-
-	// 2. Query parameters cascadeId / projectId / workspace / uri
-	q := r.URL.Query()
-	queryModified := false
-	if pid := strings.TrimSpace(q.Get("projectId")); pid != "" {
-		if nid, orig, ok := DecodeNodeProjectID(pid); ok {
-			if targetNodeID == "" {
-				targetNodeID = nid
+	if q != nil {
+		var delKeys []string
+		for rawK, vals := range q {
+			k := unescapeQueryTokenMulti(rawK, 2)
+			if isNodeRoutingParamKey(k) {
+				for _, v := range vals {
+					uv := unescapeQueryTokenMulti(v, 2)
+					for _, part := range strings.Split(uv, ",") {
+						addTarget(part)
+					}
+				}
+				delKeys = append(delKeys, rawK)
 			}
-			q.Set("projectId", orig)
+		}
+		for _, dk := range delKeys {
+			q.Del(dk)
 			queryModified = true
-		} else if targetNodeID == "" {
-			if nid, ok := h.lookupProjectIDNode(pid); ok {
-				targetNodeID = nid
-			}
 		}
-	}
-	for _, key := range []string{"workspaceUri", "workspace", "uri", "repoUri", "path"} {
-		if rawVal := strings.TrimSpace(q.Get(key)); rawVal != "" {
-			if clean, nid, ok := StripNodeHintFromURI(rawVal); ok {
-				if targetNodeID == "" {
-					targetNodeID = nid
-				}
-				q.Set(key, clean)
-				queryModified = true
-			} else if targetNodeID == "" {
-				if nid, ok := h.lookupUniqueWorkspaceNode(rawVal); ok {
-					targetNodeID = nid
+		projQueryKeys := []string{"projectId"}
+		if isProjectsSubroute {
+			projQueryKeys = append(projQueryKeys, "id")
+		}
+		for _, pk := range projQueryKeys {
+			matchedKeys, _ := queryValuesFold(q, pk)
+			for _, actualK := range matchedKeys {
+				vals := q[actualK]
+				for i, pid := range vals {
+					if nid, orig, ok := DecodeNodeProjectID(strings.TrimSpace(pid)); ok {
+						addTarget(nid)
+						q[actualK][i] = orig
+						queryModified = true
+					}
 				}
 			}
 		}
-	}
-	if targetNodeID == "" {
-		if cid := extractCascadeIDFromQuery(q); cid != "" {
-			if nid, ok := h.lookupCascadeNode(cid); ok {
-				targetNodeID = nid
+		for _, key := range hubExplicitQueryPathKeys {
+			matchedKeys, _ := queryValuesFold(q, key)
+			for _, actualK := range matchedKeys {
+				vals := q[actualK]
+				for i, rawVal := range vals {
+					if clean, nids, ok := ExtractAndStripNodeHintsFromURI(rawVal); ok {
+						addTargets(nids)
+						q[actualK][i] = clean
+						queryModified = true
+					}
+				}
 			}
 		}
 	}
 
-	// 3. JSON body fields (explicit nodeId, encoded projectId, URI hints, cascadeId, workspaceIndex)
+	var collectFromMap func(m map[string]any) (bool, string)
+	collectFromMap = func(m map[string]any) (bool, string) {
+		if m == nil {
+			return false, ""
+		}
+		modified := false
+		var nodeKeysToDelete []string
+		for k, rawNode := range m {
+			if isNodeRoutingParamKey(k) {
+				if rawNode != nil {
+					s, ok := rawNode.(string)
+					if !ok {
+						return false, fmt.Sprintf("invalid %s field: must be a string", k)
+					}
+					us := unescapeQueryTokenMulti(s, 2)
+					for _, part := range strings.Split(us, ",") {
+						addTarget(part)
+					}
+				}
+				nodeKeysToDelete = append(nodeKeysToDelete, k)
+			}
+		}
+		for _, k := range nodeKeysToDelete {
+			delete(m, k)
+			modified = true
+		}
+		projKeys := []string{"projectId"}
+		if isProjectsSubroute {
+			projKeys = append(projKeys, "id")
+		}
+		for _, pk := range projKeys {
+			if actualK, rawV, ok := mapLookupFold(m, pk); ok {
+				if pid, sOK := rawV.(string); sOK && strings.TrimSpace(pid) != "" {
+					if nid, orig, decOK := DecodeNodeProjectID(strings.TrimSpace(pid)); decOK {
+						addTarget(nid)
+						m[actualK] = orig
+						modified = true
+					}
+				}
+			}
+		}
+		for _, field := range hubExplicitJSONPathKeys {
+			if actualK, rawV, ok := mapLookupFold(m, field); ok {
+				if rawVal, sOK := rawV.(string); sOK && strings.TrimSpace(rawVal) != "" {
+					if clean, nids, stripOK := ExtractAndStripNodeHintsFromURI(rawVal); stripOK {
+						addTargets(nids)
+						m[actualK] = clean
+						modified = true
+					}
+				}
+			}
+		}
+		for _, sliceKey := range hubExplicitJSONSlicePathKeys {
+			if _, rawSlice, ok := mapLookupFold(m, sliceKey); ok {
+				if uris, sOK := rawSlice.([]any); sOK {
+					for i, u := range uris {
+						if us, uOK := u.(string); uOK && strings.TrimSpace(us) != "" {
+							if clean, nids, stripOK := ExtractAndStripNodeHintsFromURI(us); stripOK {
+								addTargets(nids)
+								uris[i] = clean
+								modified = true
+							}
+						}
+					}
+				}
+			}
+		}
+		if _, rawCalls, ok := mapLookupFold(m, "calls"); ok {
+			if calls, cOK := rawCalls.([]any); cOK {
+				for _, c := range calls {
+					if cm, cmOK := c.(map[string]any); cmOK {
+						if _, rawSub, bOK := mapLookupFold(cm, "body"); bOK {
+							if subBody, sbOK := rawSub.(map[string]any); sbOK {
+								subMod, subErr := collectFromMap(subBody)
+								if subErr != "" {
+									return false, subErr
+								}
+								if subMod {
+									modified = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return modified, ""
+	}
+
 	if rawMap != nil {
-		if explicit, _ := rawMap["nodeId"].(string); explicit != "" && targetNodeID == "" {
-			targetNodeID = strings.TrimSpace(explicit)
-			delete(rawMap, "nodeId")
-			modifiedBody = true
+		mod, mErr := collectFromMap(rawMap)
+		if mErr != "" {
+			return nil, false, false, mErr
 		}
-		if pid, _ := rawMap["projectId"].(string); pid != "" {
-			if nid, orig, ok := DecodeNodeProjectID(pid); ok {
-				if targetNodeID == "" {
-					targetNodeID = nid
-				}
-				rawMap["projectId"] = orig
-				modifiedBody = true
-			} else if targetNodeID == "" {
-				if nid, ok := h.lookupProjectIDNode(pid); ok {
-					targetNodeID = nid
+		if mod {
+			bodyModified = true
+		}
+	}
+
+	return targets, queryModified, bodyModified, ""
+}
+
+func extractWorkspaceAndProjectSelectors(reqPath string, q url.Values, rawMap map[string]any) (projIDs []string, wsKeys []string) {
+	isProjectsSubroute := strings.HasPrefix(reqPath, "/gateway/projects/")
+	seenProj := make(map[string]bool)
+	seenWS := make(map[string]bool)
+	addProj := func(raw string) {
+		s := strings.TrimSpace(raw)
+		if s != "" && !seenProj[s] {
+			seenProj[s] = true
+			projIDs = append(projIDs, s)
+		}
+	}
+	addWS := func(raw string) {
+		norm := normalizeWorkspaceKey(raw)
+		if norm != "" && !seenWS[norm] {
+			seenWS[norm] = true
+			wsKeys = append(wsKeys, norm)
+		}
+	}
+
+	if q != nil {
+		_, pids := queryValuesFold(q, "projectId")
+		for _, pid := range pids {
+			addProj(pid)
+		}
+		if isProjectsSubroute {
+			_, ids := queryValuesFold(q, "id")
+			for _, pid := range ids {
+				addProj(pid)
+			}
+		}
+		for _, key := range hubExplicitQueryPathKeys {
+			_, vals := queryValuesFold(q, key)
+			for _, rawVal := range vals {
+				addWS(rawVal)
+			}
+		}
+	}
+
+	var extractFromMap func(m map[string]any)
+	extractFromMap = func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		if _, rawPID, ok := mapLookupFold(m, "projectId"); ok {
+			if pid, _ := rawPID.(string); pid != "" {
+				addProj(pid)
+			}
+		}
+		if isProjectsSubroute {
+			if _, rawID, ok := mapLookupFold(m, "id"); ok {
+				if pid, _ := rawID.(string); pid != "" {
+					addProj(pid)
 				}
 			}
 		}
-		for _, field := range []string{"workspaceUri", "repoUri", "worktreeDirUri", "targetWorkspaceUri", "workspacePath", "path"} {
-			if rawVal, ok := rawMap[field].(string); ok && strings.TrimSpace(rawVal) != "" {
-				if clean, nid, ok := StripNodeHintFromURI(rawVal); ok {
-					if targetNodeID == "" {
-						targetNodeID = nid
-					}
-					rawMap[field] = clean
-					modifiedBody = true
-				} else if targetNodeID == "" {
-					if nid, ok := h.lookupUniqueWorkspaceNode(rawVal); ok {
-						targetNodeID = nid
-					}
+		for _, field := range hubExplicitJSONPathKeys {
+			if _, rawV, ok := mapLookupFold(m, field); ok {
+				if rawVal, _ := rawV.(string); rawVal != "" {
+					addWS(rawVal)
 				}
 			}
 		}
-		if uris, ok := rawMap["workspaceUris"].([]any); ok {
-			for i, u := range uris {
-				if us, ok := u.(string); ok && strings.TrimSpace(us) != "" {
-					if clean, nid, ok := StripNodeHintFromURI(us); ok {
-						if targetNodeID == "" {
-							targetNodeID = nid
+		for _, sliceKey := range hubExplicitJSONSlicePathKeys {
+			if _, rawSlice, ok := mapLookupFold(m, sliceKey); ok {
+				if uris, sOK := rawSlice.([]any); sOK {
+					for _, u := range uris {
+						if us, _ := u.(string); us != "" {
+							addWS(us)
 						}
-						uris[i] = clean
-						modifiedBody = true
-					} else if targetNodeID == "" {
-						if nid, ok := h.lookupUniqueWorkspaceNode(us); ok {
-							targetNodeID = nid
-						}
 					}
 				}
 			}
 		}
-		if targetNodeID == "" {
-			if cid := extractCascadeIDFromMap(rawMap); cid != "" {
-				if nid, ok := h.lookupCascadeNode(cid); ok {
-					targetNodeID = nid
+		if _, rawCalls, ok := mapLookupFold(m, "calls"); ok {
+			if calls, cOK := rawCalls.([]any); cOK {
+				for _, c := range calls {
+					if cm, cmOK := c.(map[string]any); cmOK {
+						if _, rawSub, bOK := mapLookupFold(cm, "body"); bOK {
+							if subBody, sbOK := rawSub.(map[string]any); sbOK {
+								extractFromMap(subBody)
+							}
+						}
+					}
 				}
 			}
 		}
 	}
 
-	if modifiedBody && rawMap != nil {
+	extractFromMap(rawMap)
+	return projIDs, wsKeys
+}
+
+func workspaceTargetMatchesRoot(targetNorm, rootNorm string) bool {
+	if targetNorm == "" || rootNorm == "" {
+		return false
+	}
+	if targetNorm == rootNorm {
+		return true
+	}
+	return len(rootNorm) >= 4 && strings.HasPrefix(targetNorm, rootNorm+"/")
+}
+
+func (h *Hub) verifyWorkspaceOrProjectOwnersClusterWide(ctx context.Context, reqPath string, q url.Values, rawMap map[string]any, local http.Handler) (owners []nodeOwnershipProof, hadUnreachable bool) {
+	reqProjIDs, reqWSKeys := extractWorkspaceAndProjectSelectors(reqPath, q, rawMap)
+	if len(reqProjIDs) == 0 && len(reqWSKeys) == 0 {
+		return nil, false
+	}
+
+	indexItems := func(nodeID string, items []proxy.ProjectItem) {
+		for _, item := range items {
+			if item.URI != "" {
+				h.indexWorkspaceObserved(item.URI, nodeID)
+			} else if item.Path != "" {
+				h.indexWorkspaceObserved(item.Path, nodeID)
+			}
+			if item.ID != "" {
+				h.indexProjectID(item.ID, nodeID)
+			}
+		}
+	}
+
+	matchItems := func(items []proxy.ProjectItem) bool {
+		for _, item := range items {
+			for _, pid := range reqProjIDs {
+				if strings.TrimSpace(item.ID) != "" && strings.TrimSpace(item.ID) == pid {
+					return true
+				}
+			}
+			for _, root := range []string{normalizeWorkspaceKey(item.URI), normalizeWorkspaceKey(item.Path)} {
+				if root == "" {
+					continue
+				}
+				for _, target := range reqWSKeys {
+					if workspaceTargetMatchesRoot(target, root) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	var mu sync.Mutex
+	foundMap := make(map[string]nodeOwnershipProof)
+	var wg sync.WaitGroup
+
+	check := func(remote *NodeConfig) {
+		defer wg.Done()
+		proof := proofFromLocalNode()
+		if remote != nil {
+			proof = proofFromNodeConfig(*remote)
+		}
+		code, body, err := h.ownershipProbe(ctx, local, remote, "/gateway/projects", "", nil)
+		if err != nil && remote != nil {
+			h.markNodeError(remote.ID, err)
+		}
+		items, valid := parseValidProjectsProbeResponse(code, body)
+		current := h.proofMatchesCurrentNode(proof)
+		if valid && current {
+			indexItems(proof.NodeID, items)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil || !valid || !current {
+			hadUnreachable = true
+		} else if matchItems(items) {
+			foundMap[proof.NodeID] = proof
+		}
+	}
+	if !h.opts.Headless && local != nil {
+		wg.Add(1)
+		go check(nil)
+	}
+	for _, node := range h.enabledRemoteNodes() {
+		wg.Add(1)
+		go check(&node)
+	}
+	wg.Wait()
+
+	if len(foundMap) == 0 {
+		return nil, hadUnreachable
+	}
+	keys := make([]string, 0, len(foundMap))
+	for nid := range foundMap {
+		keys = append(keys, nid)
+	}
+	sort.Strings(keys)
+	out := make([]nodeOwnershipProof, 0, len(keys))
+	for _, nid := range keys {
+		out = append(out, foundMap[nid])
+	}
+	return out, hadUnreachable
+}
+
+func (h *Hub) collectWorkspaceAndProjectCandidateNodes(q url.Values, rawMap map[string]any) []string {
+	cand := make(map[string]bool)
+	addAll := func(nodes []string) {
+		for _, nid := range nodes {
+			if nid != "" {
+				cand[nid] = true
+			}
+		}
+	}
+
+	if q != nil {
+		_, pids := queryValuesFold(q, "projectId")
+		for _, pid := range pids {
+			if strings.TrimSpace(pid) != "" {
+				addAll(h.lookupProjectIDNodes(pid))
+			}
+		}
+		for _, key := range hubExplicitQueryPathKeys {
+			_, vals := queryValuesFold(q, key)
+			for _, rawVal := range vals {
+				if strings.TrimSpace(rawVal) != "" {
+					addAll(h.lookupWorkspaceNodes(rawVal))
+				}
+			}
+		}
+	}
+
+	var collectMap func(m map[string]any)
+	collectMap = func(m map[string]any) {
+		if m == nil {
+			return
+		}
+		if _, rawPID, ok := mapLookupFold(m, "projectId"); ok {
+			if pid, _ := rawPID.(string); strings.TrimSpace(pid) != "" {
+				addAll(h.lookupProjectIDNodes(pid))
+			}
+		}
+		for _, field := range hubExplicitJSONPathKeys {
+			if _, rawV, ok := mapLookupFold(m, field); ok {
+				if rawVal, _ := rawV.(string); strings.TrimSpace(rawVal) != "" {
+					addAll(h.lookupWorkspaceNodes(rawVal))
+				}
+			}
+		}
+		for _, sliceKey := range hubExplicitJSONSlicePathKeys {
+			if _, rawSlice, ok := mapLookupFold(m, sliceKey); ok {
+				if uris, sOK := rawSlice.([]any); sOK {
+					for _, u := range uris {
+						if us, _ := u.(string); strings.TrimSpace(us) != "" {
+							addAll(h.lookupWorkspaceNodes(us))
+						}
+					}
+				}
+			}
+		}
+		if _, rawCalls, ok := mapLookupFold(m, "calls"); ok {
+			if calls, cOK := rawCalls.([]any); cOK {
+				for _, c := range calls {
+					if cm, cmOK := c.(map[string]any); cmOK {
+						if _, rawSub, bOK := mapLookupFold(cm, "body"); bOK {
+							if subBody, sbOK := rawSub.(map[string]any); sbOK {
+								collectMap(subBody)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	collectMap(rawMap)
+
+	if len(cand) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(cand))
+	for nid := range cand {
+		out = append(out, nid)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// handleWorkspaceOrCreationRoute handles StartCascade, /gateway/cascade/new, /gateway/worktree/*,
+// /gateway/git/*, /gateway/projects/*, /gateway/conversations/move-project, and /gateway/search/code|files.
+// It strictly runs two-phase target resolution: Phase 1 collects & validates all explicit targets
+// without consulting caches; Phase 2 infers unique ownership only when zero explicit targets exist,
+// rejecting purged/unknown cascades with 404 and multi-node workspace/project ambiguity with 409.
+func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Request, local http.Handler) {
+	bodyBytes, rawMap, ok := h.readAndValidateHubBody(w, r, maxHubJSONBodyBytes, true)
+	if !ok {
+		return
+	}
+
+	q := r.URL.Query()
+	explicitTargets, queryModified, bodyModified, explicitErr := h.collectAndStripExplicitTargets(r, q, rawMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
+	}
+	if selErr := validateConsistentRepoWorkspaceSelectors(q, rawMap); selErr != nil {
+		writeJSONError(w, http.StatusBadRequest, selErr.Error())
+		return
+	}
+
+	if bodyModified && rawMap != nil {
 		if patched, err := json.Marshal(rawMap); err == nil {
 			bodyBytes = patched
 			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
@@ -458,38 +1277,132 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 
 	var overrideQuery *string
 	if queryModified {
-		q.Del("node")
-		q.Del(nodeURIQueryParam)
 		enc := q.Encode()
 		overrideQuery = &enc
 		r.URL.RawQuery = enc
 	}
 
+	revision := h.store.routingRevision()
+	inferredWrite := len(explicitTargets) == 0 && r.Method != http.MethodGet && r.Method != http.MethodHead
 	var remoteNode NodeConfig
 	useRemote := false
-	if targetNodeID != "" {
-		if !strings.EqualFold(targetNodeID, LocalNodeID) {
-			if n, ok := h.store.GetNode(targetNodeID); ok && n.Enabled {
-				remoteNode = n
-				useRemote = true
-			}
+	if len(explicitTargets) == 1 {
+		var errStatus int
+		var errMsg string
+		remoteNode, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(explicitTargets[0], local)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
+			return
 		}
 	} else {
-		// Pure chat or unscoped workspace call -> active filtered node or local/default remote node.
-		remoteNode, useRemote = h.pickDefaultTarget()
+		// Phase 2: Index inference ONLY when zero explicit targets were provided.
+		if h.opts.Headless && len(h.enabledRemoteNodes()) == 0 {
+			h.ensureLocalTargetAvailable(w, local)
+			return
+		}
+		cid := extractCascadeIDFromQuery(q)
+		if cid == "" && rawMap != nil {
+			cid = extractCascadeIDFromMap(rawMap)
+		}
+		if cid != "" && inferredWrite && h.isMultiNode() {
+			var status int
+			var msg string
+			remoteNode, useRemote, status, msg = h.resolveCascadeWrite(r.Context(), cid, local, revision)
+			if status != 0 {
+				writeJSONError(w, status, msg)
+				return
+			}
+		} else if cid != "" {
+			owners := h.lookupCascadeNodes(cid)
+			if len(owners) > 1 {
+				writeJSONError(w, http.StatusConflict, fmt.Sprintf("ambiguous cascade %s exists on multiple nodes; specify target node explicitly", cid))
+				return
+			}
+			if len(owners) == 1 {
+				var errStatus int
+				var errMsg string
+				remoteNode, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(owners[0], local)
+				if errStatus != 0 {
+					writeJSONError(w, errStatus, errMsg)
+					return
+				}
+			} else if h.isMultiNode() || h.isCascadePurged(cid) {
+				// Never fall back to repoPath/workspace when a referenced cascadeId is unknown or purged!
+				writeJSONError(w, http.StatusNotFound, fmt.Sprintf("cascade %s not found on any Hub node", cid))
+				return
+			} else {
+				remoteNode, useRemote = h.pickDefaultTarget()
+			}
+		} else {
+			isWriteOrGitOp := r.Method != http.MethodGet ||
+				strings.HasPrefix(r.URL.Path, "/gateway/git/") ||
+				strings.HasPrefix(r.URL.Path, "/gateway/worktree/")
+			reqProjIDs, reqWSKeys := extractWorkspaceAndProjectSelectors(r.URL.Path, q, rawMap)
+			hasSelector := len(reqProjIDs) > 0 || len(reqWSKeys) > 0
+			candNodes := h.collectWorkspaceAndProjectCandidateNodes(q, rawMap)
+			if len(candNodes) > 1 {
+				if isWriteOrGitOp {
+					writeJSONError(w, http.StatusConflict, "ambiguous workspace or project exists on multiple nodes; specify target node explicitly")
+					return
+				}
+				remoteNode, useRemote = h.pickDefaultTarget()
+			} else if hasSelector && h.isMultiNode() {
+				liveOwners, hadUnreachable := h.verifyWorkspaceOrProjectOwnersClusterWide(r.Context(), r.URL.Path, q, rawMap, local)
+				if len(liveOwners) > 1 {
+					if isWriteOrGitOp {
+						writeJSONError(w, http.StatusConflict, "ambiguous workspace or project exists on multiple nodes; specify target node explicitly")
+						return
+					}
+					remoteNode, useRemote = h.pickDefaultTarget()
+				} else if hadUnreachable && isWriteOrGitOp {
+					writeJSONError(w, http.StatusServiceUnavailable, "unable to verify unique workspace ownership across Hub nodes (one or more nodes unreachable)")
+					return
+				} else if len(liveOwners) == 1 {
+					var errStatus int
+					var errMsg string
+					remoteNode, useRemote, errStatus, errMsg = h.resolveProvenTargetNode(liveOwners[0], local)
+					if errStatus != 0 {
+						writeJSONError(w, errStatus, errMsg)
+						return
+					}
+				} else if isWriteOrGitOp {
+					writeJSONError(w, http.StatusConflict, "target node must be specified explicitly for workspace or git operations in multi-node Hub mode")
+					return
+				} else {
+					remoteNode, useRemote = h.pickDefaultTarget()
+				}
+			} else if len(candNodes) == 1 {
+				var errStatus int
+				var errMsg string
+				remoteNode, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(candNodes[0], local)
+				if errStatus != 0 {
+					writeJSONError(w, errStatus, errMsg)
+					return
+				}
+			} else {
+				// Pure chat creation or unscoped standalone call
+				remoteNode, useRemote = h.pickDefaultTarget()
+			}
+		}
 	}
 
+	if inferredWrite && !h.checkRoutingRevision(w, revision) {
+		return
+	}
 	isCreation := r.URL.Path == "/gateway/cascade/new" ||
 		isRPCMethod(r.URL.Path, "StartCascade") ||
 		r.URL.Path == "/gateway/worktree/create"
 
 	if !useRemote {
+		if !h.ensureLocalTargetAvailable(w, local) {
+			return
+		}
 		if isCreation {
 			rec := httptest.NewRecorder()
 			local.ServeHTTP(rec, cloneLocalRequest(r, bodyBytes))
 			if rec.Code >= 200 && rec.Code < 300 {
 				if cid := extractNewCascadeIDFromResponse(rec.Body.Bytes()); cid != "" {
-					h.indexCascade(cid, LocalNodeID)
+					h.recordCreatedCascade(cid, proofFromLocalNode(), revision)
 				}
 				h.BumpEvents()
 			}
@@ -509,7 +1422,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 			inspectBody: func(statusCode int, respBody []byte) {
 				if statusCode >= 200 && statusCode < 300 {
 					if cid := extractNewCascadeIDFromResponse(respBody); cid != "" {
-						h.indexCascade(cid, remoteNode.ID)
+						h.recordCreatedCascade(cid, proofFromNodeConfig(remoteNode), revision)
 					}
 					h.BumpEvents()
 				}
@@ -519,44 +1432,261 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 	h.forwardHTTPToNode(w, r, remoteNode, "", overrideQuery, bodyBytes, hooks)
 }
 
+// handleHubFSRoute routes /gateway/fs/* (dirs, mkdir) strictly to the target node without ever
+// falling back to local Node A directories when a remote node is unknown, offline, or lacks /gateway/fs/*.
+func (h *Hub) handleHubFSRoute(w http.ResponseWriter, r *http.Request, local http.Handler) {
+	bodyBytes, rawMap, ok := h.readAndValidateHubBody(w, r, maxHubJSONBodyBytes, true)
+	if !ok {
+		return
+	}
+
+	q := r.URL.Query()
+	explicitTargets, queryModified, bodyModified, explicitErr := h.collectAndStripExplicitTargets(r, q, rawMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
+	}
+
+	if bodyModified && rawMap != nil {
+		if patched, err := json.Marshal(rawMap); err == nil {
+			bodyBytes = patched
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			r.ContentLength = int64(len(bodyBytes))
+		}
+	}
+	cleanQuery := q.Encode()
+	if queryModified {
+		r.URL.RawQuery = cleanQuery
+	}
+
+	revision := h.store.routingRevision()
+	inferredWrite := len(explicitTargets) == 0 && r.Method != http.MethodGet && r.Method != http.MethodHead
+	var remoteNode NodeConfig
+	useRemote := false
+	if len(explicitTargets) == 1 {
+		var errStatus int
+		var errMsg string
+		remoteNode, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(explicitTargets[0], local)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
+			return
+		}
+	} else {
+		candNodes := h.collectWorkspaceAndProjectCandidateNodes(q, rawMap)
+		if len(candNodes) > 1 {
+			writeJSONError(w, http.StatusConflict, "ambiguous directory path exists on multiple nodes; specify target node explicitly")
+			return
+		} else if inferredWrite && h.isMultiNode() {
+			owners, unknown := h.verifyWorkspaceOrProjectOwnersClusterWide(r.Context(), r.URL.Path, q, rawMap, local)
+			if unknown {
+				writeJSONError(w, http.StatusServiceUnavailable, "unable to verify directory ownership on all nodes")
+				return
+			}
+			if len(owners) != 1 {
+				writeJSONError(w, http.StatusConflict, "specify a unique directory target node")
+				return
+			}
+			var status int
+			var msg string
+			remoteNode, useRemote, status, msg = h.resolveProvenTargetNode(owners[0], local)
+			if status != 0 {
+				writeJSONError(w, status, msg)
+				return
+			}
+		} else if len(candNodes) == 1 {
+			var errStatus int
+			var errMsg string
+			remoteNode, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(candNodes[0], local)
+			if errStatus != 0 {
+				writeJSONError(w, errStatus, errMsg)
+				return
+			}
+		} else {
+			remoteNode, useRemote = h.pickDefaultTarget()
+		}
+	}
+
+	if inferredWrite && !h.checkRoutingRevision(w, revision) {
+		return
+	}
+	if !useRemote {
+		if !h.ensureLocalTargetAvailable(w, local) {
+			return
+		}
+		local.ServeHTTP(w, r)
+		return
+	}
+
+	timeout := h.listTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+
+	contentType := r.Header.Get("Content-Type")
+	if contentType == "" && len(bodyBytes) > 0 {
+		contentType = "application/json"
+	}
+	code, respHdr, respBody, reqErr := h.doNodeRequest(ctx, h.listClient, remoteNode, r.Method, r.URL.Path, cleanQuery, bodyBytes, contentType)
+	if reqErr != nil {
+		h.markNodeError(remoteNode.ID, reqErr)
+		writeJSONError(w, http.StatusServiceUnavailable, fmt.Sprintf("node %s unreachable: %v", remoteNode.ID, reqErr))
+		return
+	}
+	if code == http.StatusNotFound || code == http.StatusNotImplemented {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{
+			"ok":     false,
+			"code":   "remote_fs_unsupported",
+			"nodeId": remoteNode.ID,
+			"error":  fmt.Sprintf("remote node %s does not support remote directory browsing (%s)", remoteNode.ID, r.URL.Path),
+		})
+		return
+	}
+	if respHdr != nil {
+		copyResponseHeaders(w.Header(), respHdr, true)
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
+	w.WriteHeader(code)
+	_, _ = w.Write(respBody)
+}
+
 // =========================================================================
 // Phase 2B: Cross-Node Attachment Upload & Lazy Replication
 // =========================================================================
 
+// resolveExplicitTargetNode validates an explicitly requested or hint-resolved targetNodeID.
+// Returns errStatus=404 for unknown/deleted remote nodes and errStatus=503 for disabled nodes
+// or "local" when running in Headless mode without a local engine.
+func (h *Hub) resolveExplicitTargetNode(targetNodeID string, local http.Handler) (remote NodeConfig, useRemote bool, errStatus int, errMsg string) {
+	id := strings.TrimSpace(targetNodeID)
+	if id == "" {
+		return NodeConfig{}, false, 0, ""
+	}
+	if strings.EqualFold(id, LocalNodeID) {
+		if h.opts.Headless || local == nil {
+			return NodeConfig{}, false, http.StatusServiceUnavailable, "local node is unavailable in headless hub mode"
+		}
+		return NodeConfig{}, false, 0, ""
+	}
+	node, ok := h.store.GetNodeByID(id)
+	if !ok {
+		return NodeConfig{}, false, http.StatusNotFound, fmt.Sprintf("node %s not found", id)
+	}
+	if !node.Enabled {
+		return NodeConfig{}, false, http.StatusServiceUnavailable, fmt.Sprintf("node %s is disabled", id)
+	}
+	return node, true, 0, ""
+}
+
+func (h *Hub) ensureLocalTargetAvailable(w http.ResponseWriter, local http.Handler) bool {
+	if h.opts.Headless || local == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")
+		return false
+	}
+	return true
+}
+
+type readCloserOverlay struct {
+	io.Reader
+	io.Closer
+}
+
 func (h *Hub) handleHubAttachmentUpload(w http.ResponseWriter, r *http.Request, local http.Handler) {
-	// If the caller explicitly hints a remote node or known remote cascadeId, stream directly to that node!
-	targetNodeID := firstNonEmpty(r.URL.Query().Get("node"), r.URL.Query().Get(nodeURIQueryParam))
-	if targetNodeID == "" {
-		if cid := extractCascadeIDFromQuery(r.URL.Query()); cid != "" {
-			if nid, ok := h.lookupCascadeNode(cid); ok {
-				targetNodeID = nid
+	q := r.URL.Query()
+	var overrideQuery *string
+	var peekedMap map[string]any
+	// When no X-File-Name header is present (e.g. JSON envelope callers), peek up to 64 KiB
+	// without losing stream bytes to extract explicit nodeId / encoded projectId / URI hints.
+	if strings.TrimSpace(r.Header.Get("X-File-Name")) == "" && r.Body != nil {
+		head, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+		origBody := r.Body
+		r.Body = readCloserOverlay{Reader: io.MultiReader(bytes.NewReader(head), origBody), Closer: origBody}
+		if len(head) < 64*1024 {
+			if trimmed := bytes.TrimSpace(head); len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed) {
+				if dupErr := validateNoDuplicateJSONKeys(trimmed); dupErr != nil {
+					writeJSONError(w, http.StatusBadRequest, dupErr.Error())
+					return
+				}
+				_ = json.Unmarshal(trimmed, &peekedMap)
 			}
 		}
 	}
-	if targetNodeID != "" && !strings.EqualFold(targetNodeID, LocalNodeID) {
-		if node, ok := h.store.GetNode(targetNodeID); ok && node.Enabled {
-			h.forwardHTTPToNode(w, r, node, "", nil, nil, &forwardHooks{
-				inspectBody: func(statusCode int, respBody []byte) {
-					if statusCode >= 200 && statusCode < 300 {
-						var att proxy.Attachment
-						if json.Unmarshal(respBody, &att) == nil && att.ID != "" {
-							h.indexMu.Lock()
-							entry := h.attachments[att.ID]
-							if entry == nil {
-								entry = &localAttachmentEntry{replicated: make(map[string]proxy.Attachment)}
-								h.attachments[att.ID] = entry
-							}
-							entry.replicated[node.ID] = att
-							h.indexMu.Unlock()
-						}
-					}
-				},
-			})
+
+	explicitTargets, queryModified, _, explicitErr := h.collectAndStripExplicitTargets(r, q, peekedMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
+	}
+	if queryModified {
+		enc := q.Encode()
+		overrideQuery = &enc
+		r.URL.RawQuery = enc
+	}
+
+	revision := h.store.routingRevision()
+	var node NodeConfig
+	var useRemote bool
+	var status int
+	var msg string
+	if len(explicitTargets) == 1 {
+		node, useRemote, status, msg = h.resolveExplicitTargetNode(explicitTargets[0], local)
+	} else {
+		cid := extractCascadeIDFromQuery(q)
+		if cid == "" && peekedMap != nil {
+			cid = extractCascadeIDFromMap(peekedMap)
+		}
+		if cid != "" && (h.isMultiNode() || h.isCascadePurged(cid)) {
+			node, useRemote, status, msg = h.resolveCascadeWrite(r.Context(), cid, local, revision)
+		}
+		if !h.checkRoutingRevision(w, revision) {
 			return
 		}
 	}
+	if status != 0 {
+		writeJSONError(w, status, msg)
+		return
+	}
+	if useRemote {
+		h.forwardHTTPToNode(w, r, node, "", overrideQuery, nil, &forwardHooks{
+			inspectBody: func(statusCode int, respBody []byte) {
+				if statusCode >= 200 && statusCode < 300 {
+					var att proxy.Attachment
+					if json.Unmarshal(respBody, &att) == nil && att.ID != "" {
+						h.indexMu.Lock()
+						entry := h.attachments[att.ID]
+						if entry == nil {
+							entry = &localAttachmentEntry{replicated: make(map[string]proxy.Attachment)}
+							h.attachments[att.ID] = entry
+						}
+						entry.replicated[node.ID] = att
+						h.indexMu.Unlock()
+					}
+				}
+			},
+		})
+		return
+	} else if h.opts.Headless && len(h.filteredRemoteNodes()) == 0 {
+		writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")
+		return
+	}
+	if local == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "local attachment inbox unavailable")
+		return
+	}
 
-	// Default path: stage attachment in Hub's local inbox (works even in headless mode without local LS!)
+	// Default path: stage attachment in Hub's local inbox (works even in headless mode when active remote nodes exist!)
 	// and index its local path so SendUserCascadeMessage can lazily replicate it to whichever remote node
 	// ultimately owns the target conversation.
 	rec := httptest.NewRecorder()
@@ -793,53 +1923,83 @@ func (h *Hub) uploadFileToRemoteNode(ctx context.Context, node NodeConfig, local
 // =========================================================================
 
 func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local http.Handler) {
-	q := r.URL.Query()
-	queryModified := false
+	bodyBytes, rawMap, ok := h.readAndValidateHubBody(w, r, maxHubJSONBodyBytes, false)
+	if !ok {
+		return
+	}
 
-	targetNodeID := firstNonEmpty(q.Get("node"), q.Get(nodeURIQueryParam))
-	if targetNodeID != "" {
-		q.Del("node")
-		q.Del(nodeURIQueryParam)
-		queryModified = true
+	q := r.URL.Query()
+	explicitTargets, queryModified, bodyModified, explicitErr := h.collectAndStripExplicitTargets(r, q, rawMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
+	}
+	if bodyModified && rawMap != nil {
+		if patched, err := json.Marshal(rawMap); err == nil {
+			bodyBytes = patched
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			r.ContentLength = int64(len(bodyBytes))
+		}
 	}
 
 	rawURI := strings.TrimSpace(q.Get("uri"))
-	if rawURI != "" {
-		if clean, nid, ok := StripNodeHintFromURI(rawURI); ok {
-			if targetNodeID == "" {
-				targetNodeID = nid
-			}
-			rawURI = clean
-			q.Set("uri", clean)
-			queryModified = true
-		}
-	}
-
-	// Resolve by explicit cascade_id / cascadeId query param
-	if targetNodeID == "" {
-		if cid := extractCascadeIDFromQuery(q); cid != "" {
-			if nid, ok := h.lookupCascadeNode(cid); ok {
-				targetNodeID = nid
+	if rawURI == "" && rawMap != nil {
+		for _, field := range []string{"uri", "workspaceUri", "path"} {
+			if v, _ := rawMap[field].(string); strings.TrimSpace(v) != "" {
+				rawURI = strings.TrimSpace(v)
+				break
 			}
 		}
 	}
 
-	// Resolve by /brain/<cascadeId>/ or /static/artifacts/<cascadeId>/ pattern
-	if targetNodeID == "" {
-		for _, candidate := range []string{rawURI, r.URL.Path} {
-			if m := brainCascadeRe.FindStringSubmatch(candidate); len(m) >= 2 {
-				if nid, ok := h.lookupCascadeNode(m[1]); ok {
+	targetNodeID := ""
+	if len(explicitTargets) == 1 {
+		targetNodeID = explicitTargets[0]
+	} else {
+		if pid := firstNonEmpty(q.Get("projectId")); pid != "" {
+			if nid, ok := h.lookupProjectIDNode(pid); ok {
+				targetNodeID = nid
+			}
+		}
+		if targetNodeID == "" && rawMap != nil {
+			if pid, _ := rawMap["projectId"].(string); strings.TrimSpace(pid) != "" {
+				if nid, ok := h.lookupProjectIDNode(strings.TrimSpace(pid)); ok {
 					targetNodeID = nid
-					break
 				}
 			}
 		}
-	}
-
-	// Resolve by unique workspace prefix match
-	if targetNodeID == "" && rawURI != "" {
-		if nid, ok := h.lookupUniqueWorkspaceNode(rawURI); ok {
-			targetNodeID = nid
+		if targetNodeID == "" && rawMap != nil {
+			if cid := extractCascadeIDFromMap(rawMap); cid != "" {
+				if nid, ok := h.lookupCascadeNode(cid); ok {
+					targetNodeID = nid
+				}
+			}
+		}
+		if targetNodeID == "" {
+			if cid := extractCascadeIDFromQuery(q); cid != "" {
+				if nid, ok := h.lookupCascadeNode(cid); ok {
+					targetNodeID = nid
+				}
+			}
+		}
+		if targetNodeID == "" {
+			for _, candidate := range []string{rawURI, r.URL.Path} {
+				if m := brainCascadeRe.FindStringSubmatch(candidate); len(m) >= 2 {
+					if nid, ok := h.lookupCascadeNode(m[1]); ok {
+						targetNodeID = nid
+						break
+					}
+				}
+			}
+		}
+		if targetNodeID == "" && rawURI != "" {
+			if nid, ok := h.lookupUniqueWorkspaceNode(rawURI); ok {
+				targetNodeID = nid
+			}
 		}
 	}
 
@@ -850,23 +2010,25 @@ func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local 
 		r.URL.RawQuery = enc
 	}
 
-	// Known remote node -> forward directly!
-	if targetNodeID != "" && !strings.EqualFold(targetNodeID, LocalNodeID) {
-		if node, ok := h.store.GetNode(targetNodeID); ok && node.Enabled {
-			h.forwardHTTPToNode(w, r, node, "", overrideQuery, nil, nil)
+	// Explicit or resolved target node: strictly validate without falling through on 404/503!
+	if targetNodeID != "" {
+		node, useRemote, errStatus, errMsg := h.resolveExplicitTargetNode(targetNodeID, local)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
 			return
 		}
-	}
-
-	// Known local node -> serve locally.
-	if strings.EqualFold(targetNodeID, LocalNodeID) && !h.opts.Headless {
+		if useRemote {
+			h.forwardHTTPToNode(w, r, node, "", overrideQuery, bodyBytes, nil)
+			return
+		}
 		local.ServeHTTP(w, r)
 		return
 	}
 
 	// Ambiguous file path: if non-headless, check local first; if missing locally (or headless),
 	// probe online remote nodes concurrently and serve the first 200/206 response!
-	if !h.opts.Headless {
+	var localProbeRec *httptest.ResponseRecorder
+	if !h.opts.Headless && local != nil {
 		if r.URL.Path == "/api/v1/files/raw" {
 			// Avoid buffering large raw files when present locally: check path existence directly.
 			if localPath, err := proxy.ResolveLocalFilePath(rawURI, q.Get("cascade_id")); err == nil {
@@ -877,7 +2039,7 @@ func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local 
 			}
 		} else {
 			rec := httptest.NewRecorder()
-			local.ServeHTTP(rec, cloneLocalRequest(r, nil))
+			local.ServeHTTP(rec, cloneLocalRequest(r, bodyBytes))
 			if rec.Code == http.StatusOK || rec.Code == http.StatusPartialContent {
 				copyResponseHeaders(w.Header(), rec.Header(), true)
 				w.Header().Set("Content-Length", strconv.Itoa(rec.Body.Len()))
@@ -885,12 +2047,23 @@ func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local 
 				_, _ = w.Write(rec.Body.Bytes())
 				return
 			}
+			localProbeRec = rec
 		}
 	}
 
 	// Fallback parallel probe across online remote nodes
 	remoteNodes := h.filteredRemoteNodes()
 	if len(remoteNodes) == 0 {
+		if !h.ensureLocalTargetAvailable(w, local) {
+			return
+		}
+		if localProbeRec != nil {
+			copyResponseHeaders(w.Header(), localProbeRec.Header(), true)
+			w.Header().Set("Content-Length", strconv.Itoa(localProbeRec.Body.Len()))
+			w.WriteHeader(localProbeRec.Code)
+			_, _ = w.Write(localProbeRec.Body.Bytes())
+			return
+		}
 		local.ServeHTTP(w, r)
 		return
 	}
@@ -924,11 +2097,18 @@ func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local 
 	}()
 
 	if hitNode, ok := <-hitCh; ok {
-		h.forwardHTTPToNode(w, r, hitNode, "", overrideQuery, nil, nil)
+		h.forwardHTTPToNode(w, r, hitNode, "", overrideQuery, bodyBytes, nil)
 		return
 	}
 
-	if !h.opts.Headless {
+	if !h.opts.Headless && local != nil {
+		if localProbeRec != nil {
+			copyResponseHeaders(w.Header(), localProbeRec.Header(), true)
+			w.Header().Set("Content-Length", strconv.Itoa(localProbeRec.Body.Len()))
+			w.WriteHeader(localProbeRec.Code)
+			_, _ = w.Write(localProbeRec.Body.Bytes())
+			return
+		}
 		local.ServeHTTP(w, r)
 		return
 	}
@@ -1109,13 +2289,34 @@ func (h *Hub) handleAggregatedBackgroundTasks(w http.ResponseWriter, r *http.Req
 }
 
 func (h *Hub) handleBackgroundTaskLogRoute(w http.ResponseWriter, r *http.Request, local http.Handler) {
-	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
+	bodyBytes, rawMap, ok := h.readAndValidateHubBody(w, r, 16*1024, true)
+	if !ok {
 		return
 	}
-	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-	r.ContentLength = int64(len(bodyBytes))
+
+	q := r.URL.Query()
+	explicitTargets, queryModified, bodyModified, explicitErr := h.collectAndStripExplicitTargets(r, q, rawMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
+	}
+	if bodyModified && rawMap != nil {
+		if patched, err := json.Marshal(rawMap); err == nil {
+			bodyBytes = patched
+			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			r.ContentLength = int64(len(bodyBytes))
+		}
+	}
+	var overrideQuery *string
+	if queryModified {
+		enc := q.Encode()
+		overrideQuery = &enc
+		r.URL.RawQuery = enc
+	}
 
 	var req struct {
 		ConversationID string `json:"conversationId"`
@@ -1124,8 +2325,11 @@ func (h *Hub) handleBackgroundTaskLogRoute(w http.ResponseWriter, r *http.Reques
 	}
 	_ = json.Unmarshal(bodyBytes, &req)
 
-	var targetNodeID string
-	if req.ConversationID != "" {
+	targetNodeID := ""
+	if len(explicitTargets) == 1 {
+		targetNodeID = explicitTargets[0]
+	}
+	if targetNodeID == "" && req.ConversationID != "" {
 		if nid, ok := h.lookupCascadeNode(req.ConversationID); ok {
 			targetNodeID = nid
 		}
@@ -1141,11 +2345,25 @@ func (h *Hub) handleBackgroundTaskLogRoute(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if targetNodeID != "" && targetNodeID != LocalNodeID {
-		if node, ok := h.store.GetNode(targetNodeID); ok && node.Enabled {
-			h.forwardHTTPToNode(w, r, node, "", nil, bodyBytes, nil)
+	if targetNodeID != "" {
+		node, useRemote, errStatus, errMsg := h.resolveExplicitTargetNode(targetNodeID, local)
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
 			return
 		}
+		if useRemote {
+			h.forwardHTTPToNode(w, r, node, "", overrideQuery, bodyBytes, nil)
+			return
+		}
+		local.ServeHTTP(w, r)
+		return
+	}
+	if remote, useRemote := h.pickDefaultTarget(); useRemote {
+		h.forwardHTTPToNode(w, r, remote, "", overrideQuery, bodyBytes, nil)
+		return
+	}
+	if !h.ensureLocalTargetAvailable(w, local) {
+		return
 	}
 	local.ServeHTTP(w, r)
 }
@@ -1154,6 +2372,9 @@ func (h *Hub) handleHubPermissions(w http.ResponseWriter, r *http.Request, local
 	if r.Method == http.MethodGet {
 		if remote, useRemote := h.pickDefaultTarget(); useRemote {
 			h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
+			return
+		}
+		if !h.ensureLocalTargetAvailable(w, local) {
 			return
 		}
 		local.ServeHTTP(w, r)
@@ -1228,6 +2449,9 @@ func (h *Hub) handleHubAIAssistModels(w http.ResponseWriter, r *http.Request, lo
 		h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
 		return
 	}
+	if !h.ensureLocalTargetAvailable(w, local) {
+		return
+	}
 	local.ServeHTTP(w, r)
 }
 
@@ -1235,6 +2459,9 @@ func (h *Hub) handleHubAIAssistPrefs(w http.ResponseWriter, r *http.Request, loc
 	if r.Method == http.MethodGet {
 		if remote, useRemote := h.pickDefaultTarget(); useRemote {
 			h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
+			return
+		}
+		if !h.ensureLocalTargetAvailable(w, local) {
 			return
 		}
 		local.ServeHTTP(w, r)
@@ -1278,6 +2505,9 @@ func (h *Hub) handleHubAIAssistPrefs(w http.ResponseWriter, r *http.Request, loc
 			(sensitiveCheck.TestConnection != nil && *sensitiveCheck.TestConnection)) {
 		if remote, useRemote := h.pickDefaultTarget(); useRemote {
 			h.forwardHTTPToNode(w, cloneLocalRequest(r, bodyBytes), remote, "", nil, nil, nil)
+			return
+		}
+		if !h.ensureLocalTargetAvailable(w, local) {
 			return
 		}
 		local.ServeHTTP(w, cloneLocalRequest(r, bodyBytes))
@@ -1363,87 +2593,48 @@ func (h *Hub) handleHubSlashCommands(w http.ResponseWriter, r *http.Request, loc
 		return
 	}
 
-	var bodyBytes []byte
-	var rawMap map[string]any
-	if r.Method == http.MethodPost && r.Body != nil {
-		var err error
-		bodyBytes, err = io.ReadAll(io.LimitReader(r.Body, 64*1024))
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "failed to read request body")
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		r.ContentLength = int64(len(bodyBytes))
-		if len(bodyBytes) > 0 {
-			_ = json.Unmarshal(bodyBytes, &rawMap)
-		}
+	_, rawMap, ok := h.readAndValidateHubBody(w, r, maxHubJSONBodyBytes, false)
+	if !ok {
+		return
 	}
 
 	q := r.URL.Query()
-	targetNodeID := firstNonEmpty(q.Get("node"), q.Get(nodeURIQueryParam))
-	if targetNodeID == "" && rawMap != nil {
-		if explicit, _ := rawMap["nodeId"].(string); strings.TrimSpace(explicit) != "" {
-			targetNodeID = strings.TrimSpace(explicit)
-		}
+	explicitTargets, _, _, explicitErr := h.collectAndStripExplicitTargets(r, q, rawMap)
+	if explicitErr != "" {
+		writeJSONError(w, http.StatusBadRequest, explicitErr)
+		return
+	}
+	if len(explicitTargets) > 1 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("conflicting explicit target nodes: %s", strings.Join(explicitTargets, ", ")))
+		return
 	}
 
-	// Resolve cascadeId hint from query or body
-	cascadeID := extractCascadeIDFromQuery(q)
-	if cascadeID == "" && rawMap != nil {
-		cascadeID = extractCascadeIDFromMap(rawMap)
-	}
-	if targetNodeID == "" && cascadeID != "" {
-		if nid, ok := h.lookupCascadeNode(cascadeID); ok {
-			targetNodeID = nid
-		} else if len(h.enabledRemoteNodes()) > 0 {
-			h.refreshCascadeIndexQuick(r.Context(), local)
-			if nid, ok := h.lookupCascadeNode(cascadeID); ok {
-				targetNodeID = nid
-			} else if nid, ok, _ := h.probeCascadeOwner(r.Context(), cascadeID, local); ok {
-				targetNodeID = nid
-			}
+	targetNodeID := ""
+	var targetProof *nodeOwnershipProof
+	if len(explicitTargets) == 1 {
+		targetNodeID = explicitTargets[0]
+	} else {
+		cascadeID := extractCascadeIDFromQuery(q)
+		if cascadeID == "" && rawMap != nil {
+			cascadeID = extractCascadeIDFromMap(rawMap)
 		}
-	}
-
-	// Resolve projectId hint (query or body)
-	if targetNodeID == "" {
-		pid := strings.TrimSpace(q.Get("projectId"))
-		if pid == "" && rawMap != nil {
-			pid, _ = rawMap["projectId"].(string)
-			pid = strings.TrimSpace(pid)
-		}
-		if pid != "" {
-			if nid, _, ok := DecodeNodeProjectID(pid); ok {
+		if cascadeID != "" {
+			if nid, found := h.lookupCascadeNode(cascadeID); found {
 				targetNodeID = nid
-			} else if nid, ok := h.lookupProjectIDNode(pid); ok {
-				targetNodeID = nid
-			}
-		}
-	}
-
-	// Resolve workspaceUri hint (query or body)
-	if targetNodeID == "" {
-		var wsCandidates []string
-		for _, k := range []string{"workspaceUri", "workspace", "uri"} {
-			if v := strings.TrimSpace(q.Get(k)); v != "" {
-				wsCandidates = append(wsCandidates, v)
-			}
-		}
-		if rawMap != nil {
-			for _, k := range []string{"workspaceUri", "workspace", "uri", "workspacePath"} {
-				if v, _ := rawMap[k].(string); strings.TrimSpace(v) != "" {
-					wsCandidates = append(wsCandidates, strings.TrimSpace(v))
+			} else if len(h.enabledRemoteNodes()) > 0 {
+				h.refreshCascadeIndexQuick(r.Context(), local)
+				if nid, found := h.lookupCascadeNode(cascadeID); found {
+					targetNodeID = nid
+				} else if proof, found, _ := h.probeCascadeOwnerWithProof(r.Context(), cascadeID, local); found {
+					targetProof = &proof
+					targetNodeID = proof.NodeID
 				}
 			}
 		}
-		for _, rawWS := range wsCandidates {
-			if _, nid, ok := StripNodeHintFromURI(rawWS); ok {
-				targetNodeID = nid
-				break
-			}
-			if nid, ok := h.lookupUniqueWorkspaceNode(rawWS); ok {
-				targetNodeID = nid
-				break
+		if targetNodeID == "" {
+			candNodes := h.collectWorkspaceAndProjectCandidateNodes(q, rawMap)
+			if len(candNodes) == 1 {
+				targetNodeID = candNodes[0]
 			}
 		}
 	}
@@ -1470,21 +2661,37 @@ func (h *Hub) handleHubSlashCommands(w http.ResponseWriter, r *http.Request, loc
 
 	// 1. Scoped single-node routing
 	if targetNodeID != "" {
-		if strings.EqualFold(targetNodeID, LocalNodeID) {
-			if !h.opts.Headless {
-				local.ServeHTTP(w, r)
-				return
-			}
-		} else if node, ok := h.store.GetNode(targetNodeID); ok && node.Enabled {
+		var (
+			node      NodeConfig
+			useRemote bool
+			errStatus int
+			errMsg    string
+		)
+		if targetProof != nil {
+			node, useRemote, errStatus, errMsg = h.resolveProvenTargetNode(*targetProof, local)
+		} else {
+			node, useRemote, errStatus, errMsg = h.resolveExplicitTargetNode(targetNodeID, local)
+		}
+		if errStatus != 0 {
+			writeJSONError(w, errStatus, errMsg)
+			return
+		}
+		if useRemote {
 			h.forwardHTTPToNode(w, r, node, "/gateway/slash-commands", &forwardQ, fwdBody, nil)
 			return
 		}
+		local.ServeHTTP(w, r)
+		return
 	}
 
 	// 2. Unscoped path: aggregate across all active nodes (respecting activeFilter)
-	includeLocal := h.includeLocalInAggregation()
+	includeLocal := h.includeLocalInAggregation() && local != nil
 	remoteNodes := h.filteredRemoteNodes()
 
+	if !includeLocal && len(remoteNodes) == 0 {
+		writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")
+		return
+	}
 	if includeLocal && len(remoteNodes) == 0 {
 		local.ServeHTTP(w, r)
 		return

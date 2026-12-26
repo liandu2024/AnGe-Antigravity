@@ -69,6 +69,23 @@ func isHopByHopHeader(k string) bool {
 	}
 }
 
+// stripConsumedTicketQueryParam removes single-use Hub media/WS ?ticket= query credentials
+// before forwarding to a remote node authenticated via X-Mgy-Hub-Token.
+func stripConsumedTicketQueryParam(rawQuery string) string {
+	if rawQuery == "" || !strings.Contains(rawQuery, "ticket") {
+		return rawQuery
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return rawQuery
+	}
+	if _, has := q["ticket"]; !has {
+		return rawQuery
+	}
+	q.Del("ticket")
+	return q.Encode()
+}
+
 // buildNodeURL constructs the full target URL for a node given path and raw query.
 func buildNodeURL(baseURL, reqPath, rawQuery string) (string, error) {
 	u, err := url.Parse(baseURL)
@@ -82,6 +99,7 @@ func buildNodeURL(baseURL, reqPath, rawQuery string) (string, error) {
 
 // doNodeJSON performs a short/bounded HTTP request to a remote node and returns status code + body.
 func (h *Hub) doNodeRequest(ctx context.Context, client *http.Client, node NodeConfig, method, reqPath, rawQuery string, body []byte, contentType string) (int, http.Header, []byte, error) {
+	rawQuery = stripConsumedTicketQueryParam(rawQuery)
 	targetURL, err := buildNodeURL(node.BaseURL, reqPath, rawQuery)
 	if err != nil {
 		return 0, nil, nil, err
@@ -147,6 +165,7 @@ func rejectCrossOriginOrDowngradeRedirect(req *http.Request, via []*http.Request
 // bounded non-streaming JSON responses).
 type forwardHooks struct {
 	onStatus    func(statusCode int)
+	onResponse  func(statusCode int, respHeader http.Header)
 	inspectBody func(statusCode int, body []byte)
 }
 
@@ -181,8 +200,8 @@ func streamCopyWithFlush(w http.ResponseWriter, r io.Reader) {
 
 // forwardHTTPToNode transparently reverse-proxies an HTTP request (including streaming responses)
 // to the target remote node, optionally overriding path, rawQuery, or body bytes.
-// Status-only hooks (hooks.onStatus) run immediately after response headers arrive with zero
-// body buffering. Body-inspecting hooks (hooks.inspectBody) buffer up to 8 MiB ONLY for
+// Status-only hooks (hooks.onStatus / hooks.onResponse) run immediately after response headers arrive
+// with zero body buffering. Body-inspecting hooks (hooks.inspectBody) buffer up to 8 MiB ONLY for
 // non-streaming responses and never block streaming paths/Content-Types.
 func (h *Hub) forwardHTTPToNode(
 	w http.ResponseWriter,
@@ -193,6 +212,10 @@ func (h *Hub) forwardHTTPToNode(
 	overrideBody []byte,
 	hooks *forwardHooks,
 ) {
+	if node.ConfigRevision > 0 && !h.proofMatchesCurrentNode(proofFromNodeConfig(node)) {
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("target node %s configuration changed before request dispatch; retry request", node.ID))
+		return
+	}
 	reqPath := r.URL.Path
 	if overridePath != "" {
 		reqPath = overridePath
@@ -201,6 +224,7 @@ func (h *Hub) forwardHTTPToNode(
 	if overrideRawQuery != nil {
 		rawQuery = *overrideRawQuery
 	}
+	rawQuery = stripConsumedTicketQueryParam(rawQuery)
 	targetURL, err := buildNodeURL(node.BaseURL, reqPath, rawQuery)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, "invalid node url")
@@ -241,7 +265,11 @@ func (h *Hub) forwardHTTPToNode(
 	resp, err := client.Do(outReq)
 	if err != nil {
 		h.markNodeError(node.ID, err)
-		writeJSONError(w, http.StatusBadGateway, fmt.Sprintf("node %s unreachable: %v", node.Name, err))
+		errCode := http.StatusBadGateway
+		if strings.HasPrefix(reqPath, "/gateway/codex/") || strings.HasPrefix(reqPath, "/api/v1/attachments") {
+			errCode = http.StatusServiceUnavailable
+		}
+		writeJSONError(w, errCode, fmt.Sprintf("node %s unreachable: %v", node.Name, err))
 		return
 	}
 	defer resp.Body.Close()
@@ -256,6 +284,9 @@ func (h *Hub) forwardHTTPToNode(
 		}
 		if len(respBytes) <= maxHubInspectResponseBytes {
 			hooks.inspectBody(resp.StatusCode, respBytes)
+			if hooks.onResponse != nil {
+				hooks.onResponse(resp.StatusCode, resp.Header)
+			}
 			if hooks.onStatus != nil {
 				hooks.onStatus(resp.StatusCode)
 			}
@@ -268,6 +299,9 @@ func (h *Hub) forwardHTTPToNode(
 		// Response exceeds passive JSON inspection cap: skip body parsing, preserve upstream
 		// framing/Content-Length, and stream the buffered prefix plus remainder with flushing.
 		hooks.inspectBody(resp.StatusCode, nil)
+		if hooks.onResponse != nil {
+			hooks.onResponse(resp.StatusCode, resp.Header)
+		}
 		if hooks.onStatus != nil {
 			hooks.onStatus(resp.StatusCode)
 		}
@@ -283,6 +317,9 @@ func (h *Hub) forwardHTTPToNode(
 		return
 	}
 
+	if hooks != nil && hooks.onResponse != nil {
+		hooks.onResponse(resp.StatusCode, resp.Header)
+	}
 	if hooks != nil && hooks.onStatus != nil {
 		hooks.onStatus(resp.StatusCode)
 	}
@@ -310,13 +347,15 @@ func copyResponseHeaders(dst, src http.Header, stripContentLength bool) {
 func (h *Hub) probeNode(ctx context.Context, node NodeConfig) NodeStatus {
 	start := time.Now()
 	st := NodeStatus{
-		ID:      node.ID,
-		Name:    node.Name,
-		BaseURL: node.BaseURL,
-		OS:      node.OS,
-		Version: node.Version,
-		Static:  node.Static,
-		Enabled: node.Enabled,
+		configRevision: node.ConfigRevision,
+		ID:             node.ID,
+		Name:           node.Name,
+		BaseURL:        node.BaseURL,
+		OS:             node.OS,
+		Version:        node.Version,
+		EnabledEngines: append([]string(nil), node.EnabledEngines...),
+		Static:         node.Static,
+		Enabled:        node.Enabled,
 	}
 	if !node.Enabled {
 		st.LastError = "disabled"
@@ -341,11 +380,10 @@ func (h *Hub) probeNode(ctx context.Context, node NodeConfig) NodeStatus {
 		st.LastError = "invalid status json"
 		return st
 	}
-	st.Online = true
-	st.LSHealthy = strings.EqualFold(gwStatus.Status, "connected")
+	if !h.applyStatusSnapshot(node, &st, &gwStatus) {
+		return NodeStatus{}
+	}
 	st.LatencyMs = time.Since(start).Milliseconds()
-	st.LastSeen = time.Now()
-	st.Summary = gwStatus.Summary
 	if gwStatus.OS != "" {
 		st.OS = gwStatus.OS
 	}
@@ -353,4 +391,54 @@ func (h *Hub) probeNode(ctx context.Context, node NodeConfig) NodeStatus {
 		st.Name = gwStatus.GatewayName
 	}
 	return st
+}
+
+// applyStatusSnapshot handles both the periodic probe and the /gateway/status
+// slow path. The typed status is owned by the cache after publication.
+func (h *Hub) applyStatusSnapshot(node NodeConfig, st *NodeStatus, gs *proxy.GatewayStatus) bool {
+	var enabled []string
+	if gs.Engines != nil && (gs.Status == "connected" || gs.Status == "disconnected") {
+		enabled = gs.Engines.EnabledEngines
+	}
+	current, ok := h.store.applyProbedEngines(node, enabled)
+	if !ok {
+		return false
+	}
+	if current.ConfigRevision != node.ConfigRevision {
+		h.BumpEvents()
+	}
+	st.configRevision = current.ConfigRevision
+	st.ID, st.Name, st.BaseURL, st.Enabled = current.ID, current.Name, current.BaseURL, current.Enabled
+	st.EnabledEngines = append([]string(nil), current.EnabledEngines...)
+	st.Online = true
+	st.LSHealthy = strings.EqualFold(gs.Status, "connected")
+	st.LastSeen = time.Now()
+	st.statusAt = st.LastSeen
+	st.Summary, st.engines = gs.Summary, gs.Engines
+	return true
+}
+
+// Publish only if the snapshot's revision still owns the node. Store callbacks
+// run outside the store lock and invalidate the previous revision's cache.
+func (h *Hub) publishNodeStatus(st NodeStatus) (NodeConfig, bool, bool) {
+	h.stateMu.Lock()
+	defer h.stateMu.Unlock()
+	node, ok := h.store.GetNodeByID(st.ID)
+	if !ok || node.ConfigRevision != st.configRevision {
+		return NodeConfig{}, false, false
+	}
+	prev, hadPrev := h.nodeStates[st.ID]
+	st.CascadeCount = prev.CascadeCount
+	if prev.configRevision == st.configRevision && st.Online && st.LatencyMs == 0 {
+		st.LatencyMs = prev.LatencyMs
+		if st.OS == "" {
+			st.OS = prev.OS
+		}
+		if st.Version == "" {
+			st.Version = prev.Version
+		}
+	}
+	h.nodeStates[st.ID] = st
+	changed := !hadPrev || prev.Online != st.Online || prev.LSHealthy != st.LSHealthy
+	return node, changed, true
 }

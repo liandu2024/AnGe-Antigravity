@@ -28,7 +28,7 @@ func performSelfRestart(binaryPath string) {
 		}
 	}
 	if target == "" {
-		slog.Error("❌ [SelfRestart] 无法解析新版本二进制路径，请手动重启 mgy")
+		slog.Error("❌ [SelfRestart] 无法解析新版本二进制路径，请手动重启 aggy")
 		os.Exit(1)
 	}
 

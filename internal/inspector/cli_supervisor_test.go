@@ -94,6 +94,61 @@ func TestResolveCLIBinaryExplicit(t *testing.T) {
 	}
 }
 
+func TestCLIBinaryFallbacksIncludeDarwinGeminiHelper(t *testing.T) {
+	fallbacks := cliBinaryFallbacks("darwin", "/Users/alice", "")
+	wantSys := "/Applications/Gemini.app/Contents/Helpers/agy"
+	wantUser := filepath.Join("/Users/alice", "Applications", "Gemini.app", "Contents", "Helpers", "agy")
+	foundSys, foundUser := false, false
+	for _, p := range fallbacks {
+		if p == wantSys {
+			foundSys = true
+		}
+		if p == wantUser {
+			foundUser = true
+		}
+	}
+	if !foundSys || !foundUser {
+		t.Fatalf("darwin fallbacks missing Gemini.app Helpers/agy: foundSys=%v foundUser=%v fallbacks=%v", foundSys, foundUser, fallbacks)
+	}
+}
+
+func TestResolveCLIBinarySkipsGatewaySymlinkAndLegacyGatewayBinary(t *testing.T) {
+	dirSymlink := t.TempDir()
+	dirLegacy := t.TempDir()
+	dirOfficial := t.TempDir()
+
+	// 1. dirSymlink has agy -> aggy (gateway symlink).
+	aggyBin := filepath.Join(dirSymlink, "aggy")
+	if err := os.WriteFile(aggyBin, []byte("#!/bin/sh\necho gateway\n"), 0755); err != nil {
+		t.Fatalf("write aggy: %v", err)
+	}
+	if err := os.Symlink(aggyBin, filepath.Join(dirSymlink, "agy")); err != nil {
+		t.Fatalf("symlink agy -> aggy: %v", err)
+	}
+
+	// 2. dirLegacy has a standalone old AnGe-Gravity gateway binary named agy.
+	legacyGateway := filepath.Join(dirLegacy, "agy")
+	if err := os.WriteFile(legacyGateway, []byte("#!/bin/sh\n# antigravity-mobile/cmd/gateway\n"), 0755); err != nil {
+		t.Fatalf("write legacy gateway agy: %v", err)
+	}
+
+	// 3. dirOfficial has the real official Antigravity CLI agy.
+	officialAgy := filepath.Join(dirOfficial, "agy")
+	if err := os.WriteFile(officialAgy, []byte("#!/bin/sh\necho official antigravity cli\n"), 0755); err != nil {
+		t.Fatalf("write official agy: %v", err)
+	}
+
+	t.Setenv("PATH", strings.Join([]string{dirSymlink, dirLegacy, dirOfficial}, string(os.PathListSeparator)))
+
+	got, err := ResolveCLIBinary("")
+	if err != nil {
+		t.Fatalf("ResolveCLIBinary(\"\") unexpected error: %v", err)
+	}
+	if got != officialAgy {
+		t.Fatalf("ResolveCLIBinary(\"\") = %q, want %q (must skip gateway symlink & legacy gateway binary)", got, officialAgy)
+	}
+}
+
 func TestInspectorCLIMissingCSRFReasonAndEnvFallback(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)

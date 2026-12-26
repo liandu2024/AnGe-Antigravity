@@ -27,6 +27,7 @@ const (
 	cloneJobTimeout         = 5 * time.Minute
 	cloneJobRetention       = 30 * time.Minute
 	maxListedLocalDirEntry  = 300
+	maxListedLocalFileEntry = 500
 	maxRecommendedLocalDirs = 6
 )
 
@@ -49,6 +50,56 @@ type LocalDirEntry struct {
 	IsHidden  bool   `json:"isHidden"`
 }
 
+// LocalFileEntry describes a safe direct child file inside the currently browsed folder when includeFiles=1.
+type LocalFileEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	Ext     string `json:"ext"`
+	IsImage bool   `json:"isImage"`
+}
+
+func isPreviewableLocalImageExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".ico", ".avif":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeListedLocalFile(fullPath string, isSymlink bool) (os.FileInfo, bool) {
+	if !IsSafeFilePath(fullPath) || !IsSafeReadableFilePath(fullPath) {
+		return nil, false
+	}
+	targetPath := fullPath
+	if isSymlink {
+		resolved, err := filepath.EvalSymlinks(fullPath)
+		if err != nil || resolved == "" {
+			return nil, false
+		}
+		if !IsSafeFilePath(resolved) || !IsSafeReadableFilePath(resolved) {
+			return nil, false
+		}
+		targetPath = resolved
+	}
+	f, err := openRegularNoFollow(targetPath)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	if strings.HasSuffix(strings.ToLower(targetPath), ".key") || strings.HasSuffix(strings.ToLower(fullPath), ".key") {
+		if isPrivateKeyFileHeader(f) {
+			return nil, false
+		}
+	}
+	return fi, true
+}
+
 // LocalDirsResponse is returned by GET /gateway/fs/dirs.
 type LocalDirsResponse struct {
 	OK              bool                `json:"ok"`
@@ -61,7 +112,9 @@ type LocalDirsResponse struct {
 	CanGoUp         bool                `json:"canGoUp"`
 	RecommendedDirs []LocalDirQuickItem `json:"recommendedDirs"`
 	Entries         []LocalDirEntry     `json:"entries"`
+	Files           *[]LocalFileEntry   `json:"files,omitempty"`
 	Truncated       bool                `json:"truncated,omitempty"`
+	FilesTruncated  bool                `json:"filesTruncated,omitempty"`
 	Error           string              `json:"error,omitempty"`
 }
 
@@ -488,6 +541,8 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 	home, defaultDir, quickDirs, projectPathSet := p.resolveRecommendedDirs(r.Context())
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	showHidden := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("showHidden")), "true")
+	rawIncludeFiles := strings.TrimSpace(r.URL.Query().Get("includeFiles"))
+	includeFiles := rawIncludeFiles == "1" || strings.EqualFold(rawIncludeFiles, "true")
 
 	var currentPath string
 	if rawPath == "" {
@@ -528,7 +583,13 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := make([]LocalDirEntry, 0, len(dirEntries))
+	var filesPtr *[]LocalFileEntry
+	var fileEntries []LocalFileEntry
+	if includeFiles {
+		fileEntries = make([]LocalFileEntry, 0)
+	}
 	truncated := false
+	filesTruncated := false
 	for _, de := range dirEntries {
 		name := de.Name()
 		if skipNames[name] {
@@ -540,13 +601,26 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 		}
 
 		fullPath := filepath.Join(currentPath, name)
+		isSymlink := de.Type()&os.ModeSymlink != 0
 		isDir := de.IsDir()
-		if !isDir && (de.Type()&os.ModeSymlink != 0) {
+		if !isDir && isSymlink {
 			if fi, sErr := os.Stat(fullPath); sErr == nil && fi.IsDir() {
 				isDir = true
 			}
 		}
 		if !isDir {
+			if includeFiles {
+				if fi, ok := isSafeListedLocalFile(fullPath, isSymlink); ok {
+					ext := strings.ToLower(filepath.Ext(name))
+					fileEntries = append(fileEntries, LocalFileEntry{
+						Name:    name,
+						Path:    fullPath,
+						Size:    fi.Size(),
+						Ext:     ext,
+						IsImage: isPreviewableLocalImageExt(ext),
+					})
+				}
+			}
 			continue
 		}
 		resolvedEntry := evalSymlinksExistingPrefix(fullPath)
@@ -572,6 +646,21 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 		truncated = true
 	}
 
+	if includeFiles {
+		sort.Slice(fileEntries, func(i, j int) bool {
+			li, lj := strings.ToLower(fileEntries[i].Name), strings.ToLower(fileEntries[j].Name)
+			if li != lj {
+				return li < lj
+			}
+			return fileEntries[i].Name < fileEntries[j].Name
+		})
+		if len(fileEntries) > maxListedLocalFileEntry {
+			fileEntries = fileEntries[:maxListedLocalFileEntry]
+			filesTruncated = true
+		}
+		filesPtr = &fileEntries
+	}
+
 	parentPath := ""
 	canGoUp := false
 	candParent := filepath.Dir(currentPath)
@@ -591,7 +680,9 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 		CanGoUp:         canGoUp,
 		RecommendedDirs: quickDirs,
 		Entries:         entries,
+		Files:           filesPtr,
 		Truncated:       truncated,
+		FilesTruncated:  filesTruncated,
 	})
 }
 

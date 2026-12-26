@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed js/e2ee.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js
+//go:embed js/e2ee.js js/toast.js js/ui-prefs.js js/tooltip.js js/custom-select.js js/lightbox.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js chatgpt.html _chatgpt
 var staticFiles embed.FS
 
 var gzipPool = sync.Pool{
@@ -396,8 +396,8 @@ func GzipHandler(next http.Handler) http.Handler {
 }
 
 func setCacheHeaders(w http.ResponseWriter, r *http.Request, path string) {
-	// Service worker, admin shell and web app manifests must always revalidate
-	if path == "sw.js" || path == "admin.html" || path == "" ||
+	// Service worker, admin/chatgpt shells and web app manifests must always revalidate
+	if path == "sw.js" || path == "admin.html" || path == "chatgpt.html" || path == "" ||
 		(strings.HasPrefix(path, "manifest") && strings.HasSuffix(path, ".json")) {
 		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		return
@@ -446,6 +446,39 @@ func ServeAdminAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	if name != "admin.css" && name != "admin.js" {
+		http.NotFound(w, r)
+		return
+	}
+	if a, ok := loadAsset(name); ok {
+		setCacheHeaders(w, r, name)
+		serveAsset(w, r, a)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// ServeChatGPTPage serves the embedded standalone /chatgpt workbench HTML shell.
+func ServeChatGPTPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if a, ok := loadAsset("chatgpt.html"); ok {
+		setCacheHeaders(w, r, "chatgpt.html")
+		serveAsset(w, r, a)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// ServeChatGPTAsset serves static assets under /_chatgpt/* with content-hash ETag & gzip support.
+func ServeChatGPTAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if !strings.HasPrefix(name, "_chatgpt/") || strings.Contains(name, "..") {
 		http.NotFound(w, r)
 		return
 	}

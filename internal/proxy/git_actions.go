@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"antigravity-mobile/internal/procutil"
 )
@@ -1121,6 +1122,383 @@ func (p *Proxy) HandleGitPush(w http.ResponseWriter, r *http.Request) {
 	invalidateGitStatusCache(repo)
 	invalidateGitPRCache(repo)
 	writeGitJSON(w, GitCommitResponse{Pushed: true, Output: out})
+}
+
+const (
+	gitDiffTimeout  = 10 * time.Second
+	gitDiffMaxBytes = 256 * 1024
+)
+
+// GitDiffRequest is the request body of POST /gateway/git/diff.
+type GitDiffRequest struct {
+	WorkspaceURI string `json:"workspaceUri,omitempty"`
+	Cwd          string `json:"cwd,omitempty"`
+	Path         string `json:"path"`
+	Staged       bool   `json:"staged"`
+	CascadeID    string `json:"cascadeId,omitempty"`
+}
+
+// GitDiffResponse is the response body of POST /gateway/git/diff.
+type GitDiffResponse struct {
+	Path      string `json:"path"`
+	Branch    string `json:"branch"`
+	Diff      string `json:"diff"`
+	Staged    bool   `json:"staged"`
+	Binary    bool   `json:"binary"`
+	Untracked bool   `json:"untracked"`
+	Truncated bool   `json:"truncated"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+}
+
+func trimValidUTF8Limit(raw []byte, maxBytes int) (string, bool) {
+	if len(raw) <= maxBytes {
+		return string(raw), false
+	}
+	sub := raw[:maxBytes]
+	for len(sub) > 0 && !utf8.Valid(sub) {
+		sub = sub[:len(sub)-1]
+	}
+	return string(sub), true
+}
+
+func countUnifiedDiffLines(diff string) (additions, deletions int) {
+	if diff == "" {
+		return 0, 0
+	}
+	inHunk := false
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+			continue
+		}
+		if strings.HasPrefix(line, "diff --git ") {
+			inHunk = false
+			continue
+		}
+		if !inHunk {
+			continue
+		}
+		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++ ") {
+			additions++
+		} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "--- ") {
+			deletions++
+		}
+	}
+	return additions, deletions
+}
+
+func sanitizeGitDiffRelPath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" || strings.ContainsRune(p, 0) || strings.HasPrefix(p, "-") {
+		return "", fmt.Errorf("非法路径: %q", raw)
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return "", fmt.Errorf("路径必须为仓库内相对路径: %q", raw)
+	}
+	if len(p) >= 2 && isWindowsDriveLetter(p[0]) && p[1] == ':' {
+		return "", fmt.Errorf("路径必须为仓库内相对路径: %q", raw)
+	}
+	slash := strings.ReplaceAll(p, `\`, "/")
+	segs := strings.Split(slash, "/")
+	cleanSegs := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." || strings.EqualFold(seg, ".git") {
+			return "", fmt.Errorf("非法路径段: %q", raw)
+		}
+		cleanSegs = append(cleanSegs, seg)
+	}
+	if len(cleanSegs) == 0 {
+		return "", fmt.Errorf("非法路径: %q", raw)
+	}
+	return strings.Join(cleanSegs, "/"), nil
+}
+
+func runGitDiffLimited(parent context.Context, repoRoot string, staged bool, relSlash string) (diffText string, truncated bool, binary bool, err error) {
+	ctx, cancel := context.WithTimeout(parent, gitDiffTimeout)
+	defer cancel()
+
+	args := []string{"-C", repoRoot, "diff", "--no-ext-diff", "--no-color", "--unified=3"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	args = append(args, "--", relSlash)
+
+	cmd := procutil.HideWindow(exec.CommandContext(ctx, "git", args...))
+	cmd.Env = append(os.Environ(),
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_OPTIONAL_LOCKS=0",
+		"LC_ALL=C",
+	)
+	out := &limitedBuffer{max: gitDiffMaxBytes + 1}
+	errOut := &limitedBuffer{max: 8 * 1024}
+	cmd.Stdout = out
+	cmd.Stderr = errOut
+	runErr := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", false, false, fmt.Errorf("git diff 超时（%s）", gitDiffTimeout)
+	}
+	if runErr != nil {
+		msg := strings.TrimSpace(errOut.buf.String())
+		if msg == "" {
+			msg = runErr.Error()
+		}
+		return "", false, false, fmt.Errorf("git diff 失败: %s", msg)
+	}
+	raw := out.buf.Bytes()
+	diffText, truncated = trimValidUTF8Limit(raw, gitDiffMaxBytes)
+	for _, line := range strings.Split(diffText, "\n") {
+		if (strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ")) || strings.HasPrefix(line, "GIT binary patch") {
+			binary = true
+			break
+		}
+	}
+	return diffText, truncated, binary, nil
+}
+
+func buildUntrackedUnifiedDiff(absTarget, relSlash string) (diffText string, additions int, binary bool, truncated bool, status int, err error) {
+	f, openErr := openRegularNoFollow(absTarget)
+	if openErr != nil {
+		return "", 0, false, false, http.StatusForbidden, fmt.Errorf("拒绝读取符号链接或不可读文件")
+	}
+	defer f.Close()
+	if isPrivateKeyFileHeader(f) {
+		return "", 0, false, false, http.StatusForbidden, errAccessRestricted
+	}
+	fi, stErr := f.Stat()
+	if stErr != nil || !fi.Mode().IsRegular() {
+		return "", 0, false, false, http.StatusBadRequest, fmt.Errorf("目标不是普通文件")
+	}
+	if isBinaryContentExtension(filepath.Ext(absTarget)) {
+		return "", 0, true, false, http.StatusOK, nil
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(f, gitDiffMaxBytes+1))
+	if readErr != nil {
+		return "", 0, false, false, http.StatusInternalServerError, fmt.Errorf("读取未跟踪文件失败")
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return "", 0, true, false, http.StatusOK, nil
+	}
+	bodyText, rawTrunc := trimValidUTF8Limit(raw, gitDiffMaxBytes)
+	if !utf8.ValidString(bodyText) {
+		return "", 0, true, false, http.StatusOK, nil
+	}
+	if bodyText == "" {
+		hdr := fmt.Sprintf("diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n", relSlash, relSlash, relSlash)
+		return hdr, 0, false, false, http.StatusOK, nil
+	}
+	norm := strings.ReplaceAll(bodyText, "\r\n", "\n")
+	hasTrailingNL := strings.HasSuffix(norm, "\n")
+	if hasTrailingNL {
+		norm = strings.TrimSuffix(norm, "\n")
+	}
+	lines := strings.Split(norm, "\n")
+	var b bytes.Buffer
+	_, _ = fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", relSlash, relSlash, relSlash, len(lines))
+	for _, ln := range lines {
+		b.WriteByte('+')
+		b.WriteString(ln)
+		b.WriteByte('\n')
+	}
+	if !hasTrailingNL && !rawTrunc {
+		b.WriteString("\\ No newline at end of file\n")
+	}
+	built, outTrunc := trimValidUTF8Limit(b.Bytes(), gitDiffMaxBytes)
+	adds, _ := countUnifiedDiffLines(built)
+	return built, adds, false, rawTrunc || outTrunc, http.StatusOK, nil
+}
+
+// HandleGitDiff handles read-only POST /gateway/git/diff.
+// Supports both workspaceUri/cwd (zero Antigravity upstream dependency for Codex workbench) and cascadeId.
+func (p *Proxy) HandleGitDiff(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req GitDiffRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+		writeJSONError(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	relSlash, pathErr := sanitizeGitDiffRelPath(req.Path)
+	if pathErr != nil {
+		writeJSONError(w, pathErr.Error(), http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), gitDiffTimeout)
+	defer cancel()
+
+	cascadeID := strings.TrimSpace(req.CascadeID)
+	workspaceURI := strings.TrimSpace(req.WorkspaceURI)
+	cwd := strings.TrimSpace(req.Cwd)
+
+	var (
+		repo string
+		err  error
+	)
+	if cascadeID != "" {
+		if !cascadeIDRe.MatchString(cascadeID) {
+			writeJSONError(w, "cascadeId is invalid", http.StatusBadRequest)
+			return
+		}
+		port, token := p.ActiveUpstream()
+		if port == 0 {
+			writeJSONError(w, "No active Antigravity upstream", http.StatusServiceUnavailable)
+			return
+		}
+		repo, err = p.resolveCascadeRepo(ctx, cascadeID, port, token)
+		if err != nil {
+			writeJSONError(w, err.Error(), gitErrorStatus(err))
+			return
+		}
+	} else {
+		if workspaceURI == "" && cwd == "" {
+			writeJSONError(w, "workspaceUri or cwd is required", http.StatusBadRequest)
+			return
+		}
+		if workspaceURI != "" && cwd != "" {
+			wsDir, e1 := validateWorkspaceDir(workspaceURI, true)
+			cwdDir, e2 := validateWorkspaceDir(cwd, true)
+			if e1 != nil || e2 != nil {
+				firstErr := e1
+				if firstErr == nil {
+					firstErr = e2
+				}
+				stCode := http.StatusForbidden
+				if strings.Contains(firstErr.Error(), "绝对路径") || strings.Contains(firstErr.Error(), "无效") || strings.Contains(firstErr.Error(), "非法") {
+					stCode = http.StatusBadRequest
+				}
+				writeJSONError(w, firstErr.Error(), stCode)
+				return
+			}
+			if filepath.Clean(wsDir) != filepath.Clean(cwdDir) {
+				writeJSONError(w, "conflicting workspaceUri and cwd", http.StatusBadRequest)
+				return
+			}
+		}
+		targetWS := firstNonEmpty(workspaceURI, cwd)
+		repo, err = p.resolveDraftWorkspaceRepo(ctx, targetWS)
+		if err != nil {
+			status := gitErrorStatus(err)
+			if !errors.Is(err, errNotGitRepo) {
+				status = http.StatusForbidden
+				if strings.Contains(err.Error(), "绝对路径") || strings.Contains(err.Error(), "无效") || strings.Contains(err.Error(), "非法") {
+					status = http.StatusBadRequest
+				}
+			}
+			writeJSONError(w, err.Error(), status)
+			return
+		}
+	}
+
+	resolvedRepo, wsErr := validateWorkspaceDir(repo, true)
+	if wsErr != nil {
+		writeJSONError(w, wsErr.Error(), http.StatusForbidden)
+		return
+	}
+	absTarget, joinErr := joinUnder(resolvedRepo, filepath.FromSlash(relSlash))
+	if joinErr != nil {
+		writeJSONError(w, "path escapes repository root", http.StatusBadRequest)
+		return
+	}
+	sep := string(filepath.Separator)
+	resolvedTarget := evalSymlinksExistingPrefix(absTarget)
+	if !hasPathPrefixForOS(runtime.GOOS, resolvedTarget, resolvedRepo+sep, sep) {
+		writeJSONError(w, "symlink target escapes repository root", http.StatusForbidden)
+		return
+	}
+	if lfi, lErr := os.Lstat(absTarget); lErr == nil && (lfi.Mode()&os.ModeSymlink != 0) {
+		writeJSONError(w, "symbolic link diff is restricted", http.StatusForbidden)
+		return
+	}
+	if !IsSafeFilePath(absTarget) || !IsSafeReadableFilePath(absTarget) || !IsSafeReadableFilePath(resolvedTarget) {
+		writeJSONError(w, "access to sensitive file is restricted", http.StatusForbidden)
+		return
+	}
+	if fi, stErr := os.Stat(absTarget); stErr == nil && fi.Mode().IsRegular() {
+		if f, oErr := openRegularNoFollow(absTarget); oErr == nil {
+			isKey := isPrivateKeyFileHeader(f)
+			_ = f.Close()
+			if isKey {
+				writeJSONError(w, "access to private key file is restricted", http.StatusForbidden)
+				return
+			}
+		}
+	}
+
+	st, stErr := gitStatus(ctx, resolvedRepo)
+	if stErr != nil {
+		writeJSONError(w, stErr.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var matchedStatus *GitFileStatus
+	for i := range st.Files {
+		f := &st.Files[i]
+		if f.Path == relSlash || f.OrigPath == relSlash {
+			matchedStatus = f
+			break
+		}
+	}
+	if matchedStatus != nil {
+		if _, vErr := validateGitPaths([]string{relSlash}, st); vErr != nil {
+			writeJSONError(w, vErr.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
+	if matchedStatus != nil && matchedStatus.Status == "UNTRACKED" {
+		if req.Staged {
+			writeGitJSON(w, GitDiffResponse{
+				Path:      relSlash,
+				Branch:    st.Branch,
+				Diff:      "",
+				Staged:    true,
+				Untracked: true,
+			})
+			return
+		}
+		diffText, adds, isBin, isTrunc, code, uErr := buildUntrackedUnifiedDiff(absTarget, relSlash)
+		if uErr != nil {
+			writeJSONError(w, uErr.Error(), code)
+			return
+		}
+		writeGitJSON(w, GitDiffResponse{
+			Path:      relSlash,
+			Branch:    st.Branch,
+			Diff:      diffText,
+			Staged:    false,
+			Binary:    isBin,
+			Untracked: true,
+			Truncated: isTrunc,
+			Additions: adds,
+			Deletions: 0,
+		})
+		return
+	}
+
+	diffText, truncated, binary, diffErr := runGitDiffLimited(ctx, resolvedRepo, req.Staged, relSlash)
+	if diffErr != nil {
+		writeJSONError(w, diffErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	adds, dels := 0, 0
+	if !binary {
+		adds, dels = countUnifiedDiffLines(diffText)
+	}
+	writeGitJSON(w, GitDiffResponse{
+		Path:      relSlash,
+		Branch:    st.Branch,
+		Diff:      diffText,
+		Staged:    req.Staged,
+		Binary:    binary,
+		Untracked: false,
+		Truncated: truncated,
+		Additions: adds,
+		Deletions: dels,
+	})
 }
 
 type gitPRRefCacheEntry struct {

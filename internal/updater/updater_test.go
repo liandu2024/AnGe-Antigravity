@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"antigravity-mobile/internal/macosapp"
 )
 
 func TestCompareVersions(t *testing.T) {
@@ -104,7 +105,7 @@ func TestAssetCandidates(t *testing.T) {
 
 func TestFetchLatestTag_RedirectAndAPIFallback(t *testing.T) {
 	// 1. Redirect works
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/org/repo/releases/latest" {
 			http.Redirect(w, r, "https://github.com/org/repo/releases/tag/v1.3.0", http.StatusFound)
 			return
@@ -125,7 +126,7 @@ func TestFetchLatestTag_RedirectAndAPIFallback(t *testing.T) {
 	}
 
 	// 2. Redirect fails -> falls back to GitHub API
-	srvAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srvAPI := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/org/repo/releases/latest" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"tag_name":"v1.4.2"}`))
@@ -221,7 +222,7 @@ func TestRun_TarGzUpdateWithChecksumAndSymlink(t *testing.T) {
 	checksumLine := fmt.Sprintf("%s  %s\n", sha256Hex(goodArchive), assetName)
 
 	// Serve tampered archive on /mirror/... and good archive on official path.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/org/repo/releases/latest":
 			http.Redirect(w, r, "/org/repo/releases/tag/v1.3.0", http.StatusFound)
@@ -272,9 +273,9 @@ func TestRun_TarGzUpdateWithChecksumAndSymlink(t *testing.T) {
 func TestInspectSelfUpdateCapabilityForLang_FourLocales(t *testing.T) {
 	fakeBin := filepath.Join(t.TempDir(), "mgy")
 	for _, tc := range []struct {
-		lang       string
-		wantDev    string
-		wantGoRun  string
+		lang      string
+		wantDev   string
+		wantGoRun string
 	}{
 		{"zh", "开发版", "临时编译"},
 		{"ja", "開発ビルド", "一時ビルド"},
@@ -290,9 +291,9 @@ func TestInspectSelfUpdateCapabilityForLang_FourLocales(t *testing.T) {
 		if capRun.CanUpdate || !strings.Contains(capRun.Reason, tc.wantGoRun) {
 			t.Errorf("InspectSelfUpdateCapabilityForLang(go-build, %q) = %+v, want %q", tc.lang, capRun, tc.wantGoRun)
 		}
-		capBrew := InspectSelfUpdateCapabilityForLang("/opt/homebrew/Cellar/mgy/1.3.0/bin/mgy", "1.3.0", tc.lang)
-		if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade agy") {
-			t.Errorf("InspectSelfUpdateCapabilityForLang(Cellar, %q) = %+v, want brew upgrade agy", tc.lang, capBrew)
+		capBrew := InspectSelfUpdateCapabilityForLang("/opt/homebrew/Cellar/aggy/1.3.0/bin/aggy", "1.3.0", tc.lang)
+		if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade aggy") {
+			t.Errorf("InspectSelfUpdateCapabilityForLang(Cellar, %q) = %+v, want brew upgrade aggy", tc.lang, capBrew)
 		}
 	}
 }
@@ -357,8 +358,21 @@ func TestIsHomebrewManagedPath_AndSymlinkRegression(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 	capBrew := InspectSelfUpdateCapabilityForLang(brewSymlink, "1.3.0", "en")
-	if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade agy") {
+	if capBrew.CanUpdate || !strings.Contains(capBrew.Reason, "brew upgrade aggy") {
 		t.Fatalf("Cellar-backed symlink should be detected as Homebrew-managed, got %+v", capBrew)
+	}
+}
+
+func TestIsCandidateBinaryNameCompatibility(t *testing.T) {
+	for _, unixName := range []string{"aggy", "agy", "mgy", "gateway", "dist/arm64/aggy"} {
+		if !isCandidateBinaryName(unixName, "darwin") {
+			t.Fatalf("expected %q accepted on darwin", unixName)
+		}
+	}
+	for _, winName := range []string{"aggy.exe", "AGGY.EXE", "agy.exe", "mgy.exe", "gateway.exe", `dist\amd64\aggy.exe`} {
+		if !isCandidateBinaryName(winName, "windows") {
+			t.Fatalf("expected %q accepted on windows", winName)
+		}
 	}
 }
 
@@ -404,7 +418,7 @@ func TestRun_CheckOnlyAndFailClosedWithoutOfficialChecksums(t *testing.T) {
 
 	archive := makeTarGz(t, "mgy", []byte("new-binary-bytes"))
 	fakeChecksumLine := fmt.Sprintf("%s  multigravity-linux-amd64.tar.gz\n", sha256Hex(archive))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/org/repo/releases/latest":
 			http.Redirect(w, r, "/org/repo/releases/tag/v1.2.0", http.StatusFound)
@@ -471,7 +485,7 @@ func TestRun_WindowsZipUpdate(t *testing.T) {
 
 	winZip := makeZip(t, "mgy.exe", []byte("new-windows-exe"))
 	winChecksum := fmt.Sprintf("%s  multigravity-windows-amd64.zip\n", sha256Hex(winZip))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/org/repo/releases/download/v1.2.1/checksums.txt":
 			_, _ = w.Write([]byte(winChecksum))
@@ -577,7 +591,7 @@ func TestFetchChecksums_FallbackToOfficialReleaseAPIDigest(t *testing.T) {
 	checksumHits := 0
 	apiHits := 0
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/org/repo/releases/download/v1.3.0/checksums.txt":
 			mu.Lock()
@@ -652,7 +666,7 @@ func TestFetchChecksums_RetryChecksumsWhenAPIRateLimited(t *testing.T) {
 	apiHits := 0
 	var seenTimeouts []time.Duration
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/org/repo/releases/download/v1.3.0/checksums.txt":
 			mu.Lock()
@@ -702,7 +716,7 @@ func TestFetchChecksums_RejectsReleaseAPITagMismatch(t *testing.T) {
 	checksumsRetryBackoff = time.Millisecond
 	t.Cleanup(func() { checksumsRetryBackoff = origBackoff })
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/org/repo/releases/tags/v1.3.0" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"tag_name":"v1.2.9","assets":[{"name":"multigravity-windows-amd64.zip","digest":"sha256:%s"}]}`, strings.Repeat("a", 64))
@@ -772,7 +786,7 @@ func TestIsNetworkError(t *testing.T) {
 	checksumsRetryBackoff = time.Millisecond
 	t.Cleanup(func() { checksumsRetryBackoff = origBackoff })
 
-	srv := httptest.NewServer(http.NotFoundHandler())
+	srv := newInMemoryTestServer(http.NotFoundHandler())
 	defer srv.Close()
 	tmpBin := filepath.Join(t.TempDir(), "mgy")
 	if err := os.WriteFile(tmpBin, []byte("old"), 0755); err != nil {
@@ -835,5 +849,72 @@ TeamIdentifier=N6776QH5ZQ
 `
 	if !isNonAdhocCodesignInfo(devID) {
 		t.Fatal("valid Developer ID signature must return true")
+	}
+}
+
+func TestDarwinSelfUpdateRefreshesAppBundleMetadata(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS app bundle metadata refresh test")
+	}
+	home := t.TempDir()
+	bundleRoot := filepath.Join(home, "Applications", "AnGe-Gravity.app")
+	exePath := filepath.Join(bundleRoot, "Contents", "MacOS", "AnGe-Gravity")
+	if err := os.MkdirAll(filepath.Dir(exePath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exePath, []byte("old-binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := macosapp.EnsureBundleMetadata(bundleRoot, "1.7.0", macosapp.BundleIdentifier); err != nil {
+		t.Fatal(err)
+	}
+
+	archiveBytes := makeTarGz(t, "aggy", []byte("#!/bin/sh\necho AnGe-Gravity v1.7.9\n"))
+	sumHex := sha256Hex(archiveBytes)
+	srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/checksums.txt"):
+			fmt.Fprintf(w, "%s  multigravity-darwin-%s.tar.gz\n", sumHex, runtime.GOARCH)
+		case strings.HasSuffix(r.URL.Path, ".tar.gz"):
+			_, _ = w.Write(archiveBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	res, err := Run(context.Background(), Options{
+		CurrentVersion:    "1.7.0",
+		TargetVersion:     "v1.7.9",
+		TargetPath:        exePath,
+		GOOS:              "darwin",
+		GOARCH:            runtime.GOARCH,
+		GitHubBaseURL:     srv.URL,
+		APIBaseURL:        srv.URL,
+		MirrorPrefixes:    []string{},
+		SkipDarwinSign:    true,
+		SkipVerifyExec:    true,
+		HTTPClientFactory: func(_ string, _ time.Duration) *http.Client { return srv.Client() },
+		Out:               &out,
+	})
+	if err != nil {
+		t.Fatalf("Run self-update into .app bundle: %v\n%s", err, out.String())
+	}
+	if !res.Updated {
+		t.Fatalf("expected Updated=true, got %+v", res)
+	}
+
+	plistBytes, err := os.ReadFile(filepath.Join(bundleRoot, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatalf("expected Info.plist written: %v", err)
+	}
+	if !strings.Contains(string(plistBytes), "<string>1.7.9</string>") || !strings.Contains(string(plistBytes), "<string>AnGe-Gravity</string>") {
+		t.Fatalf("unexpected Info.plist after self-update:\n%s", string(plistBytes))
+	}
+	iconBytes, err := os.ReadFile(filepath.Join(bundleRoot, "Contents", "Resources", "AppIcon.icns"))
+	if err != nil || len(iconBytes) < 1024 || string(iconBytes[:4]) != "icns" {
+		t.Fatalf("expected embedded AppIcon.icns written into bundle (err=%v, len=%d)", err, len(iconBytes))
 	}
 }

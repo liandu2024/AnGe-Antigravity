@@ -71,8 +71,8 @@ func (h *Hub) DiscoverableNodes() []DiscoveredNode {
 	return disc
 }
 
-// ScanLAN broadcasts two closely-spaced UDP probes and waits up to `wait` for LAN mgy hosts to reply.
-// Used both on `mgy hub` startup and on explicit `mgy hub scan`.
+// ScanLAN broadcasts two closely-spaced UDP probes and waits up to `wait` for LAN aggy hosts to reply.
+// Used both on `aggy hub` startup and on explicit `aggy hub scan`.
 func (h *Hub) ScanLAN(ctx context.Context, wait time.Duration) []DiscoveredNode {
 	if h == nil {
 		return nil
@@ -149,7 +149,7 @@ func (h *Hub) ResolvePairTarget(target string) (baseURL, name, nodeID string, er
 				} else if strings.HasSuffix(strings.ToLower(candidate), ".local") {
 					candidate = fmt.Sprintf("%s:58900", candidate)
 				} else {
-					return "", "", "", fmt.Errorf("could not find discovered LAN device %q (run `mgy hub scan` or pass http://<LAN-IP>:58900)", raw)
+					return "", "", "", fmt.Errorf("could not find discovered LAN device %q (run `aggy hub scan` or pass http://<LAN-IP>:58900)", raw)
 				}
 			}
 			candidate = "http://" + candidate
@@ -302,14 +302,15 @@ func (h *Hub) ConfirmPairWithTarget(ctx context.Context, in HubPairConfirmInput)
 	}
 
 	cfg, err := h.store.UpsertNode(NodeConfig{
-		ID:      parsed.NodeID,
-		Name:    displayName,
-		BaseURL: baseURL,
-		Token:   parsed.NodeToken,
-		OS:      strings.TrimSpace(parsed.OS),
-		Version: strings.TrimSpace(parsed.Version),
-		Static:  false,
-		Enabled: true,
+		ID:             parsed.NodeID,
+		Name:           displayName,
+		BaseURL:        baseURL,
+		Token:          parsed.NodeToken,
+		OS:             strings.TrimSpace(parsed.OS),
+		Version:        strings.TrimSpace(parsed.Version),
+		EnabledEngines: parsed.EnabledEngines,
+		Static:         false,
+		Enabled:        true,
 	})
 	if err != nil {
 		return NodeConfig{}, err

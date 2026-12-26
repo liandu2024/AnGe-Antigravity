@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="ChatGPT · Codex" />
+  <meta name="application-name" content="ChatGPT · Codex" />
+  <title>ChatGPT · Codex</title>
+  <link rel="manifest" href="/manifest.json?v=7" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        var rootStyle = root.style;
+        var raw = localStorage.getItem("mgy_ui_prefs_v1");
+        var r = 18;
+        var cw = "48rem";
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.globalCornerRadius === "number" && isFinite(parsed.globalCornerRadius)) {
+            r = Math.max(0, Math.min(32, Math.round(parsed.globalCornerRadius)));
+          }
+          if (parsed && typeof parsed.conversationWidth === "string") {
+            var cwLow = parsed.conversationWidth.trim().toLowerCase();
+            if (cwLow === "40rem" || cwLow === "48rem" || cwLow === "60rem" || cwLow === "100%") {
+              cw = cwLow;
+            }
+          }
+        }
+        rootStyle.setProperty("--max-conversation-width", cw);
+        if (r === 0) {
+          rootStyle.setProperty("--agy-radius-base", "0px");
+          rootStyle.setProperty("--agy-radius-field", "0px");
+          rootStyle.setProperty("--agy-radius-card", "0px");
+          rootStyle.setProperty("--agy-radius-panel", "0px");
+          rootStyle.setProperty("--agy-radius-micro", "0px");
+          rootStyle.setProperty("--agy-radius-shell", "0px");
+        } else {
+          var micro = Math.min(8, Math.max(4, Math.round(r * 0.45)));
+          var panel = r + 3;
+          var shell = Math.min(42, panel + Math.min(9, Math.max(4, Math.round(r * 0.45))));
+          rootStyle.setProperty("--agy-radius-base", r + "px");
+          rootStyle.setProperty("--agy-radius-field", r + "px");
+          rootStyle.setProperty("--agy-radius-card", (r + 1) + "px");
+          rootStyle.setProperty("--agy-radius-panel", panel + "px");
+          rootStyle.setProperty("--agy-radius-micro", micro + "px");
+          rootStyle.setProperty("--agy-radius-shell", shell + "px");
+        }
+
+        var sysDark = false;
+        try {
+          sysDark = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        } catch (_) {}
+        var explicitTheme = localStorage.getItem("mgy_ui_theme_explicit_v1") === "1";
+        var agLiveTheme = String(localStorage.getItem("mgy_ag_live_theme_v1") || "").trim().toLowerCase();
+        var rawTheme = String(localStorage.getItem("mgy_ui_theme_v1") || "system").trim().toLowerCase();
+        var mode = (rawTheme === "dark" || rawTheme === "nord") ? "dark" : (rawTheme === "light" ? "light" : "system");
+        if (!explicitTheme && (agLiveTheme === "dark" || agLiveTheme === "light")) {
+          mode = agLiveTheme === (sysDark ? "dark" : "light") ? "system" : agLiveTheme;
+        }
+        var resolved = mode === "system" ? (sysDark ? "dark" : "light") : mode;
+        root.setAttribute("data-theme", resolved);
+        root.setAttribute("data-theme-mode", mode);
+        if (resolved === "dark") {
+          root.classList.add("dark");
+        } else {
+          root.classList.remove("dark");
+        }
+        rootStyle.colorScheme = resolved;
+        rootStyle.setProperty("color-scheme", resolved);
+        try {
+          var tcColor = resolved === "dark" ? "#131c2e" : "#fafafa";
+          var tcMetas = document.querySelectorAll('meta[name="theme-color"]');
+          for (var ti = 0; ti < tcMetas.length; ti++) {
+            var tm = tcMetas[ti];
+            var mediaAttr = String(tm.getAttribute("media") || "").toLowerCase();
+            if (mode === "system" && mediaAttr.indexOf("prefers-color-scheme") >= 0) {
+              tm.setAttribute("content", mediaAttr.indexOf("dark") >= 0 ? "#131c2e" : "#fafafa");
+            } else {
+              tm.setAttribute("content", tcColor);
+            }
+          }
+        } catch (_) {}
+
+        var rawSbW = localStorage.getItem("mgy_cx_sidebar_width_v1");
+        if (rawSbW !== null && rawSbW !== "") {
+          var parsedSbW = parseInt(rawSbW, 10);
+          if (isFinite(parsedSbW) && parsedSbW > 0) {
+            var vwInit = (typeof window !== "undefined" && window.innerWidth > 0) ? window.innerWidth : 1280;
+            var maxSbW = Math.min(480, Math.max(280, Math.floor(vwInit * 0.45)));
+            var clampedSbW = Math.max(200, Math.min(maxSbW, Math.round(parsedSbW)));
+            rootStyle.setProperty("--cx-sidebar-width", clampedSbW + "px");
+          }
+        }
+        if (typeof window !== "undefined" && window.location && /(?:^|\?|&)mgy_settings_embed=chatgpt(?:&|$)/.test(String(window.location.search || ""))) {
+          root.classList.add("is-settings-embed");
+        }
+        try {
+          var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+          var isStandalone = window.navigator.standalone === true ||
+            Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+            Boolean(window.__AGY_NATIVE_APP__ && window.__AGY_NATIVE_APP__.platform === "ios");
+          if (isIOS && isStandalone) {
+            root.setAttribute("data-ios-standalone", "1");
+          }
+        } catch (_) {}
+      } catch (_) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/_chatgpt/assets/app.css?v=44" />
+  <script src="/js/e2ee.js?v=6"></script>
+  <script src="/js/toast.js?v=2"></script>
+  <script src="/js/ui-prefs.js?v=6"></script>
+  <script src="/js/tooltip.js?v=2"></script>
+  <script src="/js/custom-select.js?v=5"></script>
+  <script src="/js/lightbox.js?v=9"></script>
+  <script src="/_chatgpt/assets/app.js?v=48" defer></script>
+</head>
+<body>
+  <div id="cx-toast-container" class="cx-toast-container" aria-live="polite"></div>
+
+  <!-- Antigravity 44px Seamless Desktop Topbar / 48px Solid Mobile Topbar -->
+  <header id="cx-topbar" class="cx-topbar">
+    <div class="cx-topbar-left">
+      <div id="cx-engine-wrap" class="cx-engine-wrap">
+        <button id="cx-engine-trigger" type="button" class="cx-engine-trigger" aria-haspopup="menu" aria-expanded="false">
+          <span id="cx-engine-dot" class="cx-dot cx-dot-muted"></span>
+          <span class="cx-engine-title">ChatGPT · Codex</span>
+          <span id="cx-other-pending-badge" class="cx-count-badge hidden" data-mgy-tip="另一平台有待审批项">0</span>
+          <svg id="cx-engine-chevron" class="cx-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+
+        <div id="cx-engine-menu" class="cx-dropdown-menu hidden" role="menu" aria-label="切换工作台平台">
+          <button type="button" class="cx-menu-item is-active" role="menuitem" data-engine-item="chatgpt">
+            <div class="cx-menu-item-main">
+              <div class="cx-menu-item-title-row">
+                <span id="cx-menu-self-dot" class="cx-dot cx-dot-positive"></span>
+                <span class="cx-menu-item-title">ChatGPT · Codex</span>
+              </div>
+              <div id="cx-menu-self-sub" class="cx-menu-item-sub">正在同步守护状态…</div>
+            </div>
+            <svg class="cx-check-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </button>
+
+          <button id="cx-switch-to-antigravity" type="button" class="cx-menu-item" role="menuitem" data-engine-item="antigravity">
+            <div class="cx-menu-item-main">
+              <div class="cx-menu-item-title-row">
+                <span id="cx-menu-ag-dot" class="cx-dot cx-dot-muted"></span>
+                <span class="cx-menu-item-title">Antigravity</span>
+              </div>
+              <div id="cx-menu-ag-sub" class="cx-menu-item-sub">离线</div>
+            </div>
+            <span id="cx-menu-ag-badge" class="cx-pending-pill hidden">0 待审批</span>
+          </button>
+        </div>
+      </div>
+
+      <button id="cx-mobile-sidebar-btn" type="button" class="cx-icon-btn cx-mobile-only" data-mgy-tip="返回会话列表" aria-label="返回会话列表">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
+        </svg>
+      </button>
+
+      <span id="cx-topbar-mobile-title" class="cx-topbar-mobile-title cx-mobile-only">新建本地项目任务</span>
+
+      <button id="cx-sidebar-toggle" type="button" class="cx-icon-btn cx-desktop-only" data-mgy-tip="切换侧边栏" aria-label="切换侧边栏">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2.5"/><line x1="9" y1="3" x2="9" y2="21"/>
+        </svg>
+      </button>
+
+      <button id="cx-search-focus-btn" type="button" class="cx-icon-btn cx-desktop-only" data-mgy-tip="搜索项目线程" aria-label="搜索项目线程">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.35" y2="16.35"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Desktop Center Breadcrumb (Aligned with Main White Sheet Left Edge) -->
+    <div id="cx-thread-header" class="cx-topbar-center cx-desktop-only">
+      <div class="cx-breadcrumb-row">
+        <button id="cx-active-cwd-chip" type="button" class="cx-crumb-project" data-mgy-tip="点击选择或切换宿主机工作区目录" aria-haspopup="listbox" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span id="cx-active-cwd-text">选择工作区目录…</span>
+        </button>
+        <span class="cx-crumb-sep" aria-hidden="true">/</span>
+        <h1 id="cx-active-title" class="cx-thread-title">新建本地项目任务</h1>
+      </div>
+    </div>
+
+    <div class="cx-topbar-right">
+      <button id="cx-takeover-pill-btn" type="button" class="cx-takeover-pill hidden" data-mgy-tip="一键接管桌面 ChatGPT.app" data-i18n-tip="tipTakeover">
+        <span class="cx-dot cx-dot-warning"></span>
+        <span class="cx-takeover-full" data-i18n="takeoverReady">待接管 · 一键接管</span>
+        <span class="cx-takeover-short" data-i18n="takeoverShort">接管</span>
+      </button>
+
+      <div id="cx-daemon-pill" class="cx-status-pill" data-mgy-tip="Codex 守护连接状态" data-i18n-tip="tipDaemonStatus">
+        <span id="cx-daemon-dot" class="cx-dot cx-dot-muted"></span>
+        <span id="cx-daemon-text" class="cx-daemon-label">连接中…</span>
+      </div>
+
+      <button id="cx-mobile-home-search-btn" type="button" class="cx-icon-btn cx-mobile-home-only" data-mgy-tip="搜索项目或会话" aria-label="搜索项目或会话">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.35" y2="16.35"/>
+        </svg>
+      </button>
+
+      <button id="cx-mobile-home-settings-btn" type="button" class="cx-icon-btn cx-mobile-home-only" data-mgy-tip="设置中心" aria-label="设置中心">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+
+      <button id="cx-main-fullscreen-btn" type="button" class="cx-icon-btn cx-desktop-only" data-testid="toggle-maximize-pane" data-mgy-tip="最大化对话" aria-label="最大化对话" aria-pressed="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 9V5.75A.75.75 0 0 1 5.75 5H9"/><path d="M15 5h3.25a.75.75 0 0 1 .75.75V9"/><path d="M19 15v3.25a.75.75 0 0 1-.75.75H15"/><path d="M9 19H5.75a.75.75 0 0 1-.75-.75V15"/>
+        </svg>
+      </button>
+
+      <button id="cx-more-menu-btn" type="button" class="cx-icon-btn" data-mgy-tip="更多操作" aria-label="更多操作" aria-haspopup="listbox" aria-expanded="false">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+          <path d="M480-189.23q-24.75,0-42.37-17.62T420-249.23t17.62-42.37T480-309.23t42.37,17.62T540-249.23t-17.62,42.37T480-189.23ZM480-420q-24.75,0-42.37-17.62T420-480t17.62-42.37T480-540t42.37,17.62T540-480t-17.62,42.37T480-420Zm0-230.77q-24.75,0-42.37-17.62T420-710.77t17.62-42.37T480-770.77t42.37,17.62T540-710.77t-17.62,42.37T480-650.77Z"/>
+        </svg>
+      </button>
+
+      <button id="cx-right-rail-toggle" type="button" class="cx-icon-btn cx-rail-toggle-btn" data-mgy-tip="切换右侧辅助栏" aria-label="切换右侧辅助栏" aria-expanded="false">
+        <svg class="cx-desktop-only" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+          <path d="M212.31-140q-29.92,0-51.11-21.19T140-212.31V-747.69q0-29.92 21.19-51.11T212.31-820H747.69q29.92,0 51.11,21.19T820-747.69v535.38q0,29.92-21.19,51.11T747.69-140H212.31ZM640-200H747.69q4.62,0 8.46,0t3.85,0V-747.69q0-4.62-3.85-8.46T747.69-760H640v560Zm-60,0V-760H212.31q-4.62,0-8.46,3.85T200-747.69v535.38q0,4.62 3.85,8.46t8.46,3.85H580Zm60,0H747.69q4.62,0 8.46,0t3.85,0t-3.85,0t-8.46,0H640Z"/>
+        </svg>
+        <svg class="cx-mobile-only" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+          <path d="M212.31-140q-29.92,0-51.11-21.19T140-212.31V-747.69q0-29.92 21.19-51.11T212.31-820H747.69q29.92,0 51.11,21.19T820-747.69v535.38q0,29.92-21.19,51.11T747.69-140H212.31ZM200-320v107.69q0,4.62 3.85,8.46t8.46,3.85H747.69q4.62,0 8.46-3.85t3.85-8.46V-320H200Zm0-60H760V-747.69q0-4.62-3.85-8.46T747.69-760H212.31q-4.62,0-8.46,3.85T200-747.69V-380Zm0,60v107.69q0,4.62 0,8.46t0,3.85t0-3.85t0-8.46V-320Z"/>
+        </svg>
+        <span id="cx-rail-change-dot" class="cx-rail-change-dot hidden"></span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Compact Single-Line Context Bar (32px, < 840px only) -->
+  <div id="cx-mobile-context-bar" class="cx-mobile-context-bar cx-mobile-only">
+    <button id="cx-mobile-cwd-btn" type="button" class="cx-mobile-crumb-btn" aria-haspopup="listbox" aria-expanded="false">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+      </svg>
+      <span id="cx-mobile-cwd-text">选择工作区</span>
+    </button>
+    <span id="cx-mobile-branch-chip" class="cx-mobile-branch-chip hidden">
+      <span aria-hidden="true">·</span>
+      <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>
+      </svg>
+      <span id="cx-mobile-branch-text"></span>
+    </span>
+    <span class="cx-crumb-sep" aria-hidden="true">/</span>
+    <span id="cx-mobile-title-text" class="cx-mobile-title-text">新建本地项目任务</span>
+  </div>
+
+  <!-- Main Shell Body -->
+  <div class="cx-shell-body">
+    <div id="cx-drawer-backdrop" class="cx-drawer-backdrop hidden"></div>
+
+    <!-- Left Sidebar (256px Frameless Desktop / Slide-Over Drawer Mobile) -->
+    <aside id="cx-sidebar" class="cx-sidebar" aria-label="本地项目线程导航">
+      <div class="cx-drawer-head cx-mobile-only">
+        <span class="cx-drawer-brand">ChatGPT · Codex</span>
+        <button id="cx-drawer-close-btn" type="button" class="cx-icon-btn" aria-label="关闭侧栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="cx-sidebar-top">
+        <button id="cx-new-thread-btn" type="button" class="cx-new-task-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span data-i18n="newTask">新建对话</span>
+        </button>
+
+        <!-- Sidebar Native Quick Nav (1:1 Aligned with AntiGravity Automations / Plugins Grid) -->
+        <div id="cx-sidebar-nav-grid" class="cx-sidebar-nav-grid" role="navigation" aria-label="功能导航">
+          <button id="cx-nav-automations-btn" type="button" class="cx-sidebar-nav-btn" data-workspace-nav="automations" aria-current="false">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+              <path d="M510-492.15V-650q0-12.75-8.63-21.37T479.99-680t-21.37,8.62T450-650v167.08q0,7.06 2.62,13.69T460.85-457l137,137q8.31,8.31 20.88,8.5T640-320t8.69-21.08T640-362.15l-130-130ZM480.07-100q-78.84,0-148.2-29.92T211.18-211.13T129.93-331.76T100-479.93t29.92-148.2t81.21-120.68t120.63-81.25T479.93-860t148.2,29.92t120.68,81.21t81.25,120.63T860-480.07t-29.92,148.2T748.87-211.18T628.24-129.93T480.07-100ZM480-480Zm0,320q133,0 226.5-93.5T800-480T706.5-706.5T480-800T253.5-706.5T160-480t93.5,226.5T480-160Z"/>
+            </svg>
+            <span data-i18n="navAutomations">定时任务</span>
+          </button>
+          <button id="cx-nav-plugins-btn" type="button" class="cx-sidebar-nav-btn" data-workspace-nav="plugins" aria-current="false">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+              <path d="M166.15-530q-15.37,0-25.76-10.39T130-566.15V-793.85q0-15.37 10.39-25.76T166.15-830H393.85q15.37,0 25.76,10.39T430-793.85v227.69q0,15.37-10.39,25.76T393.85-530H166.15ZM190-770v180V-770ZM566.15-530q-15.37,0-25.76-10.39T530-566.15V-793.85q0-15.37 10.39-25.76T566.15-830H793.85q15.37,0 25.76,10.39T830-793.85v227.69q0,15.37-10.39,25.76T793.85-530H566.15ZM590-770v180V-770ZM166.15-130q-15.37,0-25.76-10.39T130-166.15V-393.85q0-15.37 10.39-25.76T166.15-430H393.85q15.37,0 25.76,10.39T430-393.85v227.69q0,15.37-10.39,25.76T393.85-130H166.15ZM190-370v180V-370ZM679.99-130q-12.76,0-21.37-8.62T650-160v-90H559q-12.38,0-20.69-8.63T530-280.01t8.62-21.37T560-310h90v-91q0-12.38 8.63-20.69T680.01-430t21.37,8.62T710-400v90h91q12.38,0 20.69,8.63T830-279.99t-8.62,21.37T800-250H710v91q0,12.38-8.63,20.69T679.99-130ZM590-770v180H770V-770H590Zm-400,0v180H370V-770H190Zm0,400v180H370V-370H190Z"/>
+            </svg>
+            <span data-i18n="navPlugins">插件</span>
+          </button>
+        </div>
+
+
+        <!-- 3-Tab Switcher (1:1 Antigravity #mgy-desktop-tasks-host) -->
+        <div id="cx-sidebar-tabs" class="cx-sidebar-tabs" role="tablist" aria-label="会话视图筛选">
+          <button type="button" class="cx-sidebar-tab is-active" role="tab" aria-selected="true" data-sidebar-tab="tasks">
+            <span data-i18n="tabTasks">任务</span>
+            <span id="cx-tab-count-tasks" class="mgy-tab-count"></span>
+          </button>
+          <button type="button" class="cx-sidebar-tab" role="tab" aria-selected="false" data-sidebar-tab="completed">
+            <span data-i18n="tabCompleted">已完成</span>
+          </button>
+          <button type="button" class="cx-sidebar-tab" role="tab" aria-selected="false" data-sidebar-tab="projects">
+            <span data-i18n="tabProjects">项目</span>
+          </button>
+          <button id="cx-projects-expand-toggle" type="button" class="cx-projects-expand-btn hidden" data-mgy-tip="展开全部项目" aria-label="展开全部项目" aria-expanded="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="cx-thread-groups" class="cx-thread-groups" role="navigation"></div>
+
+      <div class="cx-sidebar-divider" role="separator"></div>
+
+      <!-- Bottom-Up Frameless Antigravity Quota Accordion + Settings/Lang Footer -->
+      <div class="cx-sidebar-bottom">
+        <div id="mgy-desktop-quota-card" class="mgy-dock-quota" role="region" aria-label="模型剩余额度">
+          <div id="mgy-desktop-quota-compact" class="mgy-dock-qcompact">
+            <span class="mgy-qcompact-name">Codex</span>
+            <span id="mgy-qcompact-5h" class="mgy-qcompact-col hidden"></span>
+            <span id="mgy-qcompact-7d" class="mgy-qcompact-col">--</span>
+          </div>
+
+          <div class="mgy-dock-qhdr">
+            <div class="mgy-dock-qhdr-left">
+              <svg class="mgy-dock-qchev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+              <span class="mgy-dock-qtitle" data-i18n="modelQuota">模型剩余额度</span>
+            </div>
+            <div class="mgy-dock-qhdr-actions">
+              <button id="mgy-desktop-quota-refresh" type="button" class="mgy-dock-qicon" data-mgy-tip="刷新额度状态" aria-label="刷新额度状态">
+                <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="mgy-desktop-quota-body" class="mgy-dock-qbody"></div>
+        </div>
+
+        <div id="mgy-desktop-footer-row" class="mgy-footer-row">
+          <button id="cx-open-settings-btn" type="button" class="mgy-footer-settings-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span data-i18n="settings">设置</span>
+          </button>
+
+          <button id="mgy-desktop-lang-select" type="button" class="mgy-footer-lang-btn" aria-haspopup="listbox" aria-expanded="false" data-mgy-tip="界面语言">
+            <span class="mgy-lang-label">自动</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Desktop Left Sidebar Resizer Sash -->
+    <div id="cx-sidebar-resizer" class="cx-sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整侧边栏宽度"></div>
+
+    <!-- Connected White-Paper Split Workspace -->
+    <main class="cx-workspace">
+      <div id="cx-aux-split" class="cx-aux-split" data-testid="aux-pane-split">
+        <div id="cx-sheet" class="cx-sheet">
+          <!-- Left Vertical Conversation Turn Dot Navigator (1:1 Aligned with AntiGravity) -->
+          <nav id="cx-conversation-navigator" class="cx-convo-nav hidden" data-testid="conversation-navigator" data-mode="dots" aria-label="对话轮次">
+            <div class="cx-convo-nav-inner">
+              <ol id="cx-conversation-navigator-list" class="cx-convo-nav-list"></ol>
+            </div>
+            <div id="cx-convo-nav-card" class="cx-convo-nav-card hidden" role="tooltip" aria-hidden="true">
+              <div id="cx-convo-nav-card-text" class="cx-convo-nav-card-text"></div>
+              <div class="cx-convo-nav-card-meta">
+                <span id="cx-convo-nav-card-index"></span>
+                <span id="cx-convo-nav-card-time"></span>
+              </div>
+            </div>
+          </nav>
+
+          <!-- Relative AutoScroll Host + Symmetrical Top/Bottom Floating Buttons -->
+          <div id="cx-stream-stage" class="cx-stream-stage">
+            <button id="cx-scroll-top-btn" type="button" class="cx-scroll-fab cx-scroll-top-btn hidden" data-direction="up" data-mgy-tip="回到顶部" aria-label="回到顶部">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+              </svg>
+            </button>
+
+            <!-- Scrollable Turn Stream + Inline Bidirectional Approvals -->
+            <div id="cx-stream-viewport" class="cx-stream-viewport">
+              <div class="cx-stream-column">
+                <div id="cx-empty-hero" class="cx-empty-hero">
+                  <svg class="cx-empty-icon" width="84" height="84" viewBox="6 6 36 36" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M16.8 11.53 A8.4 8.4 0 0 1 31.2 11.53 A8.4 8.4 0 0 1 38.4 24 A8.4 8.4 0 0 1 31.2 36.47 A8.4 8.4 0 0 1 16.8 36.47 A8.4 8.4 0 0 1 9.6 24 A8.4 8.4 0 0 1 16.8 11.53 Z"/>
+                    <polyline points="18.2 19.8 22.6 24 18.2 28.2"/>
+                    <line x1="24.6" y1="28.2" x2="29.8" y2="28.2"/>
+                  </svg>
+                  <h2 class="cx-empty-title" data-i18n="heroTitle">我们要构建什么？</h2>
+                </div>
+
+                <div id="cx-stream-list" class="cx-stream-list"></div>
+                <div id="cx-approvals-slot" class="cx-approvals-slot"></div>
+              </div>
+            </div>
+
+            <!-- 1:1 Antigravity Overlay Scrollbar scoped strictly to #cx-stream-stage (above composer) -->
+            <div id="cx-stream-scrollbar" class="cx-overlay-scrollbar" data-testid="overlay-scrollbar" data-overlay-scrollbar-track="" data-orientation="vertical" data-visible="false" data-hovered="false" data-dragging="false" aria-hidden="true">
+              <div id="cx-stream-scrollbar-thumb" class="cx-overlay-scrollbar-thumb" data-testid="overlay-scrollbar-thumb"></div>
+            </div>
+
+            <button id="cx-scroll-bottom-btn" type="button" class="cx-scroll-fab cx-scroll-bottom-btn hidden" data-direction="down" data-mgy-tip="回到底部" aria-label="回到底部">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Inverted Zero-Select Antigravity 3-Tier Composer Dock -->
+          <footer class="cx-composer-wrap">
+            <div id="cx-composer-dock" class="cx-composer-dock">
+              <!-- Native Slash (/) & Mention (@) Command Palette -->
+              <div id="cx-composer-palette" class="cx-composer-palette hidden" role="listbox" aria-label="快捷命令与上下文引用"></div>
+
+              <!-- Tier 1: Top Context Bar -->
+              <div class="cx-composer-topbar">
+                <div class="cx-context-left">
+                  <button id="cx-composer-node-btn" type="button" class="cx-ctx-pill" data-mgy-tip="目标运行节点" aria-haspopup="listbox" aria-expanded="false">
+                    <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+                    </svg>
+                    <span id="cx-composer-node-label">本机</span>
+                    <svg class="cx-ctx-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+
+                  <button id="cx-composer-cwd-btn" type="button" class="cx-ctx-pill" data-mgy-tip="选择工作区路径" aria-haspopup="listbox" aria-expanded="false">
+                    <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <span id="cx-composer-cwd-label">工作区</span>
+                    <svg class="cx-ctx-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+
+                  <button id="cx-composer-branch-btn" type="button" class="cx-ctx-pill cx-desktop-only hidden" data-testid="mgy-convo-branch-trigger" data-mgy-tip="切换 Git 分支" aria-haspopup="listbox" aria-expanded="false">
+                    <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>
+                    </svg>
+                    <span id="cx-composer-branch-label"></span>
+                    <svg class="cx-ctx-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="cx-controls-right">
+                  <div id="cx-turn-nav-group" class="cx-turn-nav hidden" aria-label="轮次快速定位">
+                    <button id="cx-turn-prev-btn" type="button" class="cx-turn-nav-btn" data-mgy-tip="上一轮对话" aria-label="上一轮对话">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m18 15-6-6-6 6"/>
+                      </svg>
+                    </button>
+                    <button id="cx-turn-outline-btn" type="button" class="cx-turn-outline-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="cx-outline-popover" data-mgy-tip="点击展开对话大纲" aria-label="点击展开对话大纲">
+                      <svg class="cx-turn-outline-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+                      </svg>
+                      <span id="cx-turn-nav-label-full" class="cx-turn-nav-label-full">第 0/0 轮</span>
+                      <span id="cx-turn-nav-count" class="cx-turn-nav-label-compact">0/0</span>
+                    </button>
+                    <button id="cx-turn-next-btn" type="button" class="cx-turn-nav-btn" data-mgy-tip="下一轮对话" aria-label="下一轮对话">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6"/>
+                      </svg>
+                    </button>
+                  </div>
+                  <button id="cx-recovery-btn" type="button" class="cx-control-chip hidden" aria-haspopup="dialog" aria-controls="cx-recovery-modal" data-i18n="localRecoveryCopies">本地副本</button>
+                </div>
+              </div>
+
+              <!-- Tier 2: Input & Attachments -->
+              <div class="cx-composer-middle">
+                <div id="cx-attachments-bar" class="cx-attachments-bar hidden"></div>
+                <textarea
+                  id="cx-composer-input"
+                  class="cx-composer-textarea"
+                  rows="1"
+                  placeholder="输入项目任务指令，Enter 发送（Shift+Enter 换行）…"
+                  disabled
+                ></textarea>
+              </div>
+
+              <!-- Tier 3: Single-Row 32px Control Bar (Zero Native Select) -->
+              <div class="cx-composer-bottombar">
+                <div class="cx-bottom-left">
+                  <input id="cx-file-input" type="file" multiple class="hidden" disabled />
+                  <button id="cx-attach-btn" type="button" class="cx-attach-icon-btn" data-mgy-tip="上传图片或参考文件" aria-label="上传附件" disabled>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                    </svg>
+                  </button>
+
+                  <button id="cx-model-select" type="button" class="cx-picker-trigger" data-value="" aria-label="模型选择">
+                    <span class="mgy-sc-select-label">默认模型</span>
+                    <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 9l6 6 6-6"/>
+                    </svg>
+                  </button>
+
+                  <button id="cx-effort-select" type="button" class="cx-picker-trigger hidden" data-value="high" aria-label="推理强度" aria-hidden="true" tabindex="-1">
+                    <span class="mgy-sc-select-label">高</span>
+                    <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 9l6 6 6-6"/>
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="cx-bottom-right">
+                  <button id="cx-sandbox-select" type="button" class="cx-picker-trigger cx-sandbox-trigger" data-value="workspace-write" data-sandbox-mode="workspace-write" aria-label="沙盒权限档位">
+                    <svg class="cx-sandbox-shield" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                    <span class="mgy-sc-select-label">读写工作区</span>
+                    <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 9l6 6 6-6"/>
+                    </svg>
+                  </button>
+
+                  <span id="cx-telemetry-pill" class="cx-telemetry-pill hidden"></span>
+
+                  <button id="cx-voice-btn" type="button" class="cx-attach-icon-btn" data-voice-state="idle" data-mgy-tip="语音输入" aria-label="语音输入" aria-pressed="false" disabled>
+                    <svg class="cx-voice-icon-mic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                      <line x1="12" y1="19" x2="12" y2="22"/>
+                    </svg>
+                    <svg class="cx-voice-icon-stop" width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="6" y="6" width="12" height="12" rx="2.2"/>
+                    </svg>
+                  </button>
+
+                  <button id="cx-send-btn" type="button" class="cx-send-btn" data-action-mode="send" data-mgy-tip="发送指令" aria-label="发送指令" disabled>
+                    <svg class="cx-send-icon-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+                    </svg>
+                    <svg class="cx-send-icon-stop" width="12.5" height="12.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="6" y="6" width="12" height="12" rx="2.2"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </footer>
+
+          <!-- Maximized Mode Floating Single-Line Capsule Composer (1:1 Antigravity) -->
+          <div id="cx-floating-composer-host" class="cx-floating-composer-host" data-visible="0">
+            <div id="cx-floating-composer-pill" class="agy-floating-composer-pill cx-floating-composer-pill" data-mode="collapsed" data-has-attachments="false" data-has-status="false" data-has-draft="false">
+              <div class="cx-fc-card">
+                <button id="cx-floating-composer-trigger" type="button" class="cx-fc-trigger" aria-expanded="false">
+                  <span id="cx-floating-composer-status" class="cx-fc-status">
+                    <svg class="mgy-ico-4dot" width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                      <circle class="d1" cx="5.2" cy="5.2" r="1.65"/><circle class="d2" cx="10.8" cy="5.2" r="1.65"/><circle class="d3" cx="10.8" cy="10.8" r="1.65"/><circle class="d4" cx="5.2" cy="10.8" r="1.65"/>
+                    </svg>
+                    <span id="cx-floating-composer-status-text" data-i18n="workingStatus">工作中…</span>
+                  </span>
+                  <span class="cx-fc-sep" aria-hidden="true"></span>
+                  <span id="cx-floating-composer-text" class="cx-fc-text" data-i18n="askAnything">输入任意内容</span>
+                  <span id="cx-floating-composer-badge" class="cx-fc-badge"></span>
+                </button>
+                <button id="cx-floating-composer-action" type="button" class="cx-fc-action-btn" data-action-mode="expand" data-mgy-tip="展开输入框" aria-label="展开输入框">
+                  <svg class="cx-fc-icon-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+                  </svg>
+                  <svg class="cx-fc-icon-stop" width="11.5" height="11.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="2.2"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Native ChatGPT Scheduled Tasks (Automations) Main View -->
+          <section id="cx-automations-view" class="cx-subview hidden" aria-label="定时任务">
+            <div class="cx-subview-scroll">
+              <div class="cx-subview-inner cx-subview-narrow">
+                <header class="cx-subview-head">
+                  <div class="cx-subview-head-copy">
+                    <h1 class="cx-subview-title" data-i18n="automationsTitle">定时任务</h1>
+                  </div>
+                  <div class="cx-subview-head-actions">
+                    <button id="cx-automations-refresh-btn" type="button" class="cx-icon-btn" data-mgy-tip="刷新定时任务" aria-label="刷新定时任务">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                      </svg>
+                    </button>
+                    <button id="cx-automations-create-btn" type="button" class="cx-primary-btn">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+                      </svg>
+                      <span data-i18n="automationsNewBtn">新建任务</span>
+                    </button>
+                  </div>
+                </header>
+                <div id="cx-automations-body" class="cx-automations-body"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Native ChatGPT / Codex Plugins Main View -->
+          <section id="cx-plugins-view" class="cx-subview hidden" aria-label="插件">
+            <div class="cx-subview-scroll">
+              <div class="cx-subview-inner cx-subview-wide">
+                <header class="cx-subview-head">
+                  <div class="cx-subview-head-copy">
+                    <h1 class="cx-subview-title" data-i18n="pluginsTitle">插件</h1>
+                    <p class="cx-subview-desc" data-i18n="pluginsDesc">浏览与管理 ChatGPT · Codex 插件、技能与 MCP 扩展</p>
+                  </div>
+                  <div class="cx-subview-head-actions">
+                    <div class="cx-search-wrap cx-plugins-search-wrap">
+                      <svg class="cx-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.35" y2="16.35"/>
+                      </svg>
+                      <input id="cx-plugins-search-input" type="text" class="cx-search-input" data-i18n-placeholder="pluginsSearchPlaceholder" placeholder="搜索插件、技能或 MCP…" autocomplete="off" />
+                    </div>
+                    <button id="cx-plugins-refresh-btn" type="button" class="cx-icon-btn" data-mgy-tip="刷新插件列表" aria-label="刷新插件列表">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                      </svg>
+                    </button>
+                  </div>
+                </header>
+
+                <div id="cx-plugins-tabs" class="cx-subview-tabs" role="tablist" aria-label="插件分类">
+                  <button type="button" class="cx-sidebar-tab is-active" role="tab" aria-selected="true" data-plugins-tab="discover">
+                    <span data-i18n="pluginsTabDiscover">插件市场</span>
+                    <span id="cx-plugins-count-discover" class="mgy-tab-count"></span>
+                  </button>
+                  <button type="button" class="cx-sidebar-tab" role="tab" aria-selected="false" data-plugins-tab="installed">
+                    <span data-i18n="pluginsTabInstalled">已安装</span>
+                    <span id="cx-plugins-count-installed" class="mgy-tab-count"></span>
+                  </button>
+                  <button type="button" class="cx-sidebar-tab" role="tab" aria-selected="false" data-plugins-tab="skills">
+                    <span data-i18n="pluginsTabSkills">技能</span>
+                    <span id="cx-plugins-count-skills" class="mgy-tab-count"></span>
+                  </button>
+                  <button type="button" class="cx-sidebar-tab" role="tab" aria-selected="false" data-plugins-tab="mcp">
+                    <span>MCP</span>
+                    <span id="cx-plugins-count-mcp" class="mgy-tab-count"></span>
+                  </button>
+                </div>
+
+                <div id="cx-plugins-body" class="cx-plugins-body"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Split Sash (Desktop Resizer) -->
+        <div id="cx-split-sash" class="cx-split-sash hidden" data-split-sash="1" role="separator" aria-orientation="vertical" aria-label="调整分屏宽度"></div>
+
+        <!-- Mobile Bottom Sheet Backdrop -->
+        <div id="cx-rail-backdrop" class="cx-rail-backdrop hidden"></div>
+
+        <!-- Right Split Aux Pane (Desktop Connected White Paper / Mobile Bottom Sheet) -->
+        <aside id="cx-right-rail" class="cx-right-rail hidden" aria-label="右侧审查与文件辅助栏">
+          <div id="cx-rail-sheet-grip" class="cx-rail-sheet-grip cx-mobile-only" aria-hidden="true">
+            <span class="cx-rail-grip-bar"></span>
+          </div>
+
+          <div class="cx-rail-header">
+            <div class="cx-rail-tabs" role="tablist">
+              <button type="button" class="cx-rail-tab is-active" role="tab" aria-selected="true" data-rail-tab="review">
+                <span data-i18n="railReview">审查</span>
+                <span id="cx-rail-review-count" class="mgy-tab-count"></span>
+              </button>
+              <button type="button" class="cx-rail-tab" role="tab" aria-selected="false" data-rail-tab="files">
+                <span data-i18n="railFiles">文件</span>
+              </button>
+              <button type="button" class="cx-rail-tab" role="tab" aria-selected="false" data-rail-tab="artifacts">
+                <span data-i18n="railArtifacts">产物</span>
+                <span id="cx-rail-artifacts-count" class="mgy-tab-count"></span>
+              </button>
+            </div>
+
+            <div class="cx-rail-actions">
+              <button id="cx-rail-refresh-btn" type="button" class="cx-icon-btn cx-icon-btn-sm" data-mgy-tip="刷新当前面板" aria-label="刷新当前面板">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                </svg>
+              </button>
+              <button id="cx-rail-maximize-btn" type="button" class="cx-icon-btn cx-icon-btn-sm cx-desktop-only" data-mgy-tip="切换辅助栏最大化" aria-label="切换辅助栏最大化" aria-pressed="false">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="2"/>
+                </svg>
+              </button>
+              <button id="cx-rail-close-btn" type="button" class="cx-icon-btn cx-icon-btn-sm" data-mgy-tip="关闭辅助栏" aria-label="关闭辅助栏">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="cx-rail-body">
+            <!-- Tab 1: Review (Session Changes + Git Working Tree Diff) -->
+            <div id="cx-rail-panel-review" class="cx-rail-panel">
+              <div id="cx-rail-review-content" class="cx-rail-scroll"></div>
+            </div>
+
+            <!-- Tab 2: Files (Search + Lazy Tree + Read-Only Code/Image Viewer) -->
+            <div id="cx-rail-panel-files" class="cx-rail-panel hidden">
+              <div class="cx-rail-files-toolbar">
+                <div class="cx-search-wrap cx-rail-search-wrap">
+                  <svg class="cx-search-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.35" y2="16.35"/>
+                  </svg>
+                  <input id="cx-rail-file-search" type="text" class="cx-search-input" data-i18n-placeholder="searchFiles" placeholder="按文件名搜索工作区…" autocomplete="off" />
+                </div>
+              </div>
+              <div id="cx-rail-files-tree" class="cx-rail-scroll"></div>
+              <div id="cx-rail-file-viewer" class="cx-rail-file-viewer hidden"></div>
+            </div>
+
+            <!-- Tab 3: Artifacts (Gallery + Plans + Executed Commands) -->
+            <div id="cx-rail-panel-artifacts" class="cx-rail-panel hidden">
+              <div id="cx-rail-artifacts-content" class="cx-rail-scroll"></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Unified Settings Center Modal (#mgy-pt-modal, 3-Tab Gateway / AntiGravity / ChatGPT) -->
+  <div id="mgy-pt-modal" class="cx-modal-backdrop mgy-pt-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mgy-pt-section-heading">
+    <div class="mgy-pt-dialog">
+      <div id="mgy-pt-sheet-grip" class="cx-rail-sheet-grip cx-mobile-only" aria-hidden="true">
+        <span class="cx-rail-grip-bar" data-testid="bottom-sheet-grabber"></span>
+      </div>
+      <!-- Unified Top Navigation Bar (1:1 Antigravity & Gateway Settings) -->
+      <header class="mgy-sc-topbar">
+        <div class="mgy-sc-topbar-left">
+          <span class="mgy-sc-brand-badge" aria-hidden="true">
+            <img class="mgy-sc-brand-logo" src="/icons/icon.svg?v=6" alt="AnGe-Gravity" />
+          </span>
+          <span id="mgy-pt-title" class="mgy-sc-brand-title" data-i18n="settings">设置</span>
+          <span id="mgy-pt-port-pill" class="mgy-sc-status-pill">
+            <span class="mgy-sc-status-dot" aria-hidden="true"></span>
+            <span id="mgy-pt-port-text">在线 · 58900</span>
+          </span>
+        </div>
+        <div class="mgy-sc-topbar-center">
+          <div class="mgy-seg-group mgy-sc-top-seg" role="tablist" aria-label="设置范围">
+            <button type="button" class="mgy-seg-btn" role="tab" aria-selected="false" data-sc-top-tab="gateway" data-i18n="gatewaySettings">网关设置</button>
+            <button type="button" class="mgy-seg-btn" role="tab" aria-selected="false" data-sc-top-tab="antigravity">AntiGravity</button>
+            <button type="button" class="mgy-seg-btn is-active" role="tab" aria-selected="true" data-sc-top-tab="chatgpt">ChatGPT</button>
+          </div>
+        </div>
+        <div class="mgy-sc-topbar-right">
+          <button id="mgy-pt-close-btn" type="button" class="cx-icon-btn mgy-sc-close-btn" aria-label="关闭设置中心">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="mgy-sc-stage">
+        <!-- Pane 1: Gateway Settings Embed (/admin?embed=1&unified=1) -->
+        <div id="mgy-sc-pane-gateway" class="mgy-sc-pane mgy-sc-pane--embed" data-sc-pane="gateway"></div>
+
+        <!-- Pane 2: AntiGravity Settings Embed (/desktop?mgy_settings_embed=antigravity) -->
+        <div id="mgy-sc-pane-antigravity" class="mgy-sc-pane mgy-sc-pane--embed" data-sc-pane="antigravity"></div>
+
+        <!-- Pane 3: ChatGPT · Codex Settings (Native 2-Column + Account Footer) -->
+        <div id="mgy-sc-pane-chatgpt" class="mgy-sc-pane mgy-sc-pane--cx is-active" data-sc-pane="chatgpt">
+          <!-- Desktop Left Navigation Rail (224px) -->
+          <aside class="mgy-sc-sidebar mgy-pt-nav" aria-label="设置分类">
+            <div id="mgy-pt-nav-wrap" class="mgy-sc-nav-wrap mgy-pt-nav-list" role="tablist">
+              <span id="mgy-pt-nav-indicator" class="mgy-sc-nav-indicator" aria-hidden="true"></span>
+
+              <div class="mgy-sc-nav-group-lbl" data-i18n="ptGroupGeneral">常规与模型</div>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn is-active active" role="tab" aria-selected="true" data-pt-tab="general">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+                </svg>
+                <span data-i18n="ptGeneral">常规与模型</span>
+              </button>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn" role="tab" aria-selected="false" data-pt-tab="quota">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                </svg>
+                <span data-i18n="ptQuota">账号与额度</span>
+              </button>
+
+              <div class="mgy-sc-nav-group-lbl" data-i18n="ptGroupSecurity">安全与扩展</div>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn" role="tab" aria-selected="false" data-pt-tab="permissions">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span data-i18n="ptPermissions">权限与沙箱</span>
+              </button>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn" role="tab" aria-selected="false" data-pt-tab="memory">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+                <span data-i18n="ptMemory">记忆与全局规则</span>
+              </button>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn" role="tab" aria-selected="false" data-pt-tab="extensions">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2v6m0 8v6M4.93 4.93l4.24 4.24m5.66 5.66l4.24 4.24M2 12h6m8 0h6M4.93 19.07l4.24-4.24m5.66-5.66l4.24-4.24"/>
+                </svg>
+                <span data-i18n="ptExtensions">MCP、插件与技能</span>
+              </button>
+
+              <div class="mgy-sc-nav-group-lbl" data-i18n="ptGroupSystem">连接与系统</div>
+              <button type="button" class="mgy-sc-nav-btn mgy-pt-nav-btn" role="tab" aria-selected="false" data-pt-tab="connection">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>
+                </svg>
+                <span data-i18n="ptConnection">守护连接与接管</span>
+              </button>
+            </div>
+
+            <!-- Fixed Bottom Account Footer (1:1 Aligned with AntiGravity) -->
+            <button id="mgy-pt-account-footer" type="button" class="mgy-sc-acct-footer" aria-label="查看账号与额度">
+              <span id="mgy-pt-acct-avatar" class="mgy-sc-acct-avatar">CX</span>
+              <span class="mgy-sc-acct-info">
+                <span id="mgy-pt-acct-name" class="mgy-sc-acct-name">ChatGPT · Codex</span>
+                <span id="mgy-pt-acct-email" class="mgy-sc-acct-email">本地 Codex 账号</span>
+              </span>
+            </button>
+          </aside>
+
+          <!-- Right Main Pane -->
+          <section class="mgy-sc-main mgy-pt-main">
+            <!-- Mobile Sub-Category Pills (< 840px only; top bar handles 3-tab switch & close) -->
+            <div class="mgy-sc-mobile-header">
+              <nav id="mgy-pt-mobile-pills" class="mgy-sc-mobile-pills" aria-label="设置分类">
+                <button type="button" class="mgy-sc-mobile-pill is-active" data-pt-tab="general" data-i18n="ptGeneral">常规与模型</button>
+                <button type="button" class="mgy-sc-mobile-pill" data-pt-tab="quota" data-i18n="ptQuota">账号与额度</button>
+                <button type="button" class="mgy-sc-mobile-pill" data-pt-tab="permissions" data-i18n="ptPermissions">权限与沙箱</button>
+                <button type="button" class="mgy-sc-mobile-pill" data-pt-tab="memory" data-i18n="ptMemoryShort">记忆与规则</button>
+                <button type="button" class="mgy-sc-mobile-pill" data-pt-tab="extensions" data-i18n="ptExtensionsShort">MCP与插件</button>
+                <button type="button" class="mgy-sc-mobile-pill" data-pt-tab="connection" data-i18n="ptConnectionShort">连接与接管</button>
+              </nav>
+            </div>
+
+            <!-- Desktop Fixed Non-Scrolling Header (>= 840px) -->
+            <header class="mgy-sc-header mgy-pt-topbar">
+              <div class="mgy-sc-header-copy">
+                <div id="mgy-pt-section-heading" class="mgy-sc-header-title mgy-pt-section-heading" data-i18n="ptGeneral">常规与模型</div>
+                <div id="mgy-pt-section-sub" class="mgy-sc-header-sub">配置默认模型、推理强度、输出详略与桌面行为（同步至 ~/.codex/config.toml）</div>
+              </div>
+              <div class="mgy-sc-header-actions">
+                <span id="mgy-pt-sync-pill" class="mgy-sc-sync-pill show" role="status" aria-live="polite">
+                  <span class="mgy-sc-sync-dot" aria-hidden="true"></span>
+                  <span id="mgy-pt-sync-text" data-i18n="ptSyncedLive">已实时同步</span>
+                </span>
+                <button id="mgy-pt-mask-email-btn" type="button" class="mgy-sc-btn-sm hidden" data-i18n="maskEmail">邮箱脱敏</button>
+                <button id="mgy-pt-header-refresh-btn" type="button" class="mgy-sc-btn-sm">
+                  <svg class="mgy-sc-refresh-ico" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                  <span data-i18n="refresh">刷新</span>
+                </button>
+              </div>
+            </header>
+
+        <!-- Scrollable Content Body ONLY (Scrollbar never crosses header) -->
+        <div id="mgy-pt-scroll-body" class="mgy-sc-body mgy-pt-content">
+          <!-- Mobile Section Heading -->
+          <div class="mgy-sc-mobile-sec-head">
+            <div id="mgy-pt-mobile-sec-title" class="mgy-sc-mobile-sec-title">常规与模型</div>
+            <div id="mgy-pt-mobile-sec-sub" class="mgy-sc-mobile-sec-sub">同步至 ~/.codex/config.toml</div>
+          </div>
+
+          <!-- Tab 1: General & Models (general) -->
+          <section id="mgy-pt-page-general" class="mgy-pt-page">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecModelDefaults">模型与推理默认值</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scDefaultModel">默认模型</div>
+                    <div class="mgy-sc-desc" data-i18n="scDefaultModelDesc">新建对话时默认使用的 Codex 模型</div>
+                  </div>
+                  <button id="cx-sc-model-select" type="button" class="mgy-sc-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span id="cx-sc-model-label" class="mgy-sc-select-label">默认模型</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scDefaultEffort">默认推理强度</div>
+                    <div class="mgy-sc-desc" data-i18n="scDefaultEffortDesc">随所选模型能力动态联动</div>
+                  </div>
+                  <button id="cx-sc-effort-select" type="button" class="mgy-sc-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span id="cx-sc-effort-label" class="mgy-sc-select-label">High</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scVerbosity">回复详略度</div>
+                    <div class="mgy-sc-desc" data-i18n="scVerbosityDesc">控制模型输出解释的详细程度</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="modelVerbosity">
+                    <button type="button" class="mgy-seg-btn" data-sc-val="low">Low</button>
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="medium">Medium</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="high">High</button>
+                  </div>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scReasoningSummary">推理摘要</div>
+                    <div class="mgy-sc-desc" data-i18n="scReasoningSummaryDesc">对话中展示的思考过程摘要级别</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="modelReasoningSummary">
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="auto">Auto</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="concise">Concise</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="detailed">Detailed</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="none">None</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecDesktopBehavior">对话与桌面行为</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scFollowUpMode">追问排队模式</div>
+                    <div class="mgy-sc-desc" data-i18n="scFollowUpModeDesc">任务运行中发送补充指令的处理方式</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="followUpQueueMode">
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="queue" data-i18n="scQueueModeQueue">排队</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="steer" data-i18n="scQueueModeSteer">中途引导</button>
+                  </div>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scDetailMode">对话步骤展示密度</div>
+                    <div class="mgy-sc-desc" data-i18n="scDetailModeDesc">控制工具执行与中间步骤的默认折叠粒度</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="conversationDetailMode">
+                    <button type="button" class="mgy-seg-btn" data-sc-val="compact" data-i18n="scDetailCompact">紧凑</button>
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="default" data-i18n="scDetailDefault">标准</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="detailed" data-i18n="scDetailDetailed">详细</button>
+                  </div>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scPreventSleep">运行时防止系统休眠</div>
+                    <div class="mgy-sc-desc" data-i18n="scPreventSleepDesc">长耗时 Codex 任务执行期间保持本机唤醒</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch" role="switch" aria-checked="false" data-sc-toggle="preventSleepWhileRunning"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scShowCtxUsage">显示上下文窗口占用</div>
+                    <div class="mgy-sc-desc" data-i18n="scShowCtxUsageDesc">在输入框底栏展示 Token 与缓存命中率</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch is-on" role="switch" aria-checked="true" data-sc-toggle="showContextWindowUsage"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scPlainTextComposer">输入框纯文本模式</div>
+                    <div class="mgy-sc-desc" data-i18n="scPlainTextComposerDesc">关闭富文本智能补全，保持纯代码文本输入</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch" role="switch" aria-checked="false" data-sc-toggle="composerPlainTextMode"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scKeepRemoteAwake">接通电源时保持远程唤醒</div>
+                    <div class="mgy-sc-desc" data-i18n="scKeepRemoteAwakeDesc">外接供电状态下维持远程守护即时响应</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch" role="switch" aria-checked="false" data-sc-toggle="keepRemoteControlAwakeWhilePluggedIn"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scAmbientSuggestions">环境智能建议</div>
+                    <div class="mgy-sc-desc" data-i18n="scAmbientSuggestionsDesc">根据当前工作区变更提供快捷任务提示</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch is-on" role="switch" aria-checked="true" data-sc-toggle="ambientSuggestionsEnabled"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scWebSearch">联网搜索模式</div>
+                    <div class="mgy-sc-desc" data-i18n="scWebSearchDesc">控制模型网页检索策略</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="webSearch">
+                    <button type="button" class="mgy-seg-btn" data-sc-val="live" data-i18n="scSearchLive">实时</button>
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="cached" data-i18n="scSearchCached">缓存</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="disabled" data-i18n="scSearchDisabled">关闭</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 2: Account & Quota (quota) -->
+          <section id="mgy-pt-page-quota" class="mgy-pt-page hidden">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="accountAndQuota">账号与速率余量</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-card-head">
+                  <div>
+                    <div class="mgy-sc-title" data-i18n="accountAndQuota">账号与速率余量</div>
+                    <div id="mgy-pt-account-sub" class="mgy-sc-desc">正在读取 Codex 账号与速率窗口…</div>
+                  </div>
+                  <button id="mgy-pt-quota-refresh-btn" type="button" class="cx-secondary-btn" data-i18n="refreshQuota">刷新额度</button>
+                </div>
+                <div id="mgy-pt-quota-detail" class="mgy-pt-quota-detail"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 3: Permissions & Sandbox (permissions) -->
+          <section id="mgy-pt-page-permissions" class="mgy-pt-page hidden">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecApprovalSandbox">默认审批与沙箱策略</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scApprovalPolicy">命令与变更审批策略</div>
+                    <div class="mgy-sc-desc" data-i18n="scApprovalPolicyDesc">控制执行沙箱外命令或写操作时何时请求人工确认</div>
+                  </div>
+                  <button id="cx-sc-approval-select" type="button" class="mgy-sc-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span id="cx-sc-approval-label" class="mgy-sc-select-label">按需请求审批</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scSandboxMode">默认文件系统沙箱</div>
+                    <div class="mgy-sc-desc" data-i18n="scSandboxModeDesc">新建任务时的默认文件读写隔离边界</div>
+                  </div>
+                  <div class="mgy-seg-group" role="group" data-sc-seg="sandboxMode">
+                    <button type="button" class="mgy-seg-btn is-active" data-sc-val="workspace-write" data-i18n="sandboxWrite">读写工作区</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="read-only" data-i18n="sandboxRead">只读分析</button>
+                    <button type="button" class="mgy-seg-btn" data-sc-val="danger-full-access" data-i18n="sandboxFullAccess">完全访问</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title" data-i18n="scSecTrustedProjects">工程目录信任级别 ([projects])</div>
+                <button id="cx-sc-trust-current-cwd-btn" type="button" class="mgy-sc-btn-sm hidden" data-i18n="scTrustCurrentCwd">信任当前工作区</button>
+              </div>
+              <div class="mgy-sc-card">
+                <div id="cx-sc-trusted-projects-list" class="mgy-sc-list-box"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 4: Memory & Global Rules (memory) -->
+          <section id="mgy-pt-page-memory" class="mgy-pt-page hidden">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecMemoryMultiAgent">跨会话记忆与多智能体并发</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scFeatMemories">启用跨会话记忆 ([features].memories)</div>
+                    <div class="mgy-sc-desc" data-i18n="scFeatMemoriesDesc">开启本地开发偏好与仓库约定持久记忆</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch" role="switch" aria-checked="false" data-sc-toggle="featuresMemories"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scGenMemories">自动生成记忆摘要</div>
+                    <div class="mgy-sc-desc" data-i18n="scGenMemoriesDesc">从已完成会话中自动归纳关键工程知识</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch is-on" role="switch" aria-checked="true" data-sc-toggle="generateMemories"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scUseMemories">对话中自动注入记忆</div>
+                    <div class="mgy-sc-desc" data-i18n="scUseMemoriesDesc">新任务启动时自动匹配相关历史工程记忆</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch is-on" role="switch" aria-checked="true" data-sc-toggle="useMemories"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scFeatMultiAgent">启用多智能体协同 ([features].multi_agent)</div>
+                    <div class="mgy-sc-desc" data-i18n="scFeatMultiAgentDesc">允许主任务派生并行子代理进行检索与验证</div>
+                  </div>
+                  <button type="button" class="mgy-sc-switch" role="switch" aria-checked="false" data-sc-toggle="featuresMultiAgent"><span class="mgy-sc-switch-thumb"></span></button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scMaxThreads">最大并发子代理线程</div>
+                    <div class="mgy-sc-desc" data-i18n="scMaxThreadsDesc">对应 [agents].max_threads（1–32）</div>
+                  </div>
+                  <button id="cx-sc-max-threads-select" type="button" class="mgy-sc-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span id="cx-sc-max-threads-label" class="mgy-sc-select-label">4</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scMaxDepth">最大代理嵌套深度</div>
+                    <div class="mgy-sc-desc" data-i18n="scMaxDepthDesc">对应 [agents].max_depth（1–8）</div>
+                  </div>
+                  <button id="cx-sc-max-depth-select" type="button" class="mgy-sc-picker-btn" aria-haspopup="listbox" aria-expanded="false">
+                    <span id="cx-sc-max-depth-label" class="mgy-sc-select-label">2</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title" data-i18n="scSecAgentsMd">全局规则指令 (~/.codex/AGENTS.md)</div>
+                <span id="cx-sc-agents-md-bytes" class="mgy-sc-byte-meta">0 B / 128 KB</span>
+              </div>
+              <div class="mgy-sc-card mgy-sc-editor-card">
+                <textarea id="cx-sc-agents-md-input" class="mgy-sc-code-textarea" rows="8" spellcheck="false" placeholder="在此编写跨项目全局生效的 AGENTS.md 工程规范与偏好指令…"></textarea>
+                <div class="mgy-sc-editor-foot">
+                  <span id="cx-sc-agents-md-path" class="mgy-sc-mono-hint">~/.codex/AGENTS.md</span>
+                  <button id="cx-sc-save-agents-md-btn" type="button" class="cx-primary-btn" data-i18n="scSaveAgentsMd">保存全局规则</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 5: MCP, Plugins & Skills (extensions) -->
+          <section id="mgy-pt-page-extensions" class="mgy-pt-page hidden">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecMcpServers">MCP 工具服务器（已自动隐去环境变量与密钥）</div>
+              <div class="mgy-sc-card">
+                <div id="cx-sc-mcp-list" class="mgy-sc-list-box"></div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecPlugins">已配置插件 ([plugins])</div>
+              <div class="mgy-sc-card">
+                <div id="cx-sc-plugins-list" class="mgy-sc-list-box"></div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="scSecSkills">本地技能库 (~/.codex/skills · 只读摘要)</div>
+              <div class="mgy-sc-card">
+                <div id="cx-sc-skills-list" class="mgy-sc-list-box"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 6: Connection & Takeover (connection) -->
+          <section id="mgy-pt-page-connection" class="mgy-pt-page hidden">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="daemonAndTakeover">守护连接与桌面接管</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="daemonAndTakeover">守护连接与桌面接管</div>
+                    <div id="mgy-pt-conn-summary" class="mgy-sc-desc">正在检测节点守护状态…</div>
+                  </div>
+                  <button id="mgy-pt-takeover-btn" type="button" class="cx-primary-btn" data-i18n="oneClickTakeover">一键接管桌面</button>
+                </div>
+                <div id="mgy-pt-nodes-list" class="mgy-pt-nodes-list"></div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title" data-i18n="runtimeVersion">运行环境与本地配置</div>
+              <div class="mgy-sc-card">
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="runtimeVersion">守护版本</div>
+                    <div id="mgy-pt-version-text" class="mgy-sc-desc">AnGe-Gravity · ChatGPT Codex Workbench</div>
+                  </div>
+                </div>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title" data-i18n="scConfigFileLocation">本地配置文件</div>
+                    <div id="mgy-pt-config-paths" class="mgy-sc-desc mgy-sc-mono-hint">~/.codex/config.toml · ~/.codex/AGENTS.md</div>
+                  </div>
+                </div>
+                <div class="mgy-sc-notice" data-i18n="codexBoundaryNotice">
+                  仅显示本机 ChatGPT.app 中的 Work / Codex 本地代码项目任务（网页端日常闲聊不会同步至此）
+                </div>
+              </div>
+            </div>
+          </section>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Thread Context Menu (Rename / Archive) -->
+  <div id="cx-thread-context-menu" class="cx-context-menu hidden" role="menu">
+    <button id="cx-ctx-new-chat-btn" type="button" class="cx-ctx-item hidden" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      <span id="cx-ctx-new-chat-label" data-i18n="newChatInProject">在此项目新建对话</span>
+    </button>
+    <button id="cx-ctx-rename-btn" type="button" class="cx-ctx-item" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+      </svg>
+      <span id="cx-ctx-rename-label" data-i18n="rename">重命名</span>
+    </button>
+    <button id="cx-ctx-copy-path-btn" type="button" class="cx-ctx-item hidden" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+      </svg>
+      <span id="cx-ctx-copy-path-label" data-i18n="copyProjectPath">复制项目路径</span>
+    </button>
+    <button id="cx-ctx-archive-btn" type="button" class="cx-ctx-item cx-ctx-danger" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/>
+      </svg>
+      <span id="cx-ctx-archive-label" data-i18n="archive">归档</span>
+    </button>
+  </div>
+
+  <!-- Local Recovery Copies Modal -->
+  <div id="cx-recovery-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-recovery-title">
+    <div class="cx-modal-card cx-modal-wide">
+      <div class="cx-modal-head">
+        <div>
+          <h2 id="cx-recovery-title" data-i18n="localRecoveryCopies">本地副本</h2>
+          <p class="cx-modal-sub" data-i18n="recoveryModalSub">恢复只会填入输入框。发送结果未知时，请先核对会话记录，避免重复发送。</p>
+        </div>
+        <button id="cx-recovery-close" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="cx-recovery-content" class="cx-ws-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Workspace Picker & Create New Project Modal -->
+  <div id="cx-workspace-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-ws-modal-title">
+    <div class="cx-modal-card cx-modal-wide">
+      <div class="cx-modal-head">
+        <div>
+          <h2 id="cx-ws-modal-title" data-i18n="wsModalTitle">选择本地项目工作区</h2>
+          <p id="cx-ws-modal-sub" class="cx-modal-sub" data-i18n="wsModalSub">可直接选用最近项目、浏览宿主机目录或手动填写路径</p>
+        </div>
+        <button id="cx-close-ws-modal-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="cx-ws-modal-body">
+        <div id="cx-ws-mode-seg" class="mgy-seg-group cx-ws-mode-seg" role="tablist" aria-label="项目操作模式">
+          <button id="cx-ws-mode-create-btn" type="button" class="mgy-seg-btn" role="tab" aria-selected="false" data-ws-mode="create" data-i18n="wsModeCreate">新建项目文件夹</button>
+          <button id="cx-ws-mode-existing-btn" type="button" class="mgy-seg-btn is-active" role="tab" aria-selected="true" data-ws-mode="existing" data-i18n="wsModeExisting">选择已有目录</button>
+        </div>
+
+        <div id="cx-new-project-name-group" class="cx-field-group hidden">
+          <label for="cx-new-project-name-input" data-i18n="newProjectNameLabel">项目名称</label>
+          <input id="cx-new-project-name-input" type="text" class="cx-text-input" data-i18n-placeholder="newProjectNamePlaceholder" placeholder="例如：my-new-project" maxlength="120" autocomplete="off" />
+          <div id="cx-new-project-preview" class="cx-fs-path-label"></div>
+        </div>
+
+        <div class="cx-field-group">
+          <label id="cx-manual-cwd-label" for="cx-manual-cwd-input" data-i18n="hostProjectPath">宿主机项目路径</label>
+          <div class="cx-input-row">
+            <input id="cx-manual-cwd-input" type="text" class="cx-mono-input" placeholder="/Users/username/Code/MyProject" autocomplete="off" />
+            <button id="cx-browse-cwd-btn" type="button" class="cx-secondary-btn" data-i18n="browsePath">浏览此路径</button>
+          </div>
+        </div>
+
+        <div id="cx-recent-projects-section" class="cx-ws-section">
+          <div id="cx-recent-projects-title" class="cx-ws-section-title" data-i18n="recentWorkspaces">最近工作区</div>
+          <div id="cx-recent-projects-list" class="cx-ws-chips"></div>
+        </div>
+
+        <div class="cx-ws-section">
+          <div class="cx-ws-browser-bar">
+            <span id="cx-fs-current-path" class="cx-fs-path-label">/</span>
+            <button id="cx-fs-up-btn" type="button" class="cx-link-btn" data-i18n="parentDir">上一级</button>
+          </div>
+          <div id="cx-fs-dirs-list" class="cx-fs-dirs-list"></div>
+        </div>
+      </div>
+
+      <div class="cx-modal-foot">
+        <button id="cx-cancel-ws-modal-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
+        <button id="cx-confirm-ws-modal-btn" type="button" class="cx-primary-btn" data-i18n="newTaskInFolder">在此目录新建任务</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Thread Modal -->
+  <div id="cx-rename-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-rename-modal-title">
+    <div class="cx-modal-card">
+      <div class="cx-modal-head">
+        <h2 id="cx-rename-modal-title" data-i18n="renameThreadTitle">重命名线程</h2>
+        <button id="cx-close-rename-modal-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <form id="cx-rename-form" class="cx-modal-form">
+        <input id="cx-rename-input" type="text" class="cx-text-input" data-i18n-placeholder="renameThreadPlaceholder" placeholder="请输入新的线程标题" maxlength="160" />
+        <div class="cx-modal-foot">
+          <button id="cx-cancel-rename-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
+          <button id="cx-submit-rename-btn" type="submit" class="cx-primary-btn" data-i18n="save">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Takeover Confirmation Modal -->
+  <div id="cx-takeover-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-takeover-modal-title">
+    <div class="cx-modal-card">
+      <div class="cx-modal-head">
+        <h2 id="cx-takeover-modal-title" data-i18n="takeoverModalTitle">一键接管桌面 ChatGPT.app</h2>
+        <button id="cx-close-takeover-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div class="cx-modal-copy-wrap">
+        <p class="cx-modal-copy" data-i18n="takeoverModalCopy">将优雅退出并重新打开目标设备 ChatGPT.app 以接入共享守护服务。请先确认桌面端当前没有正在生成或等待审批的任务。</p>
+      </div>
+      <div class="cx-modal-foot">
+        <button id="cx-cancel-takeover-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
+        <button id="cx-confirm-takeover-btn" type="button" class="cx-primary-btn" data-i18n="confirmTakeover">确认接管</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command-Palette Thread Search Modal (#cx-search-modal) -->
+  <div id="cx-search-modal" class="cx-modal-backdrop cx-search-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="搜索项目或会话">
+    <div class="cx-modal-card cx-modal-wide cx-search-modal-card">
+      <div id="cx-search-sheet-grip" class="cx-rail-sheet-grip cx-mobile-only" aria-hidden="true">
+        <span class="cx-rail-grip-bar" data-testid="bottom-sheet-grabber"></span>
+      </div>
+      <div class="cx-search-modal-bar">
+        <svg class="cx-search-modal-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.35" y2="16.35"/>
+        </svg>
+        <input id="cx-thread-search" type="text" class="cx-search-modal-input" data-i18n-placeholder="searchThreads" placeholder="搜索项目或会话…" autocomplete="off" />
+        <button id="cx-search-clear-btn" type="button" class="cx-icon-btn cx-icon-btn-sm hidden" aria-label="清空搜索">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+        <button id="cx-search-close-btn" type="button" class="cx-search-esc-pill" aria-label="关闭搜索">
+          <span class="cx-desktop-only">ESC</span>
+          <svg class="cx-mobile-only" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="cx-search-results" class="cx-search-results" role="listbox"></div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Scheduled Task Modal -->
+  <div id="cx-automation-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-automation-modal-title">
+    <div class="cx-modal-card cx-modal-wide">
+      <div class="cx-modal-head">
+        <div>
+          <h2 id="cx-automation-modal-title" data-i18n="automationModalCreateTitle">新建定时任务</h2>
+          <p class="cx-modal-sub" data-i18n="automationModalSub">与本机 ChatGPT · Codex 定时任务数据库实时同步</p>
+        </div>
+        <button id="cx-close-automation-modal-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <form id="cx-automation-form" class="cx-ws-modal-body">
+        <div class="cx-field-group">
+          <label for="cx-auto-name-input" data-i18n="automationNameLabel">任务名称</label>
+          <input id="cx-auto-name-input" type="text" class="cx-text-input" maxlength="120" autocomplete="off" data-i18n-placeholder="automationNamePlaceholder" placeholder="例如：每日项目代码巡检" />
+        </div>
+        <div class="cx-field-group">
+          <label for="cx-auto-prompt-input" data-i18n="automationPromptLabel">执行指令</label>
+          <textarea id="cx-auto-prompt-input" class="cx-textarea-input" rows="4" data-i18n-placeholder="automationPromptPlaceholder" placeholder="描述定时触发时希望 ChatGPT · Codex 执行的具体任务…"></textarea>
+        </div>
+        <div class="cx-auto-form-grid">
+          <div class="cx-field-group">
+            <label data-i18n="automationFreqLabel">重复周期</label>
+            <button id="cx-auto-freq-select" type="button" class="cx-select-field-btn" data-value="DAILY" aria-haspopup="listbox" aria-expanded="false">
+              <span class="mgy-sc-select-label">每天</span>
+              <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+          </div>
+          <div id="cx-auto-time-group" class="cx-field-group">
+            <label for="cx-auto-time-input" data-i18n="automationTimeLabel">执行时间</label>
+            <input id="cx-auto-time-input" type="time" class="cx-text-input" value="09:00" />
+          </div>
+          <div id="cx-auto-interval-group" class="cx-field-group hidden">
+            <label for="cx-auto-interval-input" data-i18n="automationIntervalLabel">间隔小时数</label>
+            <input id="cx-auto-interval-input" type="number" class="cx-text-input" min="1" max="168" value="6" />
+          </div>
+        </div>
+        <div id="cx-auto-weekdays-group" class="cx-field-group hidden">
+          <label data-i18n="automationWeekdaysLabel">重复星期</label>
+          <div id="cx-auto-weekdays-row" class="cx-weekday-chips" role="group" aria-label="选择重复星期">
+            <button type="button" class="cx-weekday-chip is-selected" data-day="MO">一</button>
+            <button type="button" class="cx-weekday-chip" data-day="TU">二</button>
+            <button type="button" class="cx-weekday-chip" data-day="WE">三</button>
+            <button type="button" class="cx-weekday-chip" data-day="TH">四</button>
+            <button type="button" class="cx-weekday-chip" data-day="FR">五</button>
+            <button type="button" class="cx-weekday-chip" data-day="SA">六</button>
+            <button type="button" class="cx-weekday-chip" data-day="SU">日</button>
+          </div>
+        </div>
+        <div class="cx-field-group">
+          <label data-i18n="automationProjectLabel">关联项目目录</label>
+          <button id="cx-auto-cwd-select" type="button" class="cx-select-field-btn" data-value="" aria-haspopup="listbox" aria-expanded="false">
+            <span class="mgy-sc-select-label">无项目（通用）</span>
+            <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>
+        <div class="cx-modal-foot">
+          <button id="cx-cancel-automation-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
+          <button id="cx-submit-automation-btn" type="submit" class="cx-primary-btn" data-i18n="save">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Plugin Detail Modal -->
+  <div id="cx-plugin-detail-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-plugin-detail-title">
+    <div class="cx-modal-card cx-modal-wide">
+      <div class="cx-modal-head">
+        <div class="cx-plugin-detail-head-main">
+          <div id="cx-plugin-detail-icon" class="cx-plugin-icon-box"></div>
+          <div>
+            <h2 id="cx-plugin-detail-title"></h2>
+            <p id="cx-plugin-detail-meta" class="cx-modal-sub"></p>
+          </div>
+        </div>
+        <button id="cx-close-plugin-detail-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="cx-plugin-detail-body" class="cx-ws-modal-body"></div>
+      <div id="cx-plugin-detail-foot" class="cx-modal-foot"></div>
+    </div>
+  </div>
+
+  <!-- 1:1 Antigravity Conversation Outline Popover -->
+  <div id="cx-outline-popover" class="cx-outline-popover hidden" role="dialog" aria-label="对话大纲" aria-hidden="true" data-pop-dir="up">
+    <div class="cx-outline-head">
+      <div class="cx-outline-head-row">
+        <span class="cx-outline-title-wrap">
+          <span id="cx-outline-title">对话大纲</span>
+          <span id="cx-outline-count" class="cx-outline-count">(0)</span>
+        </span>
+        <div class="cx-outline-head-actions">
+          <button id="cx-outline-top-btn" type="button" class="cx-outline-ghost-btn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 4h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v13"/>
+            </svg>
+            <span id="cx-outline-top-label">顶部</span>
+          </button>
+          <button id="cx-outline-bottom-btn" type="button" class="cx-outline-ghost-btn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 20h14"/><path d="m18 11-6 6-6-6"/><path d="M12 17V4"/>
+            </svg>
+            <span id="cx-outline-bottom-label">底部</span>
+          </button>
+        </div>
+      </div>
+      <div class="cx-outline-search-wrap">
+        <span class="cx-outline-search-ico" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+        </span>
+        <input id="cx-outline-filter" type="text" class="cx-outline-filter-input" placeholder="搜索提问或轮次..." autocomplete="off" spellcheck="false" />
+      </div>
+    </div>
+    <div id="cx-outline-list" class="cx-outline-list"></div>
+  </div>
+</body>
+</html>

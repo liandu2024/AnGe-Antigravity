@@ -342,7 +342,7 @@ func TestAuthHandler_NewPairingSessionIncludesPublicURLAndLAN(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !strings.Contains(resp.URI, "host=agy.example.com") || !strings.Contains(resp.URI, "port=8443") || !strings.Contains(resp.URI, "ssl=1") || !strings.Contains(resp.URI, "lan=192.168.50.9") {
+	if !strings.Contains(resp.URI, "host=agy.example.com") || !strings.Contains(resp.URI, "port=8443") || !strings.Contains(resp.URI, "ssl=1") || !strings.Contains(resp.URI, "lan=http%3A%2F%2F192.168.50.9%3A58900") {
 		t.Fatalf("session URI missing reverse-proxy/LAN fields: %s", resp.URI)
 	}
 }

@@ -139,7 +139,7 @@ func TestWebPushClient_EncryptDeliverAndPrune(t *testing.T) {
 	if err := json.Unmarshal(plain, &decoded); err != nil {
 		t.Fatalf("decrypted JSON invalid: %v (%q)", err, string(plain))
 	}
-	if decoded["title"] != "任务已完成" || decoded["cascade_id"] != "casc-999" || decoded["url"] != "/c/casc-999" {
+	if decoded["title"] != "任务已完成" || decoded["cascade_id"] != "casc-999" || decoded["url"] != "/desktop?cascade=casc-999" {
 		t.Fatalf("unexpected decrypted payload: %#v", decoded)
 	}
 

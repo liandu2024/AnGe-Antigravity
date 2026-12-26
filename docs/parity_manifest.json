@@ -615,6 +615,14 @@
       "ios": "supported",
       "android": "supported"
     },
+    "/gateway/delivery-receipt": {
+      "category": "session",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Read-only bounded in-memory delivery idempotency ledger inquiry (Y01) used after an unknown 502/EOF/timeout dispatch without re-sending upstream."
+    },
     "/gateway/desktop": {
       "category": "host_update",
       "desktop_web": "exempt",
@@ -668,6 +676,14 @@
       "ios": "supported",
       "android": "supported"
     },
+    "/gateway/fs": {
+      "category": "workspace",
+      "desktop_web": "native_upstream",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Prefix mount for workspace filesystem sub-routes (/gateway/fs/dirs, /gateway/fs/mkdir); Desktop Web uses native OS folder picker."
+    },
     "/gateway/fs/dirs": {
       "category": "workspace",
       "desktop_web": "native_upstream",
@@ -683,6 +699,14 @@
       "ios": "supported",
       "android": "supported",
       "note": "Desktop Web uses native OS folder picker."
+    },
+    "/gateway/git": {
+      "category": "git",
+      "desktop_web": "native_upstream",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Prefix mount for workspace Git sub-routes (/gateway/git/*); Desktop Web has native Git panel."
     },
     "/gateway/git/branches": {
       "category": "git",
@@ -1282,6 +1306,30 @@
       "ios": "supported",
       "android": "supported",
       "note": "AnGe-Gravity cross-device UI preferences sync (corner radius, completed task dismiss)."
+    },
+    "/gateway/codex": {
+      "category": "codex_engine",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "ChatGPT · Codex shared app-server engine REST prefix (models, status, takeover, approvals, turns, steer, interrupt) served across /chatgpt workbench on Desktop Web, Web PWA, iOS, and Android."
+    },
+    "/gateway/codex/threads": {
+      "category": "codex_engine",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "ChatGPT · Codex project thread listing, detail hydration, creation, rename, archive, and Hub cx_ thread routing across all four client surfaces."
+    },
+    "/gateway/codex/ws": {
+      "category": "codex_engine",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "ChatGPT · Codex 40ms micro-batched real-time streaming WebSocket (deltas, turn updates, bidirectional CAS approvals) shared across Desktop Web, Web PWA, iOS, and Android."
     }
   }
 }

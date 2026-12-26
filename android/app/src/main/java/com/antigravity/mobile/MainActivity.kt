@@ -12,7 +12,13 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.widget.Toast
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.antigravity.mobile.data.EndpointFailoverTracker
+import com.antigravity.mobile.ui.NativeFloatingToastData
+import com.antigravity.mobile.ui.NativeTopFloatingToastHost
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -31,6 +37,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.antigravity.mobile.data.CascadeNavigationTracker
+import com.antigravity.mobile.data.PendingCascadeNavigation
 import com.antigravity.mobile.data.GatewayStore
 import com.antigravity.mobile.data.PairingLinkParser
 import com.antigravity.mobile.ui.AnGeGravityTheme
@@ -56,10 +64,12 @@ class MainActivity : ComponentActivity() {
     private var webTheme by mutableStateOf<AndroidWebThemeUpdate?>(null)
     private var isVideoFullscreen by mutableStateOf(false)
     private var activeWebView: WebView? = null
+    private var loadedPageNonce: Long? = null
+    private var toast by mutableStateOf<NativeFloatingToastData?>(null)
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
-    private var pendingOpenCascadeId: String? = null
+    private val cascadeNavigationTracker = CascadeNavigationTracker()
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -155,8 +165,10 @@ class MainActivity : ComponentActivity() {
                         .background(backdrop)
                 ) {
                     val launchUrl = state.buildLaunchUrl()
-                    LaunchedEffect(launchUrl) {
-                        if (!launchUrl.isNullOrBlank()) {
+                    LaunchedEffect(launchUrl, state.profiles.isEmpty(), state.isAutoFailoverHop) {
+                        if (launchUrl.isNullOrBlank() || state.profiles.isEmpty()) {
+                            GatewayNotificationService.syncStop(applicationContext)
+                        } else if (!state.isAutoFailoverHop) {
                             GatewayNotificationService.syncStart(applicationContext, launchUrl)
                         }
                     }
@@ -166,12 +178,24 @@ class MainActivity : ComponentActivity() {
                             reloadNonce = state.reloadNonce,
                             allowedHosts = state.allowedHosts,
                             fallbackEndpoint = state.nextFallbackEndpoint(),
+                            activeProfileId = state.activeProfileId,
+                            manualRoundNonce = state.manualRoundNonce,
+                            candidateEndpoints = state.candidateEndpoints,
+                            onAutoFailoverEndpoint = { endpoint -> store.autoFailoverToEndpoint(endpoint) },
                             onThemeChanged = { update -> webTheme = update },
                             onFullscreenChanged = { fs -> isVideoFullscreen = fs },
                             onOpenHostManager = { showHostManager = true },
                             onOpenQrScanner = { launchQrScanner() },
                             onPickQrPhoto = { launchQrPhotoPicker() },
-                            onPairCodeConsumed = { store.consumePairCode() },
+                            verifiedGatewayId = state.activeProfile?.verifiedGatewayId,
+                            onPairCodeConsumed = store.consumePairCode(),
+                            onCascadeNavAck = { eid ->
+                                val nav = cascadeNavigationTracker.pending
+                                val view = activeWebView
+                                if (view != null && nav != null && nav.eventId == eid && canDeliver(view, nav.gatewayId)) {
+                                    cascadeNavigationTracker.acknowledge("ACK:$eid", eid)
+                                }
+                            },
                             onSwitchEndpoint = { endpoint -> store.switchEndpoint(endpoint) },
                             onReloadRequested = { store.triggerReload() },
                             onRequestFileChooser = { callback, params ->
@@ -182,11 +206,17 @@ class MainActivity : ComponentActivity() {
                             },
                             onWebViewReady = { wv ->
                                 activeWebView = wv
-                                val cid = pendingOpenCascadeId
-                                if (wv != null && !cid.isNullOrBlank()) {
-                                    pendingOpenCascadeId = null
-                                    dispatchOpenCascade(wv, cid)
+                                loadedPageNonce = null
+                                if (wv == null) {
+                                    cascadeNavigationTracker.resetInFlight()
+                                } else {
+                                    attemptDeliverPendingCascade(wv, remainingRetries = 12)
                                 }
+                            },
+                            onPageLoaded = { wv, _ ->
+                                if (wv === activeWebView) loadedPageNonce = state.reloadNonce
+                                cascadeNavigationTracker.resetInFlight()
+                                attemptDeliverPendingCascade(wv, remainingRetries = 12)
                             },
                             onExitApp = { finish() }
                         )
@@ -236,6 +266,11 @@ class MainActivity : ComponentActivity() {
                             onDismiss = null
                         )
                     }
+                    NativeTopFloatingToastHost(
+                        toast = toast,
+                        onDismiss = { toast = null },
+                        modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.systemBars)
+                    )
                 }
             }
         }
@@ -258,25 +293,60 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val cascadeId = intent?.getStringExtra(GatewayNotificationService.EXTRA_OPEN_CASCADE_ID)?.trim()
-        if (!cascadeId.isNullOrEmpty()) {
-            val wv = activeWebView
-            if (wv != null) {
-                dispatchOpenCascade(wv, cascadeId)
-            } else {
-                pendingOpenCascadeId = cascadeId
+        if (intent == null) return
+        if (intent.hasExtra(GatewayNotificationService.EXTRA_OPEN_CASCADE_ID) || intent.hasExtra("cascadeId")) {
+            val fields = intent.extras?.keySet().orEmpty().associateWith { intent.getStringExtra(it).orEmpty() }
+            val urls = listOfNotNull(intent.dataString, fields["url"], fields["deeplink"])
+            val nav = PendingCascadeNavigation.fromNotification(fields, urls) ?: return
+            if (!store.routeToGatewayForNotification(nav.gatewayId, urls.firstOrNull(), nav.cascadeId, nav.nodeId)) return
+            if (cascadeNavigationTracker.enqueue(nav.cascadeId, nav.eventId, nav.nodeId, nav.gatewayId) != null) {
+                activeWebView?.let { attemptDeliverPendingCascade(it, remainingRetries = 12) }
             }
+            return
         }
-        val dataString = intent?.dataString ?: return
+        val dataString = intent.dataString ?: return
         if (store.handleIncomingUri(dataString)) {
             showHostManager = false
         }
     }
 
-    private fun dispatchOpenCascade(wv: WebView, cascadeId: String) {
-        val jsonArr = JSONObject().put("cid", cascadeId).toString()
-        val js = "(function(){try{var cid=$jsonArr.cid;if(window.__agyOpenCascade){window.__agyOpenCascade(cid);}else if(cid){history.pushState(null,'','/c/'+cid);window.dispatchEvent(new PopStateEvent('popstate'));}}catch(_){}})();"
-        wv.post { wv.evaluateJavascript(js, null) }
+    private fun canDeliver(view: WebView, gatewayId: String?): Boolean {
+        val current = store.state.value
+        return view === activeWebView && loadedPageNonce == current.reloadNonce &&
+            store.canDeliverNotificationToActiveGateway(gatewayId) &&
+            EndpointFailoverTracker.extractOriginBaseUrl(view.url)?.equals(
+                EndpointFailoverTracker.extractOriginBaseUrl(current.currentBaseUrl), ignoreCase = true
+            ) == true
+    }
+
+    private fun attemptDeliverPendingCascade(wv: WebView?, remainingRetries: Int) {
+        val targetWv = wv ?: activeWebView ?: return
+        val nav = cascadeNavigationTracker.pending ?: return
+        if (!store.canDeliverNotificationToActiveGateway(nav.gatewayId)) {
+            cascadeNavigationTracker.cancelPending(nav.eventId)
+            return
+        }
+        if (!canDeliver(targetWv, nav.gatewayId) || !cascadeNavigationTracker.tryBeginAttempt(nav.eventId)) return
+        val js = CascadeNavigationTracker.buildDispatchScript(nav)
+        targetWv.post {
+            if (!canDeliver(targetWv, nav.gatewayId) || cascadeNavigationTracker.pending != nav) {
+                cascadeNavigationTracker.finishAttempt(nav.eventId)
+                return@post
+            }
+            targetWv.evaluateJavascript(js) { rawResult ->
+                cascadeNavigationTracker.finishAttempt(nav.eventId)
+                if (!canDeliver(targetWv, nav.gatewayId)) return@evaluateJavascript
+                if (cascadeNavigationTracker.acknowledge(rawResult, nav.eventId)) {
+                    return@evaluateJavascript
+                }
+                if (remainingRetries > 0 && cascadeNavigationTracker.pending?.eventId == nav.eventId) {
+                    targetWv.postDelayed(
+                        { attemptDeliverPendingCascade(targetWv, remainingRetries - 1) },
+                        350L
+                    )
+                }
+            }
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -290,7 +360,7 @@ class MainActivity : ComponentActivity() {
     private fun launchQrScanner() {
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("扫描电脑端 agy pair 配对二维码")
+            setPrompt("扫描电脑端 aggy pair 配对二维码")
             setBeepEnabled(false)
             setOrientationLocked(false)
         }
@@ -301,7 +371,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             qrPhotoPickerLauncher.launch("image/*")
         }.onFailure {
-            Toast.makeText(this, "无法打开系统相册", Toast.LENGTH_SHORT).show()
+            toast = NativeFloatingToastData(message = "无法打开系统相册", isError = true)
         }
     }
 
@@ -314,20 +384,18 @@ class MainActivity : ComponentActivity() {
         val wv = activeWebView
 
         if (parsed != null) {
-            val scannedHost = runCatching { URI(parsed.primaryUrl).host?.lowercase() }.getOrNull()
-            if (currentState.activeProfile != null && wv != null && scannedHost != null && scannedHost in currentState.allowedHosts && !showHostManager) {
-                deliverQrToWebView(wv, trimmed)
-                return
-            }
+            // A complete scan belongs to its own origin and pairing attempt.
             store.connect(parsed)
             showHostManager = false
             return
         }
 
-        if (currentState.activeProfile != null && wv != null && !showHostManager) {
+        if (currentState.activeProfile != null && wv != null && !showHostManager &&
+            trimmed.matches(Regex("[A-Za-z0-9_-]+"))
+        ) {
             deliverQrToWebView(wv, trimmed)
         } else {
-            Toast.makeText(this, "无法识别该配对二维码", Toast.LENGTH_SHORT).show()
+            toast = NativeFloatingToastData(message = "无法识别该配对二维码", isError = true)
         }
     }
 
@@ -348,7 +416,7 @@ class MainActivity : ComponentActivity() {
                 null
             )
         } else {
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            toast = NativeFloatingToastData(message = message, isError = true)
         }
     }
 

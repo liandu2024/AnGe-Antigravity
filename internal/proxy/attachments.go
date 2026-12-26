@@ -351,15 +351,19 @@ func inboxSizeScan(inbox string) int64 {
 	return total
 }
 
-func inboxSize(inbox string) int64 {
-	clean := filepath.Clean(inbox)
-	inboxQuotaMu.Lock()
-	defer inboxQuotaMu.Unlock()
+func ensureTrackedInboxLocked(clean string) {
 	if !trackedInboxInit || trackedInboxDir != clean {
 		trackedInboxDir = clean
 		trackedInboxBytes = inboxSizeScan(clean)
 		trackedInboxInit = true
 	}
+}
+
+func inboxSize(inbox string) int64 {
+	clean := filepath.Clean(inbox)
+	inboxQuotaMu.Lock()
+	defer inboxQuotaMu.Unlock()
+	ensureTrackedInboxLocked(clean)
 	return trackedInboxBytes
 }
 
@@ -367,12 +371,8 @@ func commitInboxBytes(inbox string, delta int64, quota int64) bool {
 	clean := filepath.Clean(inbox)
 	inboxQuotaMu.Lock()
 	defer inboxQuotaMu.Unlock()
-	if !trackedInboxInit || trackedInboxDir != clean {
-		trackedInboxDir = clean
-		trackedInboxBytes = inboxSizeScan(clean)
-		trackedInboxInit = true
-	}
-	if quota > 0 && delta > 0 && trackedInboxBytes >= quota {
+	ensureTrackedInboxLocked(clean)
+	if quota > 0 && delta > 0 && trackedInboxBytes+delta > quota {
 		return false
 	}
 	trackedInboxBytes += delta
@@ -380,6 +380,49 @@ func commitInboxBytes(inbox string, delta int64, quota int64) bool {
 		trackedInboxBytes = 0
 	}
 	return true
+}
+
+func commitOrDedupAttachment(inbox, id, name, kind, tmpPath string, size, quota int64) (att Attachment, existed bool, status int, errCode, errMsg string) {
+	clean := filepath.Clean(inbox)
+	inboxQuotaMu.Lock()
+	defer inboxQuotaMu.Unlock()
+
+	ensureTrackedInboxLocked(clean)
+	if existing, ok := findAttachment(clean, id); ok {
+		now := time.Now()
+		_ = os.Chtimes(existing.Path, now, now)
+		return existing, true, http.StatusOK, "", ""
+	}
+	if quota > 0 && trackedInboxBytes+size > quota {
+		return Attachment{}, false, http.StatusInsufficientStorage, "quota_exceeded", "电脑端收件箱已满"
+	}
+
+	trackedInboxBytes += size
+	rollback := func() {
+		trackedInboxBytes -= size
+		if trackedInboxBytes < 0 {
+			trackedInboxBytes = 0
+		}
+	}
+
+	monthDir := filepath.Join(clean, time.Now().Format("2006-01"))
+	if err := os.MkdirAll(monthDir, 0o700); err != nil {
+		rollback()
+		return Attachment{}, false, http.StatusInternalServerError, "write_failed", err.Error()
+	}
+	finalPath := filepath.Join(monthDir, id+"-"+name)
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		rollback()
+		return Attachment{}, false, http.StatusInternalServerError, "write_failed", err.Error()
+	}
+	return Attachment{
+		ID:   id,
+		Path: finalPath,
+		Name: name,
+		Size: size,
+		Mime: mimeForName(name),
+		Kind: kind,
+	}, false, http.StatusOK, "", ""
 }
 
 func invalidateInboxSizeCache(inbox string) {
@@ -434,10 +477,6 @@ func (p *Proxy) HandleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	quota := int64(envInt("MGY_INBOX_QUOTA_MB", defaultInboxQuotaMB)) * 1024 * 1024
-	if inboxSize(inbox) >= quota {
-		writeAttachmentError(w, http.StatusInsufficientStorage, "quota_exceeded", "电脑端收件箱已满")
-		return
-	}
 
 	tmp, err := os.CreateTemp(tmpDir, "upload-*")
 	if err != nil {
@@ -492,30 +531,13 @@ func (p *Proxy) HandleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
 	sum := hex.EncodeToString(hasher.Sum(nil))
 	id := sum[:attachmentIDLen]
 
-	att, exists := findAttachment(inbox, id)
+	att, exists, status, errCode, errMsg := commitOrDedupAttachment(inbox, id, name, kind, tmpPath, n, quota)
+	if status != http.StatusOK {
+		writeAttachmentError(w, status, errCode, errMsg)
+		return
+	}
 	if !exists {
-		if !commitInboxBytes(inbox, n, quota) {
-			writeAttachmentError(w, http.StatusInsufficientStorage, "quota_exceeded", "电脑端收件箱已满")
-			return
-		}
-		monthDir := filepath.Join(inbox, time.Now().Format("2006-01"))
-		if err := os.MkdirAll(monthDir, 0o700); err != nil {
-			commitInboxBytes(inbox, -n, 0)
-			writeAttachmentError(w, http.StatusInternalServerError, "write_failed", err.Error())
-			return
-		}
-		finalPath := filepath.Join(monthDir, id+"-"+name)
-		if err := os.Rename(tmpPath, finalPath); err != nil {
-			commitInboxBytes(inbox, -n, 0)
-			writeAttachmentError(w, http.StatusInternalServerError, "write_failed", err.Error())
-			return
-		}
 		committed = true
-		att = Attachment{ID: id, Path: finalPath, Name: name, Size: n, Mime: mimeForName(name), Kind: kind}
-	} else {
-		// Touch so TTL cleanup keeps a re-uploaded file alive.
-		now := time.Now()
-		_ = os.Chtimes(att.Path, now, now)
 	}
 	att.SHA256 = sum
 	att.Line = attachmentLine(att)

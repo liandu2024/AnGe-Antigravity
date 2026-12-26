@@ -103,8 +103,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## 🔑 7. 启动网关并扫码配对
 
-1. 在电脑终端启动 Multigravity 网关：
+1. 在电脑终端启动 AnGe-Gravity 网关：
    ```bash
-   mgy
+   aggy
    ```
 2. 打开手机上的 Multigravity App（可先点按入口体验零配置离线 Demo 模式，或直接点击 **「扫码配对」** 扫描终端二维码），1～2 秒即可建立端到端加密连接。

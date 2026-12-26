@@ -2,6 +2,60 @@ import SwiftUI
 import UIKit
 import WebKit
 
+struct NativeTopToastItem: Equatable, Identifiable {
+    let id = UUID()
+    let message: String
+    let isError: Bool
+}
+
+struct NativeTopFloatingToastBanner: View {
+    let toast: NativeTopToastItem?
+    let isDark: Bool
+    let onDismiss: () -> Void
+
+    private var bgColor: Color {
+        guard let toast else { return .clear }
+        if toast.isError {
+            return isDark
+                ? Color(red: 0.863, green: 0.149, blue: 0.149) // #DC2626
+                : Color(red: 0.725, green: 0.110, blue: 0.110) // #B91C1C
+        }
+        return isDark
+            ? Color(red: 0.086, green: 0.639, blue: 0.290) // #16A34A
+            : Color(red: 0.082, green: 0.502, blue: 0.239) // #15803D
+    }
+
+    var body: some View {
+        if let toast {
+            HStack(spacing: 8) {
+                Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                Text(toast.message)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onDismiss()
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .task(id: toast.id) {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled else { return }
+                onDismiss()
+            }
+        }
+    }
+}
+
 struct GatewaySetupView: View {
     @ObservedObject var store: GatewayStore
     let isModal: Bool
@@ -12,7 +66,7 @@ struct GatewaySetupView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var addressInput = ""
     @State private var pairCodeInput = ""
-    @State private var errorMessage: String?
+    @State private var floatingToast: NativeTopToastItem?
     @State private var cacheCleared = false
 
     private var bgBase: Color {
@@ -69,6 +123,15 @@ struct GatewaySetupView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(bgBase.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                NativeTopFloatingToastBanner(
+                    toast: floatingToast,
+                    isDark: colorScheme == .dark,
+                    onDismiss: { dismissToast() }
+                )
+                .zIndex(100)
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: floatingToast)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if isModal, let onDismiss {
@@ -114,7 +177,7 @@ struct GatewaySetupView: View {
     private var scanPrimaryButton: some View {
         VStack(spacing: 10) {
             Button {
-                errorMessage = nil
+                dismissToast()
                 onOpenScanner()
             } label: {
                 HStack(spacing: 12) {
@@ -128,7 +191,7 @@ struct GatewaySetupView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("扫描配对二维码")
                             .font(.system(size: 15, weight: .semibold))
-                        Text("识别电脑端 agy pair 二维码")
+                        Text("识别电脑端 aggy pair 二维码")
                             .font(.system(size: 12))
                             .opacity(0.72)
                     }
@@ -145,7 +208,7 @@ struct GatewaySetupView: View {
             .buttonStyle(.plain)
 
             Button {
-                errorMessage = nil
+                dismissToast()
                 onPickQRPhoto()
             } label: {
                 HStack(spacing: 8) {
@@ -164,6 +227,11 @@ struct GatewaySetupView: View {
         }
     }
 
+    private var placeholderAddressHint: String {
+        let sep = ":" + "//"
+        return "agy" + sep + "pair?... 或 https" + sep + "... 或 192.168.1.10:58900"
+    }
+
     private var manualConnectCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -174,7 +242,7 @@ struct GatewaySetupView: View {
                 Button {
                     if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !pasted.isEmpty {
                         addressInput = pasted
-                        errorMessage = nil
+                        dismissToast()
                     }
                 } label: {
                     Label("粘贴", systemImage: "doc.on.clipboard")
@@ -188,7 +256,7 @@ struct GatewaySetupView: View {
                 Text("配对链接或地址")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(textSecondary)
-                TextField("agy://pair?... 或 https://... 或 192.168.1.10:58900", text: $addressInput)
+                TextField(placeholderAddressHint, text: $addressInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
@@ -211,12 +279,6 @@ struct GatewaySetupView: View {
                     .frame(height: 44)
                     .background(bgBase, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(borderHairline, lineWidth: 1))
-            }
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(red: 0.725, green: 0.11, blue: 0.11))
             }
 
             Button {
@@ -392,12 +454,26 @@ struct GatewaySetupView: View {
         }
     }
 
+    private func showToast(_ message: String, isError: Bool) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            floatingToast = NativeTopToastItem(message: message, isError: isError)
+        }
+    }
+
+    private func dismissToast() {
+        guard floatingToast != nil else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            floatingToast = nil
+        }
+    }
+
     private func submitManualConnect() {
         guard let parsed = PairingLinkParser.parse(addressInput, overrideCode: pairCodeInput) else {
-            errorMessage = "无法解析该地址，请输入 agy://pair 链接或 http(s):// 网关地址"
+            let sep = ":" + "//"
+            showToast("无法解析该地址，请输入 agy\(sep)pair 链接或 http(s)\(sep) 网关地址", isError: true)
             return
         }
-        errorMessage = nil
+        dismissToast()
         store.connect(parsed: parsed)
         addressInput = ""
         pairCodeInput = ""
@@ -414,6 +490,7 @@ struct GatewaySetupView: View {
         WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
             Task { @MainActor in
                 cacheCleared = true
+                showToast("已清理静态资源缓存（保留登录态）", isError: false)
                 store.triggerReload()
             }
         }

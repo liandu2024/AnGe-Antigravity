@@ -408,19 +408,19 @@ func formatUpstreamLaunchErrorMessage(uiLang, code string) string {
 		)
 	case inspector.LaunchReasonNonInteractiveSession:
 		return i18n.T5For(uiLang,
-			"Windows 后台服务当前处于非交互会话（Session 0），无法拉起桌面窗口；请改用 `mgy service install -logon-only` 或启用 `mgy -cli`",
-			"Windows 背景服務目前處於非互動工作階段（Session 0），無法啟動桌面視窗；請改用 `mgy service install -logon-only` 或啟用 `mgy -cli`",
-			"The Windows background service is running in a non-interactive session (Session 0) and cannot launch desktop windows. Reinstall with `mgy service install -logon-only` or use `mgy -cli`.",
-			"Windows バックグラウンドサービスが非対話セッション（Session 0）で動作しているためデスクトップを起動できません。`mgy service install -logon-only` または `mgy -cli` をご利用ください。",
-			"Windows arka plan hizmeti etkileşimsiz oturumda (Session 0) çalıştığından masaüstü penceresi başlatılamıyor. `mgy service install -logon-only` ile yeniden kurun veya `mgy -cli` kullanın.",
+			"Windows 后台服务当前处于非交互会话（Session 0），无法拉起桌面窗口；请改用 `aggy service install -logon-only` 或启用 `aggy -cli`",
+			"Windows 背景服務目前處於非互動工作階段（Session 0），無法啟動桌面視窗；請改用 `aggy service install -logon-only` 或啟用 `aggy -cli`",
+			"The Windows background service is running in a non-interactive session (Session 0) and cannot launch desktop windows. Reinstall with `aggy service install -logon-only` or use `aggy -cli`.",
+			"Windows バックグラウンドサービスが非対話セッション（Session 0）で動作しているためデスクトップを起動できません。`aggy service install -logon-only` または `aggy -cli` をご利用ください。",
+			"Windows arka plan hizmeti etkileşimsiz oturumda (Session 0) çalıştığından masaüstü penceresi başlatılamıyor. `aggy service install -logon-only` ile yeniden kurun veya `aggy -cli` kullanın.",
 		)
 	case inspector.LaunchReasonGUISessionUnavailable:
 		return i18n.T5For(uiLang,
-			"电脑当前缺少可用的图形桌面会话，无法拉起 Antigravity 窗口；请先登录电脑桌面或改用 `mgy -cli` 无头模式",
-			"電腦目前缺少可用的圖形桌面工作階段，無法啟動 Antigravity 視窗；請先登入電腦桌面或改用 `mgy -cli` 無頭模式",
-			"No active graphical desktop session is available on the computer to open Antigravity. Sign in on the desktop or use headless `mgy -cli`.",
-			"PC 側で利用可能なグラフィカルデスクトップセッションが見つからないため起動できません。デスクトップにログインするか、ヘッドレスの `mgy -cli` をご利用ください。",
-			"Bilgisayarda Antigravity'yi açmak için etkin bir grafik masaüstü oturumu yok. Masaüstüne giriş yapın veya başsız `mgy -cli` kullanın.",
+			"电脑当前缺少可用的图形桌面会话，无法拉起 Antigravity 窗口；请先登录电脑桌面或改用 `aggy -cli` 无头模式",
+			"電腦目前缺少可用的圖形桌面工作階段，無法啟動 Antigravity 視窗；請先登入電腦桌面或改用 `aggy -cli` 無頭模式",
+			"No active graphical desktop session is available on the computer to open Antigravity. Sign in on the desktop or use headless `aggy -cli`.",
+			"PC 側で利用可能なグラフィカルデスクトップセッションが見つからないため起動できません。デスクトップにログインするか、ヘッドレスの `aggy -cli` をご利用ください。",
+			"Bilgisayarda Antigravity'yi açmak için etkin bir grafik masaüstü oturumu yok. Masaüstüne giriş yapın veya başsız `aggy -cli` kullanın.",
 		)
 	case inspector.LaunchReasonAppNotFound:
 		return i18n.T5For(uiLang,
@@ -440,19 +440,19 @@ func formatUpstreamLaunchErrorMessage(uiLang, code string) string {
 		)
 	case inspector.ReasonLSAccessDenied:
 		return i18n.T5For(uiLang,
-			"检测到 Antigravity 与 mgy 运行权限不一致（如管理员权限隔离），无法通过远程拉起恢复，请统一使用普通权限重启",
-			"偵測到 Antigravity 與 mgy 執行權限不一致（如管理員權限隔離），無法透過遠端啟動恢復，請統一使用一般權限重新啟動",
-			"Antigravity and mgy are running at different elevation levels (UAC isolation). Restart both with standard user privileges.",
-			"Antigravity と mgy の実行権限が一致していません（管理者権限の分離）。両方とも通常権限で再起動してください。",
-			"Antigravity ve mgy farklı yetki düzeylerinde çalışıyor (UAC yalıtımı). İkisini de standart kullanıcı ayrıcalıklarıyla yeniden başlatın.",
+			"检测到 Antigravity 与 aggy 运行权限不一致（如管理员权限隔离），无法通过远程拉起恢复，请统一使用普通权限重启",
+			"偵測到 Antigravity 與 aggy 執行權限不一致（如管理員權限隔離），無法透過遠端啟動恢復，請統一使用一般權限重新啟動",
+			"Antigravity and aggy are running at different elevation levels (UAC isolation). Restart both with standard user privileges.",
+			"Antigravity と aggy の実行権限が一致していません（管理者権限の分離）。両方とも通常権限で再起動してください。",
+			"Antigravity ve aggy farklı yetki düzeylerinde çalışıyor (UAC yalıtımı). İkisini de standart kullanıcı ayrıcalıklarıyla yeniden başlatın.",
 		)
 	case inspector.ReasonCLIMissingCSRF:
 		return i18n.T5For(uiLang,
-			"检测到外部 agy 缺少 --csrf_token：请二选一避免双进程分脑——先停掉旧 agy 再改用 `mgy -cli` / MGY_AUTO_START_CLI=1，或由外部带随机 --csrf_token 启动 agy 并配置 MGY_AUTO_START_CLI=0",
-			"偵測到外部 agy 缺少 --csrf_token：請二選一避免雙行程分腦——先停掉舊 agy 再改用 `mgy -cli` / MGY_AUTO_START_CLI=1，或由外部帶隨機 --csrf_token 啟動 agy 並設定 MGY_AUTO_START_CLI=0",
-			"An external agy process is missing --csrf_token. To avoid split-brain dual processes, either stop the old agy before using `mgy -cli` / MGY_AUTO_START_CLI=1, or start external agy with a random --csrf_token and set MGY_AUTO_START_CLI=0.",
-			"外部の agy プロセスに --csrf_token がありません。二重起動の競合を防ぐため、旧 agy を停止してから `mgy -cli` / MGY_AUTO_START_CLI=1 を使うか、外部 agy をランダムな --csrf_token 付きで起動し MGY_AUTO_START_CLI=0 に設定してください。",
-			"Harici bir agy işleminde --csrf_token eksik. Çift süreç ayrışmasını önlemek için eski agy'yi durdurup `mgy -cli` / MGY_AUTO_START_CLI=1 kullanın veya harici agy'yi rastgele --csrf_token ile başlatıp MGY_AUTO_START_CLI=0 ayarlayın.",
+			"检测到外部 agy 缺少 --csrf_token：请二选一避免双进程分脑——先停掉旧 agy 再改用 `aggy -cli` / MGY_AUTO_START_CLI=1，或由外部带随机 --csrf_token 启动 agy 并配置 MGY_AUTO_START_CLI=0",
+			"偵測到外部 agy 缺少 --csrf_token：請二選一避免雙行程分腦——先停掉舊 agy 再改用 `aggy -cli` / MGY_AUTO_START_CLI=1，或由外部帶隨機 --csrf_token 啟動 agy 並設定 MGY_AUTO_START_CLI=0",
+			"An external agy process is missing --csrf_token. To avoid split-brain dual processes, either stop the old agy before using `aggy -cli` / MGY_AUTO_START_CLI=1, or start external agy with a random --csrf_token and set MGY_AUTO_START_CLI=0.",
+			"外部の agy プロセスに --csrf_token がありません。二重起動の競合を防ぐため、旧 agy を停止してから `aggy -cli` / MGY_AUTO_START_CLI=1 を使うか、外部 agy をランダムな --csrf_token 付きで起動し MGY_AUTO_START_CLI=0 に設定してください。",
+			"Harici bir agy işleminde --csrf_token eksik. Çift süreç ayrışmasını önlemek için eski agy'yi durdurup `aggy -cli` / MGY_AUTO_START_CLI=1 kullanın veya harici agy'yi rastgele --csrf_token ile başlatıp MGY_AUTO_START_CLI=0 ayarlayın.",
 		)
 	case inspector.LaunchReasonUnsupportedOS:
 		return i18n.T5For(uiLang,

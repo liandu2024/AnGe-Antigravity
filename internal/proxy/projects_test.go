@@ -1704,3 +1704,68 @@ func TestGetProjects_SingleProjectFoldsLegacyUnassignedSessions(t *testing.T) {
 		t.Errorf("expected LastActive=%v, got %v", wantActive, projects[0].LastActive)
 	}
 }
+
+func TestHandleCreateProjectPureCodexOfflineLoop(t *testing.T) {
+	tmpHome := setupCloneTestEnv(t)
+	codeRoot := filepath.Join(tmpHome, "Code")
+	if err := os.MkdirAll(codeRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	insp := inspector.NewInspector(5 * time.Second)
+	p := NewProxy(insp)
+	// Pure ChatGPT · Codex scenario: Antigravity engine is NOT running (activePort == 0).
+	p.activePort = 0
+	p.activeToken = ""
+
+	// 1. POST /gateway/fs/mkdir creates the blank project directory under ~/Code
+	mkdirBody := fmt.Sprintf(`{"parentPath":%q,"name":"codex-new-project"}`, codeRoot)
+	mkdirReq := httptest.NewRequest(http.MethodPost, "/gateway/fs/mkdir", strings.NewReader(mkdirBody))
+	mkdirReq.RemoteAddr = "127.0.0.1:54321"
+	mkdirRec := httptest.NewRecorder()
+	p.HandleCreateLocalDir(mkdirRec, mkdirReq)
+	if mkdirRec.Code != http.StatusOK {
+		t.Fatalf("HandleCreateLocalDir expected 200, got %d: %s", mkdirRec.Code, mkdirRec.Body.String())
+	}
+	wantPath := filepath.Join(codeRoot, "codex-new-project")
+	if info, err := os.Stat(wantPath); err != nil || !info.IsDir() {
+		t.Fatalf("expected created directory at %s, err=%v", wantPath, err)
+	}
+
+	// 2. POST /gateway/projects/create registers the project via offline fallback even with activePort == 0
+	createBody := fmt.Sprintf(`{"path":%q,"name":"codex-new-project","startSession":false}`, wantPath)
+	createReq := httptest.NewRequest(http.MethodPost, "/gateway/projects/create", strings.NewReader(createBody))
+	createReq.RemoteAddr = "127.0.0.1:54321"
+	createRec := httptest.NewRecorder()
+	p.HandleCreateProject(createRec, createReq)
+	if createRec.Code != http.StatusOK {
+		t.Fatalf("HandleCreateProject pure-Codex expected 200, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+
+	// 3. GET /gateway/projects immediately returns the newly created project
+	listReq := httptest.NewRequest(http.MethodGet, "/gateway/projects", nil)
+	listReq.RemoteAddr = "127.0.0.1:54321"
+	listRec := httptest.NewRecorder()
+	p.HandleProjects(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("HandleProjects expected 200, got %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var listed []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("unmarshal projects: %v", err)
+	}
+	found := false
+	for _, item := range listed {
+		if filepath.Clean(item.Path) == filepath.Clean(wantPath) && item.Name == "codex-new-project" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected newly created pure-Codex project %q in /gateway/projects, got %+v", wantPath, listed)
+	}
+}

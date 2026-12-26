@@ -9,6 +9,7 @@ struct QRScannerSheet: View {
     @State private var isTorchOn = false
     @State private var torchAvailable = false
     @State private var statusMessage: String?
+    @State private var toast: NativeTopToastItem?
     @State private var permissionDenied = false
 
     var body: some View {
@@ -35,6 +36,13 @@ struct QRScannerSheet: View {
                 scannerOverlay
             }
         }
+        .onChange(of: statusMessage) { _, message in
+            if let message { toast = NativeTopToastItem(message: message, isError: true) }
+        }
+        .overlay(alignment: .top) {
+            NativeTopFloatingToastBanner(toast: toast, isDark: true, onDismiss: { toast = nil })
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: toast)
     }
 
     private var scannerOverlay: some View {
@@ -83,7 +91,7 @@ struct QRScannerSheet: View {
                 Text("扫描电脑端配对二维码")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("在电脑终端运行 agy pair，或在网关管理页展示二维码")
+                Text("在电脑终端运行 aggy pair，或在网关管理页展示二维码")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.75))
                     .multilineTextAlignment(.center)
@@ -100,11 +108,6 @@ struct QRScannerSheet: View {
             Image(systemName: "camera.viewfinder")
                 .font(.system(size: 36, weight: .light))
                 .foregroundStyle(.white.opacity(0.85))
-            Text(statusMessage ?? "未获得相机权限，无法扫描二维码")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
             HStack(spacing: 12) {
                 Button("关闭") {
                     dismiss()
@@ -154,13 +157,33 @@ private struct CameraQRScannerRepresentable: UIViewControllerRepresentable {
     }
 }
 
+private nonisolated final class CaptureSessionRunner: @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "com.ghsaimo.antigravity.qr-session")
+
+    func startIfNeeded() {
+        queue.async {
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    func stopIfNeeded() {
+        queue.async {
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+}
+
 private final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onScanned: ((String) -> Void)?
     var onTorchAvailabilityChanged: ((Bool) -> Void)?
     var onError: ((Bool, String) -> Void)?
 
-    private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.ghsaimo.antigravity.qr-session")
+    private let sessionRunner = CaptureSessionRunner()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var videoDevice: AVCaptureDevice?
     private var didEmitCode = false
@@ -170,7 +193,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        let preview = AVCaptureVideoPreviewLayer(session: session)
+        let preview = AVCaptureVideoPreviewLayer(session: sessionRunner.session)
         preview.videoGravity = .resizeAspectFill
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
@@ -187,23 +210,15 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         didEmitCode = false
-        let captureSession = session
-        sessionQueue.async {
-            if !captureSession.isRunning {
-                captureSession.startRunning()
-            }
+        if isConfigured {
+            sessionRunner.startIfNeeded()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         setTorch(enabled: false)
-        let captureSession = session
-        sessionQueue.async {
-            if captureSession.isRunning {
-                captureSession.stopRunning()
-            }
-        }
+        sessionRunner.stopIfNeeded()
     }
 
     func setTorch(enabled: Bool) {
@@ -223,12 +238,13 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
             configureSession()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                let copy = self
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let copy else { return }
                     if granted {
-                        self.configureSession()
+                        copy.configureSession()
                     } else {
-                        self.onError?(true, "需要相机权限以扫描电脑端配对二维码")
+                        copy.onError?(true, "需要相机权限以扫描电脑端配对二维码")
                     }
                 }
             }
@@ -251,6 +267,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         do {
             let input = try AVCaptureDeviceInput(device: device)
             let metadataOutput = AVCaptureMetadataOutput()
+            let session = sessionRunner.session
             session.beginConfiguration()
             if session.canAddInput(input) {
                 session.addInput(input)
@@ -265,10 +282,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
             session.commitConfiguration()
             isConfigured = true
 
-            let captureSession = session
-            sessionQueue.async {
-                captureSession.startRunning()
-            }
+            sessionRunner.startIfNeeded()
         } catch {
             onError?(false, "初始化摄像头失败：\(error.localizedDescription)")
         }
@@ -289,10 +303,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         Task { @MainActor [weak self] in
             guard let self, !self.didEmitCode else { return }
             self.didEmitCode = true
-            let captureSession = self.session
-            self.sessionQueue.async {
-                captureSession.stopRunning()
-            }
+            self.sessionRunner.stopIfNeeded()
             self.onScanned?(value)
         }
     }

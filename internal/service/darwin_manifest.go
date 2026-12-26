@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"antigravity-mobile/internal/macosapp"
 )
 
-// DarwinPlistPath returns ~/Library/LaunchAgents/com.multigravity.gateway.plist.
+// DarwinPlistPath returns ~/Library/LaunchAgents/com.agy.gateway.plist.
 func DarwinPlistPath(homeDir string) string {
 	return filepath.Join(homeDir, "Library", "LaunchAgents", DefaultDarwinLabel+".plist")
 }
@@ -21,14 +23,16 @@ func xmlEscape(s string) (string, error) {
 	return buf.String(), nil
 }
 
-// RenderDarwinPlist generates a macOS LaunchAgent plist for mgy.
+// RenderDarwinPlist generates a macOS LaunchAgent plist for aggy.
 func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 	norm, err := NormalizeInstallConfig(cfg)
 	if err != nil {
 		return "", err
 	}
-	// launchd natively redirects StandardOutPath & StandardErrorPath to LogPath.
-	args, err := BuildServiceArgs(norm, false)
+	// Pass -log-file so in-process RotatingFileWriter enforces bounded rotation (40 MiB cap),
+	// while keeping launchd StandardOutPath=/dev/null and StandardErrorPath=service.boot.err
+	// to eliminate unbounded append and duplicate writes.
+	args, err := BuildServiceArgs(norm, true)
 	if err != nil {
 		return "", err
 	}
@@ -49,8 +53,9 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 	}
 
 	escLabel, _ := xmlEscape(DefaultDarwinLabel)
+	escBundleID, _ := xmlEscape(macosapp.BundleIdentifier)
 	escWorkDir, _ := xmlEscape(norm.DataDir)
-	escLogPath, _ := xmlEscape(norm.LogPath)
+	escBootErrPath, _ := xmlEscape(BootErrLogPath(norm.LogPath))
 	escHome, _ := xmlEscape(homeDir)
 
 	pathParts := []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
@@ -67,6 +72,8 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 		<string>%s</string>
 		<key>PATH</key>
 		<string>%s</string>
+		<key>AGY_SERVICE_MANAGED</key>
+		<string>1</string>
 	</dict>
 `, escHome, escPath)
 	} else {
@@ -74,6 +81,8 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 	<dict>
 		<key>PATH</key>
 		<string>%s</string>
+		<key>AGY_SERVICE_MANAGED</key>
+		<string>1</string>
 	</dict>
 `, escPath)
 	}
@@ -84,6 +93,12 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 <dict>
 	<key>Label</key>
 	<string>%s</string>
+	<key>MultigravityManaged</key>
+	<true/>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>%s</string>
+	</array>
 	<key>ProgramArguments</key>
 	<array>
 %s	</array>
@@ -98,12 +113,30 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 	<key>ProcessType</key>
 	<string>Background</string>
 %s	<key>StandardOutPath</key>
-	<string>%s</string>
+	<string>/dev/null</string>
 	<key>StandardErrorPath</key>
 	<string>%s</string>
 </dict>
 </plist>
-`, escLabel, progXML.String(), escWorkDir, envSection, escLogPath, escLogPath)
+`, escLabel, escBundleID, progXML.String(), escWorkDir, envSection, escBootErrPath)
 
 	return plist, nil
+}
+
+func extractPlistFirstProgramArg(plist string) string {
+	idx := strings.Index(plist, "<key>ProgramArguments</key>")
+	if idx < 0 {
+		return ""
+	}
+	rest := plist[idx:]
+	start := strings.Index(rest, "<string>")
+	if start < 0 {
+		return ""
+	}
+	rest = rest[start+len("<string>"):]
+	end := strings.Index(rest, "</string>")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(rest[:end])
 }

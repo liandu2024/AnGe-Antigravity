@@ -1432,6 +1432,138 @@ func removeLocalSidecarFromConfig(sidecarID string) error {
 	return nil
 }
 
+func unescapeGitRoutingToken(raw string, maxPasses int) string {
+	cur := raw
+	for i := 0; i < maxPasses && strings.Contains(cur, "%"); i++ {
+		next, err := url.QueryUnescape(cur)
+		if err != nil || next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func isGitNodeRoutingKey(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(k)) {
+	case "node", "mgy_node", "nodeid", "node_id":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractAndStripGitURINodeHints(rawURI string) (cleanURI string, nodeIDs []string) {
+	rawURI = strings.TrimSpace(rawURI)
+	if rawURI == "" || !strings.Contains(rawURI, "?") {
+		return rawURI, nil
+	}
+	u, err := url.Parse(rawURI)
+	if err != nil || u.RawQuery == "" {
+		return rawURI, nil
+	}
+	segs := strings.Split(u.RawQuery, "&")
+	kept := make([]string, 0, len(segs))
+	matched := false
+	for _, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		rawK, rawV, _ := strings.Cut(seg, "=")
+		k := unescapeGitRoutingToken(rawK, 2)
+		if isGitNodeRoutingKey(k) {
+			matched = true
+			v := unescapeGitRoutingToken(rawV, 2)
+			for _, part := range strings.Split(v, ",") {
+				if nid := strings.TrimSpace(part); nid != "" {
+					nodeIDs = append(nodeIDs, nid)
+				}
+			}
+			continue
+		}
+		kept = append(kept, seg)
+	}
+	if !matched {
+		return rawURI, nil
+	}
+	u.RawQuery = strings.Join(kept, "&")
+	return u.String(), nodeIDs
+}
+
+func normalizeGitRootCandidate(raw string) (string, []string) {
+	clean, hints := extractAndStripGitURINodeHints(raw)
+	clean = strings.TrimSpace(clean)
+	if clean == "" {
+		return "", hints
+	}
+	if strings.HasPrefix(strings.ToLower(clean), "file://") {
+		if u, err := url.Parse(clean); err == nil && u.Path != "" {
+			clean = u.Path
+		}
+	}
+	return strings.TrimSpace(clean), hints
+}
+
+func validateGitExtraNoDuplicateKeys(trimmed []byte) error {
+	type scope struct {
+		isObj      bool
+		expectKey  bool
+		exactKeys  map[string]struct{}
+		foldedKeys map[string]string
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	var stack []scope
+	finishVal := func() {
+		if len(stack) > 0 && stack[len(stack)-1].isObj {
+			stack[len(stack)-1].expectKey = true
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{':
+				stack = append(stack, scope{
+					isObj:      true,
+					expectKey:  true,
+					exactKeys:  make(map[string]struct{}),
+					foldedKeys: make(map[string]string),
+				})
+			case '[':
+				stack = append(stack, scope{isObj: false})
+			case '}', ']':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+				finishVal()
+			}
+			continue
+		}
+		if len(stack) > 0 && stack[len(stack)-1].isObj && stack[len(stack)-1].expectKey {
+			key, _ := tok.(string)
+			top := &stack[len(stack)-1]
+			if _, dup := top.exactKeys[key]; dup {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			top.exactKeys[key] = struct{}{}
+			folded := strings.ToLower(key)
+			if prev, dupFold := top.foldedKeys[folded]; dupFold {
+				return fmt.Errorf("duplicate case-insensitive JSON key %q (conflicts with %q)", key, prev)
+			}
+			top.foldedKeys[folded] = key
+			top.expectKey = false
+			continue
+		}
+		finishVal()
+	}
+}
+
 // HandleGitExtra handles branch listing, checkout/create branch, and discarding file changes.
 func (p *Proxy) HandleGitExtra(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -1439,22 +1571,103 @@ func (p *Proxy) HandleGitExtra(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uiLang := resolveRequestUILang(r)
-	var req struct {
-		CascadeID string   `json:"cascadeId"`
-		RepoPath  string   `json:"repoPath"`
-		Branch    string   `json:"branch"`
-		Create    bool     `json:"create"`
-		Paths     []string `json:"paths"`
-		Path      string   `json:"path"`
+	invalidBodyMsg := i18n.T5For(uiLang, "无效的请求体", "無效的請求內容", "Invalid request body", "リクエストボディが無効です", "Geçersiz istek gövdesi")
+	if r.Body == nil {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+		return
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
-		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang, "无效的请求体", "無效的請求內容", "Invalid request body", "リクエストボディが無効です", "Geçersiz istek gövdesi"))
+	rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, 256*1024+1))
+	if readErr != nil || len(rawBody) > 256*1024 {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+		return
+	}
+	trimmed := bytes.TrimSpace(rawBody)
+	if len(trimmed) == 0 || !json.Valid(trimmed) || validateGitExtraNoDuplicateKeys(trimmed) != nil {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+		return
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal(trimmed, &rawMap); err != nil || rawMap == nil {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+		return
+	}
+	var req struct {
+		CascadeID     string   `json:"cascadeId"`
+		RepoPath      string   `json:"repoPath"`
+		RepoURI       string   `json:"repoUri"`
+		WorkspaceURI  string   `json:"workspaceUri"`
+		WorkspacePath string   `json:"workspacePath"`
+		Cwd           string   `json:"cwd"`
+		Branch        string   `json:"branch"`
+		Create        bool     `json:"create"`
+		Paths         []string `json:"paths"`
+		Path          string   `json:"path"`
+	}
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+		return
+	}
+
+	seenNodes := make(map[string]bool)
+	recordNode := func(raw string) {
+		n := strings.ToLower(strings.TrimSpace(raw))
+		if n != "" {
+			seenNodes[n] = true
+		}
+	}
+	if r.URL != nil && r.URL.RawQuery != "" {
+		for _, seg := range strings.Split(r.URL.RawQuery, "&") {
+			if seg == "" {
+				continue
+			}
+			rk, rv, _ := strings.Cut(seg, "=")
+			if isGitNodeRoutingKey(unescapeGitRoutingToken(rk, 2)) {
+				uv := unescapeGitRoutingToken(rv, 2)
+				for _, part := range strings.Split(uv, ",") {
+					recordNode(part)
+				}
+			}
+		}
+	}
+	for k, v := range rawMap {
+		if isGitNodeRoutingKey(k) && v != nil {
+			s, ok := v.(string)
+			if !ok {
+				writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+				return
+			}
+			for _, part := range strings.Split(unescapeGitRoutingToken(s, 2), ",") {
+				recordNode(part)
+			}
+		}
+	}
+
+	repoRoot := ""
+	canonicalCleanRoot := ""
+	for _, rawRoot := range []string{req.RepoPath, req.RepoURI, req.WorkspaceURI, req.WorkspacePath, req.Cwd} {
+		cand, uriHints := normalizeGitRootCandidate(rawRoot)
+		for _, h := range uriHints {
+			recordNode(h)
+		}
+		if cand == "" {
+			continue
+		}
+		cleaned := strings.TrimRight(strings.ReplaceAll(filepath.Clean(cand), "\\", "/"), "/")
+		if repoRoot == "" {
+			repoRoot = cand
+			canonicalCleanRoot = cleaned
+		} else if cleaned != canonicalCleanRoot {
+			writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
+			return
+		}
+	}
+	if len(seenNodes) > 1 {
+		writeRPCError(w, http.StatusBadRequest, invalidBodyMsg)
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	repoRoot := strings.TrimSpace(req.RepoPath)
 	if repoRoot == "" && req.CascadeID != "" {
 		port, token := p.ActiveUpstream()
 		if resolved, err := p.resolveCascadeRepo(ctx, req.CascadeID, port, token); err == nil {

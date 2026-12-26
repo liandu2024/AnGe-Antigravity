@@ -27,6 +27,25 @@ struct MultigravityApp: App {
                     showHostManager = true
                 }
             }
+            .onAppear {
+                if let pending = PushNotificationHub.shared.pendingCascadeNavigation {
+                    routeNotification(pending)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .agyOpenCascade)) { note in
+                if let nav = note.object as? PendingCascadeNavigation { routeNotification(nav) }
+            }
+        }
+    }
+
+    private func routeNotification(_ nav: PendingCascadeNavigation) {
+        guard PushNotificationHub.shared.pendingCascadeNavigation == nav else { return }
+        let hint = PushNotificationHub.shared.latestNotificationURLHint
+        if !store.routeToGatewayForNotification(
+            gatewayID: nav.gatewayId, gatewayURLHint: hint,
+            cascadeID: nav.cascadeId, nodeID: nav.nodeId
+        ) {
+            PushNotificationHub.shared.cancelPendingCascade(attemptedEventId: nav.eventId)
         }
     }
 }
@@ -42,10 +61,18 @@ final class PushNotificationHub {
     static let shared = PushNotificationHub()
 
     private(set) var latestAPNsToken: String?
-    private(set) var pendingCascadeID: String?
+    private(set) var latestNotificationURLHint: String?
+    private var cascadeTracker = CascadeNavigationTracker()
     private var lastRegisteredKey: String?
+    private var inFlightRegistrationKey: String?
+    private var e2eeClockOffsetMs: Int64 = 0
+    private var cachedWebAuthByOrigin: [String: GatewayWebAuthSnapshot] = [:]
 
     private init() {}
+
+    var pendingCascadeNavigation: PendingCascadeNavigation? {
+        cascadeTracker.pending
+    }
 
     var apnsEnvironment: String {
         if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
@@ -91,19 +118,42 @@ final class PushNotificationHub {
         NotificationCenter.default.post(name: .agyAPNsTokenUpdated, object: clean)
     }
 
-    func enqueueOpenCascade(_ cascadeID: String) {
-        let clean = cascadeID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        pendingCascadeID = clean
-        NotificationCenter.default.post(name: .agyOpenCascade, object: clean)
+    func enqueueOpenCascade(
+        _ cascadeID: String,
+        eventID: String? = nil,
+        nodeID: String? = nil,
+        gatewayID: String? = nil,
+        gatewayURLHint: String? = nil
+    ) {
+        guard gatewayID?.isEmpty == false, nodeID?.isEmpty == false else { return }
+        let cleanHint = gatewayURLHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEventID = eventID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedEventID = (cleanEventID?.isEmpty == false) ? cleanEventID! : UUID().uuidString
+        guard let nav = cascadeTracker.enqueue(
+            cascadeId: cascadeID,
+            eventId: resolvedEventID,
+            nodeId: nodeID,
+            gatewayId: gatewayID
+        ) else {
+            return
+        }
+        latestNotificationURLHint = (cleanHint?.isEmpty == false) ? cleanHint : nil
+        NotificationCenter.default.post(name: .agyOpenCascade, object: nav)
     }
 
-    func consumePendingCascadeID() -> String? {
-        defer { pendingCascadeID = nil }
-        return pendingCascadeID
+    func cancelPendingCascade(attemptedEventId: String? = nil) {
+        cascadeTracker.cancelPending(attemptedEventId: attemptedEventId)
     }
 
-    func scheduleLocalNotification(title: String, body: String, kind: String, cascadeID: String) {
+    @discardableResult
+    func acknowledgeOpenCascade(rawResult: Any?, attemptedEventId: String) -> Bool {
+        cascadeTracker.acknowledge(rawResult: rawResult, attemptedEventId: attemptedEventId)
+    }
+
+    func scheduleLocalNotification(
+        gatewayID: String, nodeID: String, eventID: String?,
+        title: String, body: String, kind: String, cascadeID: String
+    ) {
         let content = UNMutableNotificationContent()
         content.title = title.isEmpty ? "AnGe-Gravity" : title
         content.body = body.isEmpty ? "任务状态已更新" : body
@@ -114,22 +164,49 @@ final class PushNotificationHub {
             content.interruptionLevel = .active
         }
         if !cascadeID.isEmpty {
-            content.threadIdentifier = "agy-\(cascadeID)"
-            content.userInfo = ["cascade_id": cascadeID]
+            content.threadIdentifier = "agy-\(gatewayID)-\(nodeID)-\(cascadeID)"
+            content.userInfo = [
+                "cascade_id": cascadeID, "gateway_id": gatewayID, "node_id": nodeID,
+                "event_id": eventID?.isEmpty == false ? eventID! : UUID().uuidString
+            ]
         }
-        let identifier = cascadeID.isEmpty ? "agy-local-\(UUID().uuidString)" : "agy-local-\(cascadeID)"
+        let identifier = cascadeID.isEmpty ? "agy-local-\(UUID().uuidString)" : content.threadIdentifier
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
-    func registerTokenWithGateway(pageURL: URL, cookies: [HTTPCookie]) {
+    private func originKey(for url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = PairingLinkParser.normalizeHostKey(url.host)
+        else {
+            return nil
+        }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    func registerTokenWithGateway(
+        pageURL: URL,
+        cookies: [HTTPCookie],
+        webAuth: GatewayWebAuthSnapshot? = nil
+    ) {
         guard let token = latestAPNsToken, !token.isEmpty,
               let scheme = pageURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = pageURL.host
+              let host = pageURL.host,
+              let origKey = originKey(for: pageURL)
         else {
             return
         }
+
+        if let webAuth,
+           (webAuth.e2eeDeviceID != nil || webAuth.bearerToken != nil)
+        {
+            cachedWebAuthByOrigin[origKey] = webAuth
+        }
+        let effectiveWebAuth = webAuth ?? cachedWebAuthByOrigin[origKey]
+
         var comps = URLComponents()
         comps.scheme = scheme
         comps.host = host
@@ -138,43 +215,97 @@ final class PushNotificationHub {
         guard let endpoint = comps.url else { return }
 
         let env = apnsEnvironment
-        let dedupKey = "\(endpoint.absoluteString)|\(token)|\(env)"
-        guard dedupKey != lastRegisteredKey else { return }
-
-        let matchingCookies = cookies.filter { cookie in
-            let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-            let lowerHost = host.lowercased()
-            return lowerHost == domain || lowerHost.hasSuffix("." + domain)
-        }
-        guard !matchingCookies.isEmpty else { return }
-
-        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let cookieHeader = HTTPCookie.requestHeaderFields(with: matchingCookies)["Cookie"]
-        if let cookieHeader, !cookieHeader.isEmpty {
-            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
+        let devTag = effectiveWebAuth?.e2eeDeviceID ?? "cookie"
+        let dedupKey = "\(endpoint.absoluteString)|\(devTag)|\(token)|\(env)"
+        guard dedupKey != lastRegisteredKey, dedupKey != inFlightRegistrationKey else { return }
 
         let lang = Locale.preferredLanguages.first ?? "zh"
-        let payload: [String: Any] = [
-            "platform": "ios",
-            "token_type": "alert",
-            "token": token,
-            "apns_env": env,
-            "notifications_enabled": true,
-            "live_activities_enabled": false,
-            "lang": String(lang.prefix(12))
-        ]
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return }
-        request.httpBody = bodyData
+        sendPushRegistrationAttempt(
+            pageURL: pageURL,
+            token: token,
+            apnsEnv: env,
+            lang: lang,
+            cookies: cookies,
+            webAuth: effectiveWebAuth,
+            dedupKey: dedupKey,
+            forceEncrypted: false,
+            retriedClockSkew: false
+        )
+    }
 
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
-            guard error == nil, let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                return
-            }
+    private func sendPushRegistrationAttempt(
+        pageURL: URL,
+        token: String,
+        apnsEnv: String,
+        lang: String,
+        cookies: [HTTPCookie],
+        webAuth: GatewayWebAuthSnapshot?,
+        dedupKey: String,
+        forceEncrypted: Bool,
+        retriedClockSkew: Bool
+    ) {
+        guard let prepared = GatewayPushRegistrationBuilder.buildRequest(
+            pageURL: pageURL,
+            token: token,
+            apnsEnv: apnsEnv,
+            lang: lang,
+            cookies: cookies,
+            webAuth: webAuth,
+            forceEncrypted: forceEncrypted,
+            clockOffsetMs: e2eeClockOffsetMs
+        ) else {
+            return
+        }
+
+        inFlightRegistrationKey = dedupKey
+        URLSession.shared.dataTask(with: prepared.urlRequest) { [weak self] data, response, error in
+            let outcome = GatewayPushRegistrationBuilder.verifyResponse(
+                data: data,
+                response: response,
+                error: error,
+                transport: prepared.transport
+            )
             Task { @MainActor [weak self] in
-                self?.lastRegisteredKey = dedupKey
+                guard let self else { return }
+                if self.inFlightRegistrationKey == dedupKey {
+                    self.inFlightRegistrationKey = nil
+                }
+                switch outcome {
+                case .succeeded:
+                    self.lastRegisteredKey = dedupKey
+                case .retryEncrypted:
+                    if !forceEncrypted, webAuth?.e2eeDeviceID != nil, webAuth?.e2eeKeyB64 != nil {
+                        self.sendPushRegistrationAttempt(
+                            pageURL: pageURL,
+                            token: token,
+                            apnsEnv: apnsEnv,
+                            lang: lang,
+                            cookies: cookies,
+                            webAuth: webAuth,
+                            dedupKey: dedupKey,
+                            forceEncrypted: true,
+                            retriedClockSkew: retriedClockSkew
+                        )
+                    }
+                case .retryClockSkew(let serverTsMs):
+                    if !retriedClockSkew {
+                        let localNowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                        self.e2eeClockOffsetMs = serverTsMs - localNowMs
+                        self.sendPushRegistrationAttempt(
+                            pageURL: pageURL,
+                            token: token,
+                            apnsEnv: apnsEnv,
+                            lang: lang,
+                            cookies: cookies,
+                            webAuth: webAuth,
+                            dedupKey: dedupKey,
+                            forceEncrypted: forceEncrypted,
+                            retriedClockSkew: true
+                        )
+                    }
+                case .failed:
+                    break
+                }
             }
         }.resume()
     }
@@ -233,10 +364,15 @@ final class AppQuickActionDelegate: NSObject, UIApplicationDelegate, UNUserNotif
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
-        let cascadeID = (userInfo["cascade_id"] as? String) ?? ""
-        if !cascadeID.isEmpty {
+        if let nav = PendingCascadeNavigation.fromNotification(
+            userInfo, fallbackEventID: response.notification.request.identifier
+        ) {
+            let hint = userInfo["url"] as? String
             Task { @MainActor in
-                PushNotificationHub.shared.enqueueOpenCascade(cascadeID)
+                PushNotificationHub.shared.enqueueOpenCascade(
+                    nav.cascadeId, eventID: nav.eventId, nodeID: nav.nodeId,
+                    gatewayID: nav.gatewayId, gatewayURLHint: hint
+                )
             }
         }
         completionHandler()

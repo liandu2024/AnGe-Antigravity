@@ -7,7 +7,7 @@ import (
 )
 
 func TestLoadDotEnv(t *testing.T) {
-	tempDir := t.TempDir()
+	tempDir, _ := isolateConfigTestEnv(t)
 	envPath := filepath.Join(tempDir, ".env")
 	content := `
 # Comment line

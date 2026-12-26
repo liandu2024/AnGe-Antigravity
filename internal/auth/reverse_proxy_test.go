@@ -98,8 +98,8 @@ func TestTailscaleCGNATPrivateClassification(t *testing.T) {
 }
 
 func TestAdminConsole_SetupBoundaryGuard(t *testing.T) {
+	dir, _ := isolateAdminTestEnv(t)
 	t.Setenv("MULTIGRAVITY_ADMIN_TOKEN", "admin-init-secret-token")
-	dir := t.TempDir()
 	store, err := NewAuthStore(filepath.Join(dir, "auth.json"))
 	if err != nil {
 		t.Fatal(err)

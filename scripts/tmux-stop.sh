@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-for sess in "${MGY_TMUX_SESSION:-mgy}" "agy-gateway"; do
+for sess in "${MGY_TMUX_SESSION:-aggy}" "aggy" "mgy" "agy-gateway"; do
     if tmux has-session -t "${sess}" 2>/dev/null; then
         echo "🛑 Stopping tmux session '${sess}'..."
         tmux send-keys -t "${sess}" C-c
@@ -13,7 +13,7 @@ for sess in "${MGY_TMUX_SESSION:-mgy}" "agy-gateway"; do
     fi
 done
 
-for bin_name in "mgy" "gateway"; do
+for bin_name in "aggy" "agy" "mgy" "gateway"; do
     PROJECT_BINARY="${PROJECT_DIR}/bin/${bin_name}"
     if [ -f "${PROJECT_BINARY}" ]; then
         pids="$(pgrep -f "${PROJECT_BINARY}" 2>/dev/null || true)"

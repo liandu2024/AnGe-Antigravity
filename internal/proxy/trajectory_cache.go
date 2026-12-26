@@ -13,12 +13,23 @@ import (
 )
 
 type trajectoryCacheEntry struct {
-	fetchedAt time.Time
-	port      int
-	data      *upstreamTrajectoryResp
-	rawJSON   []byte
-	parsedSig string
-	parsed    *TrajectoryDetails
+	fetchedAt   time.Time
+	port        int
+	upstreamKey string
+	data        *upstreamTrajectoryResp
+	rawJSON     []byte
+	parsedSig   string
+	parsed      *TrajectoryDetails
+}
+
+func (e *trajectoryCacheEntry) matchesUpstream(port int, curUpstreamKey string) bool {
+	if e == nil {
+		return false
+	}
+	if e.upstreamKey != "" {
+		return e.upstreamKey == curUpstreamKey
+	}
+	return port > 0 && e.port == port
 }
 
 const maxTrajCacheSize = 50 // Maximum number of cached trajectory entries to prevent unbounded memory growth
@@ -87,11 +98,8 @@ type TrajectoryCache struct {
 	cascadePlanExecuteSynced map[string]bool
 	cascadeModelsMu          sync.RWMutex
 
-	loadedCascades   map[string]bool
-	loadedCascadesMu sync.RWMutex
-	lastSyncedPort   int
-	syncingPort      int
-	syncingDone      chan struct{}
+	historyMu sync.RWMutex
+	history   map[uint64]*historicalSync // one active process per proxy instance
 
 	deletedCascades   map[string]time.Time
 	deletedCascadesMu sync.RWMutex
@@ -120,7 +128,7 @@ func NewTrajectoryCache() *TrajectoryCache {
 		cascadeScheduled:      make(map[string]bool),
 		cascadeConfigs:        make(map[string]json.RawMessage),
 		cascadeModels:         make(map[string]string),
-		loadedCascades:        make(map[string]bool),
+		history:               make(map[uint64]*historicalSync),
 		deletedCascades:       make(map[string]time.Time),
 		metadataCache:         make(map[string]*metadataCacheEntry),
 		annotationFieldsCache: make(map[string]*annotationFieldsCacheEntry),
@@ -335,20 +343,47 @@ func IsDeletedCascade(cascadeID string) bool {
 	return false
 }
 
-// ResetHistoricalSyncState clears the loaded cascades map and resets the last synced port,
-// allowing a fresh sync of all historical sessions from disk.
-func ResetHistoricalSyncState() {
-	defaultTrajCache.loadedCascadesMu.Lock()
-	defer defaultTrajCache.loadedCascadesMu.Unlock()
-	defaultTrajCache.loadedCascades = make(map[string]bool)
-	defaultTrajCache.lastSyncedPort = 0
+// A load is scoped to the language_server process, not just its port. Old
+// workers retain a private reference when the process changes, so their late
+// successes cannot mark the new process as warm.
+type historicalSync struct {
+	port       int
+	generation uint64
+	tokenID    string
+	loaded     map[string]bool
+	done       chan struct{}
 }
 
-// HasSyncedHistoricalTrajectories returns whether historical trajectories have already been synced for this port.
+func (h *historicalSync) matches(port int, generation uint64, tokenID string) bool {
+	return h != nil && h.port == port && h.generation == generation && h.tokenID == tokenID
+}
+
+// ResetHistoricalSyncState detaches all current loads, including in-flight ones.
+func ResetHistoricalSyncState() {
+	tc := defaultTrajCache
+	tc.historyMu.Lock()
+	clear(tc.history)
+	tc.historyMu.Unlock()
+}
+
+// HasSyncedHistoricalTrajectories reports whether any instance has started syncing this port.
 func HasSyncedHistoricalTrajectories(port int) bool {
-	defaultTrajCache.loadedCascadesMu.RLock()
-	defer defaultTrajCache.loadedCascadesMu.RUnlock()
-	return port > 0 && port == defaultTrajCache.lastSyncedPort
+	tc := defaultTrajCache
+	tc.historyMu.RLock()
+	defer tc.historyMu.RUnlock()
+	for _, entry := range tc.history {
+		if port > 0 && entry.port == port {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Proxy) hasStartedHistoricalSync(port int, token string) bool {
+	tc := defaultTrajCache
+	tc.historyMu.RLock()
+	defer tc.historyMu.RUnlock()
+	return tc.history[p.ensureInstanceID()].matches(port, p.historyGeneration.Load(), tokenIdentityDigest(token))
 }
 
 // evictTrajCacheLocked removes the oldest entries when cache exceeds maxTrajCacheSize.
@@ -494,9 +529,11 @@ func ClearTrajectoryCache(cascadeID string) {
 	defaultTrajCache.lastTitlesFetchTime = time.Time{}
 	defaultTrajCache.cascadeTitlesMu.Unlock()
 
-	defaultTrajCache.loadedCascadesMu.Lock()
-	delete(defaultTrajCache.loadedCascades, cascadeID)
-	defaultTrajCache.loadedCascadesMu.Unlock()
+	defaultTrajCache.historyMu.Lock()
+	for _, entry := range defaultTrajCache.history {
+		delete(entry.loaded, cascadeID)
+	}
+	defaultTrajCache.historyMu.Unlock()
 
 	invalidateAnnotationCache(cascadeID)
 	defaultSummaryEnrichment.Invalidate(cascadeID)
@@ -865,4 +902,3 @@ func writeAnnotationPermissionPreset(cascadeID, upPreset string) {
 		_ = os.WriteFile(p, []byte(base+" "+entry+"\n"), 0600)
 	}
 }
-

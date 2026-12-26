@@ -61,11 +61,11 @@ func formatSelfUpdateStageMessage(lang, stageKind, rawMessage, targetVer string)
 	switch stageKind {
 	case "checking":
 		return i18n.T5For(lang,
-			"正在检查 mgy 最新版本...",
-			"正在檢查 mgy 最新版本...",
-			"Checking for latest mgy version...",
-			"mgy の最新バージョンを確認中...",
-			"En son mgy sürümü denetleniyor...",
+			"正在检查 aggy 最新版本...",
+			"正在檢查 aggy 最新版本...",
+			"Checking for latest aggy version...",
+			"aggy の最新バージョンを確認中...",
+			"En son aggy sürümü denetleniyor...",
 		)
 	case "up_to_date":
 		return i18n.T5For(lang,
@@ -404,7 +404,7 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !req.Confirm {
-		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang, "请确认后再执行 mgy 网关更新", "請確認後再執行 mgy 閘道更新", "Please confirm before updating the mgy gateway", "mgy ゲートウェイを更新する前に確認してください", "Lütfen mgy ağ geçidini güncellemeden önce onaylayın"))
+		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang, "请确认后再执行 aggy 网关更新", "請確認後再執行 aggy 閘道更新", "Please confirm before updating the aggy gateway", "aggy ゲートウェイを更新する前に確認してください", "Lütfen aggy ağ geçidini güncellemeden önce onaylayın"))
 		return
 	}
 
@@ -414,11 +414,11 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 		reason := capInfo.Reason
 		if reason == "" {
 			reason = i18n.T5For(uiLang,
-				"当前环境不支持远程自动更新，请在电脑端执行 mgy update",
-				"目前環境不支援遠端自動更新，請在電腦端執行 mgy update",
-				"Remote auto-update is not supported in this environment. Run `mgy update` on your computer.",
-				"この環境ではリモート自動更新に対応していません。PCで `mgy update` を実行してください。",
-				"Bu ortamda uzaktan otomatik güncelleme desteklenmiyor. Bilgisayarınızda `mgy update` komutunu çalıştırın.",
+				"当前环境不支持远程自动更新，请在电脑端执行 aggy update",
+				"目前環境不支援遠端自動更新，請在電腦端執行 aggy update",
+				"Remote auto-update is not supported in this environment. Run `aggy update` on your computer.",
+				"この環境ではリモート自動更新に対応していません。PCで `aggy update` を実行してください。",
+				"Bu ortamda uzaktan otomatik güncelleme desteklenmiyor. Bilgisayarınızda `aggy update` komutunu çalıştırın.",
 			)
 		}
 		writeRPCError(w, http.StatusBadRequest, reason)
@@ -435,11 +435,11 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 			"accepted": true,
 			"state":    curState,
 			"message": firstNonEmpty(stageMsg, i18n.T5For(uiLang,
-				"mgy 网关更新正在进行中",
-				"mgy 閘道更新正在進行中",
-				"mgy gateway update is already in progress",
-				"mgy ゲートウェイの更新が進行中です",
-				"mgy ağ geçidi güncellemesi zaten devam ediyor",
+				"aggy 网关更新正在进行中",
+				"aggy 閘道更新正在進行中",
+				"aggy gateway update is already in progress",
+				"aggy ゲートウェイの更新が進行中です",
+				"aggy ağ geçidi güncellemesi zaten devam ediyor",
 			)),
 		})
 		return
@@ -480,7 +480,7 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 			},
 		})
 		if err != nil {
-			slog.Warn("[SelfUpdate] mgy 远程自动更新失败", "err", err)
+			slog.Warn("[SelfUpdate] aggy 远程自动更新失败", "err", err)
 			p.selfUpdate.mu.Lock()
 			p.selfUpdate.state = "failed"
 			p.selfUpdate.stageKind = ""
@@ -513,7 +513,7 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 			updater.SaveCachedLatestTag(res.Tag)
 		}
 
-		slog.Info("✅ [SelfUpdate] mgy 新版本已校验并替换就绪",
+		slog.Info("✅ [SelfUpdate] aggy 新版本已校验并替换就绪",
 			"from", res.CurrentVersion,
 			"to", res.LatestVersion,
 			"target", res.TargetPath,
@@ -552,11 +552,11 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 		"state":       "checking",
 		"restartMode": restartMode,
 		"message": i18n.T5For(uiLang,
-			"已开始下载并更新 mgy 网关",
-			"已開始下載並更新 mgy 閘道",
-			"Started downloading and updating mgy gateway",
-			"mgy ゲートウェイのダウンロードと更新を開始しました",
-			"mgy ağ geçidini indirme ve güncelleme başlatıldı",
+			"已开始下载并更新 aggy 网关",
+			"已開始下載並更新 aggy 閘道",
+			"Started downloading and updating aggy gateway",
+			"aggy ゲートウェイのダウンロードと更新を開始しました",
+			"aggy ağ geçidini indirme ve güncelleme başlatıldı",
 		),
 	})
 }

@@ -22,6 +22,7 @@ func TestEnsureAdminTokenNoopWhenEnvSet(t *testing.T) {
 
 func TestEnsureAdminTokenGeneratesWhenTunnelOn(t *testing.T) {
 	t.Setenv("MULTIGRAVITY_ADMIN_TOKEN", "")
+	t.Setenv("AGY_DATA_DIR", "")
 	t.Setenv("MULTIGRAVITY_DATA_DIR", "")
 	t.Setenv("COCKPIT_DATA_DIR", "")
 	t.Setenv("COCKPIT_TOOLS_DATA_DIR", "")
@@ -70,6 +71,7 @@ func TestEnsureAdminTokenGeneratesWhenTunnelOn(t *testing.T) {
 
 func TestEnsureAdminTokenStandardLocation(t *testing.T) {
 	t.Setenv("MULTIGRAVITY_ADMIN_TOKEN", "")
+	t.Setenv("AGY_DATA_DIR", "")
 	t.Setenv("MULTIGRAVITY_DATA_DIR", "")
 	t.Setenv("COCKPIT_DATA_DIR", "")
 	t.Setenv("COCKPIT_TOOLS_DATA_DIR", "")

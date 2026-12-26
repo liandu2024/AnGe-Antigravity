@@ -1,0 +1,834 @@
+package codex
+
+import (
+	"compress/flate"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"antigravity-mobile/internal/auth"
+	"github.com/gorilla/websocket"
+)
+
+const (
+	codexWSPingInterval = 20 * time.Second
+	codexWSReadTimeout  = 45 * time.Second
+	codexWSWriteTimeout = 5 * time.Second
+)
+
+var codexWSUpgrader = websocket.Upgrader{
+	ReadBufferSize:    16 * 1024,
+	WriteBufferSize:   32 * 1024,
+	EnableCompression: true,
+	CheckOrigin: func(r *http.Request) bool {
+		// Origin & CSWSH checks are enforced upstream by AuthMiddleware (CookieWSOriginOK / ws-ticket).
+		return true
+	},
+}
+
+// Handler serves all HTTP REST and WebSocket endpoints under `/gateway/codex/`.
+type Handler struct {
+	svc *Service
+}
+
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+func isGuestLANRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if dev, ok := auth.DeviceFromContext(r.Context()); ok && dev != nil {
+		return strings.HasPrefix(strings.TrimSpace(dev.DeviceID), "lan-")
+	}
+	return false
+}
+
+func extractClientSubmissionID(r *http.Request, bodyVal string) string {
+	if v := strings.TrimSpace(bodyVal); v != "" {
+		return v
+	}
+	if r == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Client-Message-Id")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get("X-Mgy-Client-Submission-Id"))
+}
+
+func writeCodexJSON(w http.ResponseWriter, status int, v any) {
+	writeCodexJSONLimited(w, status, v, 0)
+}
+
+func writeHistoryJSON(w http.ResponseWriter, v any) {
+	writeCodexJSONLimited(w, http.StatusOK, v, maxDeliveredThreadTotalBytes)
+}
+
+func writeCodexJSONLimited(w http.ResponseWriter, status int, v any, maxBytes int) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, `{"error":"internal_marshal_error"}`, http.StatusInternalServerError)
+		return
+	}
+	if maxBytes > 0 && len(raw) > maxBytes {
+		writeCodexError(w, http.StatusRequestEntityTooLarge, "history_metadata_too_large", "历史元数据超出限制")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func writeCodexError(w http.ResponseWriter, status int, code, msg string) {
+	if msg == "" {
+		msg = code
+	}
+	writeCodexJSON(w, status, map[string]any{
+		"error":   code,
+		"message": msg,
+	})
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.svc == nil {
+		writeCodexError(w, http.StatusServiceUnavailable, "codex_disabled", "ChatGPT · Codex 引擎未初始化")
+		return
+	}
+
+	path := r.URL.Path
+	if path == "/gateway/codex/ws" {
+		h.HandleWS(w, r)
+		return
+	}
+	if path == "/gateway/codex/status" {
+		if r.Method != http.MethodGet {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("refresh_quota") == "1" || q.Get("refresh") == "1" {
+			_, _ = h.svc.RefreshRateLimits(r.Context())
+		} else {
+			h.svc.EnsureRateLimitsFresh()
+		}
+		writeCodexJSON(w, http.StatusOK, h.svc.Status(r.Context()))
+		return
+	}
+	if path == "/gateway/codex/takeover" {
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		if isGuestLANRequest(r) {
+			writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), "局域网免配对访客无权触发桌面重启接管")
+			return
+		}
+		if !h.svc.IsEnabled() {
+			writeCodexError(w, http.StatusServiceUnavailable, "codex_engine_disabled", "ChatGPT · Codex 平台当前未在 /admin 中启用")
+			return
+		}
+		pf, err := h.svc.TakeoverDesktop(r.Context())
+		if err != nil {
+			writeCodexJSON(w, http.StatusInternalServerError, map[string]any{
+				"ok":        false,
+				"error":     err.Error(),
+				"preflight": pf,
+				"status":    h.svc.Status(r.Context()),
+			})
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"preflight": pf,
+			"status":    h.svc.Status(r.Context()),
+		})
+		return
+	}
+
+	// Read markers are needed during cold boot. All writes and settings
+	// access, including requests from already open tabs, require the engine.
+	if !h.svc.IsEnabled() && !(path == "/gateway/codex/task-reads" && r.Method == http.MethodGet) {
+		writeCodexError(w, http.StatusServiceUnavailable, "codex_engine_disabled", "ChatGPT · Codex 平台当前未在 /admin 中启用")
+		return
+	}
+
+	if path == "/gateway/codex/task-reads" {
+		switch r.Method {
+		case http.MethodGet:
+			writeCodexJSON(w, http.StatusOK, h.svc.GetTaskReads())
+		case http.MethodPut:
+			var req TaskReadsUpdateRequest
+			if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+				writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+				return
+			}
+			snap, err := h.svc.UpdateTaskReads(req)
+			if err != nil {
+				writeCodexError(w, http.StatusInternalServerError, "task_reads_persist_failed", err.Error())
+				return
+			}
+			writeCodexJSON(w, http.StatusOK, snap)
+		default:
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		}
+		return
+	}
+
+	if path == "/gateway/codex/settings" {
+		h.handleSettings(w, r)
+		return
+	}
+
+	switch {
+	case path == "/gateway/codex/models":
+		h.handleModels(w, r)
+	case path == "/gateway/codex/catalog":
+		h.handleCatalog(w, r)
+	case path == "/gateway/codex/plugins" || strings.HasPrefix(path, "/gateway/codex/plugins/"):
+		h.handlePlugins(w, r)
+	case path == "/gateway/codex/automations" || strings.HasPrefix(path, "/gateway/codex/automations/"):
+		h.handleAutomations(w, r)
+	case path == "/gateway/codex/files/search":
+		h.handleFilesSearch(w, r)
+	case path == "/gateway/codex/threads":
+		h.handleThreadsRoot(w, r)
+	case strings.HasPrefix(path, "/gateway/codex/threads/"):
+		h.handleThreadSubroute(w, r)
+	case strings.HasPrefix(path, "/gateway/codex/approvals/"):
+		h.handleApprovalSubmit(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	models, err := h.svc.ListModels(r.Context())
+	if err != nil {
+		h.writeRPCFailure(w, err)
+		return
+	}
+	writeCodexJSON(w, http.StatusOK, map[string]any{
+		"models": models,
+	})
+}
+
+func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	cat, err := h.svc.GetCatalog(r.Context(), cwd)
+	if err != nil {
+		h.writeRPCFailure(w, err)
+		return
+	}
+	writeCodexJSON(w, http.StatusOK, cat)
+}
+
+func (h *Handler) handleFilesSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	query := r.URL.Query().Get("q")
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	res, err := h.svc.SearchWorkspaceFiles(r.Context(), cwd, query, limit)
+	if err != nil {
+		h.writeRPCFailure(w, err)
+		return
+	}
+	writeCodexJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) handleThreadsRoot(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		cursor := r.URL.Query().Get("cursor")
+		rawRefresh := strings.TrimSpace(r.URL.Query().Get("refresh"))
+		forceRefresh := rawRefresh == "1" || strings.EqualFold(rawRefresh, "true")
+		threads, nextCursor, err := h.svc.ListThreadsWithOptions(r.Context(), limit, cursor, forceRefresh)
+		if err != nil {
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{
+			"threads":    threads,
+			"nextCursor": nextCursor,
+		})
+
+	case http.MethodPost:
+		var req CreateThreadParams
+		if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
+		td, firstTurn, err := h.svc.StartThread(r.Context(), req, isGuestLANRequest(r))
+		if err != nil {
+			if errors.Is(err, ErrGuestSessionForbidden) {
+				writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), err.Error())
+				return
+			}
+			if strings.Contains(err.Error(), "danger-full-access") || strings.Contains(err.Error(), "approvalPolicy") {
+				writeCodexError(w, http.StatusBadRequest, "sandbox_policy_rejected", err.Error())
+				return
+			}
+			var partialErr *PartialThreadCreatedError
+			if errors.As(err, &partialErr) && partialErr != nil && partialErr.Thread != nil {
+				status := http.StatusBadGateway
+				code := "codex_rpc_error"
+				body := map[string]any{
+					"ok":       false,
+					"message":  err.Error(),
+					"threadId": partialErr.Thread.ID,
+					"thread":   partialErr.Thread,
+				}
+				if errors.Is(err, ErrTurnStartOutcomeUnknown) {
+					status = http.StatusGatewayTimeout
+					code = ErrTurnStartOutcomeUnknown.Error()
+					body["outcome"] = "unknown"
+				} else if errors.Is(err, ErrServiceUnavailable) || errors.Is(err, ErrConnClosed) {
+					status = http.StatusServiceUnavailable
+					code = "codex_daemon_unavailable"
+				}
+				body["error"] = code
+				writeCodexJSON(w, status, body)
+				return
+			}
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"thread": td,
+			"turn":   firstTurn,
+		})
+
+	default:
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+	}
+}
+
+func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/gateway/codex/threads/")
+	rest = strings.Trim(rest, "/")
+	if rest == "" {
+		http.NotFound(w, r)
+		return
+	}
+	parts := strings.SplitN(rest, "/", 2)
+	threadID := RawThreadID(parts[0])
+	action := ""
+	if len(parts) == 2 {
+		action = parts[1]
+	}
+
+	switch action {
+	case "":
+		if r.Method != http.MethodGet {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		if cursor := strings.TrimSpace(r.URL.Query().Get("approvalsCursor")); cursor != "" {
+			h.handleApprovalsPage(w, threadID, cursor)
+			return
+		}
+		if pageCursor := strings.TrimSpace(r.URL.Query().Get("cursor")); pageCursor != "" {
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			turns, nextCur, hasMore, err := h.svc.ReadThreadHistoryPage(r.Context(), threadID, pageCursor, limit)
+			if err != nil {
+				if strings.Contains(err.Error(), "invalid history cursor") {
+					writeCodexError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
+					return
+				}
+				h.writeRPCFailure(w, err)
+				return
+			}
+			td := ThreadDetail{
+				ID:                threadID,
+				CascadeID:         FormatCascadeID(threadID),
+				Turns:             turns,
+				HistoryTruncated:  hasMore,
+				NextHistoryCursor: nextCur,
+			}
+			h.svc.State().EnrichThreadListItem(&td)
+			writeHistoryJSON(w, map[string]any{
+				"thread":     &td,
+				"nextCursor": nextCur,
+				"hasMore":    hasMore,
+			})
+			return
+		}
+		td, err := h.svc.ReadThread(r.Context(), threadID)
+		if isAuthoritativeThreadNotFoundError(err) {
+			writeCodexError(w, http.StatusNotFound, "thread_not_found", "会话不存在")
+			return
+		}
+		if err != nil {
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeHistoryJSON(w, map[string]any{
+			"thread": td,
+		})
+
+	case "archive":
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		if err := h.svc.ArchiveThread(r.Context(), threadID); err != nil {
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"ok": true})
+
+	case "rename":
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+			writeCodexError(w, http.StatusBadRequest, "invalid_name", "名称不能为空")
+			return
+		}
+		if err := h.svc.RenameThread(r.Context(), threadID, req.Name); err != nil {
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"ok": true, "name": strings.TrimSpace(req.Name)})
+
+	case "turns":
+		if r.Method == http.MethodGet {
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+			turns, nextCur, hasMore, err := h.svc.ReadThreadHistoryPage(r.Context(), threadID, cursor, limit)
+			if err != nil {
+				if strings.Contains(err.Error(), "invalid history cursor") {
+					writeCodexError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
+					return
+				}
+				h.writeRPCFailure(w, err)
+				return
+			}
+			writeHistoryJSON(w, map[string]any{
+				"threadId":   threadID,
+				"turns":      turns,
+				"nextCursor": nextCur,
+				"hasMore":    hasMore,
+			})
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		var req StartTurnParams
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
+		req.ThreadID = threadID
+		turn, err := h.svc.StartTurn(r.Context(), req, isGuestLANRequest(r))
+		if err != nil {
+			if errors.Is(err, ErrGuestSessionForbidden) {
+				writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), err.Error())
+				return
+			}
+			if strings.Contains(err.Error(), "danger-full-access") {
+				writeCodexError(w, http.StatusBadRequest, "sandbox_policy_rejected", err.Error())
+				return
+			}
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{
+			"ok":   true,
+			"turn": turn,
+		})
+
+	case "steer":
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		var req struct {
+			ExpectedTurnID      string          `json:"expectedTurnId"`
+			Prompt              string          `json:"prompt"`
+			Input               []TurnInputItem `json:"input"`
+			ClientUserMessageID string          `json:"clientUserMessageId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		if err := h.svc.SteerTurn(r.Context(), threadID, req.ExpectedTurnID, req.Prompt, req.Input, req.ClientUserMessageID); err != nil {
+			if errors.Is(err, ErrTurnAlreadyCompleted) {
+				writeCodexJSON(w, http.StatusConflict, map[string]any{
+					"error": ErrTurnAlreadyCompleted.Error(),
+				})
+				return
+			}
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"ok": true, "threadId": threadID, "turnId": strings.TrimSpace(req.ExpectedTurnID)})
+
+	case "interrupt":
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		var req struct {
+			TurnID string `json:"turnId"`
+		}
+		if r.Body != nil {
+			rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, 16*1024+1))
+			if readErr != nil || len(rawBody) > 16*1024 {
+				writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体过大或无法读取")
+				return
+			}
+			if len(strings.TrimSpace(string(rawBody))) > 0 {
+				if err := json.Unmarshal(rawBody, &req); err != nil {
+					writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+					return
+				}
+			}
+		}
+		if err := h.svc.InterruptTurn(r.Context(), threadID, req.TurnID); err != nil {
+			switch {
+			case errors.Is(err, ErrTurnIDRequired):
+				writeCodexError(w, http.StatusBadRequest, ErrTurnIDRequired.Error(), "必须指定要中断的明确 turnId")
+			case errors.Is(err, ErrTurnIDMismatch), errors.Is(err, ErrTurnAlreadyCompleted):
+				writeCodexError(w, http.StatusConflict, ErrTurnIDMismatch.Error(), "目标轮次已结束或已切换，未中断新轮次")
+			default:
+				h.writeRPCFailure(w, err)
+			}
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"ok": true, "turnId": strings.TrimSpace(req.TurnID)})
+
+	case "compact":
+		if r.Method != http.MethodPost {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		if isGuestLANRequest(r) {
+			writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), "局域网免配对访客无权压缩会话上下文")
+			return
+		}
+		if err := h.svc.CompactThread(r.Context(), threadID); err != nil {
+			h.writeRPCFailure(w, err)
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"ok": true})
+
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func approvalCursor(key string) string {
+	return "after:" + base64.RawURLEncoding.EncodeToString([]byte(key))
+}
+
+func (h *Handler) handleApprovalsPage(w http.ResponseWriter, threadID, cursor string) {
+	var after string
+	if cursor != "start" {
+		b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(cursor, "after:"))
+		if err != nil || len(b) == 0 || !strings.HasPrefix(cursor, "after:") {
+			writeCodexError(w, http.StatusBadRequest, "invalid_cursor", "无效审批游标")
+			return
+		}
+		after = string(b)
+	}
+	pending, _, seq := h.svc.State().approvalSnapshot(threadID)
+	sort.Slice(pending, func(i, j int) bool { return pending[i].ApprovalKey < pending[j].ApprovalKey })
+	start := sort.Search(len(pending), func(i int) bool { return pending[i].ApprovalKey > after })
+	page, next := boundedApprovals(pending[start:], 512<<10)
+	if len(page) == 0 && next != "" {
+		writeCodexError(w, http.StatusRequestEntityTooLarge, "approval_metadata_too_large", "审批索引超出限制")
+		return
+	}
+	writeCodexJSON(w, http.StatusOK, map[string]any{"thread": ThreadDetail{ID: threadID, Seq: seq, PendingApprovals: page, NextApprovalsCursor: next, HasPendingApproval: len(page) > 0}})
+}
+
+func (h *Handler) handleApprovalSubmit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	approvalKey := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/gateway/codex/approvals/"))
+	if approvalKey == "" {
+		writeCodexError(w, http.StatusBadRequest, "missing_approval_key", "approvalKey is required")
+		return
+	}
+	if r.Method == http.MethodGet {
+		q := r.URL.Query()
+		rev, _ := strconv.ParseUint(q.Get("approvalRev"), 10, 64)
+		epoch, _ := strconv.ParseUint(q.Get("connEpoch"), 10, 64)
+		p, err := h.svc.State().ApprovalPreview(approvalKey, ApprovalSubmitExpectation{
+			ApprovalRev: rev, ConnEpoch: epoch, RequestID: q.Get("requestId"), ContentHash: q.Get("contentHash"),
+		})
+		if err != nil {
+			writeCodexError(w, http.StatusConflict, ErrApprovalStale.Error(), "该审批已变更或已过期，请刷新后重新确认")
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, map[string]any{"approval": p})
+		return
+	}
+	var req struct {
+		ContentHash  string          `json:"contentHash"`
+		PreviewToken string          `json:"previewToken"`
+		Decision     string          `json:"decision"`
+		Answers      json.RawMessage `json:"answers"`
+		ApprovalRev  uint64          `json:"approvalRev"`
+		ConnEpoch    uint64          `json:"connEpoch"`
+		RequestID    string          `json:"requestId"`
+	}
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, (256<<10)+1))
+	if readErr != nil || len(body) > 256<<10 || json.Unmarshal(body, &req) != nil {
+		writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+		return
+	}
+
+	res, err := h.svc.SubmitApprovalWithExpectation(
+		approvalKey,
+		req.Decision,
+		req.Answers,
+		isGuestLANRequest(r),
+		ApprovalSubmitExpectation{
+			ApprovalRev: req.ApprovalRev,
+			ConnEpoch:   req.ConnEpoch,
+			RequestID:   strings.TrimSpace(req.RequestID),
+			ContentHash: req.ContentHash, PreviewToken: req.PreviewToken, RequirePreview: true,
+		},
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrGuestSessionForbidden):
+			writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), "局域网免配对访客禁止提交会话级放行或高危提权审批")
+		case errors.Is(err, ErrInvalidApprovalDecision):
+			writeCodexError(w, http.StatusBadRequest, ErrInvalidApprovalDecision.Error(), "无效的审批决定")
+		case errors.Is(err, ErrApprovalNotFound):
+			writeCodexError(w, http.StatusNotFound, ErrApprovalNotFound.Error(), "该审批不存在或已过期")
+		case errors.Is(err, ErrApprovalStale):
+			writeCodexError(w, http.StatusConflict, ErrApprovalStale.Error(), "该审批已变更或已过期，请刷新后重新确认")
+		case errors.Is(err, ErrApprovalConflict):
+			writeCodexError(w, http.StatusConflict, ErrApprovalConflict.Error(), "审批正在提交中")
+		default:
+			h.writeRPCFailure(w, err)
+		}
+		return
+	}
+
+	writeCodexJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"approvalKey":      approvalKey,
+		"status":           res.Status,
+		"alreadySubmitted": res.AlreadySubmitted,
+		"alreadyResolved":  res.AlreadyResolved,
+	})
+}
+
+func (h *Handler) writeRPCFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrTurnStartOutcomeUnknown) || errors.Is(err, ErrSteerOutcomeUnknown) {
+		code := ErrTurnStartOutcomeUnknown.Error()
+		if errors.Is(err, ErrSteerOutcomeUnknown) {
+			code = ErrSteerOutcomeUnknown.Error()
+		}
+		writeCodexJSON(w, http.StatusGatewayTimeout, map[string]any{
+			"ok":      false,
+			"error":   code,
+			"outcome": "unknown",
+			"message": err.Error(),
+		})
+		return
+	}
+	if errors.Is(err, ErrServiceUnavailable) || errors.Is(err, ErrConnClosed) {
+		writeCodexError(w, http.StatusServiceUnavailable, "codex_daemon_unavailable", "尚未连接至共享 Codex App-Server 守护进程")
+		return
+	}
+	writeCodexError(w, http.StatusBadGateway, "codex_rpc_error", err.Error())
+}
+
+// HandleWS upgrades GET `/gateway/codex/ws` (must NOT be wrapped in Gzip) and streams
+// micro-batched 40ms `delta` frames alongside zero-delay lifecycle & approval events.
+func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.svc == nil {
+		http.Error(w, "codex service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	// Sanitize duplicate compression extensions that can trip gorilla/websocket over proxies.
+	if exts := r.Header.Values("Sec-WebSocket-Extensions"); len(exts) > 1 {
+		r.Header.Set("Sec-WebSocket-Extensions", strings.Join(exts, ", "))
+	}
+
+	conn, err := codexWSUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		slog.Warn("[CodexWS] upgrade failed", "engine", EngineName, "err", err)
+		return
+	}
+	_ = conn.SetCompressionLevel(flate.BestSpeed)
+	defer conn.Close()
+
+	sub, unsub := h.svc.State().Subscribe()
+	defer unsub()
+
+	var writeMu sync.Mutex
+	writeEvent := func(ev WSEvent) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(codexWSWriteTimeout))
+		if ev.Status != nil || ev.PendingApprovals != nil {
+			ev = SanitizeWSEventForBudget(ev)
+		}
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if len(raw) > maxSubscriberQueueBytes {
+			ev = buildBoundedResyncEvent(ev.Seq, ev, nil, h.svc.State().PendingApprovals(""))
+			raw, err = json.Marshal(ev)
+			if err != nil {
+				return err
+			}
+			if len(raw) > maxSubscriberQueueBytes {
+				return ErrOversizedRPCMessage
+			}
+		}
+		return conn.WriteMessage(websocket.TextMessage, raw)
+	}
+
+	flushQueue := func() error {
+		batch := sub.Drain()
+		for _, ev := range batch {
+			if ev.Type == "resync_required" && ev.Status == nil {
+				snap := h.svc.Status(nil)
+				ev.Status = &snap
+			}
+			if err := writeEvent(ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	closed := make(chan struct{})
+	conn.SetReadLimit(64 * 1024)
+	_ = conn.SetReadDeadline(time.Now().Add(codexWSReadTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(codexWSReadTimeout))
+	})
+	go func() {
+		defer close(closed)
+		for {
+			if _, _, rErr := conn.ReadMessage(); rErr != nil {
+				return
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(codexWSReadTimeout))
+		}
+	}()
+
+	// Initial hello frame with current engine status & pending approvals snapshot.
+	st := h.svc.Status(nil)
+	pending, epoch, seq := h.svc.State().approvalSnapshot("")
+	if err := writeEvent(WSEvent{
+		Type:             "hello",
+		ConnEpoch:        epoch,
+		Seq:              seq,
+		TS:               time.Now().UnixMilli(),
+		Status:           &st,
+		PendingApprovals: pending,
+	}); err != nil {
+		return
+	}
+
+	// A process listing can take seconds. Keep it off the first-frame and
+	// delivery paths, and announce a change through the ordered event queue.
+	if st.Enabled && h.svc.takeoverRefreshing.CompareAndSwap(false, true) {
+		go func() {
+			defer h.svc.takeoverRefreshing.Store(false)
+			if fresh := h.svc.Status(r.Context()); fresh.TakeoverState != st.TakeoverState && r.Context().Err() == nil {
+				h.svc.broadcastStatusChanged()
+			}
+		}()
+	}
+
+	deltaTimer := time.NewTimer(wsDeltaFlushInterval)
+	if !deltaTimer.Stop() {
+		select {
+		case <-deltaTimer.C:
+		default:
+		}
+	}
+	deltaTimerActive := false
+
+	pingTicker := time.NewTicker(codexWSPingInterval)
+	defer pingTicker.Stop()
+
+	for {
+		select {
+		case <-closed:
+			return
+
+		case <-sub.wakeDeltaCh:
+			if !deltaTimerActive {
+				deltaTimer.Reset(wsDeltaFlushInterval)
+				deltaTimerActive = true
+			}
+
+		case <-deltaTimer.C:
+			deltaTimerActive = false
+			if err := flushQueue(); err != nil {
+				return
+			}
+
+		case <-sub.wakeImmediateCh:
+			if deltaTimerActive {
+				if !deltaTimer.Stop() {
+					select {
+					case <-deltaTimer.C:
+					default:
+					}
+				}
+				deltaTimerActive = false
+			}
+			if err := flushQueue(); err != nil {
+				return
+			}
+
+		case <-pingTicker.C:
+			writeMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(codexWSWriteTimeout))
+			pErr := conn.WriteMessage(websocket.PingMessage, nil)
+			writeMu.Unlock()
+			if pErr != nil {
+				return
+			}
+		}
+	}
+}

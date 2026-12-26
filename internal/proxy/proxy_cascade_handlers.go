@@ -5,15 +5,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"antigravity-mobile/internal/cockpit"
@@ -123,11 +129,830 @@ func (p *Proxy) setCascadeDedup(key string, cascadeID string) {
 }
 
 const (
-	headerSupersedesClientMsgID = "X-Supersedes-Client-Message-Id"
-	headerSupersedesMsgID       = "X-Supersedes-Message-Id"
-	supersededClientMsgTTL      = 2 * time.Minute
-	clientMsgDedupTTL           = 180 * time.Second
+	// HeaderMgySendStatus explicitly reports how SendUserCascadeMessage was handled so clients
+	// and Hub forwarders never mistake a superseded or hash-deduped 200 {} for a newly confirmed send.
+	HeaderMgySendStatus = "X-Mgy-Send-Status"
+
+	SendStatusAccepted         = "accepted"
+	SendStatusReplayedAccepted = "replayed_accepted"
+	SendStatusSuperseded       = "superseded"
+	SendStatusDedupSkipped     = "dedup_skipped"
+	SendStatusNotForwarded     = "not_forwarded"
+	SendStatusUnknown          = "unknown"
+
+	SendLedgerStateInFlight     = "in_flight"
+	SendLedgerStateDelivered    = "delivered"
+	SendLedgerStateNotForwarded = "not_forwarded"
+	SendLedgerStateUnknown      = "unknown"
+
+	ErrCodeDeliveryOutcomeUnknown = "delivery_outcome_unknown"
+
+	headerSupersedesClientMsgID  = "X-Supersedes-Client-Message-Id"
+	headerSupersedesMsgID        = "X-Supersedes-Message-Id"
+	headerMgyTargetNode          = "X-Mgy-Target-Node"
+	supersededClientMsgTTL       = 2 * time.Minute
+	clientMsgDedupTTL            = 180 * time.Second
+	sendMsgIdempotencyTTL        = 10 * time.Minute
+	sendMsgIdempotencyMaxEntries = 1024
 )
+
+type sendMsgIdempotencyEntry struct {
+	createdAt   time.Time
+	updatedAt   time.Time
+	state       string
+	inFlight    bool
+	receiptOnly bool
+	done        chan struct{}
+	succeeded   bool
+	statusCode  int
+	respHeader  http.Header
+	respBody    []byte
+}
+
+func (e *sendMsgIdempotencyEntry) isFresh(now time.Time) bool {
+	if e == nil {
+		return false
+	}
+	if e.inFlight {
+		return true
+	}
+	ts := e.updatedAt
+	if ts.IsZero() {
+		ts = e.createdAt
+	}
+	return now.Sub(ts) < sendMsgIdempotencyTTL
+}
+
+// blocksRedelivery reports whether an idempotency ledger entry must intercept subsequent
+// send attempts without forwarding a second request to upstream.
+// F07: Only provably unexecuted ("not_forwarded") or expired entries allow same-ID re-dispatch;
+// post-dispatch unknown outcomes ALWAYS block redelivery regardless of response Content-Type.
+func (e *sendMsgIdempotencyEntry) blocksRedelivery(now time.Time) bool {
+	if !e.isFresh(now) {
+		return false
+	}
+	return e.inFlight || e.state == SendLedgerStateDelivered || e.state == SendLedgerStateUnknown
+}
+
+// extractUnifiedClientMessageID resolves X-Client-Message-Id, X-Mgy-Client-Msg-Id, Idempotency-Key,
+// and optional JSON body clientMessageId into a single canonical ID, returning conflict=true when
+// two or more sources carry distinct non-empty values.
+func extractUnifiedClientMessageID(r *http.Request, bodyClientMsgID string) (string, bool) {
+	candidates := []string{
+		strings.TrimSpace(r.Header.Get("X-Client-Message-Id")),
+		strings.TrimSpace(r.Header.Get("X-Mgy-Client-Msg-Id")),
+		strings.TrimSpace(r.Header.Get("Idempotency-Key")),
+		strings.TrimSpace(bodyClientMsgID),
+	}
+	var resolved string
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if resolved == "" {
+			resolved = c
+		} else if c != resolved {
+			return "", true
+		}
+	}
+	return resolved, false
+}
+
+func isSendProtoResponse(header http.Header) bool {
+	ct, _, _ := strings.Cut(header.Get("Content-Type"), ";")
+	return strings.EqualFold(strings.TrimSpace(ct), "application/proto")
+}
+
+// ClassifySendUpstream2xxBody inspects an HTTP 2xx SendUserCascadeMessage upstream response.
+// Explicit business errors (ok:false, non-empty error, non-zero code, status>=300) ALWAYS take priority
+// over confirmation fields. Unverified bare `{}` JSON without Connect-RPC protocol framing when draft
+// provenance headers are present is treated as ambiguous. A business error alone
+// does not prove that a dispatched message can be safely sent again.
+func ClassifySendUpstream2xxBody(respBody []byte, respHeader http.Header, hadConnectProtocolHeader bool, hasDraftProvenance bool) (accepted bool, definiteBusinessErr bool) {
+	ct, _, _ := strings.Cut(strings.ToLower(respHeader.Get("Content-Type")), ";")
+	ct = strings.TrimSpace(ct)
+	if status := strings.TrimSpace(respHeader.Get("Grpc-Status")); status != "" && status != "0" {
+		return false, true
+	}
+	if ct == "application/proto" {
+		return protoFields(respBody, func(uint64, []byte) bool { return true }), false
+	}
+	if ct != "" && ct != "application/json" && !strings.HasSuffix(ct, "+json") && !strings.HasPrefix(ct, "text/plain") {
+		return false, false
+	}
+	trimmed := bytes.TrimSpace(respBody)
+	if len(trimmed) == 0 {
+		return hadConnectProtocolHeader || !hasDraftProvenance, false
+	}
+	if trimmed[0] != '{' {
+		return false, false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
+		return false, false
+	}
+	legacyEmpty := len(obj) == 0 && (hadConnectProtocolHeader || !hasDraftProvenance)
+	accepted = legacyEmpty
+	for _, part := range []any{obj, obj["result"], obj["end"]} {
+		m, ok := part.(map[string]any)
+		if !ok {
+			continue
+		}
+		if wsJSONMapHasError(m) {
+			return false, true
+		}
+		if m["ok"] == true || m["accepted"] == true || m["success"] == true {
+			accepted = true
+		}
+		for _, k := range []string{"messageId", "stepId", "trajectoryId", "queuedMessageId", "turnId"} {
+			if id, ok := m[k].(string); ok && strings.TrimSpace(id) != "" {
+				accepted = true
+			}
+		}
+	}
+	return accepted, false
+}
+
+type sendTransportOutcomeCtxKey struct{}
+
+type sendUpstreamTransportOutcome struct {
+	gotConn              atomic.Bool
+	dispatchedToUpstream atomic.Bool
+	wroteToWire          atomic.Bool
+	bodyRead             atomic.Bool
+	upstreamReadBytes    atomic.Int64
+	gotHTTPResponse      atomic.Bool
+	abortedMidStream     atomic.Bool
+	httpStatus           atomic.Int32
+
+	mu           sync.Mutex
+	connectErr   error
+	transportErr error
+}
+
+func sendTransportOutcomeFromReq(req *http.Request) *sendUpstreamTransportOutcome {
+	if req == nil {
+		return nil
+	}
+	out, _ := req.Context().Value(sendTransportOutcomeCtxKey{}).(*sendUpstreamTransportOutcome)
+	return out
+}
+
+func (o *sendUpstreamTransportOutcome) setConnectErr(err error) {
+	if o == nil || err == nil {
+		return
+	}
+	o.mu.Lock()
+	if o.connectErr == nil {
+		o.connectErr = err
+	}
+	o.mu.Unlock()
+}
+
+func (o *sendUpstreamTransportOutcome) setTransportErr(err error) {
+	if o == nil || err == nil {
+		return
+	}
+	o.mu.Lock()
+	o.transportErr = err
+	o.mu.Unlock()
+}
+
+func (o *sendUpstreamTransportOutcome) getTransportErr() error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.transportErr
+}
+
+func isProvablePreConnectError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && strings.EqualFold(strings.TrimSpace(opErr.Op), "dial") {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.EADDRNOTAVAIL)
+}
+
+func (o *sendUpstreamTransportOutcome) isProvablePreConnectFailure() bool {
+	if o == nil {
+		return false
+	}
+	if o.wroteToWire.Load() || o.bodyRead.Load() || o.upstreamReadBytes.Load() > 0 || o.gotHTTPResponse.Load() || o.abortedMidStream.Load() {
+		return false
+	}
+	o.mu.Lock()
+	tErr := o.transportErr
+	cErr := o.connectErr
+	o.mu.Unlock()
+	if !o.gotConn.Load() && cErr != nil {
+		return true
+	}
+	return isProvablePreConnectError(tErr)
+}
+
+// isProvableUnacceptedUpstreamHTTPStatus reports whether an upstream HTTP error status
+// proves that upstream rejected the request at protocol/auth/validation pre-check without
+// executing side effects. 408 Request Timeout and all 5xx codes are excluded because
+// upstream may have already accepted and executed the request before returning them.
+func isProvableUnacceptedUpstreamHTTPStatus(code int) bool {
+	switch code {
+	case http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusNotAcceptable,
+		http.StatusGone,
+		http.StatusLengthRequired,
+		http.StatusPreconditionFailed,
+		http.StatusRequestEntityTooLarge,
+		http.StatusRequestURITooLong,
+		http.StatusUnsupportedMediaType,
+		http.StatusUnprocessableEntity,
+		http.StatusUpgradeRequired,
+		http.StatusPreconditionRequired,
+		http.StatusTooManyRequests,
+		http.StatusRequestHeaderFieldsTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
+type sendBodyReadTracker struct {
+	r       *bytes.Reader
+	hasBody bool
+	outcome *sendUpstreamTransportOutcome
+}
+
+func (t *sendBodyReadTracker) Read(p []byte) (int, error) {
+	if t.hasBody && t.outcome != nil {
+		t.outcome.bodyRead.Store(true)
+	}
+	n, err := t.r.Read(p)
+	if n > 0 && t.outcome != nil {
+		t.outcome.upstreamReadBytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (t *sendBodyReadTracker) Close() error {
+	return nil
+}
+
+type sendRespBodyErrorTracker struct {
+	rc      io.ReadCloser
+	outcome *sendUpstreamTransportOutcome
+}
+
+func (t *sendRespBodyErrorTracker) Read(p []byte) (int, error) {
+	n, err := t.rc.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && t.outcome != nil {
+		t.outcome.abortedMidStream.Store(true)
+		t.outcome.setTransportErr(err)
+	}
+	return n, err
+}
+
+func (t *sendRespBodyErrorTracker) Close() error {
+	return t.rc.Close()
+}
+
+func (p *Proxy) sendTargetNodeScope(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if hdr := strings.TrimSpace(r.Header.Get(headerMgyTargetNode)); hdr != "" {
+		return hdr
+	}
+	if r.URL != nil {
+		return strings.TrimSpace(firstNonEmpty(r.URL.Query().Get("node"), r.URL.Query().Get("targetNode"), r.URL.Query().Get("mgy_node")))
+	}
+	return ""
+}
+
+func (p *Proxy) sendUpstreamTargetFor(scheme string, port int, token string) string {
+	if port <= 0 {
+		return "disconnected"
+	}
+	normScheme := "https"
+	if strings.EqualFold(strings.TrimSpace(scheme), "http") {
+		normScheme = "http"
+	}
+	return fmt.Sprintf("%s:%d:%s", normScheme, port, tokenIdentityDigest(token))
+}
+
+func (p *Proxy) activeAndLastSendUpstreamTargets() (activeTarget string, lastTarget string) {
+	if p == nil {
+		return "disconnected", ""
+	}
+	p.mu.RLock()
+	aPort, aScheme, aTok := p.activePort, p.activeScheme, p.activeToken
+	lPort, lScheme, lTok := p.lastConnectedPort, p.lastConnectedScheme, p.lastConnectedToken
+	p.mu.RUnlock()
+	if aPort > 0 {
+		activeTarget = p.sendUpstreamTargetFor(aScheme, aPort, aTok)
+	} else {
+		activeTarget = "disconnected"
+	}
+	if lPort > 0 {
+		lastTarget = p.sendUpstreamTargetFor(lScheme, lPort, lTok)
+	}
+	return activeTarget, lastTarget
+}
+
+func sendMsgIdempotencyScopedKey(nodeScope, upstreamTarget, cascadeID, clientMsgID string) string {
+	nodeScope = strings.TrimSpace(nodeScope)
+	upstreamTarget = strings.TrimSpace(upstreamTarget)
+	if upstreamTarget == "" {
+		upstreamTarget = "disconnected"
+	}
+	cascadeID = strings.TrimSpace(cascadeID)
+	clientMsgID = strings.TrimSpace(clientMsgID)
+	if cascadeID == "" || clientMsgID == "" || len(clientMsgID) > 256 || len(nodeScope) > 256 {
+		return ""
+	}
+	return nodeScope + "\x00" + upstreamTarget + "\x00" + cascadeID + "\x00" + clientMsgID
+}
+
+func (p *Proxy) pruneAndBoundSendIdempotencyLocked(now time.Time) {
+	if len(p.sendIdempotency) >= 128 {
+		for k, v := range p.sendIdempotency {
+			if v == nil || !v.isFresh(now) {
+				delete(p.sendIdempotency, k)
+			}
+		}
+	}
+	for len(p.sendIdempotency) >= sendMsgIdempotencyMaxEntries {
+		var oldestNotFwdKey string
+		var oldestNotFwdTime time.Time
+		var oldestNonFlightKey string
+		var oldestNonFlightTime time.Time
+		var oldestAnyKey string
+		var oldestAnyTime time.Time
+		for k, v := range p.sendIdempotency {
+			if v == nil {
+				oldestNotFwdKey = k
+				break
+			}
+			ts := v.updatedAt
+			if ts.IsZero() {
+				ts = v.createdAt
+			}
+			if oldestAnyKey == "" || ts.Before(oldestAnyTime) {
+				oldestAnyKey = k
+				oldestAnyTime = ts
+			}
+			if v.inFlight {
+				continue
+			}
+			if v.state == SendLedgerStateNotForwarded && (oldestNotFwdKey == "" || ts.Before(oldestNotFwdTime)) {
+				oldestNotFwdKey = k
+				oldestNotFwdTime = ts
+			}
+			if oldestNonFlightKey == "" || ts.Before(oldestNonFlightTime) {
+				oldestNonFlightKey = k
+				oldestNonFlightTime = ts
+			}
+		}
+		evictKey := firstNonEmpty(oldestNotFwdKey, oldestNonFlightKey, oldestAnyKey)
+		if evictKey == "" {
+			break
+		}
+		delete(p.sendIdempotency, evictKey)
+	}
+}
+
+func (p *Proxy) peekSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID string) *sendMsgIdempotencyEntry {
+	key := sendMsgIdempotencyScopedKey(nodeScope, upstreamTarget, cascadeID, clientMsgID)
+	if key == "" {
+		return nil
+	}
+	now := time.Now()
+	p.sendIdempotencyMu.Lock()
+	defer p.sendIdempotencyMu.Unlock()
+	if p.sendIdempotency == nil {
+		return nil
+	}
+	e, ok := p.sendIdempotency[key]
+	if !ok || e == nil {
+		return nil
+	}
+	if !e.isFresh(now) {
+		delete(p.sendIdempotency, key)
+		return nil
+	}
+	if e.blocksRedelivery(now) {
+		return e
+	}
+	return nil
+}
+
+func (p *Proxy) acquireOrJoinSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID string) (*sendMsgIdempotencyEntry, bool) {
+	key := sendMsgIdempotencyScopedKey(nodeScope, upstreamTarget, cascadeID, clientMsgID)
+	if key == "" {
+		return nil, false
+	}
+	discKey := sendMsgIdempotencyScopedKey(nodeScope, "disconnected", cascadeID, clientMsgID)
+	now := time.Now()
+	p.sendIdempotencyMu.Lock()
+	defer p.sendIdempotencyMu.Unlock()
+	if p.sendIdempotency == nil {
+		p.sendIdempotency = make(map[string]*sendMsgIdempotencyEntry)
+	}
+	if e, ok := p.sendIdempotency[key]; ok && e != nil {
+		if !e.isFresh(now) {
+			delete(p.sendIdempotency, key)
+		} else if e.blocksRedelivery(now) {
+			return e, false
+		} else {
+			// Provably not_forwarded entry: replace with a fresh in_flight attempt on retry.
+			delete(p.sendIdempotency, key)
+		}
+	}
+	if discKey != "" && discKey != key {
+		if de, ok := p.sendIdempotency[discKey]; ok && de != nil && de.state == SendLedgerStateNotForwarded {
+			delete(p.sendIdempotency, discKey)
+		}
+	}
+	p.pruneAndBoundSendIdempotencyLocked(now)
+	e := &sendMsgIdempotencyEntry{
+		createdAt: now,
+		updatedAt: now,
+		state:     SendLedgerStateInFlight,
+		inFlight:  true,
+		done:      make(chan struct{}),
+	}
+	p.sendIdempotency[key] = e
+	return e, true
+}
+
+func (p *Proxy) recordSendNotForwarded(nodeScope, upstreamTarget, cascadeID, clientMsgID string, statusCode int, hdr http.Header, body []byte) {
+	key := sendMsgIdempotencyScopedKey(nodeScope, upstreamTarget, cascadeID, clientMsgID)
+	if key == "" {
+		return
+	}
+	now := time.Now()
+	p.sendIdempotencyMu.Lock()
+	defer p.sendIdempotencyMu.Unlock()
+	if p.sendIdempotency == nil {
+		p.sendIdempotency = make(map[string]*sendMsgIdempotencyEntry)
+	}
+	if existing, ok := p.sendIdempotency[key]; ok && existing != nil && existing.blocksRedelivery(now) {
+		return
+	}
+	p.pruneAndBoundSendIdempotencyLocked(now)
+	done := make(chan struct{})
+	close(done)
+	var clonedHdr http.Header
+	if hdr != nil {
+		clonedHdr = hdr.Clone()
+	} else {
+		clonedHdr = make(http.Header)
+	}
+	clonedHdr.Set(HeaderMgySendStatus, SendStatusNotForwarded)
+	p.sendIdempotency[key] = &sendMsgIdempotencyEntry{
+		createdAt:  now,
+		updatedAt:  now,
+		state:      SendLedgerStateNotForwarded,
+		inFlight:   false,
+		done:       done,
+		succeeded:  false,
+		statusCode: statusCode,
+		respHeader: clonedHdr,
+		respBody:   append([]byte(nil), body...),
+	}
+}
+
+func (p *Proxy) releaseSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID string, entry *sendMsgIdempotencyEntry, statusCode int, hdr http.Header, body []byte) {
+	p.finalizeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID, entry, SendLedgerStateUnknown, true, statusCode, hdr, body)
+}
+
+func (p *Proxy) completeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID string, entry *sendMsgIdempotencyEntry, finalState string, statusCode int, hdr http.Header, body []byte) {
+	p.finalizeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID, entry, finalState, false, statusCode, hdr, body)
+}
+
+func (p *Proxy) finalizeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID string, entry *sendMsgIdempotencyEntry, finalState string, receiptOnly bool, statusCode int, hdr http.Header, body []byte) {
+	if entry == nil {
+		return
+	}
+	if finalState == "" {
+		finalState = SendLedgerStateUnknown
+	}
+	now := time.Now()
+	_ = sendMsgIdempotencyScopedKey(nodeScope, upstreamTarget, cascadeID, clientMsgID)
+	p.sendIdempotencyMu.Lock()
+	defer p.sendIdempotencyMu.Unlock()
+	if !entry.inFlight {
+		return
+	}
+	entry.inFlight = false
+	entry.receiptOnly = receiptOnly
+	entry.updatedAt = now
+	entry.state = finalState
+	entry.succeeded = finalState == SendLedgerStateDelivered
+	entry.statusCode = statusCode
+	if hdr != nil {
+		entry.respHeader = hdr.Clone()
+	} else {
+		entry.respHeader = make(http.Header)
+	}
+	switch finalState {
+	case SendLedgerStateDelivered:
+		entry.respHeader.Set(HeaderMgySendStatus, SendStatusAccepted)
+	case SendLedgerStateNotForwarded:
+		entry.respHeader.Set(HeaderMgySendStatus, SendStatusNotForwarded)
+	default:
+		entry.state = SendLedgerStateUnknown
+		entry.respHeader.Set(HeaderMgySendStatus, SendStatusUnknown)
+		if entry.respHeader.Get(HeaderMgyError) == "" {
+			entry.respHeader.Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+		}
+		if entry.statusCode <= 0 || (entry.statusCode >= 200 && entry.statusCode < 300) {
+			entry.statusCode = http.StatusBadGateway
+		}
+		if len(body) == 0 {
+			body = []byte(`{"code":"delivery_outcome_unknown","error":"upstream connection lost after dispatch; check /gateway/delivery-receipt","state":"unknown"}`)
+			if entry.respHeader.Get("Content-Type") == "" {
+				entry.respHeader.Set("Content-Type", "application/json; charset=utf-8")
+			}
+		}
+	}
+	entry.respBody = append([]byte(nil), body...)
+	close(entry.done)
+}
+
+func (p *Proxy) writeJoinedSendIdempotencyResponse(w http.ResponseWriter, r *http.Request, cascadeID, clientMsgID string, entry *sendMsgIdempotencyEntry) bool {
+	select {
+	case <-entry.done:
+	case <-r.Context().Done():
+		return false
+	}
+	p.sendIdempotencyMu.Lock()
+	state := entry.state
+	succeeded := entry.succeeded || state == SendLedgerStateDelivered
+	statusCode := entry.statusCode
+	var hdr http.Header
+	if entry.respHeader != nil {
+		hdr = entry.respHeader.Clone()
+	}
+	body := append([]byte(nil), entry.respBody...)
+	p.sendIdempotencyMu.Unlock()
+
+	for k, vv := range hdr {
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	if succeeded {
+		if !isSendProtoResponse(hdr) {
+			w.Header().Set("Content-Type", "application/json")
+			if isSpaceOnly(body) {
+				body = []byte("{}")
+			}
+		}
+		w.Header().Set(HeaderMgySendStatus, SendStatusReplayedAccepted)
+		if clientMsgID != "" {
+			w.Header().Set("X-Client-Message-Id", clientMsgID)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		if statusCode < 200 || statusCode >= 300 {
+			statusCode = http.StatusOK
+		}
+		w.WriteHeader(statusCode)
+		_, _ = w.Write(body)
+		slog.Info("[Proxy] Replayed idempotent SendUserCascadeMessage response",
+			"cascadeId", shortCascadeID(cascadeID), "clientMsgID", clientMsgID)
+		return true
+	}
+	if state == SendLedgerStateUnknown {
+		if len(body) == 0 {
+			body = []byte(`{"code":"delivery_outcome_unknown","error":"upstream connection lost after dispatch; check /gateway/delivery-receipt","state":"unknown"}`)
+		}
+		if statusCode <= 0 || (statusCode >= 200 && statusCode < 300) {
+			statusCode = http.StatusBadGateway
+		}
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		}
+		w.Header().Set(HeaderMgySendStatus, SendStatusUnknown)
+		if w.Header().Get(HeaderMgyError) == "" {
+			w.Header().Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+		}
+		if clientMsgID != "" {
+			w.Header().Set("X-Client-Message-Id", clientMsgID)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(statusCode)
+		_, _ = w.Write(body)
+		return false
+	}
+	w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+	if clientMsgID != "" {
+		w.Header().Set("X-Client-Message-Id", clientMsgID)
+	}
+	if statusCode <= 0 {
+		w.Header().Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+		w.WriteHeader(http.StatusBadGateway)
+		return false
+	}
+	annotateUpstreamErrorHeader(w.Header(), statusCode, body)
+	if len(body) > 0 {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	}
+	w.WriteHeader(statusCode)
+	if len(body) > 0 {
+		_, _ = w.Write(body)
+	}
+	return false
+}
+
+func (p *Proxy) lookupSendDeliveryReceipt(nodeScope, cascadeID, clientMsgID string) (known bool, state string) {
+	cascadeID = strings.TrimSpace(cascadeID)
+	clientMsgID = strings.TrimSpace(clientMsgID)
+	if cascadeID == "" || clientMsgID == "" {
+		return false, SendLedgerStateUnknown
+	}
+	activeTarget, lastTarget := p.activeAndLastSendUpstreamTargets()
+	var candidateTargets []string
+	if activeTarget != "disconnected" {
+		candidateTargets = []string{activeTarget, "disconnected"}
+	} else if lastTarget != "" && lastTarget != "disconnected" {
+		candidateTargets = []string{lastTarget, "disconnected"}
+	} else {
+		candidateTargets = []string{"disconnected"}
+	}
+
+	now := time.Now()
+	p.sendIdempotencyMu.Lock()
+	defer p.sendIdempotencyMu.Unlock()
+	if p.sendIdempotency == nil {
+		return false, SendLedgerStateUnknown
+	}
+	var best *sendMsgIdempotencyEntry
+	for _, tgt := range candidateTargets {
+		key := sendMsgIdempotencyScopedKey(nodeScope, tgt, cascadeID, clientMsgID)
+		if key == "" {
+			continue
+		}
+		e, ok := p.sendIdempotency[key]
+		if !ok || e == nil {
+			continue
+		}
+		if !e.isFresh(now) {
+			delete(p.sendIdempotency, key)
+			continue
+		}
+		if e.blocksRedelivery(now) {
+			return true, e.state
+		}
+		if best == nil || e.updatedAt.After(best.updatedAt) {
+			best = e
+		}
+	}
+	if best != nil {
+		return true, best.state
+	}
+	return false, SendLedgerStateUnknown
+}
+
+// HandleDeliveryReceipt serves GET /gateway/delivery-receipt?cascadeId=...&clientMsgId=...
+// It is strictly read-only against the in-memory bounded idempotency ledger and never issues upstream calls.
+func (p *Proxy) HandleDeliveryReceipt(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	cascadeID := strings.TrimSpace(firstNonEmpty(q.Get("cascadeId"), q.Get("cascade_id")))
+	clientMsgID := strings.TrimSpace(firstNonEmpty(q.Get("clientMsgId"), q.Get("client_msg_id"), q.Get("clientMessageId")))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if cascadeID == "" || clientMsgID == "" {
+		payload, _ := json.Marshal(map[string]any{
+			"known": false,
+			"state": SendLedgerStateUnknown,
+			"error": "cascadeId and clientMsgId are required",
+		})
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(payload)
+		return
+	}
+	nodeScope := p.sendTargetNodeScope(r)
+	known, state := p.lookupSendDeliveryReceipt(nodeScope, cascadeID, clientMsgID)
+	payload, _ := json.Marshal(map[string]any{
+		"known": known,
+		"state": state,
+	})
+	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+const maxSendBodySize = 50 * 1024 * 1024
+
+// Use the same bound for initial attempts and offline retries. In particular,
+// never interpret a truncated JSON document as proof that nothing was sent.
+func readSendBody(r *http.Request) ([]byte, func(), error) {
+	if r.ContentLength > maxSendBodySize {
+		return nil, nil, &http.MaxBytesError{Limit: maxSendBodySize}
+	}
+	if r.Body == nil {
+		return nil, func() {}, nil
+	}
+	limited := http.MaxBytesReader(nil, r.Body, maxSendBodySize)
+	if r.ContentLength > 256*1024 {
+		// Large uploads must not grow a pooled buffer.
+		body, err := io.ReadAll(limited)
+		return body, func() {}, err
+	}
+	return readBodyToPool(limited, 0)
+}
+
+// A nil dst skips decoding media and other large fields when only looking up
+// a receipt. Native protobuf SendUserCascadeMessage carries cascade_id in field 1.
+func decodeSendIdentity(body []byte, dst *map[string]any) (cascadeID, clientMsgID string, isJSON bool) {
+	if dst != nil {
+		if json.Unmarshal(body, dst) == nil {
+			cascadeID, _ = (*dst)["cascadeId"].(string)
+			clientMsgID, _ = (*dst)["clientMessageId"].(string)
+			return cascadeID, clientMsgID, true
+		}
+	} else {
+		var fields struct {
+			CascadeID       string `json:"cascadeId"`
+			ClientMessageID string `json:"clientMessageId"`
+		}
+		if json.Unmarshal(body, &fields) == nil {
+			return fields.CascadeID, fields.ClientMessageID, true
+		}
+	}
+	if !protoFields(body, func(field uint64, value []byte) bool {
+		if field == 1 {
+			cascadeID = string(value)
+		}
+		return true
+	}) {
+		return "", "", false
+	}
+	return cascadeID, "", false
+}
+
+func (p *Proxy) handleSendUserCascadeMessageUnavailable(w http.ResponseWriter, r *http.Request) {
+	nodeScope := p.sendTargetNodeScope(r)
+	body, cleanup, err := readSendBody(r)
+	if err != nil {
+		w.Header().Set(HeaderMgySendStatus, SendStatusUnknown)
+		p.writeUpstreamUnavailable(w)
+		return
+	}
+	defer cleanup()
+	cascadeID, bodyClientID, _ := decodeSendIdentity(body, nil)
+	cascadeID = strings.TrimSpace(cascadeID)
+	clientMsgID, idConflict := extractUnifiedClientMessageID(r, bodyClientID)
+	if idConflict {
+		w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+		http.Error(w, `{"error":"invalid_argument: conflicting client message IDs across headers/body"}`, http.StatusBadRequest)
+		return
+	}
+	if sendMsgIdempotencyScopedKey(nodeScope, "disconnected", cascadeID, clientMsgID) != "" {
+		_, lastTarget := p.activeAndLastSendUpstreamTargets()
+		if lastTarget != "" && lastTarget != "disconnected" {
+			if existing := p.peekSendIdempotency(nodeScope, lastTarget, cascadeID, clientMsgID); existing != nil {
+				_ = p.writeJoinedSendIdempotencyResponse(w, r, cascadeID, clientMsgID, existing)
+				return
+			}
+		}
+		if existing := p.peekSendIdempotency(nodeScope, "disconnected", cascadeID, clientMsgID); existing != nil {
+			_ = p.writeJoinedSendIdempotencyResponse(w, r, cascadeID, clientMsgID, existing)
+			return
+		}
+		p.recordSendNotForwarded(nodeScope, "disconnected", cascadeID, clientMsgID, http.StatusServiceUnavailable, nil, nil)
+		w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+	} else {
+		w.Header().Set(HeaderMgySendStatus, SendStatusUnknown)
+	}
+	if clientMsgID != "" {
+		w.Header().Set("X-Client-Message-Id", clientMsgID)
+	}
+	p.writeUpstreamUnavailable(w)
+}
 
 // sendUserCascadeUpstreamTimeout bounds upstream SendUserCascadeMessage forwarding after
 // detaching from transient client disconnects (e.g. large video/audio ingestion in language_server).
@@ -354,18 +1179,32 @@ func (p *Proxy) cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, super
 }
 
 func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Request, rp http.Handler, reqPath string, port int, token string) {
-	clientMsgID := strings.TrimSpace(r.Header.Get("X-Client-Message-Id"))
-	if clientMsgID == "" {
-		clientMsgID = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	sendStartedAt := time.Now()
+	hadConnectProtocolHeader := strings.TrimSpace(r.Header.Get("Connect-Protocol-Version")) != ""
+	clientMsgID, headerIDConflict := extractUnifiedClientMessageID(r, "")
+	if headerIDConflict {
+		w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+		http.Error(w, `{"error":"invalid_argument: conflicting client message IDs in request headers"}`, http.StatusBadRequest)
+		return
 	}
+	nodeScope := p.sendTargetNodeScope(r)
+	upstreamTarget := p.sendUpstreamTargetFor(p.ActiveUpstreamScheme(), port, token)
 	supersedesClientID := strings.TrimSpace(r.Header.Get(headerSupersedesClientMsgID))
 	supersedesMsgID := strings.TrimSpace(r.Header.Get(headerSupersedesMsgID))
+	preserveDraft := strings.TrimSpace(r.Header.Get("X-Mgy-Preserve-Draft")) == "1"
 	// Strip internal gateway-only headers before forwarding upstream.
 	r.Header.Del(headerSupersedesClientMsgID)
 	r.Header.Del(headerSupersedesMsgID)
+	r.Header.Del("X-Mgy-Preserve-Draft")
+	r.Header.Del("X-Mgy-Client-Msg-Id")
+	if clientMsgID != "" {
+		r.Header.Set("X-Client-Message-Id", clientMsgID)
+	}
 
 	if clientMsgID != "" && p.isClientMessageSuperseded(clientMsgID) {
 		slog.Info(fmt.Sprintf("[Proxy] Dropped superseded SendUserCascadeMessage via clientMsgID: %s", clientMsgID))
+		w.Header().Set(HeaderMgySendStatus, SendStatusSuperseded)
+		w.Header().Set("X-Client-Message-Id", clientMsgID)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "2")
 		w.WriteHeader(http.StatusOK)
@@ -384,83 +1223,95 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 		}()
 	}
 
-	if clientMsgID != "" {
-		dedupKey := "client_msg:" + clientMsgID
-		dup, recordedAt := p.checkAndRecordMessageDedupAt(dedupKey, clientMsgDedupTTL)
-		if dup {
-			upstreamSucceeded = true
-			slog.Info(fmt.Sprintf("[Proxy] Deduplicated repeat SendUserCascadeMessage via clientMsgID: %s", clientMsgID))
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Content-Length", "2")
-			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("{}"))
-			return
-		}
-		defer func() {
-			if !upstreamSucceeded {
-				p.releaseMessageDedup(dedupKey, recordedAt)
-			}
-		}()
-	}
-
-	// P6: fast-reject oversized requests using Content-Length before reading any bytes.
-	const maxBodySize = 50 * 1024 * 1024
-	if cl := r.ContentLength; cl > maxBodySize {
-		w.Header().Set(HeaderMgyError, ErrCodePayloadTooLarge)
-		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-
-	// Protect against OOM for extremely large requests by limiting to 50MB
-	// PERF: for large known payloads (>256KB), allocate directly instead of using the pool
-	// to avoid growing the pooled buffer past its retention threshold.
-	var bodyBytes []byte
-	var cleanup func()
-	var err error
-	if r.ContentLength > 256*1024 {
-		data, readErr := io.ReadAll(io.LimitReader(r.Body, maxBodySize+1))
-		if readErr != nil {
-			http.Error(w, "Failed to read request body", http.StatusBadRequest)
-			return
-		}
-		if int64(len(data)) > maxBodySize {
+	bodyBytes, cleanup, err := readSendBody(r)
+	if err != nil {
+		w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
 			w.Header().Set(HeaderMgyError, ErrCodePayloadTooLarge)
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		bodyBytes = data
-		cleanup = func() {} // no pool to return to
-	} else {
-		bodyBytes, cleanup, err = readBodyToPool(r.Body, maxBodySize)
-		if err != nil {
+		} else {
 			http.Error(w, "Failed to read request body", http.StatusBadRequest)
-			return
 		}
+		return
 	}
 	defer cleanup()
 
-	var rawMap map[string]interface{}
-	cascadeID := ""
-	draftScopeKey := strings.TrimSpace(r.Header.Get("X-Mgy-Draft-Scope"))
-	if draftScopeKey != "" {
-		r.Header.Del("X-Mgy-Draft-Scope")
+	var origDraftMatchPayload []byte
+	if len(bodyBytes) > 0 {
+		capLen := len(bodyBytes)
+		if capLen > maxBinaryCascadeIDScanBytes {
+			capLen = maxBinaryCascadeIDScanBytes
+		}
+		origDraftMatchPayload = append([]byte(nil), bodyBytes[:capLen]...)
 	}
-	if err := json.Unmarshal(bodyBytes, &rawMap); err == nil {
-		cascadeID, _ = rawMap["cascadeId"].(string)
+
+	var rawMap map[string]interface{}
+	cascadeID, bodyCID, isJSON := decodeSendIdentity(bodyBytes, &rawMap)
+	draftScopeKey := strings.TrimSpace(r.Header.Get(HeaderMgyDraftScope))
+	draftExclusiveScope := strings.TrimSpace(r.Header.Get(HeaderMgyDraftExclusiveScope)) == "1"
+	draftOriginWriter := strings.TrimSpace(r.Header.Get(HeaderMgyDraftOriginWriter))
+	var draftBaseRev uint64
+	hasDraftBaseRev := false
+	if rawBaseRev := strings.TrimSpace(r.Header.Get(HeaderMgyDraftBaseRev)); rawBaseRev != "" {
+		if parsedRev, pErr := strconv.ParseUint(rawBaseRev, 10, 64); pErr == nil {
+			draftBaseRev = parsedRev
+			hasDraftBaseRev = true
+		}
+	}
+	r.Header.Del(HeaderMgyDraftScope)
+	r.Header.Del(HeaderMgyDraftExclusiveScope)
+	r.Header.Del(HeaderMgyDraftBaseRev)
+	r.Header.Del(HeaderMgyDraftOriginWriter)
+	if isJSON {
+		if trimmedBodyCID := strings.TrimSpace(bodyCID); trimmedBodyCID != "" {
+			if clientMsgID != "" && clientMsgID != trimmedBodyCID {
+				w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+				http.Error(w, `{"error":"invalid_argument: clientMessageId in body conflicts with request header"}`, http.StatusBadRequest)
+				return
+			}
+			if clientMsgID == "" {
+				clientMsgID = trimmedBodyCID
+				r.Header.Set("X-Client-Message-Id", clientMsgID)
+				if p.isClientMessageSuperseded(clientMsgID) {
+					slog.Info(fmt.Sprintf("[Proxy] Dropped superseded SendUserCascadeMessage via body clientMessageId: %s", clientMsgID))
+					w.Header().Set(HeaderMgySendStatus, SendStatusSuperseded)
+					w.Header().Set("X-Client-Message-Id", clientMsgID)
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Content-Length", "2")
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte("{}"))
+					return
+				}
+			}
+		}
 		if dsk, ok := rawMap["draftScopeKey"].(string); ok {
-			draftScopeKey = strings.TrimSpace(dsk)
+			if trimmedDSK := strings.TrimSpace(dsk); trimmedDSK != "" {
+				draftScopeKey = trimmedDSK
+			}
 			delete(rawMap, "draftScopeKey")
 		}
 		if strings.TrimSpace(cascadeID) == "" {
+			w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
 			w.Header().Set(HeaderMgyError, ErrCodeInvalidCascadeID)
 			http.Error(w, `{"error":"invalid_argument: cascadeId is required"}`, http.StatusBadRequest)
 			return
+		}
+		if clientMsgID != "" {
+			if existing := p.peekSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID); existing != nil {
+				upstreamSucceeded = p.writeJoinedSendIdempotencyResponse(w, r, cascadeID, clientMsgID, existing)
+				return
+			}
 		}
 
 		// Uploaded file attachments: replace the "attachments" id list with a path block in the text.
 		attachmentsApplied, attErr := applyAttachmentsToMessage(rawMap)
 		if attErr != nil {
 			slog.Warn("[Proxy] SendUserCascadeMessage attachment resolution failed", "err", attErr)
+			if clientMsgID != "" {
+				p.recordSendNotForwarded(nodeScope, upstreamTarget, cascadeID, clientMsgID, http.StatusBadRequest, nil, nil)
+			}
+			w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
 			writeAttachmentError(w, http.StatusBadRequest, ErrCodeInvalidAttachments, attErr.Error())
 			return
 		}
@@ -470,6 +1321,10 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 		if imgErr := validateInlineMediaImages(rawMap); imgErr != nil {
 			cleanupStagedMediaPaths(rawMap)
 			slog.Warn("[Proxy] SendUserCascadeMessage rejected invalid inline image", "cascadeId", shortCascadeID(cascadeID), "err", imgErr)
+			if clientMsgID != "" {
+				p.recordSendNotForwarded(nodeScope, upstreamTarget, cascadeID, clientMsgID, http.StatusBadRequest, nil, nil)
+			}
+			w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
 			w.Header().Set(HeaderMgyError, ErrCodeInvalidImage)
 			writeJSONError(w, imgErr.Error(), http.StatusBadRequest)
 			return
@@ -489,6 +1344,10 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 		if slashErr != nil {
 			cleanupStagedMediaPaths(rawMap)
 			slog.Warn("[Proxy] SendUserCascadeMessage slash command rejected", "err", slashErr)
+			if clientMsgID != "" {
+				p.recordSendNotForwarded(nodeScope, upstreamTarget, cascadeID, clientMsgID, http.StatusBadRequest, nil, nil)
+			}
+			w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
 			w.Header().Set(HeaderMgyError, ErrCodeInvalidSlashCommand)
 			writeJSONError(w, slashErr.Error(), http.StatusBadRequest)
 			return
@@ -584,8 +1443,8 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 			dup, recordedAt := p.checkAndRecordMessageDedupAt(dedupKey, 15*time.Second)
 			if dup {
 				cleanupStagedMediaPaths(rawMap)
-				upstreamSucceeded = true
 				slog.Info(fmt.Sprintf("[Proxy] Deduplicated repeat SendUserCascadeMessage for cascade %s (textLen=%d, hashDedup)", shortCascadeID(cascadeID), contentLen))
+				w.Header().Set(HeaderMgySendStatus, SendStatusDedupSkipped)
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Content-Length", "2")
 				w.WriteHeader(http.StatusOK)
@@ -762,96 +1621,247 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 	if cascadeID == "" && len(bodyBytes) > 0 {
 		cascadeID = extractCascadeIDFromBinaryBody(bodyBytes)
 	}
+
+	if r.Context().Err() != nil {
+		cleanupStagedMediaPaths(rawMap)
+		if clientMsgID != "" && cascadeID != "" {
+			p.recordSendNotForwarded(nodeScope, upstreamTarget, cascadeID, clientMsgID, 499, nil, nil)
+		}
+		slog.Warn("[Proxy] SendUserCascadeMessage canceled before upstream dispatch",
+			"cascadeId", shortCascadeID(cascadeID), "err", r.Context().Err())
+		return
+	}
+
+	var idempEntry *sendMsgIdempotencyEntry
+	if clientMsgID != "" && cascadeID != "" {
+		entry, isOwner := p.acquireOrJoinSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID)
+		if entry != nil && !isOwner {
+			cleanupStagedMediaPaths(rawMap)
+			upstreamSucceeded = p.writeJoinedSendIdempotencyResponse(w, r, cascadeID, clientMsgID, entry)
+			return
+		}
+		idempEntry = entry
+		if idempEntry != nil {
+			defer func() {
+				p.completeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID, idempEntry, SendLedgerStateUnknown, http.StatusBadGateway, nil, nil)
+			}()
+		}
+	}
+
 	if verboseRPC {
 		slog.Info("[Proxy] SendUserCascadeMessage", "cascadeId", shortCascadeID(cascadeID), "payloadLen", len(bodyBytes))
 	} else {
 		slog.Info(fmt.Sprintf("[Proxy] 💬 发送消息 -> 会话 %s", shortCascadeID(cascadeID)))
 	}
 
-	if r.Context().Err() != nil {
-		cleanupStagedMediaPaths(rawMap)
-		slog.Warn("[Proxy] SendUserCascadeMessage canceled before upstream dispatch",
-			"cascadeId", shortCascadeID(cascadeID), "err", r.Context().Err())
-		return
-	}
-
 	// Once validated and ready to dispatch, detach upstream forwarding from transient client
 	// disconnects (e.g. older 15s client timeouts, screen lock, Wi-Fi/5G switch) while bounding
 	// execution with sendUserCascadeUpstreamTimeout so large video/media ingestion completes cleanly.
+	outcome := &sendUpstreamTransportOutcome{}
 	upstreamCtx, upstreamCancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendUserCascadeUpstreamTimeout)
 	defer upstreamCancel()
+	upstreamCtx = context.WithValue(upstreamCtx, sendTransportOutcomeCtxKey{}, outcome)
+	upstreamCtx = httptrace.WithClientTrace(upstreamCtx, &httptrace.ClientTrace{
+		GotConn:          func(httptrace.GotConnInfo) { outcome.gotConn.Store(true) },
+		ConnectDone:      func(_, _ string, err error) { outcome.setConnectErr(err) },
+		WroteHeaderField: func(string, []string) { outcome.wroteToWire.Store(true) },
+		WroteHeaders:     func() { outcome.wroteToWire.Store(true) },
+		WroteRequest:     func(httptrace.WroteRequestInfo) { outcome.wroteToWire.Store(true) },
+	})
 	upstreamReq := r.Clone(upstreamCtx)
-	upstreamReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	upstreamReq.Header.Del("X-Mgy-Preserve-Draft")
+	upstreamReq.Header.Del("X-Mgy-Client-Msg-Id")
+	upstreamReq.Header.Del(HeaderMgyDraftScope)
+	upstreamReq.Header.Del(HeaderMgyDraftExclusiveScope)
+	upstreamReq.Header.Del(HeaderMgyDraftBaseRev)
+	upstreamReq.Header.Del(HeaderMgyDraftOriginWriter)
+	newTrackedBody := func() io.ReadCloser {
+		return &sendBodyReadTracker{
+			r:       bytes.NewReader(bodyBytes),
+			hasBody: len(bodyBytes) > 0,
+			outcome: outcome,
+		}
+	}
+	upstreamReq.Body = newTrackedBody()
 	upstreamReq.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(bodyBytes)), nil
+		return newTrackedBody(), nil
 	}
 	upstreamReq.ContentLength = int64(len(bodyBytes))
 	upstreamReq.Header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 	upstreamReq.URL.Path = reqPath
 
+	var preSendDraftSnap PreSendDraftSnapshot
+	if preserveDraft && (cascadeID != "" || draftScopeKey != "") {
+		p.ProtectDraftForPreservedToolOp(cascadeID, draftScopeKey, time.Now().UnixMilli())
+	} else if !preserveDraft && (cascadeID != "" || draftScopeKey != "") {
+		preSendDraftSnap = p.CapturePreSendDraftSnapshotForNode(nodeScope, cascadeID, draftScopeKey, draftExclusiveScope, draftBaseRev, hasDraftBaseRev, draftOriginWriter)
+	}
+
 	rw := newBufferedResponseWriter()
 	defer rw.release()
-	rp.ServeHTTP(rw, upstreamReq)
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					outcome.abortedMidStream.Store(true)
+					return
+				}
+				panic(rec)
+			}
+		}()
+		outcome.dispatchedToUpstream.Store(true)
+		rp.ServeHTTP(rw, upstreamReq)
+	}()
 
 	respBody := rw.body.Bytes()
-	if rw.wroteHeader && rw.statusCode >= 200 && rw.statusCode < 300 {
-		upstreamSucceeded = true
+	abortedMidStream := outcome.abortedMidStream.Load()
+	transportErr := outcome.getTransportErr()
+	preConnectFail := outcome.isProvablePreConnectFailure()
+
+	finalLedgerState := SendLedgerStateUnknown
+	recordedStatus := rw.statusCode
+	if !rw.wroteHeader {
+		recordedStatus = http.StatusBadGateway
 	}
-	if upstreamSucceeded && cascadeID != "" {
-		// The pre-send invalidation above can race with a stream poll that reads the old state while
-		// upstream is still processing the send; drop that again, keep a short fast-poll window, and
-		// wake the stream so the user message and run start show up immediately instead of on an idle tick.
-		ClearProceedDismissed(cascadeID)
-		ClearTrajectoryCache(cascadeID)
-		recordUserSubmitTime(cascadeID, time.Now())
-		MarkCascadeMutated(cascadeID, 4*time.Second)
-		ClearPendingMessagesCache(cascadeID)
-		if supersedesMsgID != "" || supersedesClientID != "" {
-			p.cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, supersedesClientID, port, token)
+
+	hasDraftProvenance := hasDraftBaseRev || draftOriginWriter != "" || draftScopeKey != ""
+	if !abortedMidStream && transportErr == nil && rw.wroteHeader && rw.statusCode >= 200 && rw.statusCode < 300 {
+		accepted2xx, definiteBizErr := ClassifySendUpstream2xxBody(respBody, rw.header, hadConnectProtocolHeader, hasDraftProvenance)
+		if clientMsgID != "" {
+			rw.header.Set("X-Client-Message-Id", clientMsgID)
 		}
-		p.MarkDraftSent(cascadeID, draftScopeKey)
-		p.notifyStreamTouch(cascadeID)
+		if accepted2xx {
+			upstreamSucceeded = true
+			finalLedgerState = SendLedgerStateDelivered
+			if !isSendProtoResponse(rw.header) && isSpaceOnly(respBody) {
+				respBody = []byte("{}")
+			}
+			rw.header.Set(HeaderMgySendStatus, SendStatusAccepted)
+		} else if definiteBizErr {
+			upstreamSucceeded = false
+			// A business error after dispatch proves neither non-delivery nor a safe retry.
+			finalLedgerState = SendLedgerStateUnknown
+			annotateUpstreamErrorHeader(rw.header, recordedStatus, respBody)
+			rw.header.Set(HeaderMgySendStatus, SendStatusUnknown)
+		} else {
+			upstreamSucceeded = false
+			finalLedgerState = SendLedgerStateUnknown
+			rw.header.Set(HeaderMgySendStatus, SendStatusUnknown)
+		}
+	} else if preConnectFail {
+		finalLedgerState = SendLedgerStateNotForwarded
+		if recordedStatus < 400 {
+			recordedStatus = http.StatusBadGateway
+		}
+		if len(respBody) == 0 {
+			respBody = []byte(`{"code":"upstream_connect_failed","error":"upstream connection refused before request dispatch","state":"not_forwarded"}`)
+		}
+		rw.header.Set("Content-Type", "application/json; charset=utf-8")
+		rw.header.Set(HeaderMgySendStatus, SendStatusNotForwarded)
+		rw.header.Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+		if clientMsgID != "" {
+			rw.header.Set("X-Client-Message-Id", clientMsgID)
+		}
+	} else if !abortedMidStream && transportErr == nil && rw.wroteHeader && rw.statusCode >= 300 {
+		payloadReachedUpstream := outcome.wroteToWire.Load() ||
+			outcome.bodyRead.Load() ||
+			outcome.upstreamReadBytes.Load() > 0 ||
+			len(bodyBytes) == 0
+		if clientMsgID != "" {
+			rw.header.Set("X-Client-Message-Id", clientMsgID)
+		}
+		annotateUpstreamErrorHeader(rw.header, recordedStatus, respBody)
+		if isProvableUnacceptedUpstreamHTTPStatus(recordedStatus) || !payloadReachedUpstream {
+			finalLedgerState = SendLedgerStateNotForwarded
+			rw.header.Set(HeaderMgySendStatus, SendStatusNotForwarded)
+		} else {
+			finalLedgerState = SendLedgerStateUnknown
+			rw.header.Set(HeaderMgySendStatus, SendStatusUnknown)
+			if rw.header.Get(HeaderMgyError) == "" {
+				rw.header.Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+			}
+		}
+	} else {
+		finalLedgerState = SendLedgerStateUnknown
+		recordedStatus = http.StatusBadGateway
+		respBody = []byte(`{"code":"delivery_outcome_unknown","error":"upstream connection lost after dispatch; check /gateway/delivery-receipt","state":"unknown"}`)
+		rw.header = make(http.Header)
+		rw.header.Set("Content-Type", "application/json; charset=utf-8")
+		rw.header.Set(HeaderMgySendStatus, SendStatusUnknown)
+		rw.header.Set(HeaderMgyError, ErrCodeUpstreamProxyError)
+		if clientMsgID != "" {
+			rw.header.Set("X-Client-Message-Id", clientMsgID)
+		}
+	}
+
+	if upstreamSucceeded && (cascadeID != "" || draftScopeKey != "") {
+		if preserveDraft {
+			p.ProtectDraftForPreservedToolOp(cascadeID, draftScopeKey, time.Now().UnixMilli())
+		} else {
+			p.MarkDraftSentConditional(preSendDraftSnap, origDraftMatchPayload)
+		}
+		if cascadeID != "" {
+			ClearProceedDismissed(cascadeID)
+			ClearTrajectoryCache(cascadeID)
+			if preserveDraft {
+				recordCascadeActivityWithoutUserInput(cascadeID, time.Now())
+			} else {
+				recordUserSubmitTime(cascadeID, sendStartedAt)
+			}
+			MarkCascadeMutated(cascadeID, 4*time.Second)
+			ClearPendingMessagesCache(cascadeID)
+			if supersedesMsgID != "" || supersedesClientID != "" {
+				p.cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, supersedesClientID, port, token)
+			}
+		}
+		if cascadeID != "" {
+			p.notifyStreamTouch(cascadeID)
+		}
+	}
+	if idempEntry != nil {
+		p.completeSendIdempotency(nodeScope, upstreamTarget, cascadeID, clientMsgID, idempEntry, finalLedgerState, recordedStatus, rw.header, respBody)
 	}
 	if r.Context().Err() != nil {
 		if upstreamSucceeded {
 			slog.Info("[Proxy] SendUserCascadeMessage completed upstream after client disconnected",
-				"cascadeId", shortCascadeID(cascadeID), "status", rw.statusCode)
+				"cascadeId", shortCascadeID(cascadeID), "status", recordedStatus)
 		} else {
 			slog.Warn("⚠️  [Proxy] SendUserCascadeMessage upstream failed after client disconnected",
-				"cascadeId", shortCascadeID(cascadeID), "wroteHeader", rw.wroteHeader, "status", rw.statusCode)
+				"cascadeId", shortCascadeID(cascadeID), "state", finalLedgerState, "status", recordedStatus)
 		}
 		return
 	}
 
 	// Copy headers from upstream
 	for k, vv := range rw.header {
+		if strings.EqualFold(k, "Content-Length") {
+			continue
+		}
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}
 	}
 
 	if upstreamSucceeded {
-		// Ensure ConnectRPC empty responses always return valid JSON "{}"
-		// to prevent any client JSONDecoder from crashing on 0-byte data
-		if isSpaceOnly(respBody) {
-			respBody = []byte("{}")
+		if !isSendProtoResponse(rw.header) {
+			w.Header().Set("Content-Type", "application/json")
 		}
-		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
-		w.WriteHeader(rw.statusCode)
+		w.WriteHeader(recordedStatus)
 		w.Write(respBody)
 		if verboseRPC {
-			slog.Info("[Proxy] SendUserCascadeMessage upstream success", "status", rw.statusCode, "bodyLen", len(respBody))
+			slog.Info("[Proxy] SendUserCascadeMessage upstream success", "status", recordedStatus, "bodyLen", len(respBody))
 		}
-	} else if !rw.wroteHeader {
-		w.Header().Set(HeaderMgyError, ErrCodeUpstreamProxyError)
-		w.WriteHeader(http.StatusBadGateway)
-		slog.Warn("⚠️  [Proxy] SendUserCascadeMessage upstream produced no response", "cascadeId", shortCascadeID(cascadeID))
 	} else {
-		annotateUpstreamErrorHeader(w.Header(), rw.statusCode, respBody)
-		w.WriteHeader(rw.statusCode)
-		w.Write(respBody)
-		slog.Warn("⚠️  [Proxy] SendUserCascadeMessage upstream error", "status", rw.statusCode, "body", string(respBody))
+		if len(respBody) > 0 {
+			w.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
+		}
+		w.WriteHeader(recordedStatus)
+		if len(respBody) > 0 {
+			w.Write(respBody)
+		}
+		slog.Warn("⚠️  [Proxy] SendUserCascadeMessage upstream non-success",
+			"cascadeId", shortCascadeID(cascadeID), "state", finalLedgerState, "status", recordedStatus)
 	}
 }
 

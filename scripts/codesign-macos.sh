@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+STRICT="${AGY_REQUIRE_STABLE_SIGNATURE:-0}"
 BIN_PATH="${1:-}"
-if [ -z "${BIN_PATH}" ] || [ ! -f "${BIN_PATH}" ]; then
-    exit 0
+if [ -z "${BIN_PATH}" ] || [ ! -e "${BIN_PATH}" ]; then
+    echo "Missing signing input" >&2
+    exit 1
 fi
 
-if [ "$(uname -s)" != "Darwin" ] || ! command -v codesign >/dev/null 2>&1; then
+if [ "$(uname -s)" != "Darwin" ]; then exit 0; fi
+if ! command -v codesign >/dev/null 2>&1; then
+    if [ "${STRICT}" = "1" ]; then echo "Missing codesign" >&2; exit 1; fi
     exit 0
 fi
 
@@ -22,6 +26,16 @@ if [ -z "${SIGN_ID}" ] && command -v security >/dev/null 2>&1; then
     if [ -z "${SIGN_ID}" ]; then
         SIGN_ID="$(printf '%s\n' "${IDENTITIES}" | awk '/"Apple Development:/ {print $2; exit}')"
     fi
+fi
+
+if [ "${STRICT}" = "1" ]; then
+    if [ -z "${SIGN_ID}" ] || [ "${SIGN_ID}" = "-" ] || [ "${IDENTIFIER}" != "com.ange.gravity.agy" ]; then
+        echo "A stable Apple signing identity and com.ange.gravity.agy identifier are required for local installation" >&2
+        exit 1
+    fi
+    codesign --force --sign "${SIGN_ID}" --identifier "${IDENTIFIER}" --timestamp=none "${BIN_PATH}"
+    codesign --verify --strict -R='identifier "com.ange.gravity.agy" and anchor apple generic' "${BIN_PATH}"
+    exit 0
 fi
 
 if [ -n "${SIGN_ID}" ] && [ "${SIGN_ID}" != "-" ]; then

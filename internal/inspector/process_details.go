@@ -23,6 +23,7 @@ var (
 	headlessArgRegex        = regexp.MustCompile(`(?:^|\s)--headless(?:$|\s|=)`)
 	hubArgRegex             = regexp.MustCompile(`(?:^|\s)--hub(?:$|\s|=)`)
 	remoteControlServeRegex = regexp.MustCompile(`(?i)(?:^|\s)remote-control\s+serve(?:$|\s)`)
+	testPSOutputHook        func(args []string) ([]byte, error)
 )
 
 // VersionFromCommandLine extracts the Antigravity version from a language_server command line.

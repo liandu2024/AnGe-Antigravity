@@ -16,23 +16,31 @@ import (
 )
 
 func TestDesktopBrandNameUnifiedToAnGeGravity(t *testing.T) {
-	// 1. 启动等待页四语言均使用 AnGe-Gravity，不残留 Multigravity
+	// 1. 启动等待页五语言均使用官方 Logo + AnGe-Gravity 四行布局，不残留 Multigravity
 	for _, tc := range []struct {
-		lang        string
-		wantTitle   string
-		wantHeading string
+		lang       string
+		wantTitle  string
+		wantStatus string
+		wantReason string
 	}{
-		{i18n.LangZh, "AnGe-Gravity 启动中...", "正在连接 AnGe-Gravity 智能体服务..."},
-		{i18n.LangZhHant, "AnGe-Gravity 啟動中...", "正在連線至 AnGe-Gravity 智能體服務..."},
-		{i18n.LangEn, "Starting AnGe-Gravity...", "Connecting to AnGe-Gravity Agent Service..."},
-		{i18n.LangJa, "AnGe-Gravity を起動中...", "AnGe-Gravity エージェントサービスに接続中..."},
+		{i18n.LangZh, "AnGe-Gravity · 正在连接…", "正在连接…", "智能体服务（language_server）启动中，就绪后自动进入"},
+		{i18n.LangZhHant, "AnGe-Gravity · 正在連線…", "正在連線…", "智能體服務（language_server）啟動中，就緒後自動進入"},
+		{i18n.LangEn, "AnGe-Gravity · Connecting…", "Connecting…", "Starting agent service (language_server), entering automatically when ready"},
+		{i18n.LangJa, "AnGe-Gravity · 接続中…", "接続中…", "エージェントサービス（language_server）を起動中、準備完了後に自動で開きます"},
+		{i18n.LangTr, "AnGe-Gravity · Bağlanılıyor…", "Bağlanılıyor…", "Ajan hizmeti (language_server) başlatılıyor, hazır olduğunda otomatik açılacak"},
 	} {
 		html := string(desktopConnectingSplashHTML(tc.lang))
 		if !strings.Contains(html, tc.wantTitle) {
 			t.Errorf("splash[%s] missing title %q, got: %s", tc.lang, tc.wantTitle, html)
 		}
-		if !strings.Contains(html, tc.wantHeading) {
-			t.Errorf("splash[%s] missing heading %q, got: %s", tc.lang, tc.wantHeading, html)
+		if !strings.Contains(html, `<h1 class="splash-brand" data-row="brand">AnGe-Gravity</h1>`) {
+			t.Errorf("splash[%s] missing Row 2 brand heading AnGe-Gravity", tc.lang)
+		}
+		if !strings.Contains(html, tc.wantStatus) {
+			t.Errorf("splash[%s] missing Row 3 status %q, got: %s", tc.lang, tc.wantStatus, html)
+		}
+		if !strings.Contains(html, tc.wantReason) {
+			t.Errorf("splash[%s] missing Row 4 reason %q, got: %s", tc.lang, tc.wantReason, html)
 		}
 		if strings.Contains(html, "Multigravity") {
 			t.Errorf("splash[%s] should not contain legacy Multigravity brand, got: %s", tc.lang, html)
@@ -69,7 +77,7 @@ func TestDesktopTasksTabScriptI18NAndSyntaxSafety(t *testing.T) {
 		ctxConnected    string
 		ctxCopyPath     string
 	}{
-		{i18n.LangZh, "任务", "项目", "进行中", "已完成", "待审批", "本机电脑", "无项目", "已连接", "复制路径"},
+		{i18n.LangZh, "任务", "项目", "进行中", "已完成", "待审批", "本机", "无项目", "已连接", "复制路径"},
 		{i18n.LangZhHant, "任務", "專案", "進行中", "已完成", "待審批", "這部電腦", "無專案", "已連線", "複製路徑"},
 		{i18n.LangEn, "Tasks", "Projects", "In Progress", "Completed", "Needs approval", "This Computer", "No Project", "Connected", "Copy path"},
 		{i18n.LangJa, "タスク", "プロジェクト", "進行中", "完了", "承認待ち", "このPC", "プロジェクトなし", "接続済み", "パスをコピー"},
@@ -2039,7 +2047,7 @@ global.window.fetch = global.fetch;
   const projBtn = bar.querySelector('[data-testid="mgy-convo-project-trigger"]');
   const branchBtn = bar.querySelector('[data-testid="mgy-convo-branch-trigger"]');
   assert.ok(locBtn && projBtn && branchBtn, "all 3 trigger buttons must exist");
-  assert.strictEqual(locBtn.textContent, "本机电脑");
+  assert.strictEqual(locBtn.textContent, "本机");
   assert.strictEqual(locBtn.querySelectorAll("svg").length, 2, "location button must have monitor + chevron SVGs");
   assert.strictEqual(projBtn.textContent, "MultiGravity");
   assert.strictEqual(projBtn.querySelectorAll("svg").length, 2, "project button must have folder + chevron SVGs");
@@ -4238,8 +4246,8 @@ global.fetch = async (url) => {
       ok: true, status: 200,
       json: async () => ({
         trajectorySummaries: {
-          "run-1": { summary: "OPEN-BOX 节点BUG修复", status: "CASCADE_RUN_STATUS_RUNNING", lastUserInputTime: iso(-60000), lastModifiedTime: iso(-30000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/ange/Code/Open-Box" }] },
-          "done-1": { summary: "网页翻译功能失效问题", status: "CASCADE_RUN_STATUS_IDLE", lastModifiedTime: iso(-120000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/ange/Code/AnGe-Gravity" }] }
+          "run-1": { summary: "OPEN-BOX 节点BUG修复", status: "CASCADE_RUN_STATUS_RUNNING", lastUserInputTime: iso(-60000), lastModifiedTime: iso(-30000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/demo/Code/Open-Box" }] },
+          "done-1": { summary: "网页翻译功能失效问题", status: "CASCADE_RUN_STATUS_IDLE", lastModifiedTime: iso(-120000), workspaces: [{ workspaceFolderAbsoluteUri: "file:///Users/demo/Code/AnGe-Gravity" }] }
         }
       })
     };
@@ -4602,5 +4610,35 @@ global.fetch = async (url) => {
 	out, err := cmd.CombinedOutput()
 	if err != nil || !bytes.Contains(out, []byte("TASKS_SMOOTHNESS_OK")) {
 		t.Fatalf("tasks tab smoothness behavioral test failed: err=%v\n%s", err, string(out))
+	}
+}
+
+func TestDesktopTasksTab_ProjectsFixedGroupAndHiddenHeaderToolbar(t *testing.T) {
+	js := desktopTasksTabJS(i18n.LangZh)
+	for _, needle := range []string{
+		`window.localStorage.getItem("projectsGroupBy") !== "project"`,
+		`window.localStorage.setItem("projectsGroupBy", "project")`,
+		`window.localStorage.getItem("projectsFolderSortBy") !== "last_updated"`,
+		`window.localStorage.setItem("projectsFolderSortBy", "last_updated")`,
+		`"sidebar_collapsed_sections"`,
+		`"mgy_ag_expanded_projects_v1"`,
+		`mgy-projects-expand-toggle`,
+		`function toggleAllProjectsExpanded()`,
+		`function applyProjectsCollapsePolicy(sidebar)`,
+		`function enforceProjectsGroupView(sidebar)`,
+		`data-mgy-hide-main-sec`,
+	} {
+		if !strings.Contains(js, needle) {
+			t.Fatalf("desktop_tasks_tab_script.go missing fixed project-view contract %q", needle)
+		}
+	}
+	for _, cssNeedle := range []string{
+		`[data-testid="conversation-list-sidebar"] [data-sidebar-section-drop-id="main-section-header"]`,
+		`[data-testid="conversation-list-sidebar"] [data-testid="sidebar-add-project-button"]`,
+		`[data-testid="conversation-list-sidebar"] [data-testid="customize-sidebar-button"]`,
+	} {
+		if !strings.Contains(desktopUnifiedThemeCSS, cssNeedle) {
+			t.Fatalf("proxy_desktop_static.go missing hidden projects section-header CSS %q", cssNeedle)
+		}
 	}
 }

@@ -263,11 +263,11 @@ func defaultPrintHubPairPrompt(hubName, requesterIP, formattedCode string) {
 
 func defaultPrintHubPairApproved(hubName, hubID string) {
 	fmt.Print(i18n.Sprintf5(
-		"  ✅ 已授权 Hub「%s」(%s) 接入本机（可随时通过 `mgy hub links` 查看或 `mgy hub unlink` 吊销）\n",
-		"  ✅ 已授權 Hub「%s」(%s) 連線至本機（可隨時透過 `mgy hub links` 檢視或 `mgy hub unlink` 撤銷）\n",
-		"  ✅ Authorized Hub %q (%s) to connect (inspect via `mgy hub links`, revoke via `mgy hub unlink`)\n",
-		"  ✅ Hub「%s」(%s) の接続を承認しました（`mgy hub links` で確認、`mgy hub unlink` で解除できます）\n",
-		"  ✅ Hub %q (%s) bağlantısına izin verildi (`mgy hub links` ile görüntüleyin, `mgy hub unlink` ile iptal edin)\n",
+		"  ✅ 已授权 Hub「%s」(%s) 接入本机（可随时通过 `aggy hub links` 查看或 `aggy hub unlink` 吊销）\n",
+		"  ✅ 已授權 Hub「%s」(%s) 連線至本機（可隨時透過 `aggy hub links` 檢視或 `aggy hub unlink` 撤銷）\n",
+		"  ✅ Authorized Hub %q (%s) to connect (inspect via `aggy hub links`, revoke via `aggy hub unlink`)\n",
+		"  ✅ Hub「%s」(%s) の接続を承認しました（`aggy hub links` で確認、`aggy hub unlink` で解除できます）\n",
+		"  ✅ Hub %q (%s) bağlantısına izin verildi (`aggy hub links` ile görüntüleyin, `aggy hub unlink` ile iptal edin)\n",
 		hubName, hubID,
 	))
 }
@@ -573,13 +573,18 @@ func (a *NodeAgent) HandleHubPairConfirm(w http.ResponseWriter, r *http.Request)
 	}
 	slog.Info("[HubNode] Authorized LAN Hub via confirmation code", "hub_id", hubID, "hub_name", hubName, "hub_url", hubURL)
 
+	var enabledEngines []string
+	if a.opts.EnabledEngines != nil {
+		enabledEngines = a.opts.EnabledEngines()
+	}
 	writeJSON(w, http.StatusOK, HubPairConfirmResponse{
-		Status:    "ok",
-		NodeID:    a.NodeID(),
-		NodeName:  a.NodeName(),
-		NodeToken: nodeToken,
-		OS:        runtime.GOOS,
-		Version:   a.opts.Version,
+		Status:         "ok",
+		NodeID:         a.NodeID(),
+		NodeName:       a.NodeName(),
+		NodeToken:      nodeToken,
+		OS:             runtime.GOOS,
+		Version:        a.opts.Version,
+		EnabledEngines: enabledEngines,
 	})
 }
 

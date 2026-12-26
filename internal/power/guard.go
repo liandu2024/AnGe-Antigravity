@@ -3,6 +3,7 @@ package power
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -13,6 +14,7 @@ const (
 	DefaultReleaseGrace = 2 * time.Minute
 
 	acquireErrorLogCooldown = 5 * time.Minute
+	defaultSourceName       = "default"
 )
 
 // Backend is a platform-specific idle-sleep inhibitor (macOS caffeinate, Windows
@@ -24,8 +26,9 @@ type Backend interface {
 	Release() error
 }
 
-// Guard dynamically prevents host idle sleep ONLY while Antigravity has active
-// sessions running, releasing the assertion after a short idle grace period.
+// Guard dynamically prevents host idle sleep ONLY while at least one registered engine
+// source ("antigravity", "chatgpt", or "default") has active work running, releasing
+// the assertion after a short idle grace period when all sources become inactive.
 // Display sleep is never blocked; gateway exit always releases the assertion.
 type Guard struct {
 	backend      Backend
@@ -34,6 +37,7 @@ type Guard struct {
 	mu           sync.Mutex
 	held         bool
 	active       bool
+	sources      map[string]bool
 	closed       bool
 	releaseTimer *time.Timer
 	timerGen     uint64
@@ -52,6 +56,7 @@ func NewGuard(backend Backend, releaseGrace time.Duration) *Guard {
 	return &Guard{
 		backend:      backend,
 		releaseGrace: releaseGrace,
+		sources:      make(map[string]bool),
 	}
 }
 
@@ -81,12 +86,21 @@ func (g *Guard) IsHeld() bool {
 	return g.held
 }
 
-// SetActive updates whether Antigravity currently has at least one running session.
-// Becoming active acquires the assertion immediately; becoming inactive schedules
-// release after releaseGrace.
+// SetActive updates the default activity source ("default") for backward compatibility.
 func (g *Guard) SetActive(active bool) {
+	g.SetSourceActive(defaultSourceName, active)
+}
+
+// SetSourceActive updates whether a named engine/subsystem source currently has active work.
+// As long as ANY source is active, the sleep assertion stays acquired; only when ALL sources
+// become inactive does the idle release grace countdown begin.
+func (g *Guard) SetSourceActive(source string, active bool) {
 	if g == nil || g.backend == nil {
 		return
+	}
+	src := strings.TrimSpace(source)
+	if src == "" {
+		src = defaultSourceName
 	}
 
 	g.mu.Lock()
@@ -98,8 +112,17 @@ func (g *Guard) SetActive(active bool) {
 	if !g.backend.Available() {
 		return
 	}
-
+	if g.sources == nil {
+		g.sources = make(map[string]bool)
+	}
 	if active {
+		g.sources[src] = true
+	} else {
+		delete(g.sources, src)
+	}
+	anyActive := len(g.sources) > 0
+
+	if anyActive {
 		g.active = true
 		g.timerGen++
 		if g.releaseTimer != nil {
@@ -113,16 +136,16 @@ func (g *Guard) SetActive(active bool) {
 			now := time.Now()
 			if g.lastErrLog.IsZero() || now.Sub(g.lastErrLog) >= acquireErrorLogCooldown {
 				g.lastErrLog = now
-				slog.Warn("[Power] failed to acquire idle-sleep guard", "backend", g.backend.Name(), "err", err)
+				slog.Warn("[Power] failed to acquire idle-sleep guard", "backend", g.backend.Name(), "source", src, "err", err)
 			}
 			return
 		}
 		g.held = true
-		slog.Info("[Power] 🔋 检测到活跃任务，已启用任务期防休眠", "backend", g.backend.Name())
+		slog.Info("[Power] 🔋 检测到活跃任务，已启用任务期防休眠", "backend", g.backend.Name(), "source", src)
 		return
 	}
 
-	// Inactive
+	// All sources inactive
 	g.active = false
 	if !g.held || g.releaseTimer != nil {
 		return
@@ -172,6 +195,7 @@ func (g *Guard) Close() {
 	}
 	g.closed = true
 	g.active = false
+	g.sources = nil
 	g.timerGen++
 	if g.releaseTimer != nil {
 		g.releaseTimer.Stop()

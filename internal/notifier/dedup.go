@@ -10,6 +10,7 @@ const defaultMaxDedupEntries = 2000
 
 type dedupEntry struct {
 	notifiedAt time.Time
+	retryable  bool
 }
 
 // DedupCache tracks recently sent notification event keys to prevent duplicates.
@@ -69,6 +70,33 @@ func (d *DedupCache) evictIfFullLocked() {
 	}
 }
 
+// Retain the original occurrence across partial failures. Keeping the key in
+// the bounded cache also bounds retry state for persistently failing devices.
+func (d *DedupCache) reserveReminder(key string, cooldown time.Duration) (time.Time, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	entry, exists := d.entries[key]
+	if !exists || now.Sub(entry.notifiedAt) >= cooldown {
+		d.evictIfFullLocked()
+		entry = dedupEntry{notifiedAt: now}
+	} else if !entry.retryable {
+		return time.Time{}, false
+	}
+	entry.retryable = false
+	d.entries[key] = entry
+	return entry.notifiedAt, true
+}
+
+func (d *DedupCache) retryReminder(key string, started time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if entry, ok := d.entries[key]; ok && entry.notifiedAt == started {
+		entry.retryable = true
+		d.entries[key] = entry
+	}
+}
+
 // TryNotify checks if key has been notified within ttl.
 // If it has not, it records the notification time and returns true.
 // If it has already been notified within ttl, it returns false.
@@ -108,7 +136,7 @@ func (d *DedupCache) IsNotified(key string, ttl time.Duration) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if entry, exists := d.entries[key]; exists {
-		return time.Since(entry.notifiedAt) < ttl
+		return !entry.retryable && time.Since(entry.notifiedAt) < ttl
 	}
 	return false
 }
@@ -131,4 +159,3 @@ func (d *DedupCache) Len() int {
 	defer d.mu.RUnlock()
 	return len(d.entries)
 }
-

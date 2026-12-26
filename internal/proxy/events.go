@@ -54,8 +54,11 @@ const (
 
 // EventsAlert carries a verified task-lifecycle notification from notifier.Watcher to Web clients.
 type EventsAlert struct {
+	GatewayID         string `json:"gatewayId,omitempty"`
+	SourceNodeID      string `json:"sourceNodeId,omitempty"`
 	Kind              string `json:"kind"` // "done" | "action" | "error"
 	CascadeID         string `json:"cascadeId,omitempty"`
+	EventID           string `json:"eventId,omitempty"`
 	Title             string `json:"title,omitempty"`
 	Body              string `json:"body,omitempty"`
 	ConversationTitle string `json:"conversationTitle,omitempty"`
@@ -91,11 +94,17 @@ type eventsFrame struct {
 	BgTaskSig        string                 `json:"bgTaskSig,omitempty"`        // short hash of active background tasks on beat/changed/summaries_delta frames
 	SummariesDelta   *SummariesDeltaPayload `json:"summariesDelta,omitempty"`
 	Account          *AccountEventPayload   `json:"account,omitempty"`
+	Engines          *GatewayEnginesStatus  `json:"engines,omitempty"`
 }
 
-// desktopState reports whether the desktop language_server is reachable: "ok", "down" or "unknown"
-// (no inspector wired in).
+// desktopState reports whether at least one enabled desktop engine is healthy: "ok", "down" or "unknown".
 func (p *Proxy) desktopState() string {
+	if es := p.EnginesStatus(); es != nil {
+		if (es.Antigravity.Enabled && es.Antigravity.Healthy) || (es.ChatGPT.Enabled && es.ChatGPT.Healthy) {
+			return "ok"
+		}
+		return "down"
+	}
 	if p.insp == nil {
 		return "unknown"
 	}
@@ -103,6 +112,17 @@ func (p *Proxy) desktopState() string {
 		return "ok"
 	}
 	return "down"
+}
+
+func enginesStatusSignature(es *GatewayEnginesStatus) string {
+	if es == nil {
+		return ""
+	}
+	b, err := json.Marshal(es)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 type summariesDeltaMsg struct {
@@ -117,13 +137,13 @@ type accountEventMsg struct {
 
 type eventSub struct {
 	wantDelta     bool
-	wake          chan struct{}            // capacity 1: bursts of changes coalesce into one frame
-	deltas        chan summariesDeltaMsg   // incremental summaries_delta frames for ?delta=1 clients
-	accountEvents chan accountEventMsg     // real-time account_switched / quota_changed broadcasts
-	alerts        chan EventsAlert         // verified task completion/approval/error alerts
-	drafts        chan DraftChangeEvent    // real-time cross-device roaming draft updates
-	uiPrefs       chan int64               // capacity 1: coalesced ui_preferences_changed timestamp
-	convOrder     chan int64               // capacity 1: coalesced conversation_order_changed timestamp
+	wake          chan struct{}          // capacity 1: bursts of changes coalesce into one frame
+	deltas        chan summariesDeltaMsg // incremental summaries_delta frames for ?delta=1 clients
+	accountEvents chan accountEventMsg   // real-time account_switched / quota_changed broadcasts
+	alerts        chan EventsAlert       // verified task completion/approval/error alerts
+	drafts        chan DraftChangeEvent  // real-time cross-device roaming draft updates
+	uiPrefs       chan int64             // capacity 1: coalesced ui_preferences_changed timestamp
+	convOrder     chan int64             // capacity 1: coalesced conversation_order_changed timestamp
 }
 
 // eventsHub fans change notifications out to subscribers. The zero value is ready to use.
@@ -554,6 +574,13 @@ func (p *Proxy) EnrichAlert(kind, cascadeID, title, body string) EventsAlert {
 	if p == nil || cascadeID == "" {
 		return al
 	}
+	al.GatewayID, _ = p.GatewayIdentity()
+	al.SourceNodeID = "local"
+	// Codex alerts carry cx_<threadId>; preserve existing title/summary without querying Antigravity LanguageServer.
+	if strings.HasPrefix(strings.TrimSpace(cascadeID), "cx_") {
+		al.Summary = stripMarkdownForAlertSummary(body, 140)
+		return al
+	}
 	if details, err := p.FetchTrajectoryDetails(cascadeID, 30*time.Second); err == nil && details != nil {
 		al.ConversationTitle, al.WorkspaceName, al.Summary, al.StepCount = extractAlertMetaFromDetails(kind, details)
 	}
@@ -562,6 +589,13 @@ func (p *Proxy) EnrichAlert(kind, cascadeID, title, body string) EventsAlert {
 			al.ConversationTitle = cachedTitle
 		}
 	}
+	return al
+}
+
+// EnrichAlertWithID enriches an alert and stamps the authoritative business EventID.
+func (p *Proxy) EnrichAlertWithID(kind, cascadeID, eventID, title, body string) EventsAlert {
+	al := p.EnrichAlert(kind, cascadeID, title, body)
+	al.EventID = strings.TrimSpace(eventID)
 	return al
 }
 
@@ -578,6 +612,10 @@ func (p *Proxy) BroadcastAlertEventWithMeta(al EventsAlert) {
 	if p == nil || al.Kind == "" {
 		return
 	}
+	// This endpoint originates events on this gateway. A Hub supplies its own
+	// identity and the configured node ID when relaying this alert.
+	al.GatewayID, _ = p.GatewayIdentity()
+	al.SourceNodeID = "local"
 	p.events.broadcastAlert(al)
 }
 
@@ -608,6 +646,7 @@ func (p *Proxy) BroadcastDraftEvent(ev DraftChangeEvent) {
 	}
 	p.events.broadcastDraft(ev)
 }
+
 // BroadcastAccountSwitched pushes an account_switched event to all connected /gateway/events clients.
 func (p *Proxy) BroadcastAccountSwitched(email string, epoch uint64, reason string) {
 	if p == nil {
@@ -793,6 +832,8 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	desktop := p.desktopState()
+	enginesSnap := p.EnginesStatus()
+	lastEnginesSig := enginesStatusSignature(enginesSnap)
 	lastBgTaskSig := ""
 	resolveBgTaskSig := func() string {
 		cur := p.BackgroundTasksSignature()
@@ -806,7 +847,7 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return ""
 	}
-	beat := func(typ string, unchanged bool) error {
+	beat := func(typ string, unchanged bool, eng *GatewayEnginesStatus) error {
 		return write(eventsFrame{
 			Type:             typ,
 			Rev:              p.events.currentRev(),
@@ -815,6 +856,7 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 			Unchanged:        unchanged,
 			UIPrefsUpdatedAt: currentUIPrefsUpdatedAt(),
 			BgTaskSig:        resolveBgTaskSig(),
+			Engines:          eng,
 		})
 	}
 	clientRev := p.events.currentRev()
@@ -826,6 +868,7 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 		Unchanged:        helloUnchanged,
 		UIPrefsUpdatedAt: currentUIPrefsUpdatedAt(),
 		BgTaskSig:        resolveBgTaskSig(),
+		Engines:          enginesSnap,
 	}); err != nil {
 		return
 	}
@@ -903,13 +946,19 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		case <-beatTick.C:
 			desktop = p.desktopState()
-			if err := beat("beat", false); err != nil {
+			curEng := p.EnginesStatus()
+			lastEnginesSig = enginesStatusSignature(curEng)
+			if err := beat("beat", false, curEng); err != nil {
 				return
 			}
 		case <-desktopTick.C:
-			if now := p.desktopState(); now != desktop {
-				desktop = now
-				if err := beat("beat", false); err != nil {
+			nowDesktop := p.desktopState()
+			curEng := p.EnginesStatus()
+			nowSig := enginesStatusSignature(curEng)
+			if nowDesktop != desktop || nowSig != lastEnginesSig {
+				desktop = nowDesktop
+				lastEnginesSig = nowSig
+				if err := beat("beat", false, curEng); err != nil {
 					return
 				}
 			}

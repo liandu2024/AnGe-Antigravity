@@ -211,18 +211,23 @@ func TestAutoSwitchStateMachineIdleSafe(t *testing.T) {
 		t.Fatalf("UpdateAutoSwitchConfig failed: %v", err)
 	}
 
+	baseTime := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	now := baseTime
+
 	makeResp := func(curPct, b1Pct, b2Pct float64) *CockpitQuotaResponse {
+		resetAt := now.Add(2 * time.Hour).Format(time.RFC3339)
+		updatedMs := now.UnixMilli()
 		cur := AccountQuota{
-			ID: "a1", Email: "a@example.com", IsCurrent: true, SubscriptionTier: "PRO",
-			Gemini5h: &QuotaMetric{RemainingPercent: curPct, RemainingFraction: curPct / 100.0},
+			ID: "a1", Email: "a@example.com", IsCurrent: true, SubscriptionTier: "PRO", UpdatedAt: updatedMs,
+			Gemini5h: &QuotaMetric{RemainingPercent: curPct, RemainingFraction: curPct / 100.0, ResetTime: resetAt},
 		}
 		b1 := AccountQuota{
-			ID: "b1", Email: "b@example.com", SubscriptionTier: "PRO",
-			Gemini5h: &QuotaMetric{RemainingPercent: b1Pct, RemainingFraction: b1Pct / 100.0},
+			ID: "b1", Email: "b@example.com", SubscriptionTier: "PRO", UpdatedAt: updatedMs,
+			Gemini5h: &QuotaMetric{RemainingPercent: b1Pct, RemainingFraction: b1Pct / 100.0, ResetTime: resetAt},
 		}
 		b2 := AccountQuota{
-			ID: "b2", Email: "c@example.com", SubscriptionTier: "ULTRA",
-			Gemini5h: &QuotaMetric{RemainingPercent: b2Pct, RemainingFraction: b2Pct / 100.0},
+			ID: "b2", Email: "c@example.com", SubscriptionTier: "ULTRA", UpdatedAt: updatedMs,
+			Gemini5h: &QuotaMetric{RemainingPercent: b2Pct, RemainingFraction: b2Pct / 100.0, ResetTime: resetAt},
 		}
 		return &CockpitQuotaResponse{
 			CockpitInstalled: true,
@@ -231,8 +236,6 @@ func TestAutoSwitchStateMachineIdleSafe(t *testing.T) {
 		}
 	}
 
-	baseTime := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
-	now := baseTime
 	busy := true
 	switchedTo := ""
 	var alerts []QuotaAlert

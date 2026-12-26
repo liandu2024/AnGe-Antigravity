@@ -54,13 +54,13 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			heading:          "需要配对此设备",
 			desc:             `网关已开启局域网 / 公网访问验证。扫码即可自动完成设备验证，或手动输入配对码与链接。`,
 			scanTitle:        "扫描配对二维码",
-			scanSub:          "识别电脑端 agy pair 二维码",
+			scanSub:          "识别电脑端 aggy pair 二维码",
 			pickPhoto:        "从相册识别二维码",
 			dividerOr:        "或手动输入",
 			placeholder:      "输入配对码或 agy://pair 链接",
 			pasteLabel:       "粘贴",
 			submit:           "配对并进入",
-			hint:             "在电脑终端运行 <code>agy pair</code> 显示二维码与配对码",
+			hint:             "在电脑终端运行 <code>aggy pair</code> 显示二维码与配对码",
 			switchHosts:      "切换主机",
 			errEmpty:         "请输入有效的配对码或配对链接",
 			errHttpPrefix:    "配对失败 (HTTP ",
@@ -81,13 +81,13 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			heading:          "需要配對此裝置",
 			desc:             `閘道已開啟區域網路 / 公網存取驗證。掃描 QR Code 即可自動完成裝置驗證，或手動輸入配對碼與連結。`,
 			scanTitle:        "掃描配對 QR Code",
-			scanSub:          "辨識電腦端 agy pair 二維碼",
+			scanSub:          "辨識電腦端 aggy pair 二維碼",
 			pickPhoto:        "從相簿辨識 QR Code",
 			dividerOr:        "或手動輸入",
 			placeholder:      "輸入配對碼或 agy://pair 連結",
 			pasteLabel:       "貼上",
 			submit:           "配對並進入",
-			hint:             "在電腦終端機執行 <code>agy pair</code> 顯示 QR Code 與配對碼",
+			hint:             "在電腦終端機執行 <code>aggy pair</code> 顯示 QR Code 與配對碼",
 			switchHosts:      "切換主機",
 			errEmpty:         "請輸入有效的配對碼或配對連結",
 			errHttpPrefix:    "配對失敗 (HTTP ",
@@ -108,13 +108,13 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			heading:          "このデバイスをペアリング",
 			desc:             `ゲートウェイで LAN / リモート認証が有効です。QR コードをスキャンするか、ペアリングコードを入力してください。`,
 			scanTitle:        "QR コードをスキャン",
-			scanSub:          "PC の agy pair QR コードを読み取り",
+			scanSub:          "PC の aggy pair QR コードを読み取り",
 			pickPhoto:        "写真から QR コードを読み取り",
 			dividerOr:        "または手動入力",
 			placeholder:      "ペアリングコードまたは agy://pair リンク",
 			pasteLabel:       "貼り付け",
 			submit:           "ペアリングして開始",
-			hint:             "PC のターミナルで <code>agy pair</code> を実行して QR コードを表示",
+			hint:             "PC のターミナルで <code>aggy pair</code> を実行して QR コードを表示",
 			switchHosts:      "ホスト切替",
 			errEmpty:         "有効なペアリングコードまたはリンクを入力してください",
 			errHttpPrefix:    "ペアリングに失敗しました (HTTP ",
@@ -135,13 +135,13 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			heading:          "Bu Cihazı Eşleştir",
 			desc:             `Gateway yerel ağ / uzak erişim doğrulaması etkin. QR kodu tarayarak veya eşleştirme kodunu girerek devam edin.`,
 			scanTitle:        "Eşleştirme QR Kodunu Tara",
-			scanSub:          "Bilgisayardaki agy pair QR kodunu okutun",
+			scanSub:          "Bilgisayardaki aggy pair QR kodunu okutun",
 			pickPhoto:        "Fotoğraflardan QR Kod Seç",
 			dividerOr:        "veya manuel girin",
 			placeholder:      "Eşleştirme kodu veya agy://pair bağlantısı",
 			pasteLabel:       "Yapıştır",
 			submit:           "Eşleştir ve Devam Et",
-			hint:             "QR kodu görmek için bilgisayar terminalinde <code>agy pair</code> çalıştırın",
+			hint:             "QR kodu görmek için bilgisayar terminalinde <code>aggy pair</code> çalıştırın",
 			switchHosts:      "Sunucu Değiştir",
 			errEmpty:         "Lütfen geçerli bir eşleştirme kodu veya bağlantısı girin",
 			errHttpPrefix:    "Eşleştirme başarısız (HTTP ",
@@ -162,13 +162,13 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			heading:          "Pair This Device",
 			desc:             `Gateway authentication is enabled. Scan the pairing QR code to sign in automatically, or enter a code manually.`,
 			scanTitle:        "Scan Pairing QR Code",
-			scanSub:          "Read the agy pair QR code on your computer",
+			scanSub:          "Read the aggy pair QR code on your computer",
 			pickPhoto:        "Decode QR from Photos",
 			dividerOr:        "or enter manually",
 			placeholder:      "Pairing code or agy://pair link",
 			pasteLabel:       "Paste",
 			submit:           "Pair & Continue",
-			hint:             "Run <code>agy pair</code> on your computer terminal to show the QR code",
+			hint:             "Run <code>aggy pair</code> on your computer terminal to show the QR code",
 			switchHosts:      "Switch Host",
 			errEmpty:         "Please enter a valid pairing code or link",
 			errHttpPrefix:    "Pairing failed (HTTP ",
@@ -956,6 +956,49 @@ func desktopPairingSharedCSS() string {
     font-size: 12.5px;
     color: var(--sub);
     text-align: center;
+  }
+  .toast-container {
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9500;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: min(440px, calc(100vw - 24px));
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    cursor: pointer;
+    max-width: 100%;
+    padding: 10px 16px;
+    border-radius: var(--agy-radius-field, 14px);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-align: center;
+    word-break: break-word;
+    box-shadow: 0 12px 28px -8px rgba(9, 10, 14, 0.28);
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .toast-success {
+    background: #15803d;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .toast-error {
+    background: #dc2626;
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+  }
+  .toast.is-leaving {
+    opacity: 0;
+    transform: translateY(-8px);
   }`
 }
 
@@ -1065,6 +1108,42 @@ func desktopPairingLangDropdownJS(effectiveLang, selectedPref string) string {
   })();`, effectiveLang, selectedPref)
 }
 
+func desktopPairingToastHelperJS() string {
+	return `  function showToast(msg, isError) {
+    if (!msg) return null;
+    var errFlag = isError === true || isError === "error";
+    var box = document.getElementById("toast-container");
+    if (window.AgyToast && typeof window.AgyToast.show === "function") {
+      return window.AgyToast.show(box, msg, errFlag, {
+        baseClass: "toast",
+        successClass: "toast-success",
+        errorClass: "toast-error",
+        leavingClass: "is-leaving"
+      });
+    }
+    if (!box) return null;
+    var item = document.createElement("div");
+    item.className = "toast " + (errFlag ? "toast-error" : "toast-success");
+    item.setAttribute("role", errFlag ? "alert" : "status");
+    item.textContent = String(msg);
+    var dismissed = false;
+    var timerId = null;
+    var dismiss = function () {
+      if (dismissed) return;
+      dismissed = true;
+      if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+      if (item.classList) item.classList.add("is-leaving");
+      setTimeout(function () {
+        if (typeof item.remove === "function") item.remove();
+      }, 180);
+    };
+    item.addEventListener("click", dismiss);
+    box.appendChild(item);
+    timerId = setTimeout(dismiss, 3000);
+    return { element: item, dismiss: dismiss };
+  }`
+}
+
 func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string {
 	return fmt.Sprintf(`  (function initPairingQRAndControls() {
     var scanBtn = document.getElementById("scanQrBtn");
@@ -1093,6 +1172,10 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
     function submitWithRaw(raw) {
       var val = String(raw || "").trim();
       if (!val) return;
+      if (!matchesPairingOrigin(val)) {
+        if (typeof showToast === "function") showToast(errNotFound, true);
+        return;
+      }
       input.value = val;
       err.textContent = "";
       var f = %s;
@@ -1103,13 +1186,56 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
       }
     }
 
+    // A complete pairing URI is scoped to its own endpoint. Never strip the
+    // code from another gateway and submit it against this document.
+    function matchesPairingOrigin(raw) {
+      if (!/^(agy|multigravity|antigravity|https?):\/\//i.test(raw)) return true;
+      try {
+        var page = new URL(window.location.href);
+        var link = new URL(raw);
+        var q = link.searchParams;
+        var ids = [window.__MGY_GATEWAY_ID__];
+        [q, page.searchParams].forEach(function (params) {
+          ["gw", "gateway_id", "gatewayId"].forEach(function (key) {
+            ids = ids.concat(params.getAll(key));
+          });
+        });
+        if (new Set(ids.filter(Boolean)).size > 1) return false;
+        if (/^https?:$/.test(link.protocol)) return link.origin === page.origin;
+        if (link.hostname !== "pair") return false;
+        var host = (q.get("host") || q.get("public") || q.get("lan") || q.get("relay") || q.get("ddns") || "").trim();
+        if (/^[a-f0-9:]+$/i.test(host) && host.split(":").length > 2) host = "[" + host + "]";
+        if (!host) return false;
+        var scheme = /^https?:\/\//i.test(host);
+        var ssl = q.get("ssl") || q.get("tls") || q.get("https");
+        var port = q.get("port");
+        var target = new URL(scheme ? host : "https://" + host);
+        var local = /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/.test(target.hostname)
+          && (target.hostname === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(target.hostname));
+        local = local || /\.(local|lan|home\.arpa)$/.test(target.hostname) || /^\[(?:::1|f[cd]|fe[89ab])/i.test(target.hostname);
+        if (!scheme) {
+          var useTLS = ssl !== null ? /^(1|true|yes)$/i.test(ssl) : (port ? port === "443" : !local);
+          target.protocol = useTLS ? "https:" : "http:";
+          if (!useTLS && !target.port && !port && local) port = "58900";
+        }
+        if (port) {
+          if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) return false;
+          var inline = host.replace(/^https?:\/\//i, "").split("/")[0].match(/:(\d+)$/);
+          if (inline && Number(inline[1]) !== Number(port)) return false;
+          target.port = port;
+        }
+        return target.origin === page.origin;
+      } catch (_) { return false; }
+    }
+    window.__agyPairingTargetMatches = matchesPairingOrigin;
     window.__agyReceiveQRCode = function (raw) {
       stopWebScanner();
       submitWithRaw(raw);
     };
     window.__agyReceiveQRError = function (msg) {
       stopWebScanner();
-      err.textContent = String(msg || errNotFound);
+      err.textContent = "";
+      showToast(String(msg || errNotFound), true);
     };
 
     var activeStream = null;
@@ -1129,11 +1255,13 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
 
     async function openWebScanner() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        err.textContent = errCamera;
+        err.textContent = "";
+        showToast(errCamera, true);
         return;
       }
       if (typeof window.BarcodeDetector !== "function") {
-        err.textContent = errUnsupported;
+        err.textContent = "";
+        showToast(errUnsupported, true);
         return;
       }
       err.textContent = "";
@@ -1164,7 +1292,8 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
         scanTimer = setTimeout(tick, 220);
       } catch (_) {
         stopWebScanner();
-        err.textContent = errCamera;
+        err.textContent = "";
+        showToast(errCamera, true);
       }
     }
 
@@ -1214,7 +1343,8 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
         var file = fileInput.files && fileInput.files[0];
         if (!file) return;
         if (typeof window.BarcodeDetector !== "function") {
-          err.textContent = errUnsupported;
+          err.textContent = "";
+          showToast(errUnsupported, true);
           return;
         }
         try {
@@ -1225,10 +1355,12 @@ func desktopPairingQRAndControlsJS(c desktopPairingCopy, formVar string) string 
           if (codes && codes.length > 0 && codes[0].rawValue) {
             submitWithRaw(codes[0].rawValue);
           } else {
-            err.textContent = errNotFound;
+            err.textContent = "";
+            showToast(errNotFound, true);
           }
         } catch (_) {
-          err.textContent = errNotFound;
+          err.textContent = "";
+          showToast(errNotFound, true);
         }
       });
     }
@@ -1327,10 +1459,12 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
 %s
+<script src="/js/toast.js"></script>
 <style>%s
 </style>
 </head>
 <body>
+<div id="toast-container" class="toast-container" aria-live="polite"></div>
 <form class="card" id="f" autocomplete="off">
   <div class="card-top">
     <div class="brand-mark"><span class="brand-badge" aria-hidden="true"><img src="/icons/icon.svg?v=6" alt="" /></span><span>AnGe-Gravity</span></div>
@@ -1342,11 +1476,18 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 <script>
 (function () {
 %s
+%s
   var form = document.getElementById("f");
   var input = document.getElementById("code"), err = document.getElementById("err"), btn = document.getElementById("btn");
   var qs = new URLSearchParams(location.search);
   var pre = qs.get("pair_code") || qs.get("code");
-  if (pre) { input.value = pre; history.replaceState({}, "", location.pathname + location.hash); }
+  if (pre) {
+    input.value = pre;
+    qs.delete("pair_code");
+    qs.delete("code");
+    var cleanQs = qs.toString();
+    history.replaceState({}, "", location.pathname + (cleanQs ? "?" + cleanQs : "") + location.hash);
+  }
   function deviceKey() {
     try {
       var k = localStorage.getItem("agy_device_key");
@@ -1360,6 +1501,7 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
   }
   function parse(raw) {
     raw = (raw || "").trim();
+    if (window.__agyPairingTargetMatches && !window.__agyPairingTargetMatches(raw)) return "";
     if (/^(agy|multigravity|antigravity|https?):\/\//i.test(raw)) {
       var m = raw.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
       if (m) return m[1];
@@ -1368,9 +1510,10 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
   }
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+    err.textContent = "";
     var code = parse(input.value);
-    if (!code) { err.textContent = %q; return; }
-    btn.disabled = true; err.textContent = "";
+    if (!code) { showToast(%q, true); return; }
+    btn.disabled = true;
     fetch("/api/v1/auth/pair", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1379,10 +1522,13 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok) throw new Error(d.error || (%q + r.status + ")"));
         try { localStorage.setItem("agy_device_id", d.device_id || ""); } catch (_) {}
-        location.replace(location.pathname === "/desktop" ? "/desktop" : "/");
+        var pth = location.pathname;
+        var dest = (pth === "/desktop" || pth === "/desktop/" || pth === "/chatgpt" || pth === "/chatgpt/") ? pth : "/";
+        location.replace(dest + (location.search || "") + (location.hash || ""));
       });
     }).catch(function (ex) {
-      err.textContent = ex.message || %q;
+      err.textContent = "";
+      showToast((ex && ex.message) || %q, true);
       btn.disabled = false;
     });
   });
@@ -1400,6 +1546,7 @@ func renderDesktopPairingHTMLWithState(st desktopPairingRenderState) string {
 		desktopPairingFormBodyHTML(c),
 		desktopPairingScannerModalHTML(c),
 		desktopPairingLangDropdownJS(curLang, selPref),
+		desktopPairingToastHelperJS(),
 		c.errEmpty,
 		c.errHttpPrefix,
 		c.errExpired,
@@ -1420,6 +1567,13 @@ func renderDesktopPairingHTML(lang string) string {
 		cornerRadius:  clampPairingCornerRadius(uiPrefs.GlobalCornerRadius),
 		themeMode:     normalizePairingThemeMode(roam.AppTheme),
 	})
+}
+
+// A fresh scan must reach the pairing form even when the WebView still has
+// a valid session. Only the pairing response verifies the native profile.
+func hasExplicitPairingCode(r *http.Request) bool {
+	query := r.URL.Query()
+	return strings.TrimSpace(query.Get("pair_code")) != "" || strings.TrimSpace(query.Get("code")) != ""
 }
 
 func serveDesktopPairingPage(w http.ResponseWriter, r *http.Request) {
@@ -1487,11 +1641,14 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
 %s
-<script src="/js/e2ee.js?v=3"></script>
+<script>window.__MGY_FORCE_E2EE__ = true;</script>
+<script src="/js/e2ee.js?v=4"></script>
+<script src="/js/toast.js"></script>
 <style>%s
 </style>
 </head>
 <body>
+<div id="toast-container" class="toast-container" aria-live="polite"></div>
 <div class="card">
   <div class="card-top">
     <div class="brand-mark"><span class="brand-badge" aria-hidden="true"><img src="/icons/icon.svg?v=6" alt="" /></span><span>AnGe-Gravity</span></div>
@@ -1517,6 +1674,7 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 <script>
 (function () {
 %s
+%s
 
   var bootView = document.getElementById("bootView");
   var bootSpin = document.getElementById("bootSpin");
@@ -1527,12 +1685,19 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 
   var qs = new URLSearchParams(location.search);
   var pre = qs.get("pair_code") || qs.get("code");
-  if (pre) { input.value = pre; history.replaceState({}, "", location.pathname + location.hash); }
+  if (pre) {
+    input.value = pre;
+    qs.delete("pair_code");
+    qs.delete("code");
+    var cleanQs = qs.toString();
+    history.replaceState({}, "", location.pathname + (cleanQs ? "?" + cleanQs : "") + location.hash);
+  }
 
   function showPair(msg) {
     bootView.classList.add("hidden");
     pairForm.classList.remove("hidden");
-    err.textContent = msg || "";
+    err.textContent = "";
+    if (msg) showToast(msg, true);
     btn.disabled = false;
   }
 
@@ -1557,6 +1722,7 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 
   function parse(raw) {
     raw = (raw || "").trim();
+    if (window.__agyPairingTargetMatches && !window.__agyPairingTargetMatches(raw)) return "";
     if (/^(agy|multigravity|antigravity|https?):\/\//i.test(raw)) {
       var m = raw.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
       if (m) return m[1];
@@ -1574,12 +1740,72 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
     } catch (_) {}
   }
 
+  function resolveWorkbenchEntryTarget() {
+    var p = String(location.pathname || "/");
+    var search = String(location.search || "");
+    if (p === "/chatgpt" || p === "/chatgpt/") return "/chatgpt" + search;
+    if (p === "/desktop" || p === "/desktop/") return "/desktop" + search;
+    return "/" + search;
+  }
+
+  function sanitizeLocalRedirectTarget(loc) {
+    var s = String(loc || "").trim();
+    if (!s) return "";
+    if (s.charAt(0) === "/" && s.indexOf("//") !== 0) return s;
+    try {
+      var u = new URL(s, location.origin);
+      if (u.origin === location.origin && u.pathname.charAt(0) === "/" && u.pathname.indexOf("//") !== 0) {
+        return u.pathname + (u.search || "") + (u.hash || "");
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function mergePreservedWorkbenchQuery(nextTarget, prevTarget) {
+    try {
+      var nextUrl = new URL(nextTarget, location.origin);
+      var prevUrl = new URL(prevTarget, location.origin);
+      ["thread", "cascade", "node", "mgy_node", "gw"].forEach(function (k) {
+        if (!nextUrl.searchParams.has(k) && prevUrl.searchParams.has(k)) {
+          nextUrl.searchParams.set(k, prevUrl.searchParams.get(k));
+        }
+      });
+      return nextUrl.pathname + (nextUrl.search || "") + (nextUrl.hash || "");
+    } catch (_) {
+      return nextTarget;
+    }
+  }
+
   async function loadDesktopWorkbench() {
     showBoot();
     await ensureSWReady();
     try {
-      var target = "/desktop" + (location.search || "");
-      var r = await window.fetch(target, { headers: { "Accept": "text/html" } });
+      var target = resolveWorkbenchEntryTarget();
+      var finalTarget = target;
+      var r = null;
+      for (var hop = 0; hop <= 3; hop++) {
+        r = await window.fetch(finalTarget, {
+          headers: { "Accept": "text/html" },
+          redirect: "manual"
+        });
+        if (r.status === 301 || r.status === 302 || r.status === 303 || r.status === 307 || r.status === 308) {
+          if (hop === 3) {
+            throw new Error("Too many workbench redirects");
+          }
+          var loc = r.headers && r.headers.get ? r.headers.get("Location") : "";
+          var nextTarget = sanitizeLocalRedirectTarget(loc);
+          if (!nextTarget) {
+            throw new Error("Invalid workbench redirect target");
+          }
+          finalTarget = mergePreservedWorkbenchQuery(nextTarget, finalTarget);
+          continue;
+        }
+        break;
+      }
+      var hdrFinal = r && r.headers && r.headers.get ? sanitizeLocalRedirectTarget(r.headers.get("X-Mgy-Final-Url")) : "";
+      if (hdrFinal) {
+        finalTarget = mergePreservedWorkbenchQuery(hdrFinal, finalTarget);
+      }
       if (r.status === 401 || r.status === 403) {
         if (window.__MGY_E2EE__ && window.__MGY_E2EE__.clearCreds) window.__MGY_E2EE__.clearCreds();
         showPair("");
@@ -1599,12 +1825,25 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
       if (!html || html.indexOf("<") === -1) {
         throw new Error("Empty desktop document");
       }
+      window.__MGY_ENTRY_SEARCH__ = (function () {
+        var qIdx = finalTarget.indexOf("?");
+        if (qIdx === -1) return "";
+        var hIdx = finalTarget.indexOf("#", qIdx);
+        return hIdx === -1 ? finalTarget.slice(qIdx) : finalTarget.slice(qIdx, hIdx);
+      })();
+      try {
+        var curFull = String(location.pathname || "/") + String(location.search || "") + String(location.hash || "");
+        if (finalTarget && finalTarget !== curFull) {
+          history.replaceState(history.state, "", finalTarget);
+        }
+      } catch (_) {}
       document.open();
       document.write(html);
       document.close();
     } catch (ex) {
       bootSpin.classList.add("hidden");
-      bootErr.textContent = (ex && ex.message) ? ex.message : "Failed to load workbench";
+      bootErr.textContent = "";
+      showToast((ex && ex.message) ? ex.message : "Failed to load workbench", true);
       bootActions.classList.remove("hidden");
     }
   }
@@ -1617,9 +1856,10 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 
   pairForm.addEventListener("submit", function (e) {
     e.preventDefault();
+    err.textContent = "";
     var code = parse(input.value);
-    if (!code) { err.textContent = %q; return; }
-    btn.disabled = true; err.textContent = "";
+    if (!code) { showToast(%q, true); return; }
+    btn.disabled = true;
     window.fetch("/api/v1/auth/pair", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1635,7 +1875,8 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
         loadDesktopWorkbench();
       });
     }).catch(function (ex) {
-      err.textContent = (ex && ex.message) || %q;
+      err.textContent = "";
+      showToast((ex && ex.message) || %q, true);
       btn.disabled = false;
     });
   });
@@ -1644,7 +1885,7 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 
   if (window.__MGY_E2EE__ && window.__MGY_E2EE__.isPortalRedirecting && window.__MGY_E2EE__.isPortalRedirecting()) {
     showBoot();
-  } else if (window.__MGY_E2EE__ && window.__MGY_E2EE__.getCreds && window.__MGY_E2EE__.getCreds()) {
+  } else if (!pre && window.__MGY_E2EE__ && window.__MGY_E2EE__.getCreds && window.__MGY_E2EE__.getCreds()) {
     loadDesktopWorkbench();
   } else {
     showPair("");
@@ -1666,6 +1907,7 @@ func renderDesktopRelayShellHTMLWithState(st desktopPairingRenderState) string {
 		desktopPairingFormBodyHTML(c),
 		desktopPairingScannerModalHTML(c),
 		desktopPairingLangDropdownJS(curLang, selPref),
+		desktopPairingToastHelperJS(),
 		c.errEmpty,
 		c.errHttpPrefix,
 		c.errExpired,

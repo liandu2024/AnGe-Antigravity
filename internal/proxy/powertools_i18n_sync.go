@@ -18,7 +18,7 @@ import (
 	"antigravity-mobile/internal/i18n"
 )
 
-const powertoolsProtectedSelectors = `[data-no-i18n],[data-mgy-tasks-root],#mgy-ange-settings-panel,#mgy-tasks-tab-bar,#mgy-tasks-panel,#mgy-desktop-lang-select,#mgy-desktop-lang-popover,#mgy-ange-dismiss-popover,#mgy-convo-context-bar,#mgy-convo-context-popover,`
+const powertoolsProtectedSelectors = `[data-no-i18n],[data-mgy-tasks-root],#mgy-ange-settings-panel,#mgy-tasks-tab-bar,#mgy-tasks-panel,#mgy-desktop-lang-select,#mgy-desktop-lang-popover,#mgy-ange-dismiss-popover,#mgy-convo-context-bar,#mgy-convo-context-popover,#mgy-ag-engine-switcher,#mgy-ag-engine-popover,`
 
 type cachedPowertoolsI18nBundle struct {
 	loadedAt time.Time
@@ -89,6 +89,14 @@ func patchPowertoolsNativeI18nSource(src string) string {
 		return strings.ReplaceAll(src, marker, marker+powertoolsProtectedSelectors)
 	}
 	return src
+}
+
+func normalizePowertoolsZhHostSource(src, locale string) string {
+	if locale != "zh-CN" || src == "" {
+		return src
+	}
+	out, _ := normalizeZhLocalHostCopy(src)
+	return out
 }
 
 // loadPowertoolsCustomI18nJSON reads optional user custom translation overrides from
@@ -185,7 +193,7 @@ func loadPowertoolsNativeI18nBundle(lang string) *cachedPowertoolsI18nBundle {
 	buf.Write(initJSON)
 	buf.WriteString(";\n")
 	buf.WriteString(`globalThis.__agyLanguages={"zh-CN":"简体中文","zh-TW":"繁體中文","ja":"日本語","en":"English"};` + "\n")
-	buf.WriteString("globalThis.__agyCustomI18n=" + loadPowertoolsCustomI18nJSON(dataDir, locale) + ";\n")
+	buf.WriteString("globalThis.__agyCustomI18n=" + normalizePowertoolsZhHostSource(loadPowertoolsCustomI18nJSON(dataDir, locale), locale) + ";\n")
 
 	if localePackPath != "" {
 		if packRaw, err := os.ReadFile(localePackPath); err == nil && len(packRaw) > 0 {
@@ -209,7 +217,7 @@ func loadPowertoolsNativeI18nBundle(lang string) *cachedPowertoolsI18nBundle {
 		buf.WriteByte('\n')
 	}
 
-	buf.WriteString(patchPowertoolsNativeI18nSource(string(nativeRaw)))
+	buf.WriteString(normalizePowertoolsZhHostSource(patchPowertoolsNativeI18nSource(string(nativeRaw)), locale))
 	buf.WriteByte('\n')
 
 	rawBytes := buf.Bytes()

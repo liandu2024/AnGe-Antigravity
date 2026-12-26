@@ -2,6 +2,7 @@ package com.antigravity.mobile.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.webkit.CookieManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,7 +52,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,18 +64,117 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.antigravity.mobile.BackgroundChannelCapability
+import com.antigravity.mobile.BackgroundEventsPolicy
+import com.antigravity.mobile.BuildConfig
+import com.antigravity.mobile.data.EndpointFailoverTracker
 import com.antigravity.mobile.data.GatewayUiState
 import com.antigravity.mobile.data.PairingLinkParser
 import com.antigravity.mobile.data.ParsedPairingLink
+import java.net.URI
+import java.util.UUID
+import kotlinx.coroutines.delay
+
+internal data class NativeFloatingToastData(
+    val id: String = UUID.randomUUID().toString(),
+    val message: String,
+    val isError: Boolean
+)
+
+@Composable
+internal fun NativeTopFloatingToastHost(
+    toast: NativeFloatingToastData?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var lastToast by remember { mutableStateOf(toast) }
+    LaunchedEffect(toast?.id) {
+        if (toast != null) {
+            lastToast = toast
+            delay(3_000L)
+            onDismiss()
+        }
+    }
+
+    AnimatedVisibility(
+        visible = toast != null,
+        modifier = modifier.fillMaxWidth().zIndex(99f),
+        exit = slideOutVertically { -it } + fadeOut()
+    ) {
+        val shown = toast ?: lastToast ?: return@AnimatedVisibility
+        NativeTopFloatingToast(shown, onDismiss)
+    }
+}
+
+@Composable
+private fun NativeTopFloatingToast(toast: NativeFloatingToastData, onDismiss: () -> Unit) {
+    val bgColor = if (toast.isError) Color(0xFFB91C1C) else Color(0xFF15803D)
+    val borderColor = if (toast.isError) Color(0xFFDC2626) else Color(0xFF16A34A)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, start = 16.dp, end = 16.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Surface(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(12.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .shadow(8.dp, RoundedCornerShape(12.dp))
+        ) {
+            Text(
+                text = toast.message,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 18.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+private fun describeActiveBackgroundCapabilityNotice(baseUrl: String?): String? {
+    val origin = EndpointFailoverTracker.extractOriginBaseUrl(baseUrl) ?: return null
+    val host = runCatching { URI(origin).host?.trim('[', ']') }.getOrNull().orEmpty()
+    if (host.isEmpty()) return null
+    val cookie = runCatching { CookieManager.getInstance().getCookie(origin) }.getOrNull()
+    return when (
+        BackgroundEventsPolicy.describeCapability(
+            distributionChannel = BuildConfig.DISTRIBUTION_CHANNEL,
+            host = host,
+            origin = origin,
+            cookie = cookie
+        )
+    ) {
+        BackgroundChannelCapability.FOREGROUND_WS_SUPPORTED -> null
+        BackgroundChannelCapability.UNSUPPORTED_PURE_RELAY_E2EE_ONLY ->
+            "纯 E2EE 中继线路：后台明文事件通道不可用，仅前台加密工作台生效"
+        BackgroundChannelCapability.BLOCKED_UPGRADE_REQUIRED ->
+            "当前中继要求加密升级 (426)：后台事件监听已自动挂起"
+        BackgroundChannelCapability.REQUIRES_WEB_SESSION_COOKIE ->
+            "公网网关待完成网页会话认证后启用后台事件通知"
+        BackgroundChannelCapability.BLOCKED_AUTH_TERMINAL ->
+            "网页会话凭据已失效，重新配对或登录前后台重连已暂停"
+    }
+}
 
 @Composable
 fun GatewaySetupScreen(
@@ -88,21 +192,36 @@ fun GatewaySetupScreen(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val schemeSep = ":" + "//"
+    val placeholderHint = "agy${schemeSep}pair?... 或 https${schemeSep}... 或 192.168.1.10:58900"
+    val invalidAddressMsg = "无法解析该地址，请输入 agy${schemeSep}pair 链接或 http(s)${schemeSep} 网关地址"
+
     var addressInput by remember { mutableStateOf("") }
     var pairCodeInput by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var activeToast by remember { mutableStateOf<NativeFloatingToastData?>(null) }
     var cacheCleared by remember { mutableStateOf(false) }
+
+    fun showToast(message: String, isError: Boolean) {
+        activeToast = NativeFloatingToastData(message = message, isError = isError)
+    }
 
     fun submitManualConnect() {
         val parsed = PairingLinkParser.parse(addressInput, overrideCode = pairCodeInput)
         if (parsed == null) {
-            errorMessage = "无法解析该地址，请输入 agy://pair 链接或 http(s):// 网关地址"
+            showToast(invalidAddressMsg, isError = true)
             return
         }
-        errorMessage = null
+        activeToast = null
         addressInput = ""
         pairCodeInput = ""
         onConnectParsed(parsed)
+    }
+
+    val activeCapabilityNotice = remember(state.currentBaseUrl, state.reloadNonce) {
+        describeActiveBackgroundCapabilityNotice(state.currentBaseUrl)
+    }
+    LaunchedEffect(activeCapabilityNotice) {
+        if (!activeCapabilityNotice.isNullOrEmpty()) showToast(activeCapabilityNotice, isError = true)
     }
 
     Box(
@@ -181,7 +300,7 @@ fun GatewaySetupScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(
                     onClick = {
-                        errorMessage = null
+                        activeToast = null
                         onOpenScanner()
                     },
                     shape = RoundedCornerShape(16.dp),
@@ -219,7 +338,7 @@ fun GatewaySetupScreen(
                                 color = colors.onPrimary
                             )
                             Text(
-                                text = "识别电脑端 agy pair 二维码",
+                                text = "识别电脑端 aggy pair 二维码",
                                 fontSize = 12.sp,
                                 color = colors.onPrimary.copy(alpha = 0.72f)
                             )
@@ -235,7 +354,7 @@ fun GatewaySetupScreen(
 
                 Surface(
                     onClick = {
-                        errorMessage = null
+                        activeToast = null
                         onPickQrPhoto()
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -295,7 +414,9 @@ fun GatewaySetupScreen(
                                 val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
                                 if (!pasted.isNullOrEmpty()) {
                                     addressInput = pasted
-                                    errorMessage = null
+                                    showToast("已粘贴剪贴板地址", isError = false)
+                                } else {
+                                    showToast("剪贴板中没有可用内容", isError = true)
                                 }
                             }
                         ) {
@@ -312,14 +433,11 @@ fun GatewaySetupScreen(
 
                     OutlinedTextField(
                         value = addressInput,
-                        onValueChange = {
-                            addressInput = it
-                            errorMessage = null
-                        },
+                        onValueChange = { addressInput = it },
                         label = { Text("配对链接或地址", fontSize = 12.sp) },
                         placeholder = {
                             Text(
-                                "agy://pair?... 或 https://... 或 192.168.1.10:58900",
+                                placeholderHint,
                                 fontSize = 13.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -356,14 +474,6 @@ fun GatewaySetupScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage!!,
-                            fontSize = 12.sp,
-                            color = colors.error
-                        )
-                    }
 
                     Button(
                         onClick = { submitManualConnect() },
@@ -573,6 +683,7 @@ fun GatewaySetupScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         cacheCleared = true
+                                        showToast("已清理静态资源缓存", isError = false)
                                         onClearCache()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -597,5 +708,11 @@ fun GatewaySetupScreen(
                 }
             }
         }
+
+        NativeTopFloatingToastHost(
+            toast = activeToast,
+            onDismiss = { activeToast = null },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }

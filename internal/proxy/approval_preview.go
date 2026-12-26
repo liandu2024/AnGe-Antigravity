@@ -14,13 +14,13 @@ const (
 )
 
 var (
-	reDestructiveRM    = regexp.MustCompile(`(?i)(^|[;&|(\s])rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\b|(^|[;&|(\s])git\s+clean\s+-[a-zA-Z]*f`)
-	reForceGit         = regexp.MustCompile(`(?i)\bgit\s+(push\s+[^;&|]*(--force\b|--force-with-lease\b|-f\b)|reset\s+--hard\b|checkout\s+--\s+\.|branch\s+-D\b)`)
-	reGitPush          = regexp.MustCompile(`(?i)\bgit\s+push\b`)
-	rePrivilegeExec    = regexp.MustCompile(`(?i)(^|[;&|(\s])(sudo|doas)\s+|\bchmod\s+(-R\s+)?0?777\b|\bchown\s+-R\b`)
-	reRemotePipeExec   = regexp.MustCompile(`(?i)\b(curl|wget)\b[^|;\n]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b`)
-	reDestructiveSQL   = regexp.MustCompile(`(?i)\b(drop\s+(table|database|schema)|truncate\s+table)\b`)
-	reDeleteFromSQL    = regexp.MustCompile(`(?i)\bdelete\s+from\s+[a-zA-Z0-9_."` + "`" + `]+`)
+	reDestructiveRM   = regexp.MustCompile(`(?i)(^|[;&|(\s])rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\b|(^|[;&|(\s])git\s+clean\s+-[a-zA-Z]*f`)
+	reForceGit        = regexp.MustCompile(`(?i)\bgit\s+(push\s+[^;&|]*(--force\b|--force-with-lease\b|-f\b)|reset\s+--hard\b|checkout\s+--\s+\.|branch\s+-D\b)`)
+	reGitPush         = regexp.MustCompile(`(?i)\bgit\s+push\b`)
+	rePrivilegeExec   = regexp.MustCompile(`(?i)(^|[;&|(\s])(sudo|doas)\s+|\bchmod\s+(-R\s+)?0?777\b|\bchown\s+-R\b`)
+	reRemotePipeExec  = regexp.MustCompile(`(?i)\b(curl|wget)\b[^|;\n]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b`)
+	reDestructiveSQL  = regexp.MustCompile(`(?i)\b(drop\s+(table|database|schema)|truncate\s+table)\b`)
+	reDeleteFromSQL   = regexp.MustCompile(`(?i)\bdelete\s+from\s+[a-zA-Z0-9_."` + "`" + `]+`)
 	reSystemDestruct  = regexp.MustCompile(`(?i)(^|[;&|(\s])(mkfs(\.[a-z0-9]+)?|dd\s+if=|shutdown|reboot|halt|killall\s+-9)\b`)
 	reSensitiveTokens = regexp.MustCompile(`[\s"'=;|&()<>]+`)
 	reHomePrefix      = regexp.MustCompile(`^(/Users/[^/]+|/home/[^/]+)(/.*)?$`)
@@ -454,4 +454,111 @@ func splitLinesNonEmpty(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.TrimSuffix(s, "\n")
 	return strings.Split(s, "\n")
+}
+
+// BuildGenericApprovalPreview exposes engine-agnostic risk classification (destructive shell commands,
+// force git, sudo/remote pipe, sensitive credential paths, outside-workspace writes) and bounded
+// compact diff formatting so external engines such as internal/codex can reuse the exact same guardrails.
+func BuildGenericApprovalPreview(kind, commandLine, cwd, targetPath, diffText string, workspacePaths []string) *ApprovalPreviewDetails {
+	preview := &ApprovalPreviewDetails{RiskLevel: "low"}
+	reasonSet := make(map[string]bool)
+	addReason := func(code, level string) {
+		if !reasonSet[code] {
+			reasonSet[code] = true
+			preview.RiskReasons = append(preview.RiskReasons, code)
+		}
+		if riskRank(level) > riskRank(preview.RiskLevel) {
+			preview.RiskLevel = level
+		}
+	}
+
+	wsPaths := normalizeWorkspacePaths(workspacePaths)
+	if c := strings.TrimSpace(cwd); c != "" {
+		preview.Cwd = formatCompactPath(c, wsPaths)
+	}
+
+	cmdLine := strings.TrimSpace(commandLine)
+	if cmdLine != "" {
+		if reDestructiveRM.MatchString(cmdLine) {
+			addReason("destructive_delete", "high")
+		}
+		if reForceGit.MatchString(cmdLine) {
+			addReason("force_git", "high")
+		} else if reGitPush.MatchString(cmdLine) {
+			addReason("git_push", "medium")
+		}
+		if rePrivilegeExec.MatchString(cmdLine) {
+			addReason("privilege_exec", "high")
+		}
+		if reRemotePipeExec.MatchString(cmdLine) {
+			addReason("remote_pipe_exec", "high")
+		}
+		if reDestructiveSQL.MatchString(cmdLine) || (reDeleteFromSQL.MatchString(cmdLine) && !strings.Contains(strings.ToLower(cmdLine), " where ")) {
+			addReason("destructive_sql", "high")
+		}
+		if reSystemDestruct.MatchString(cmdLine) {
+			addReason("system_ops", "high")
+		}
+		if hasSensitivePath(cmdLine) {
+			addReason("sensitive_path", "high")
+		}
+	}
+
+	rawTarget := strings.TrimSpace(targetPath)
+	if rawTarget != "" {
+		cleanPath := cleanFileURIOrPath(rawTarget)
+		preview.DisplayPath = formatCompactPath(cleanPath, wsPaths)
+		if hasSensitivePath(cleanPath) {
+			addReason("sensitive_path", "high")
+		}
+		if filepath.IsAbs(cleanPath) && len(wsPaths) > 0 && !isInsideAnyWorkspace(cleanPath, wsPaths) {
+			addReason("outside_workspace", "medium")
+		}
+	} else if strings.EqualFold(strings.TrimSpace(kind), "file_change") || strings.EqualFold(strings.TrimSpace(kind), "file_permission") {
+		if diffText != "" && hasSensitivePath(diffText) {
+			addReason("sensitive_path", "high")
+		}
+	}
+
+	if trimmedDiff := strings.TrimSpace(diffText); trimmedDiff != "" {
+		rawLines := splitLinesNonEmpty(diffText)
+		var out strings.Builder
+		truncated := false
+		written := 0
+		for _, line := range rawLines {
+			if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+				preview.AddedLines++
+			} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+				preview.RemovedLines++
+			}
+			if written >= approvalDiffMaxLines {
+				truncated = true
+				continue
+			}
+			clipped := line
+			if len(clipped) > 220 {
+				clipped = truncateGraphemeSafe(clipped, 217, "...")
+			}
+			need := len(clipped)
+			if written > 0 {
+				need++
+			}
+			if out.Len()+need > approvalDiffMaxBytes {
+				truncated = true
+				continue
+			}
+			if written > 0 {
+				out.WriteByte('\n')
+			}
+			out.WriteString(clipped)
+			written++
+		}
+		preview.DiffPreview = out.String()
+		preview.DiffTruncated = truncated
+	}
+
+	if cmdLine == "" && rawTarget == "" && preview.Cwd == "" && preview.DiffPreview == "" && len(preview.RiskReasons) == 0 {
+		return nil
+	}
+	return preview
 }

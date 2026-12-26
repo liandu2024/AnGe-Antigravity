@@ -25,6 +25,11 @@ const (
 
 	SendMessageShortcutEnter    = "enter"
 	SendMessageShortcutModEnter = "modEnter"
+
+	ConversationWidthCompact  = "40rem"
+	ConversationWidthStandard = "48rem"
+	ConversationWidthWide     = "60rem"
+	ConversationWidthFull     = "100%"
 )
 
 // UIPrefs stores AnGe-Gravity cross-device UI preferences synced across Desktop, Web/PWA, iOS and Android.
@@ -33,6 +38,7 @@ type UIPrefs struct {
 	CompletedTaskDismissMinutes int    `json:"completedTaskDismissMinutes"`
 	GlobalCornerRadius          int    `json:"globalCornerRadius"`
 	SendMessageShortcut         string `json:"sendMessageShortcut"`
+	ConversationWidth           string `json:"conversationWidth"`
 	UpdatedAt                   int64  `json:"updatedAt"`
 }
 
@@ -90,6 +96,29 @@ func validateSendMessageShortcut(v string) (string, error) {
 	return norm, nil
 }
 
+func normalizeConversationWidth(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "40rem", "2", "compact":
+		return ConversationWidthCompact, true
+	case "48rem", "1", "standard", "default":
+		return ConversationWidthStandard, true
+	case "60rem", "3", "wide":
+		return ConversationWidthWide, true
+	case "100%", "4", "full":
+		return ConversationWidthFull, true
+	default:
+		return "", false
+	}
+}
+
+func validateConversationWidth(v string) (string, error) {
+	norm, ok := normalizeConversationWidth(v)
+	if !ok {
+		return "", fmt.Errorf("conversationWidth must be one of %q, %q, %q, %q", ConversationWidthCompact, ConversationWidthStandard, ConversationWidthWide, ConversationWidthFull)
+	}
+	return norm, nil
+}
+
 func clampUIPrefs(p UIPrefs) UIPrefs {
 	if p.Version == 0 {
 		p.Version = 1
@@ -109,6 +138,13 @@ func clampUIPrefs(p UIPrefs) UIPrefs {
 			p.SendMessageShortcut = norm
 		} else {
 			p.SendMessageShortcut = ""
+		}
+	}
+	if p.ConversationWidth != "" {
+		if norm, ok := normalizeConversationWidth(p.ConversationWidth); ok {
+			p.ConversationWidth = norm
+		} else {
+			p.ConversationWidth = ""
 		}
 	}
 	return p
@@ -137,6 +173,7 @@ func readUIPrefsLocked() (UIPrefs, error) {
 		CompletedTaskDismissMinutes *int    `json:"completedTaskDismissMinutes"`
 		GlobalCornerRadius          *int    `json:"globalCornerRadius"`
 		SendMessageShortcut         *string `json:"sendMessageShortcut"`
+		ConversationWidth           *string `json:"conversationWidth"`
 		UpdatedAt                   *int64  `json:"updatedAt"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -155,6 +192,9 @@ func readUIPrefsLocked() (UIPrefs, error) {
 	}
 	if raw.SendMessageShortcut != nil {
 		prefs.SendMessageShortcut = *raw.SendMessageShortcut
+	}
+	if raw.ConversationWidth != nil {
+		prefs.ConversationWidth = *raw.ConversationWidth
 	}
 	if raw.UpdatedAt != nil {
 		prefs.UpdatedAt = *raw.UpdatedAt
@@ -235,7 +275,7 @@ func currentUIPrefsUpdatedAt() int64 {
 }
 
 // updateUIPrefs applies partial updates to persisted AnGe-Gravity UI preferences.
-func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *string) (UIPrefs, bool, error) {
+func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *string, conversationWidth *string) (UIPrefs, bool, error) {
 	if dismissMinutes != nil {
 		if err := validateCompletedTaskDismissMinutes(*dismissMinutes); err != nil {
 			return UIPrefs{}, false, err
@@ -250,6 +290,14 @@ func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *
 	if sendMessageShortcut != nil {
 		var err error
 		normShortcut, err = validateSendMessageShortcut(*sendMessageShortcut)
+		if err != nil {
+			return UIPrefs{}, false, err
+		}
+	}
+	var normWidth string
+	if conversationWidth != nil {
+		var err error
+		normWidth, err = validateConversationWidth(*conversationWidth)
 		if err != nil {
 			return UIPrefs{}, false, err
 		}
@@ -276,6 +324,10 @@ func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *
 	}
 	if sendMessageShortcut != nil && normShortcut != cur.SendMessageShortcut {
 		next.SendMessageShortcut = normShortcut
+		changed = true
+	}
+	if conversationWidth != nil && normWidth != cur.ConversationWidth {
+		next.ConversationWidth = normWidth
 		changed = true
 	}
 	if !changed && cur.UpdatedAt > 0 {
@@ -329,12 +381,13 @@ func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 			CompletedTaskDismissMinutes *int    `json:"completedTaskDismissMinutes"`
 			GlobalCornerRadius          *int    `json:"globalCornerRadius"`
 			SendMessageShortcut         *string `json:"sendMessageShortcut"`
+			ConversationWidth           *string `json:"conversationWidth"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
 			writeJSONError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.CompletedTaskDismissMinutes == nil && req.GlobalCornerRadius == nil && req.SendMessageShortcut == nil {
+		if req.CompletedTaskDismissMinutes == nil && req.GlobalCornerRadius == nil && req.SendMessageShortcut == nil && req.ConversationWidth == nil {
 			prefs, err := loadUIPrefs()
 			if err != nil {
 				writeJSONError(w, err.Error(), http.StatusInternalServerError)
@@ -343,7 +396,7 @@ func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 			writeWorkflowTemplatesJSON(w, http.StatusOK, prefs)
 			return
 		}
-		prefs, changed, err := updateUIPrefs(req.CompletedTaskDismissMinutes, req.GlobalCornerRadius, req.SendMessageShortcut)
+		prefs, changed, err := updateUIPrefs(req.CompletedTaskDismissMinutes, req.GlobalCornerRadius, req.SendMessageShortcut, req.ConversationWidth)
 		if err != nil {
 			writeJSONError(w, err.Error(), http.StatusBadRequest)
 			return

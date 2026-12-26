@@ -64,6 +64,10 @@ func (p *Proxy) handleRpcProxy(w http.ResponseWriter, r *http.Request) {
 		port, token, rp = p.ensureActiveUpstream(r.Context())
 	}
 	if rp == nil {
+		if strings.HasSuffix(reqPath, "/SendUserCascadeMessage") && r.Method == http.MethodPost {
+			p.handleSendUserCascadeMessageUnavailable(w, r)
+			return
+		}
 		p.writeUpstreamUnavailable(w)
 		return
 	}
@@ -303,17 +307,21 @@ func (p *Proxy) handleGetCascadeTrajectoryRPC(w http.ResponseWriter, r *http.Req
 	// Use the same cache as the stream / messages endpoints.
 	// For running cascades use a short 300ms maxAge so the desktop stays responsive;
 	// for idle cascades 15s is fine since the content is static.
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
 	maxAge := 300 * time.Millisecond
 	defaultTrajCache.trajCacheMu.RLock()
-	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached != nil && cached.port == port && cached.data != nil {
+	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached.matchesUpstream(port, upstreamKey) && cached.data != nil {
 		if cached.data.Status != "" && cached.data.Status != "CASCADE_RUN_STATUS_RUNNING" {
 			maxAge = 15 * time.Second
 		}
 	}
 	defaultTrajCache.trajCacheMu.RUnlock()
 
-	rawResp, fetchErr := p.fetchUpstreamTrajectoryWithMaxAge(cascadeID, port, token, maxAge)
+	rawResp, transientRaw, fetchErr := p.fetchUpstreamTrajectoryWithTransientRaw(r.Context(), cascadeID, port, token, maxAge)
 	if fetchErr != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		// Forward raw to upstream on cache miss / error
 		p.mu.RLock()
 		rp := p.activeProxy
@@ -330,17 +338,21 @@ func (p *Proxy) handleGetCascadeTrajectoryRPC(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	var respBytes []byte
-	defaultTrajCache.trajCacheMu.RLock()
-	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached != nil && cached.data == rawResp && len(cached.rawJSON) > 0 {
-		respBytes = cached.rawJSON
+	respBytes := transientRaw
+	if len(respBytes) == 0 {
+		defaultTrajCache.trajCacheMu.RLock()
+		if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached.matchesUpstream(port, upstreamKey) && cached.data == rawResp && len(cached.rawJSON) > 0 {
+			respBytes = cached.rawJSON
+		}
+		defaultTrajCache.trajCacheMu.RUnlock()
 	}
-	defaultTrajCache.trajCacheMu.RUnlock()
 
 	if len(respBytes) == 0 {
-		// Large trajectories (> maxRawTrajectoryCacheBytes) do not retain rawJSON in memory.
-		// Forward directly to upstream when activeProxy is available so desktop clients preserve
-		// 100% of unknown proto fields without re-marshaling tens of megabytes in Go.
+		if r.Context().Err() != nil {
+			return
+		}
+		// Warm read of a large trajectory (> maxRawTrajectoryCacheBytes) whose rawJSON intentionally
+		// bypassed permanent trajCache: forward once directly to upstream so unknown proto fields are preserved.
 		p.mu.RLock()
 		rp := p.activeProxy
 		p.mu.RUnlock()
@@ -352,11 +364,15 @@ func (p *Proxy) handleGetCascadeTrajectoryRPC(w http.ResponseWriter, r *http.Req
 			rp.ServeHTTP(w, fwdReq)
 			return
 		}
-		var encErr error
-		respBytes, encErr = json.Marshal(rawResp)
-		if encErr != nil {
-			writeJSONError(w, "Failed to encode trajectory response", http.StatusInternalServerError)
-			return
+		if rawDirect, rawErr := p.fetchRawCascadeTrajectoryBytes(r.Context(), bodyBytes, port, token); rawErr == nil && len(rawDirect) > 0 {
+			respBytes = rawDirect
+		} else {
+			var encErr error
+			respBytes, encErr = json.Marshal(rawResp)
+			if encErr != nil {
+				writeJSONError(w, "Failed to encode trajectory response", http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 
@@ -393,10 +409,12 @@ func (p *Proxy) handleCancelCascadeInvocation(w http.ResponseWriter, r *http.Req
 			if _, hasKill := rawMap["killBackgroundTasks"]; !hasKill {
 				hasDaemon := false
 				if targetID != "" {
+					curPort, curTok := p.ActiveUpstream()
+					curKey := p.trajectoryUpstreamKey(curPort, curTok)
 					defaultTrajCache.trajCacheMu.RLock()
 					entry := defaultTrajCache.trajCache[targetID]
 					defaultTrajCache.trajCacheMu.RUnlock()
-					if entry != nil && entry.data != nil {
+					if entry != nil && entry.data != nil && (curPort <= 0 || entry.matchesUpstream(curPort, curKey)) {
 						for _, t := range buildRunningTasks(entry.data.Trajectory.Steps) {
 							if t.IsDaemon {
 								hasDaemon = true
@@ -545,7 +563,7 @@ func writeJSONError(w http.ResponseWriter, msg string, status int) {
 
 func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.Request, port int, token string) {
 	// 1. Ensure historical trajectories on disk are loaded into upstream memory asynchronously
-	if port > 0 && !HasSyncedHistoricalTrajectories(port) {
+	if port > 0 && !p.hasStartedHistoricalSync(port, token) {
 		go func(prt int, tok string) {
 			_ = p.SyncHistoricalTrajectories(prt, tok)
 		}(port, token)
@@ -1236,6 +1254,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 		}
 	}
 
+	curUpstreamKey := p.trajectoryUpstreamKey(port, token)
 	defaultTrajCache.trajCacheMu.RLock()
 	type snapEntry struct {
 		cid       string
@@ -1244,7 +1263,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 	}
 	var snapshots []snapEntry
 	for cid, entry := range defaultTrajCache.trajCache {
-		if entry != nil && entry.data != nil {
+		if entry != nil && entry.data != nil && entry.matchesUpstream(port, curUpstreamKey) {
 			snapshots = append(snapshots, snapEntry{
 				cid:       cid,
 				fetchedAt: entry.fetchedAt,
@@ -1595,23 +1614,26 @@ func (p *Proxy) probeTrajectoryCandidatesAsync(ordered []probeCandidate, port in
 	if p == nil || port <= 0 || len(ordered) == 0 {
 		return nil, nil
 	}
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
+	probeKeyFor := func(cid string) string { return upstreamKey + "\x00" + cid }
 	now := time.Now()
 	var (
 		batch    []probeCandidate
 		overflow []probeCandidate
 	)
 	trajBgProbeMu.Lock()
-	for cid, ts := range trajBgProbeInFlight {
+	for k, ts := range trajBgProbeInFlight {
 		if now.Sub(ts) > 10*time.Second {
-			delete(trajBgProbeInFlight, cid)
+			delete(trajBgProbeInFlight, k)
 		}
 	}
 	for _, cand := range ordered {
-		if last, busy := trajBgProbeInFlight[cand.cid]; busy && now.Sub(last) < trajBgProbeThrottleTTL {
+		pk := probeKeyFor(cand.cid)
+		if last, busy := trajBgProbeInFlight[pk]; busy && now.Sub(last) < trajBgProbeThrottleTTL {
 			continue
 		}
 		if len(batch) < trajBgProbeMaxBatch {
-			trajBgProbeInFlight[cand.cid] = now
+			trajBgProbeInFlight[pk] = now
 			batch = append(batch, cand)
 		} else if cand.priority <= 2 && len(overflow) < trajBgProbeMaxDrain {
 			// Automatically drain remaining P1 (running) and P2 (unread) candidates in background
@@ -1641,7 +1663,7 @@ func (p *Proxy) probeTrajectoryCandidatesAsync(ordered []probeCandidate, port in
 
 		raw, err := p.fetchUpstreamTrajectoryWithContext(ctx, cand.cid, port, token)
 		trajBgProbeMu.Lock()
-		delete(trajBgProbeInFlight, cand.cid)
+		delete(trajBgProbeInFlight, probeKeyFor(cand.cid))
 		trajBgProbeMu.Unlock()
 		if err != nil || raw == nil {
 			return TrajectoryDetails{}, false, false
@@ -1710,10 +1732,11 @@ func (p *Proxy) probeTrajectoryCandidatesAsync(ordered []probeCandidate, port in
 						if _, fresh := defaultSummaryEnrichment.GetFresh(cand.cid, cand.stepCount, cand.modTime, cand.rawStatus); fresh {
 							continue
 						}
-						if last, busy := trajBgProbeInFlight[cand.cid]; busy && waveNow.Sub(last) < trajBgProbeThrottleTTL {
+						pk := probeKeyFor(cand.cid)
+						if last, busy := trajBgProbeInFlight[pk]; busy && waveNow.Sub(last) < trajBgProbeThrottleTTL {
 							continue
 						}
-						trajBgProbeInFlight[cand.cid] = waveNow
+						trajBgProbeInFlight[pk] = waveNow
 						wave = append(wave, cand)
 					}
 					trajBgProbeMu.Unlock()

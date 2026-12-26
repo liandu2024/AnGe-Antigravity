@@ -117,6 +117,26 @@ func TestTitleNeedsTranslation_MultiLocaleRules(t *testing.T) {
 	}
 }
 
+// A model response or a title write is not the end of the batch. Let the
+// worker finish writing the translation log before the test restores HOME.
+func waitForTitleBatch(t *testing.T, p *Proxy) {
+	t.Helper()
+	ts := &p.titleTranslator
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ts.mu.Lock()
+		idle := !ts.autoRunning && len(ts.pendingAuto) == 0 && len(ts.inFlightAuto) == 0
+		ts.mu.Unlock()
+		if idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("title translation batch did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestTitleTranslator_FutureOnlyOverwriteAndSkipExisting(t *testing.T) {
 	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -259,17 +279,7 @@ func TestTitleTranslator_FutureOnlyOverwriteAndSkipExisting(t *testing.T) {
 		t.Fatal("timed out waiting for auto title translation")
 	}
 
-	// Wait briefly for writes to commit after model hook returns
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(written)
-		mu.Unlock()
-		if n >= 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForTitleBatch(t, p)
 
 	mu.Lock()
 	got1 := written["conv-future-1"]
@@ -500,16 +510,7 @@ func TestTitleTranslator_LongTitleAbove36RunesEndToEnd(t *testing.T) {
 		t.Fatal("timed out waiting for auto title translation of >36-rune titles")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(written)
-		mu.Unlock()
-		if n >= 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForTitleBatch(t, p)
 
 	mu.Lock()
 	gotBoth := written[cidBoth]
@@ -2369,16 +2370,7 @@ func TestTitleTranslator_AutoTargetRespectsAppLanguageAndGuardsFallback(t *testi
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for auto title translation with AppLanguage=zh-CN")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		_, ok := written["conv-en-to-zh"]
-		mu.Unlock()
-		if ok {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForTitleBatch(t, p)
 	mu.Lock()
 	if got := written["conv-en-to-zh"]; got != "故障转移嵌套节点切换问题" {
 		t.Fatalf("expected English title translated to zh-Hans, got %q (all=%+v)", got, written)

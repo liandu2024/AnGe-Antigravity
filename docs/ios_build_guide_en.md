@@ -105,6 +105,6 @@ Seeing `** BUILD SUCCEEDED **` confirms the iOS project compiles cleanly.
 
 1. Start the desktop gateway in your terminal:
    ```bash
-   mgy
+   aggy
    ```
 2. Open Multigravity on your iPhone (explore offline Demo Mode anytime, or tap **Scan QR Code** to scan the terminal QR code) to establish an end-to-end encrypted session in 1–2 seconds.

@@ -496,11 +496,11 @@ func outputPairingSessionWithOptions(out io.Writer, errOut io.Writer, opts pairi
 			"  🔗 Eşleştirme URI: %s\n",
 		), opts.URI)
 		fmt.Fprint(out, i18n.T5(
-			"  💡 检测到非交互终端，已省略易失真的字符二维码；桌面端请运行 `mgy pair -open` 在浏览器打开高清二维码，或 `mgy pair -png <路径>` 导出 PNG。\n\n",
-			"  💡 偵測到非互動式終端，已省略易失真的字元 QR Code；桌面端請執行 `mgy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `mgy pair -png <路徑>` 匯出 PNG。\n\n",
-			"  💡 Non-interactive terminal detected (omitted ASCII QR to avoid distortion). Run `mgy pair -open` to open a crisp QR in browser or `mgy pair -png <path>` to export PNG.\n\n",
-			"  💡 非対話端末のため歪みやすいテキスト QR を省略しました。デスクトップでは `mgy pair -open` でブラウザ表示、または `mgy pair -png <パス>` で PNG 保存してください。\n\n",
-			"  💡 Etkileşimli olmayan terminal algılandı (bozulmayı önlemek için ASCII QR atlandı). Tarayıcıda net QR açmak için `mgy pair -open`, PNG dışa aktarmak için `mgy pair -png <yol>` çalıştırın.\n\n",
+			"  💡 检测到非交互终端，已省略易失真的字符二维码；桌面端请运行 `aggy pair -open` 在浏览器打开高清二维码，或 `aggy pair -png <路径>` 导出 PNG。\n\n",
+			"  💡 偵測到非互動式終端，已省略易失真的字元 QR Code；桌面端請執行 `aggy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `aggy pair -png <路徑>` 匯出 PNG。\n\n",
+			"  💡 Non-interactive terminal detected (omitted ASCII QR to avoid distortion). Run `aggy pair -open` to open a crisp QR in browser or `aggy pair -png <path>` to export PNG.\n\n",
+			"  💡 非対話端末のため歪みやすいテキスト QR を省略しました。デスクトップでは `aggy pair -open` でブラウザ表示、または `aggy pair -png <パス>` で PNG 保存してください。\n\n",
+			"  💡 Etkileşimli olmayan terminal algılandı (bozulmayı önlemek için ASCII QR atlandı). Tarayıcıda net QR açmak için `aggy pair -open`, PNG dışa aktarmak için `aggy pair -png <yol>` çalıştırın.\n\n",
 		))
 
 	default:

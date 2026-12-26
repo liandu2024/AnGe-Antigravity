@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"runtime"
@@ -87,18 +88,27 @@ type MultiHostPairingParams struct {
 	DDNSHost    string
 	RelayHost   string
 	E2EEPubKey  string
+	GatewayID   string
 }
 
-// GenerateMultiHostPairingURI formats the pairing URI according to the agy:// schema specification
+// GenerateMultiHostPairingURI formats the pairing URI according to the agy schema specification
 // embedding candidate network endpoints in standardized order:
 // code, host (public/primary), lan (local), platform, followed by port/ssl only if non-default.
 func GenerateMultiHostPairingURI(p MultiHostPairingParams) string {
+	sep := ":" + "//"
 	cleanHost := strings.TrimSpace(p.PrimaryHost)
 	if cleanHost == "" {
 		cleanHost = "127.0.0.1"
 	}
 
 	displayHost := CompressHost(cleanHost)
+	effPort := p.Port
+	if effPort == 0 && p.SSL {
+		effPort = 443
+	}
+	primaryEndpointURL := formatPairingEndpointURL(cleanHost, effPort, p.SSL)
+	isAmbiguousLocal := isAmbiguousLocalPairingHost(cleanHost)
+	explicitLocalHTTPS := p.SSL && isAmbiguousLocal
 
 	type paramItem struct {
 		key   string
@@ -110,18 +120,19 @@ func GenerateMultiHostPairingURI(p MultiHostPairingParams) string {
 	items = append(items, paramItem{"code", p.Code})
 	// 2. host (public / primary)
 	items = append(items, paramItem{"host", displayHost})
-	// 3. lan (host局域网, if present and distinct from primary host)
-	if lan := strings.TrimSpace(p.LANHost); lan != "" && (lan != cleanHost || strings.Contains(cleanHost, ":")) {
+	// 3. lan (local LAN endpoint, if present and distinct from primary host)
+	if lan := strings.TrimSpace(p.LANHost); lan != "" && lan != primaryEndpointURL && (lan != cleanHost || strings.Contains(cleanHost, ":")) {
 		items = append(items, paramItem{"lan", lan})
 	}
-	// 4. port (omitted if default 443)
-	if p.Port != 0 && p.Port != 443 {
-		items = append(items, paramItem{"port", fmt.Sprintf("%d", p.Port)})
+	// 4. port (omitted only for unambiguous public HTTPS 443; local-looking HTTPS hosts and plain-HTTP port 443 encode port=443 explicitly)
+	omitPort := effPort == 0 || (effPort == 443 && p.SSL && !isAmbiguousLocal)
+	if !omitPort {
+		items = append(items, paramItem{"port", fmt.Sprintf("%d", effPort)})
 	}
-	// 5. ssl (omitted if default: public 443 is SSL=1, non-443 is SSL=0)
-	if !p.SSL && p.Port == 443 {
+	// 5. ssl (explicitly encoded when non-default or when host/port could otherwise default to the opposite protocol)
+	if !p.SSL && (effPort == 443 || !isAmbiguousLocal) {
 		items = append(items, paramItem{"ssl", "0"})
-	} else if p.SSL && p.Port != 443 {
+	} else if p.SSL && (effPort != 443 || explicitLocalHTTPS) {
 		items = append(items, paramItem{"ssl", "1"})
 	}
 	// 6. platform
@@ -133,6 +144,9 @@ func GenerateMultiHostPairingURI(p MultiHostPairingParams) string {
 	}
 	if relay := strings.TrimSpace(p.RelayHost); relay != "" && relay != cleanHost {
 		items = append(items, paramItem{"relay", relay})
+	}
+	if gw := strings.TrimSpace(p.GatewayID); gw != "" {
+		items = append(items, paramItem{"gw", gw})
 	}
 	pk := strings.TrimSpace(p.E2EEPubKey)
 	if pk == "" {
@@ -147,11 +161,10 @@ func GenerateMultiHostPairingURI(p MultiHostPairingParams) string {
 		pairs = append(pairs, fmt.Sprintf("%s=%s", url.QueryEscape(it.key), url.QueryEscape(it.value)))
 	}
 
-	return fmt.Sprintf("agy://pair?%s", strings.Join(pairs, "&"))
+	return fmt.Sprintf("agy%spair?%s", sep, strings.Join(pairs, "&"))
 }
 
-// GeneratePairingURI formats the pairing URI according to the agy:// schema specification.
-// Format: agy://pair?code=<PAIRING_CODE>&host=<HOST>&port=<PORT>&ssl=1&platform=<PLATFORM>
+// GeneratePairingURI formats the pairing URI according to the agy schema specification.
 func GeneratePairingURI(host string, port int, code string, ssl bool) string {
 	return GenerateMultiHostPairingURI(MultiHostPairingParams{
 		PrimaryHost: host,
@@ -166,48 +179,46 @@ func GeneratePairingURI(host string, port int, code string, ssl bool) string {
 func BuildMultiHostPairingParams(primaryHost string, port int, code string, ssl bool, extraHosts ...string) MultiHostPairingParams {
 	var lanHost, ddnsHost, relayHost string
 
-	isPrivateIPv4 := func(ipStr string) bool {
-		if strings.HasPrefix(ipStr, "192.168.") || strings.HasPrefix(ipStr, "10.") {
+	isPrivateIPv4 := func(ip4 net.IP) bool {
+		if len(ip4) != 4 {
+			return false
+		}
+		if ip4[0] == 10 {
 			return true
 		}
-		if strings.HasPrefix(ipStr, "172.") {
-			parts := strings.Split(ipStr, ".")
-			if len(parts) >= 2 {
-				if n, err := strconv.Atoi(parts[1]); err == nil && n >= 16 && n <= 31 {
-					return true
-				}
-			}
+		if ip4[0] == 192 && ip4[1] == 168 {
+			return true
 		}
-		if strings.HasPrefix(ipStr, "100.") {
-			parts := strings.Split(ipStr, ".")
-			if len(parts) >= 2 {
-				if n, err := strconv.Atoi(parts[1]); err == nil && n >= 64 && n <= 127 {
-					return true
-				}
-			}
+		if ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31 {
+			return true
+		}
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
 		}
 		return false
 	}
 
 	classifyHost := func(h string) {
 		h = strings.TrimSpace(h)
-		if h == "" || h == "127.0.0.1" || h == "localhost" || strings.Contains(h, ":") {
+		if h == "" || strings.EqualFold(h, "localhost") || h == "127.0.0.1" || strings.Contains(h, ":") {
 			return
 		}
-		if strings.Count(h, ".") == 3 && !strings.ContainsAny(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-			if isPrivateIPv4(h) {
+		if parsed := net.ParseIP(h); parsed != nil {
+			ip4 := parsed.To4()
+			if ip4 == nil {
+				return
+			}
+			if isPrivateIPv4(ip4) {
 				if lanHost == "" {
 					lanHost = h
 				}
-			} else {
-				// Only treat routable public IPv4 as relayHost, skip Fake-IP (198.18.x.x) and APIPA (169.254.x.x)
-				if !strings.HasPrefix(h, "198.18.") && !strings.HasPrefix(h, "198.19.") &&
-					!strings.HasPrefix(h, "169.254.") && !strings.HasPrefix(h, "127.") {
-					if relayHost == "" {
-						relayHost = h
-					}
+			} else if ip4.IsGlobalUnicast() && !(ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19)) {
+				if relayHost == "" {
+					relayHost = h
 				}
 			}
+		} else if strings.Count(h, ".") == 3 && !strings.ContainsAny(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") {
+			return
 		} else {
 			if ddnsHost == "" {
 				ddnsHost = h
@@ -380,6 +391,15 @@ func renderANSIHalfBlockQRWithPalette(bits [][]bool, distinctSpaceBG bool) strin
 // into a single formatted string.
 func FormatPairingQRCode(primaryHost string, port int, code string, ssl bool, extraHosts ...string) string {
 	params := BuildMultiHostPairingParams(primaryHost, port, code, ssl, extraHosts...)
+	return FormatMultiHostPairingQRCode(params)
+}
+
+// FormatMultiHostPairingQRCode renders the complete pairing banner, ANSI QR code, and URI instructions
+// directly from pre-normalized MultiHostPairingParams.
+func FormatMultiHostPairingQRCode(params MultiHostPairingParams) string {
+	primaryHost := params.PrimaryHost
+	port := params.Port
+	ssl := params.SSL
 	uri := GenerateMultiHostPairingURI(params)
 
 	var b strings.Builder
@@ -430,7 +450,8 @@ func FormatPairingQRCode(primaryHost string, port int, code string, ssl bool, ex
 	} else {
 		fmt.Fprintf(&b, i18n.T5("  🌐 访问地址: %s%s\n", "  🌐 存取位址: %s%s\n", "  🌐 Access URL: %s%s\n", "  🌐 アクセス URL: %s%s\n", "  🌐 Erişim URL'si: %s%s\n"), scheme, displayHost)
 	}
-	if params.LANHost != "" && !strings.EqualFold(params.LANHost, primaryHost) {
+	primaryEndpointURL := formatPairingEndpointURL(primaryHost, port, ssl)
+	if params.LANHost != "" && !strings.EqualFold(params.LANHost, primaryHost) && !strings.EqualFold(params.LANHost, primaryEndpointURL) {
 		fmt.Fprintf(&b, i18n.T5("  🏠 私网地址: %s\n", "  🏠 私網位址: %s\n", "  🏠 Private LAN: %s\n", "  🏠 プライベート LAN: %s\n", "  🏠 Özel Ağ: %s\n"), params.LANHost)
 	}
 
@@ -443,6 +464,16 @@ func FormatPairingQRCode(primaryHost string, port int, code string, ssl bool, ex
 // It executes atomically under console synchronization to prevent concurrent log statements from corrupting the QR code.
 func PrintPairingQRCode(primaryHost string, port int, code string, ssl bool, extraHosts ...string) {
 	output := FormatPairingQRCode(primaryHost, port, code, ssl, extraHosts...)
+
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
+
+	_, _ = os.Stdout.WriteString(output)
+}
+
+// PrintMultiHostPairingQRCode renders an ANSI QR code directly from pre-normalized MultiHostPairingParams.
+func PrintMultiHostPairingQRCode(params MultiHostPairingParams) {
+	output := FormatMultiHostPairingQRCode(params)
 
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
@@ -509,7 +540,7 @@ func formatRawPairingQRCode(code string, uri string) string {
 			h := q.Get("host")
 			pStr := q.Get("port")
 			pVal, _ := strconv.Atoi(pStr)
-			sVal := q.Get("ssl") == "1" || (q.Get("ssl") == "" && (pVal == 443 || pVal == 0))
+			sVal := q.Get("ssl") == "1" || (q.Get("ssl") == "" && (pVal == 443 || (pVal == 0 && !isAmbiguousLocalPairingHost(h))))
 
 			if h != "" {
 				scheme := "http://"
@@ -546,6 +577,7 @@ func PrintRawPairingQRCode(code string, uri string) {
 
 // AdminPairingURIOptions controls pairing URI generation for the /admin web console.
 type AdminPairingURIOptions struct {
+	GatewayID   string // Stable identity shared with pairing responses and notification payloads.
 	Code        string
 	PublicURL   string // e.g. "https://gateway.example.com:4433" (optional)
 	LANHost     string // e.g. "192.168.1.100" (optional)
@@ -554,57 +586,192 @@ type AdminPairingURIOptions struct {
 	CompatMode  string // "compat" (default, low-density large modules) | "e2ee"
 }
 
-// BuildAdminPairingURI builds a mobile-compatible agy://pair URI carrying both public and LAN
-// addresses when configured. In "compat" mode it omits optional metadata and pk so legacy Android
-// camera scanners can decode a sparse, high-contrast QR matrix reliably.
-func BuildAdminPairingURI(opts AdminPairingURIOptions) (uri, resolvedPublicURL, resolvedLANURL string) {
-	gwPort := opts.GatewayPort
-	if gwPort <= 0 || gwPort > 65535 {
-		gwPort = 58900
+// isAmbiguousLocalPairingHost reports whether mobile pairing parsers could classify host as a
+// private/local/mDNS endpoint (defaulting omitted port/ssl to plain HTTP :58900 instead of HTTPS :443).
+func isAmbiguousLocalPairingHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "" || h == "0.0.0.0" || h == "::" {
+		return true
 	}
-
-	lanHost := strings.Trim(strings.TrimSpace(opts.LANHost), "[]")
-	if lanHost != "" {
-		if strings.Contains(lanHost, ":") {
-			resolvedLANURL = fmt.Sprintf("http://[%s]:%d", lanHost, gwPort)
-		} else {
-			resolvedLANURL = fmt.Sprintf("http://%s:%d", lanHost, gwPort)
+	if isHostLoopbackOrPrivate(h) || IsPrivateLANAddr(h) {
+		return true
+	}
+	for _, suffix := range []string{
+		".local",
+		".lan",
+		".home.arpa",
+		".internal",
+		".intranet",
+		".corp",
+		".home",
+		".localdomain",
+		".ts.net",
+	} {
+		if strings.HasSuffix(h, suffix) {
+			return true
 		}
 	}
+	if !strings.Contains(h, ".") && !strings.Contains(h, ":") {
+		return true
+	}
+	return false
+}
 
-	pubRaw := strings.TrimRight(strings.TrimSpace(opts.PublicURL), "/")
-	primaryHost := ""
-	primaryPort := gwPort
-	ssl := false
-	if pubRaw != "" {
-		if !strings.Contains(pubRaw, "://") {
-			pubRaw = "https://" + pubRaw
-		}
-		if u, err := url.Parse(pubRaw); err == nil && u.Hostname() != "" {
-			primaryHost = strings.Trim(u.Hostname(), "[]")
+func formatPairingEndpointURL(host string, port int, ssl bool) string {
+	cleanHost := strings.Trim(strings.TrimSpace(host), "[]")
+	if cleanHost == "" {
+		return ""
+	}
+	sep := ":" + "//"
+	scheme := "http" + sep
+	if ssl {
+		scheme = "https" + sep
+	}
+	formattedHost := cleanHost
+	if strings.Contains(cleanHost, ":") {
+		formattedHost = "[" + cleanHost + "]"
+	}
+	if (ssl && port == 443) || (!ssl && port == 80) {
+		return scheme + formattedHost
+	}
+	return fmt.Sprintf("%s%s:%d", scheme, formattedHost, port)
+}
+
+type pairingEndpointNormalizeInput struct {
+	PublicURL    string
+	FallbackHost string
+	FallbackPort int
+	FallbackSSL  bool
+	LANHost      string
+	GatewayPort  int
+}
+
+type normalizedPairingEndpoints struct {
+	PrimaryHost       string
+	PrimaryPort       int
+	PrimarySSL        bool
+	PrimaryURL        string
+	ResolvedPublicURL string
+	ResolvedLANURL    string
+	LANParam          string
+}
+
+func parseHostPortAndScheme(raw string, defaultPort int, defaultSSL bool) (host string, port int, ssl bool) {
+	sep := ":" + "//"
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", defaultPort, defaultSSL
+	}
+	port = defaultPort
+	ssl = defaultSSL
+	if strings.Contains(trimmed, sep) {
+		if u, err := url.Parse(trimmed); err == nil && u.Hostname() != "" {
+			host = strings.Trim(u.Hostname(), "[]")
 			ssl = strings.EqualFold(u.Scheme, "https")
 			if pStr := u.Port(); pStr != "" {
 				if pNum, err := strconv.Atoi(pStr); err == nil && pNum > 0 && pNum <= 65535 {
-					primaryPort = pNum
+					port = pNum
 				}
 			} else if ssl {
-				primaryPort = 443
+				port = 443
 			} else {
-				primaryPort = 80
+				port = 80
 			}
-			resolvedPublicURL = fmt.Sprintf("%s://%s", strings.ToLower(u.Scheme), u.Host)
+		}
+		return host, port, ssl
+	}
+	if h, pStr, err := net.SplitHostPort(trimmed); err == nil && strings.TrimSpace(h) != "" {
+		host = strings.Trim(strings.TrimSpace(h), "[]")
+		if pNum, err := strconv.Atoi(pStr); err == nil && pNum > 0 && pNum <= 65535 {
+			port = pNum
+		}
+		return host, port, ssl
+	}
+	host = strings.Trim(trimmed, "[]")
+	return host, port, ssl
+}
+
+// normalizePairingEndpoints unifies public and LAN endpoint normalization across CLI (/api/v1/auth/session)
+// and Web Admin (BuildAdminPairingURI) so both entry points emit lossless LAN scheme/port fallbacks.
+func normalizePairingEndpoints(in pairingEndpointNormalizeInput) normalizedPairingEndpoints {
+	gwPort := in.GatewayPort
+	if gwPort <= 0 || gwPort > 65535 {
+		gwPort = 58900
+	}
+	sep := ":" + "//"
+
+	var out normalizedPairingEndpoints
+	lanHost, lanPort, lanSSL := parseHostPortAndScheme(in.LANHost, gwPort, false)
+	if lanHost != "" {
+		out.ResolvedLANURL = formatPairingEndpointURL(lanHost, lanPort, lanSSL)
+	}
+
+	pubRaw := strings.TrimRight(strings.TrimSpace(in.PublicURL), "/")
+	if pubRaw != "" {
+		if !strings.Contains(pubRaw, sep) {
+			pubRaw = "https" + sep + pubRaw
+		}
+		if h, p, s := parseHostPortAndScheme(pubRaw, 443, true); h != "" {
+			out.PrimaryHost = h
+			out.PrimaryPort = p
+			out.PrimarySSL = s
+			out.ResolvedPublicURL = formatPairingEndpointURL(h, p, s)
 		}
 	}
 
-	if primaryHost == "" {
-		if lanHost != "" {
-			primaryHost = lanHost
-		} else {
-			primaryHost = "127.0.0.1"
+	if out.PrimaryHost == "" {
+		fbDefaultPort := in.FallbackPort
+		if fbDefaultPort <= 0 || fbDefaultPort > 65535 {
+			fbDefaultPort = gwPort
 		}
-		primaryPort = gwPort
-		ssl = false
+		if fbHost, fbPort, fbSSL := parseHostPortAndScheme(in.FallbackHost, fbDefaultPort, in.FallbackSSL); fbHost != "" {
+			out.PrimaryHost = fbHost
+			out.PrimaryPort = fbPort
+			out.PrimarySSL = fbSSL
+		} else if lanHost != "" {
+			out.PrimaryHost = lanHost
+			out.PrimaryPort = lanPort
+			out.PrimarySSL = lanSSL
+		} else {
+			out.PrimaryHost = "127.0.0.1"
+			out.PrimaryPort = gwPort
+			out.PrimarySSL = false
+		}
 	}
+
+	out.PrimaryURL = formatPairingEndpointURL(out.PrimaryHost, out.PrimaryPort, out.PrimarySSL)
+	if out.ResolvedLANURL != "" && out.ResolvedLANURL != out.PrimaryURL {
+		canUseLegacyShortLAN := !lanSSL &&
+			lanPort == 58900 &&
+			out.PrimarySSL &&
+			out.PrimaryPort == 443 &&
+			!isAmbiguousLocalPairingHost(out.PrimaryHost) &&
+			!strings.EqualFold(lanHost, out.PrimaryHost) &&
+			!strings.Contains(lanHost, ":")
+		if canUseLegacyShortLAN {
+			out.LANParam = lanHost
+		} else {
+			out.LANParam = out.ResolvedLANURL
+		}
+	}
+	return out
+}
+
+// BuildAdminPairingURI builds a mobile-compatible agy pairing URI carrying both public and LAN
+// addresses when configured. In "compat" mode it omits optional metadata and pk so legacy Android
+// camera scanners can decode a sparse, high-contrast QR matrix reliably.
+func BuildAdminPairingURI(opts AdminPairingURIOptions) (uri, resolvedPublicURL, resolvedLANURL string) {
+	sep := ":" + "//"
+	norm := normalizePairingEndpoints(pairingEndpointNormalizeInput{
+		PublicURL:   opts.PublicURL,
+		LANHost:     opts.LANHost,
+		GatewayPort: opts.GatewayPort,
+	})
+	primaryHost := norm.PrimaryHost
+	primaryPort := norm.PrimaryPort
+	ssl := norm.PrimarySSL
+	isAmbiguousLocal := isAmbiguousLocalPairingHost(primaryHost)
+	explicitLocalHTTPS := ssl && isAmbiguousLocal
 
 	type paramItem struct {
 		key   string
@@ -613,18 +780,22 @@ func BuildAdminPairingURI(opts AdminPairingURIOptions) (uri, resolvedPublicURL, 
 	var items []paramItem
 	items = append(items, paramItem{"code", strings.TrimSpace(opts.Code)})
 	items = append(items, paramItem{"host", primaryHost})
-	if lanHost != "" && !strings.EqualFold(lanHost, primaryHost) {
-		items = append(items, paramItem{"lan", lanHost})
+	if norm.LANParam != "" {
+		items = append(items, paramItem{"lan", norm.LANParam})
 	}
-	if primaryPort != 0 && primaryPort != 443 {
+	omitPort := primaryPort == 0 || (primaryPort == 443 && ssl && !isAmbiguousLocal)
+	if !omitPort {
 		items = append(items, paramItem{"port", strconv.Itoa(primaryPort)})
 	}
-	if !ssl && primaryPort == 443 {
+	if !ssl && (primaryPort == 443 || !isAmbiguousLocal) {
 		items = append(items, paramItem{"ssl", "0"})
-	} else if ssl && primaryPort != 443 {
+	} else if ssl && (primaryPort != 443 || explicitLocalHTTPS) {
 		items = append(items, paramItem{"ssl", "1"})
 	}
 
+	if gw := strings.TrimSpace(opts.GatewayID); gw != "" {
+		items = append(items, paramItem{"gw", gw})
+	}
 	mode := strings.ToLower(strings.TrimSpace(opts.CompatMode))
 	if mode == "e2ee" || mode == "standard" {
 		pk := strings.TrimSpace(opts.E2EEPubKey)
@@ -640,7 +811,7 @@ func BuildAdminPairingURI(opts AdminPairingURIOptions) (uri, resolvedPublicURL, 
 	for _, it := range items {
 		pairs = append(pairs, fmt.Sprintf("%s=%s", url.QueryEscape(it.key), url.QueryEscape(it.value)))
 	}
-	return "agy://pair?" + strings.Join(pairs, "&"), resolvedPublicURL, resolvedLANURL
+	return "agy" + sep + "pair?" + strings.Join(pairs, "&"), norm.ResolvedPublicURL, norm.ResolvedLANURL
 }
 
 // GenerateHighCompatQRSVG generates an offline, crisp-edged monochrome SVG QR code with an
@@ -688,19 +859,18 @@ func GenerateHighCompatQRSVG(content string) (svg string, matrixSize int, err er
 func terminalQRRescueTip() string {
 	if consoleHasLegacyCJKFont() {
 		return i18n.T5(
-			"  💡 扫码困难？执行 `mgy pair -open` 在浏览器打开高清二维码，或 `mgy pair -c` 复制链接（也建议改用 Windows Terminal）\n",
-			"  💡 掃碼困難？執行 `mgy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `mgy pair -c` 複製連結（亦建議改用 Windows Terminal）\n",
-			"  💡 Hard to scan? Run `mgy pair -open` to open a crisp QR in browser, or `mgy pair -c` to copy the link (Windows Terminal recommended)\n",
-			"  💡 読み取りにくい場合は `mgy pair -open` でブラウザに高精細 QR を表示、または `mgy pair -c` でコピーしてください（Windows Terminal 推奨）\n",
-			"  💡 Taramakta zorlanıyor musunuz? Tarayıcıda net QR açmak için `mgy pair -open`, bağlantıyı kopyalamak için `mgy pair -c` çalıştırın (Windows Terminal önerilir)\n",
+			"  💡 扫码困难？执行 `aggy pair -open` 在浏览器打开高清二维码，或 `aggy pair -c` 复制链接（也建议改用 Windows Terminal）\n",
+			"  💡 掃碼困難？執行 `aggy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `aggy pair -c` 複製連結（亦建議改用 Windows Terminal）\n",
+			"  💡 Hard to scan? Run `aggy pair -open` to open a crisp QR in browser, or `aggy pair -c` to copy the link (Windows Terminal recommended)\n",
+			"  💡 読み取りにくい場合は `aggy pair -open` でブラウザに高精細 QR を表示、または `aggy pair -c` でコピーしてください（Windows Terminal 推奨）\n",
+			"  💡 Taramakta zorlanıyor musunuz? Tarayıcıda net QR açmak için `aggy pair -open`, bağlantıyı kopyalamak için `aggy pair -c` çalıştırın (Windows Terminal önerilir)\n",
 		)
 	}
 	return i18n.T5(
-		"  💡 扫码困难？执行 `mgy pair -open` 在浏览器打开高清二维码，或 `mgy pair -c` 复制链接\n",
-		"  💡 掃碼困難？執行 `mgy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `mgy pair -c` 複製連結\n",
-		"  💡 Hard to scan? Run `mgy pair -open` to open a crisp QR in browser, or `mgy pair -c` to copy the link\n",
-		"  💡 読み取りにくい場合は `mgy pair -open` でブラウザに高精細 QR を表示、または `mgy pair -c` でコピーしてください\n",
-		"  💡 Taramakta zorlanıyor musunuz? Tarayıcıda net QR açmak için `mgy pair -open`, bağlantıyı kopyalamak için `mgy pair -c` çalıştırın\n",
+		"  💡 扫码困难？执行 `aggy pair -open` 在浏览器打开高清二维码，或 `aggy pair -c` 复制链接\n",
+		"  💡 掃碼困難？執行 `aggy pair -open` 在瀏覽器開啟高解析度 QR Code，或 `aggy pair -c` 複製連結\n",
+		"  💡 Hard to scan? Run `aggy pair -open` to open a crisp QR in browser, or `aggy pair -c` to copy the link\n",
+		"  💡 読み取りにくい場合は `aggy pair -open` でブラウザに高精細 QR を表示、または `aggy pair -c` でコピーしてください\n",
+		"  💡 Taramakta zorlanıyor musunuz? Tarayıcıda net QR açmak için `aggy pair -open`, bağlantıyı kopyalamak için `aggy pair -c` çalıştırın\n",
 	)
 }
-

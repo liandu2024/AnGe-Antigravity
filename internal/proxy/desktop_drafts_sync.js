@@ -13,6 +13,8 @@
   const DEVICE_ID_KEY = "mgy_draft_device_id";
   const REVS_KEY = "mgy_draft_revs";
   const GLOBAL_REV_KEY = "mgy_draft_global_rev";
+  const RECOVERABLE_SENDS_KEY = "mgy_recoverable_failed_sends_v1";
+  const MAX_RECOVERABLE_SENDS = 20;
   const DEVICE_LABEL = "Desktop Web";
   const DRAFTS_ENDPOINT = "/gateway/drafts";
   const ATTACHMENTS_ENDPOINT = "/api/v1/attachments";
@@ -31,6 +33,7 @@
     refresh: "Refresh",
     close: "Close",
     resumeBtn: "Load into Composer",
+    copyHereBtn: "Copy Here",
     openConvBtn: "Open Chat",
     deleteBtn: "Delete",
     unlinkSession: "Unlink remote draft",
@@ -55,6 +58,7 @@
     otherDevice: "another device",
     sentCleared: "Draft sent on another device",
     uploadingAtt: "Syncing attachment...",
+    uploadPendingSendWarn: "Attachment upload in progress — please wait or cancel before sending",
     uploadErrPrefix: "Attachment upload failed",
     uploadErrTooLarge: "File exceeds gateway size limit",
     uploadErrStorageFull: "Gateway attachment storage is full",
@@ -67,6 +71,7 @@
     refresh: "Yenile",
     close: "Kapat",
     resumeBtn: "Giriş Kutusuna Yükle",
+    copyHereBtn: "Buraya Kopyala",
     openConvBtn: "Sohbeti Aç",
     deleteBtn: "Sil",
     unlinkSession: "Uzak taslak bağlantısını kaldır",
@@ -91,6 +96,7 @@
     otherDevice: "başka bir cihaz",
     sentCleared: "Taslak başka bir cihazdan gönderildi",
     uploadingAtt: "Ek eşitleniyor...",
+    uploadPendingSendWarn: "Ek yükleniyor — göndermeden önce lütfen bekleyin veya iptal edin",
     uploadErrPrefix: "Ek yüklenemedi",
     uploadErrTooLarge: "Dosya ağ geçidi boyut sınırını aşıyor",
     uploadErrStorageFull: "Ağ geçidi ek depolama alanı dolu",
@@ -103,6 +109,7 @@
     refresh: "更新",
     close: "閉じる",
     resumeBtn: "入力欄に読み込む",
+    copyHereBtn: "ここにコピー",
     openConvBtn: "会話を開く",
     deleteBtn: "削除",
     unlinkSession: "下書きの連携を解除",
@@ -127,6 +134,7 @@
     otherDevice: "別の端末",
     sentCleared: "別の端末で送信されました",
     uploadingAtt: "添付ファイルを同期中...",
+    uploadPendingSendWarn: "添付ファイルをアップロード中です — 完了を待つかキャンセルしてから送信してください",
     uploadErrPrefix: "添付ファイルのアップロードに失敗しました",
     uploadErrTooLarge: "ファイルサイズが上限を超えています",
     uploadErrStorageFull: "ゲートウェイの添付ストレージ容量が上限です",
@@ -139,6 +147,7 @@
     refresh: "重新整理",
     close: "關閉",
     resumeBtn: "載入輸入框",
+    copyHereBtn: "複製到此處",
     openConvBtn: "前往對話",
     deleteBtn: "刪除",
     unlinkSession: "解除跨端草稿關聯",
@@ -163,6 +172,7 @@
     otherDevice: "其他裝置",
     sentCleared: "已在其他裝置傳送",
     uploadingAtt: "正在同步附件...",
+    uploadPendingSendWarn: "附件仍在同步上傳中，請等待完成或取消後再傳送",
     uploadErrPrefix: "附件上傳失敗",
     uploadErrTooLarge: "檔案超過閘道大小上限",
     uploadErrStorageFull: "閘道附件儲存空間已滿",
@@ -175,6 +185,7 @@
     refresh: "刷新",
     close: "关闭",
     resumeBtn: "载入输入框",
+    copyHereBtn: "复制到此处",
     openConvBtn: "前往对话",
     deleteBtn: "删除",
     unlinkSession: "解除跨端草稿关联",
@@ -199,6 +210,7 @@
     otherDevice: "其他设备",
     sentCleared: "草稿已在其他设备发送",
     uploadingAtt: "正在同步附件...",
+    uploadPendingSendWarn: "附件仍在同步上传中，请等待完成或取消后再发送",
     uploadErrPrefix: "附件上传失败",
     uploadErrTooLarge: "文件超过网关大小上限",
     uploadErrStorageFull: "网关附件存储空间已满",
@@ -440,7 +452,23 @@
     } catch (_) {}
   }
 
+  let writerInstanceSeq = 0;
+  function createWriterSessionId() {
+    let randHex = "";
+    try {
+      if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        randHex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      }
+    } catch (_) {}
+    const mathPart = Math.random().toString(36).slice(2, 10);
+    writerInstanceSeq += 1;
+    return `w-${Date.now().toString(36)}-${writerInstanceSeq.toString(36)}-${mathPart}${randHex ? "-" + randHex.slice(0, 8) : ""}`;
+  }
+
   const DEVICE_ID = getOrCreateDeviceId();
+  const WRITER_ID = createWriterSessionId();
 
   // ---- Lexical EditorState <-> Canonical Plain Text ----
 
@@ -628,16 +656,55 @@
     return "id:" + String(a.attachmentId || "").trim().toLowerCase();
   }
 
-  function normalizeAttachmentList(list) {
+  function getActiveTargetNodeId() {
+    try {
+      const q = new URLSearchParams(String((location && location.search) || ""));
+      return String(q.get("mgy_node") || q.get("node") || "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function draftPartition(node = getActiveTargetNodeId()) {
+    const q = typeof URLSearchParams === "function" ? new URLSearchParams(location.search || "") : null;
+    const gw = String(q?.get("gw") || q?.get("gateway_id") || q?.get("gatewayId") ||
+      window.__MGY_GATEWAY_ID__ || window.__AGY_GATEWAY_ID__ || "").trim();
+    // localStorage already scopes by origin. Never reuse a legacy key on a named node or gateway.
+    return gw || node ? ":" + JSON.stringify([gw, node]) : "";
+  }
+
+  function draftStorageKey(key, partition = draftPartition()) {
+    return key + partition;
+  }
+
+  function newSubmitId() {
+    const suffix = (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+      ? crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    return "cmsg-" + suffix + "-" + (++submitIntentSeq).toString(36);
+  }
+
+  function extractTargetNodeFromUrl(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ""), String((location && location.href) || "http://127.0.0.1:58900/"));
+      const n = String(u.searchParams.get("mgy_node") || u.searchParams.get("node") || "").trim();
+      if (n) return n;
+    } catch (_) {}
+    return getActiveTargetNodeId();
+  }
+
+  function normalizeAttachmentList(list, fallbackNodeId = "") {
     if (!Array.isArray(list)) return [];
     const seen = new Set();
     const out = [];
+    const fbNode = String(fallbackNodeId || "").trim();
     for (const raw of list) {
       if (!raw || typeof raw !== "object") continue;
       const id = String(raw.attachmentId || raw.id || "").trim().toLowerCase();
       if (!/^[0-9a-f]{16}$/.test(id)) continue;
+      const itemNodeId = String(raw.nodeId || fbNode || "").trim();
       const item = {
         attachmentId: id,
+        nodeId: itemNodeId,
         kind: String(raw.kind || "").trim().toLowerCase() || (String(raw.mimeType || raw.mime || "").startsWith("image/") ? "image" : "file"),
         filename: String(raw.filename || raw.name || id).trim(),
         mimeType: String(raw.mimeType || raw.mime || "").trim(),
@@ -681,7 +748,7 @@
   // ---- LocalStorage Draft Map Helpers ----
 
   function readLocalDraftsMap() {
-    const raw = rawGetItem(STORAGE_KEY);
+    const raw = rawGetItem(draftStorageKey(STORAGE_KEY));
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw);
@@ -697,7 +764,7 @@
 
   function writeLocalDraftEntry(localKey, entryOrNull) {
     if (!localKey) return false;
-    const prevRaw = rawGetItem(STORAGE_KEY);
+    const prevRaw = rawGetItem(draftStorageKey(STORAGE_KEY));
     const map = readLocalDraftsMap();
     const prevEntryStr = map[localKey] ? JSON.stringify(map[localKey]) : null;
     if (entryOrNull === null) {
@@ -716,10 +783,10 @@
     if (nextRaw === prevRaw) return false;
     applyingRemoteStorage = true;
     try {
-      rawSetItem(STORAGE_KEY, nextRaw);
+      rawSetItem(draftStorageKey(STORAGE_KEY), nextRaw);
       lastLocalStorageSnapshot = map;
       window.dispatchEvent(new StorageEvent("storage", {
-        key: STORAGE_KEY,
+        key: draftStorageKey(STORAGE_KEY),
         oldValue: prevRaw,
         newValue: nextRaw,
         storageArea: window.localStorage,
@@ -735,7 +802,7 @@
 
   function loadPersistedRevs() {
     try {
-      const raw = rawGetItem(REVS_KEY);
+      const raw = rawGetItem(draftStorageKey(REVS_KEY));
       if (!raw) return {};
       const parsed = JSON.parse(raw);
       return isPlainObject(parsed) ? parsed : {};
@@ -745,14 +812,14 @@
   }
 
   let persistedRevs = loadPersistedRevs();
-  let lastGlobalRev = Number(rawGetItem(GLOBAL_REV_KEY) || 0) || 0;
+  let lastGlobalRev = Number(rawGetItem(draftStorageKey(GLOBAL_REV_KEY)) || 0) || 0;
 
   function savePersistedMeta() {
     try {
       const entries = Object.entries(persistedRevs).slice(-200);
       persistedRevs = Object.fromEntries(entries);
-      rawSetItem(REVS_KEY, JSON.stringify(persistedRevs));
-      rawSetItem(GLOBAL_REV_KEY, String(lastGlobalRev || 0));
+      rawSetItem(draftStorageKey(REVS_KEY), JSON.stringify(persistedRevs));
+      rawSetItem(draftStorageKey(GLOBAL_REV_KEY), String(lastGlobalRev || 0));
     } catch (_) {}
   }
 
@@ -764,16 +831,556 @@
   const nativeDisplayedIdsByScope = new Map(); // scopeKey -> Set<attachmentId>
   const nativeGraceUntilById = new Map(); // attachmentId -> timestampMs (grace before DOM mounts)
   const dataUrlShaCache = new Map(); // dataUrlPrefix+len -> sha256
-  const uploadedBySha256 = new Map(); // sha256 -> DraftAttachment
-  const uploadingBySha256 = new Map(); // sha256 -> Promise<DraftAttachment | null>
+  const uploadedBySha256 = new Map(); // nodePartition::sha256 -> DraftAttachment
+  const uploadingBySha256 = new Map(); // nodePartition::sha256 -> Promise<DraftAttachment | null>
+  const uploadingByFileObj = typeof WeakMap !== "undefined" ? new WeakMap() : null; // File -> Map<coalesceKey, sharedTask>
+  const activeAttachmentUploads = new Map(); // uploadId -> { id, controller, scopeKey, batchId, cleanupCoalesce }
+  const activeAttachmentBatches = new Map(); // batchId -> { id, scopeKey, canceled, controller }
+  let attachmentUploadSeq = 0;
+  let attachmentBatchSeq = 0;
+  const scopeOpQueues = new Map(); // scopeKey -> Promise
+  const scopeOpQueueKinds = new Map(); // scopeKey -> "put" | "delete"
+  const inFlightHttpSendsByScope = new Map(); // scopeKey -> count
+  let pendingSubmitIntent = null; // frozen snapshot captured on Enter/Send before SendUserCascadeMessage
+  let submitIntentSeq = 0;
   const pendingLiveApplyByScope = new Map(); // scopeKey -> { text, editorStateJson }
   const pendingWsSendByScope = new Map(); // scopeKey -> expiresAtMs
-  const linkedWsSourceScopeByConv = new Map(); // "conv:<cid>" -> { sourceScope, activeLk, resumedScope, isSendingFromHome, at }
-  const recentNewToConvByConv = new Map(); // "conv:<cid>" -> { sourceScope, activeLk, at }
-  const RECENT_NEW_TO_CONV_TTL_MS = 15000;
+  const linkedWsSourceScopeByConv = new Map(); // "conv:<cid>" -> { sourceScope, activeLk, resumedScope, isSendingFromHome, frozenCtx, at }
+  const recentNewToConvByConv = new Map(); // "conv:<cid>" -> { sourceScope, activeLk, submitted, at }
+  const RECENT_NEW_TO_CONV_TTL_MS = 20000;
   const queuedEditGuardByScope = new Map(); // scopeKey -> { at, serverAt, textHash, baselineRev }
   const localSentMetaByScope = new Map(); // scopeKey -> { at, serverAt, prevRev }
   const QUEUED_EDIT_GUARD_TTL_MS = 15000;
+  const SUBMIT_SUPPRESS_TTL_MS = 15000;
+  let globalClientSeq = 0;
+  const inFlightPutsByScope = new Map(); // scopeKey -> Set<{ seq, controller }>
+  const invalidatedPutSeqByScope = new Map(); // scopeKey -> highestInvalidatedSeq
+  const submitSuppressionByScope = new Map(); // scopeKey -> { at, serverAt, textHash, normText, until }
+  let pendingSendButtonPress = null; // { scopes, activeLk, resumedScope, naturalScope, text, textHash, normText, until }
+  let pendingStartCascadeIntent = null; // { sourceScope, activeLk, resumedScope, textHash, normText, at, until }
+  let pendingHomeWsSend = null; // { sourceScope, activeLk, resumedScope, frozenCtx, at, until }
+  const activeSendContextsByScope = new Map(); // scopeKey -> Set<sendCtx>
+
+  // Strict tab-local confirmed base revision: NEVER reads shared localStorage diskRevs written by other tabs.
+  function getConfirmedScopeBaseRev(scopeKey) {
+    if (!scopeKey) return 0;
+    const st = scopeStates.get(scopeKey);
+    if (st && Number(st.rev || 0) > 0) {
+      return Number(st.rev || 0);
+    }
+    return Number((persistedRevs[scopeKey] && persistedRevs[scopeKey].rev) || 0);
+  }
+
+  function getLatestKnownRev(scopeKey) {
+    if (!scopeKey) return 0;
+    const st = scopeStates.get(scopeKey);
+    let rev = Math.max(Number((st && st.rev) || 0), Number((persistedRevs[scopeKey] && persistedRevs[scopeKey].rev) || 0));
+    try {
+      const diskRevs = loadPersistedRevs();
+      if (diskRevs && diskRevs[scopeKey]) {
+        const diskRev = Number(diskRevs[scopeKey].rev || 0);
+        if (diskRev > rev) rev = diskRev;
+      }
+    } catch (_) {}
+    return rev;
+  }
+
+  function trackActiveSendContext(ctx) {
+    if (!ctx || !Array.isArray(ctx.scopes)) return;
+    for (const sk of ctx.scopes) {
+      if (!sk) continue;
+      let set = activeSendContextsByScope.get(sk);
+      if (!set) {
+        set = new Set();
+        activeSendContextsByScope.set(sk, set);
+      }
+      set.add(ctx);
+    }
+  }
+
+  function untrackActiveSendContext(ctx) {
+    if (!ctx || !Array.isArray(ctx.scopes)) return;
+    for (const sk of ctx.scopes) {
+      const set = activeSendContextsByScope.get(sk);
+      if (!set) continue;
+      set.delete(ctx);
+      if (set.size === 0) activeSendContextsByScope.delete(sk);
+    }
+  }
+
+  function hasNewerEditThanInFlightSend(scopeKey) {
+    const st = scopeStates.get(scopeKey);
+    if (!st) return false;
+    const curVer = Number(st.editVersion || 0);
+    const set = activeSendContextsByScope.get(scopeKey);
+    if (!set || set.size === 0) return false;
+    for (const ctx of set) {
+      const snap = ctx && ctx.byScope ? ctx.byScope.get(scopeKey) : null;
+      const frozenVer = snap ? Number(snap.editVersion || 0) : 0;
+      if (curVer > frozenVer) return true;
+    }
+    return false;
+  }
+
+  function loadRecoverableSubmissions(partition = draftPartition()) {
+    try {
+      const raw = rawGetItem(draftStorageKey(RECOVERABLE_SENDS_KEY, partition));
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item) => isPlainObject(item) && typeof item.clientMsgId === "string" && item.clientMsgId);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveRecoverableSubmissions(list, partition = draftPartition()) {
+    try {
+      const key = draftStorageKey(RECOVERABLE_SENDS_KEY, partition);
+      const clean = Array.isArray(list) ? list.slice(-MAX_RECOVERABLE_SENDS) : [];
+      if (clean.length === 0) {
+        rawRemoveItem(key);
+      } else {
+        const serialized = JSON.stringify(clean);
+        rawSetItem(key, serialized);
+        return rawGetItem(key) === serialized;
+      }
+      return rawGetItem(key) === null;
+    } catch (_) { return false; }
+  }
+
+  const LOCAL_RESTORED_ATTS_KEY = "mgy_local_draft_atts_v1";
+  const pendingSubmitQueue = [];
+
+  function readLocalPersistedAttachmentsMap() {
+    const raw = rawGetItem(draftStorageKey(LOCAL_RESTORED_ATTS_KEY));
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return isPlainObject(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeLocalPersistedAttachments(scopeKey, atts) {
+    if (!scopeKey) return;
+    try {
+      const map = readLocalPersistedAttachmentsMap();
+      const clean = normalizeAttachmentList(atts || []);
+      if (clean.length === 0) {
+        delete map[scopeKey];
+      } else {
+        map[scopeKey] = clean;
+      }
+      const keys = Object.keys(map);
+      if (keys.length === 0) {
+        rawRemoveItem(draftStorageKey(LOCAL_RESTORED_ATTS_KEY));
+      } else {
+        rawSetItem(draftStorageKey(LOCAL_RESTORED_ATTS_KEY), JSON.stringify(map));
+      }
+    } catch (_) {}
+  }
+
+  function stagePreSubmitSnapshot(snap) {
+    if (!snap || !snap.id) return;
+    const sk = snap.primaryScope || snap.effectiveScope || "";
+    if (!sk) return;
+    const text = String((snap.textByScope && snap.textByScope[sk] !== undefined) ? snap.textByScope[sk] : (snap.text || ""));
+    const rawAtts = (snap.attachmentsByScope && Array.isArray(snap.attachmentsByScope[sk])) ? snap.attachmentsByScope[sk] : [];
+    const atts = cloneAttachmentsList(rawAtts);
+    if (text.trim() === "" && atts.length === 0) return;
+    const activeNode = snap.targetNodeId || "";
+    const baseRev = Number((snap.baseRevByScope && snap.baseRevByScope[sk]) || 0);
+    const originWriterId = String((snap.originWriterByScope && snap.originWriterByScope[sk]) || WRITER_ID);
+    const edState = (snap.editorStateByScope && isValidLexicalEditorState(snap.editorStateByScope[sk]))
+      ? snap.editorStateByScope[sk]
+      : (isValidLexicalEditorState(snap.editorStateJson) ? snap.editorStateJson : null);
+    const list = loadRecoverableSubmissions().filter((x) => x.clientMsgId !== snap.id);
+    list.push({
+      clientMsgId: snap.id,
+      scopeKey: sk,
+      nodeId: activeNode,
+      targetCid: String(getActiveCascadeId() || ""),
+      text,
+      editorStateJson: edState,
+      attachments: atts,
+      baseRev,
+      originWriterId,
+      writerId: WRITER_ID,
+      status: "staged",
+      createdAtMs: Number(snap.at || Date.now()),
+      updatedAtMs: Date.now(),
+    });
+    return saveRecoverableSubmissions(list);
+  }
+
+  function stageRecoverableSubmission(ctx, stagedId) {
+    if (!ctx || !ctx.clientMsgId || !ctx.primaryDraftScope || !ctx.byScope) return;
+    if (ctx.isExternalOrReplay) return;
+    const snap = ctx.byScope.get(ctx.primaryDraftScope);
+    if (!snap) return;
+    const text = String(snap.text || "");
+    const atts = Array.isArray(snap.attachments) ? cloneAttachmentsList(snap.attachments) : [];
+    if (text.trim() === "" && atts.length === 0) return;
+    // Replace the provisional Enter ID when the host supplies its native ID.
+    const list = loadRecoverableSubmissions(ctx.partition).filter((x) =>
+      x.clientMsgId !== ctx.clientMsgId && !(x.status === "staged" && x.clientMsgId === stagedId)
+    );
+    list.push({
+      clientMsgId: ctx.clientMsgId,
+      scopeKey: ctx.primaryDraftScope,
+      nodeId: String(ctx.targetNodeId || getActiveTargetNodeId() || ""),
+      targetCid: String(ctx.targetCid || ""),
+      text,
+      editorStateJson: isValidLexicalEditorState(snap.editorStateJson) ? snap.editorStateJson : null,
+      attachments: atts,
+      baseRev: Number(snap.baseRev || 0),
+      originWriterId: String(snap.originWriterId || WRITER_ID),
+      writerId: WRITER_ID,
+      status: "in_flight",
+      createdAtMs: Number(ctx.at || Date.now()),
+      updatedAtMs: Date.now(),
+    });
+    saveRecoverableSubmissions(list, ctx.partition);
+  }
+
+  function removeRecoverableSubmissionById(clientMsgId) {
+    const id = String(clientMsgId || "").trim();
+    if (!id) return;
+    const next = loadRecoverableSubmissions().filter((x) => x.clientMsgId !== id);
+    saveRecoverableSubmissions(next);
+  }
+
+  const STAGED_CONFIRM_WINDOW_MS = 45000;
+
+  function clearRecoverableSubmissionOnAccept(ctx) {
+    if (!ctx || ctx.isExternalOrReplay) return;
+    const scopeSet = new Set(Array.isArray(ctx.scopes) ? ctx.scopes.filter(Boolean) : []);
+    const targetNode = String(ctx.targetNodeId || "");
+    const acceptedNormTexts = new Set();
+    if (ctx.byScope) {
+      for (const sk of scopeSet) {
+        const snap = ctx.byScope.get(sk);
+        if (snap && typeof snap.text === "string") {
+          acceptedNormTexts.add(normalizeRenderedUserMsgText(snap.text));
+        }
+      }
+    }
+    const list = loadRecoverableSubmissions(ctx.partition).filter((x) => {
+      if (!x) return false;
+      if (x.clientMsgId === ctx.clientMsgId) return false;
+      if (
+        x.status === "staged" &&
+        scopeSet.has(x.scopeKey) &&
+        String(x.nodeId || "") === targetNode &&
+        acceptedNormTexts.has(normalizeRenderedUserMsgText(x.text || ""))
+      ) {
+        return false;
+      }
+      return true;
+    });
+    saveRecoverableSubmissions(list, ctx.partition);
+  }
+
+  function pruneStaleStagedRecoverableSubmissions(partition = draftPartition()) {
+    const rawList = loadRecoverableSubmissions(partition);
+    if (!rawList.length) return rawList;
+    const now = Date.now();
+    const activeScope = getActiveEffectiveScopeKey();
+    const activeNode = getActiveTargetNodeId();
+    let changed = false;
+    const kept = rawList.filter((rec) => {
+      if (!rec) { changed = true; return false; }
+      if (rec.status !== "staged") return true;
+      const age = now - Number(rec.updatedAtMs || rec.createdAtMs || 0);
+      if (age > STAGED_CONFIRM_WINDOW_MS && !isScopeAwaitingSendConfirmation(rec.scopeKey, now)) {
+        changed = true;
+        return false;
+      }
+      if (
+        rec.scopeKey === activeScope &&
+        String(rec.nodeId || "") === activeNode &&
+        typeof activeScope === "string" &&
+        activeScope.startsWith("conv:") &&
+        !isScopeAwaitingSendConfirmation(rec.scopeKey, now) &&
+        String(rec.text || "").trim() !== "" &&
+        findMatchingRenderedUserMessageForDraft(activeScope, rec.text, rec.attachments || [])
+      ) {
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+    if (changed) {
+      saveRecoverableSubmissions(kept, partition);
+    }
+    return kept;
+  }
+
+  async function checkSubmissionReceipt(rec, partition) {
+    if (rec.status !== "in_flight" || !rec.targetCid || partition !== draftPartition()) return "unknown";
+    const q = new URLSearchParams({ cascadeId: rec.targetCid, clientMsgId: rec.clientMsgId });
+    if (rec.nodeId) q.set("mgy_node", rec.nodeId);
+    try {
+      const res = await nativeFetch("/gateway/delivery-receipt?" + q.toString(), { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) return "unknown";
+      const receipt = await res.json();
+      if (!receipt || receipt.known !== true) return "unknown";
+      if (receipt.state === "delivered") {
+        const remaining = loadRecoverableSubmissions(partition).filter((x) =>
+          x.clientMsgId !== rec.clientMsgId || x.status !== "in_flight" || x.updatedAtMs !== rec.updatedAtMs
+        );
+        saveRecoverableSubmissions(remaining, partition);
+        if (partition === draftPartition()) renderInboxBadgeAndPopover();
+      }
+      return receipt.state;
+    } catch (_) { return "unknown"; } // A missed receipt never triggers a POST.
+  }
+
+  async function checkUnresolvedSubmissions() {
+    const partition = draftPartition();
+    for (const rec of pruneStaleStagedRecoverableSubmissions(partition)) {
+      if (partition !== draftPartition()) return;
+      if (rec.status === "in_flight") await checkSubmissionReceipt(rec, partition);
+    }
+  }
+
+  function markRecoverableSubmissionFailed(ctx) {
+    if (!ctx || !ctx.clientMsgId || ctx.isExternalOrReplay) return;
+    const list = loadRecoverableSubmissions(ctx.partition);
+    let found = false;
+    for (const item of list) {
+      if (item.clientMsgId === ctx.clientMsgId) {
+        item.status = "failed_recoverable";
+        item.updatedAtMs = Date.now();
+        found = true;
+      }
+    }
+    if (!found && ctx.primaryDraftScope && ctx.byScope) {
+      const snap = ctx.byScope.get(ctx.primaryDraftScope);
+      if (snap && (String(snap.text || "").trim() !== "" || (Array.isArray(snap.attachments) && snap.attachments.length > 0))) {
+        list.push({
+          clientMsgId: ctx.clientMsgId,
+          scopeKey: ctx.primaryDraftScope,
+          nodeId: String(ctx.targetNodeId || getActiveTargetNodeId() || ""),
+          targetCid: String(ctx.targetCid || ""),
+          text: String(snap.text || ""),
+          editorStateJson: isValidLexicalEditorState(snap.editorStateJson) ? snap.editorStateJson : null,
+          attachments: cloneAttachmentsList(snap.attachments || []),
+          baseRev: Number(snap.baseRev || 0),
+          originWriterId: String(snap.originWriterId || WRITER_ID),
+          writerId: WRITER_ID,
+          status: "failed_recoverable",
+          createdAtMs: Number(ctx.at || Date.now()),
+          updatedAtMs: Date.now(),
+        });
+      }
+    }
+    saveRecoverableSubmissions(list, ctx.partition);
+  }
+
+  function getRecoverableSubmissions(scopeKey) {
+    const filter = scopeKey ? String(scopeKey) : "";
+    const activeNode = getActiveTargetNodeId();
+    return pruneStaleStagedRecoverableSubmissions()
+      .filter((x) => {
+        if (filter && x.scopeKey !== filter) return false;
+        if (String(x.nodeId || "") !== activeNode) return false;
+        return true;
+      })
+      .map((x) => ({
+        ...x,
+        attachments: Array.isArray(x.attachments) ? cloneAttachmentsList(x.attachments) : [],
+      }));
+  }
+
+  function restoreFailedSubmission(clientMsgId) {
+    const partition = draftPartition();
+    const rec = loadRecoverableSubmissions(partition).find(x => x.clientMsgId === clientMsgId);
+    if (rec?.status === "in_flight" && rec.targetCid) {
+      return checkSubmissionReceipt(rec, partition).then(state => {
+        if (partition !== draftPartition() || state === "delivered" || state === "in_flight") return false;
+        return restoreSubmissionCopy(clientMsgId, rec.updatedAtMs);
+      });
+    }
+    return restoreSubmissionCopy(clientMsgId);
+  }
+
+  function restoreSubmissionCopy(clientMsgId, checkedAt) {
+    const id = String(clientMsgId || "").trim();
+    if (!id) return false;
+    const list = loadRecoverableSubmissions();
+    const idx = list.findIndex((x) => x.clientMsgId === id);
+    if (idx < 0) return false;
+    const entry = list[idx];
+    if (checkedAt !== undefined && entry.updatedAtMs !== checkedAt) return false;
+    const partition = draftPartition();
+    if (String(entry.nodeId || "") !== getActiveTargetNodeId()) return false;
+    const sk = String(entry.scopeKey || getActiveEffectiveScopeKey() || "").trim();
+    if (!sk) return false;
+    const st = getScopeState(sk);
+    const restoredText = String(entry.text || "");
+    const restoredAtts = Array.isArray(entry.attachments) ? normalizeAttachmentList(entry.attachments) : [];
+    if (restoredText.trim() === "" && restoredAtts.length === 0) return false;
+
+    // A recovered submission replaces the composer only once the displaced
+    // edit has an independent, durable copy. Do not merge its files into A.
+    const live = sk === getActiveEffectiveScopeKey() ? readLiveEditorSnapshot() : null;
+    const currentText = String((live && live.text) || st.text || "");
+    const currentAtts = cloneAttachmentsList(st.attachments || []);
+    if (!st.deleted && (currentText.trim() || currentAtts.length) &&
+        (currentText !== restoredText || attachmentsSignature(currentAtts) !== attachmentsSignature(restoredAtts))) {
+      const backup = {
+        clientMsgId: newSubmitId(), scopeKey: sk, nodeId: getActiveTargetNodeId(),
+        targetCid: sk.startsWith("conv:") ? sk.slice(5) : "", writerId: WRITER_ID,
+        baseRev: st.rev, text: currentText, attachments: currentAtts,
+        editorStateJson: (live && live.editorStateJson) || st.editorStateJson,
+        status: "failed_recoverable", createdAtMs: Date.now(), updatedAtMs: Date.now(),
+      };
+      if (list.length >= MAX_RECOVERABLE_SENDS || !saveRecoverableSubmissions([...list, backup])) {
+        showDraftToast(IS_EN ? "Could not save the current draft" : "无法保留当前草稿", true);
+        return false;
+      }
+    }
+    st.deleted = false;
+    st.deletedReason = "";
+    st.text = restoredText;
+    st.editorStateJson = isValidLexicalEditorState(entry.editorStateJson)
+      ? entry.editorStateJson
+      : buildLexicalEditorStateFromText(st.text);
+    st.attachments = restoredAtts;
+    st.removedAttachmentIds = currentAtts.map(a => a.attachmentId).filter(id => !restoredAtts.some(a => a.attachmentId === id));
+    st.editVersion = Number(st.editVersion || 0) + 1;
+    st.dirty = true;
+
+    const lk = mapScopeKeyToLocalKey(sk) || (sk === getActiveEffectiveScopeKey() ? getActiveLocalKey() : null);
+    if (lk) {
+      writeLocalDraftEntry(lk, { editorStateJson: st.editorStateJson, media: [] });
+    }
+    writeLocalPersistedAttachments(sk, st.attachments);
+
+    if (sk === getActiveEffectiveScopeKey()) {
+      applyTextToLiveEditor(st.text, { editorStateJson: st.editorStateJson, userInitiated: true, keepFocus: true });
+    }
+    renderAllUI();
+
+    const restoreVersion = st.editVersion;
+    const seenRev = st.rev;
+    Promise.resolve(flushScopeNow(sk, { keepalive: false, requireSavedDraft: true })).then((saved) => {
+      if (partition === draftPartition() && saved && !saved.deleted && saved.scopeKey === sk &&
+          String(saved.nodeId || "") === getActiveTargetNodeId() &&
+          st.editVersion === restoreVersion && Number(saved.rev) > Number(seenRev) &&
+          saved.text === restoredText && attachmentsSignature(saved.attachments) === attachmentsSignature(restoredAtts)) {
+        removeRecoverableSubmissionById(id);
+        renderAllUI();
+      }
+    }).catch(() => {});
+    return true;
+  }
+
+  function enqueueScopeNetworkOp(scopeKey, taskFn, opOpts = {}) {
+    if (!scopeKey) {
+      try {
+        return Promise.resolve(taskFn());
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    }
+    const kind = (opOpts && opOpts.kind) || "put";
+    const immediateKeepalive = Boolean(opOpts && opOpts.immediateKeepalive);
+    const prev = scopeOpQueues.get(scopeKey);
+    const prevKind = scopeOpQueueKinds.get(scopeKey);
+    let next;
+    if (!prev || (immediateKeepalive && prevKind === "put")) {
+      try {
+        next = Promise.resolve(taskFn());
+      } catch (err) {
+        next = Promise.reject(err);
+      }
+    } else {
+      next = prev.then(taskFn, taskFn);
+    }
+    const tracked = next.finally(() => {
+      if (scopeOpQueues.get(scopeKey) === tracked) {
+        scopeOpQueues.delete(scopeKey);
+        scopeOpQueueKinds.delete(scopeKey);
+      }
+    });
+    scopeOpQueues.set(scopeKey, tracked);
+    scopeOpQueueKinds.set(scopeKey, kind);
+    return tracked;
+  }
+
+  function isScopeAwaitingSendConfirmation(scopeKey, nowMs = Date.now()) {
+    if (!scopeKey) return false;
+    if ((inFlightHttpSendsByScope.get(scopeKey) || 0) > 0) return true;
+    if ((pendingWsSendByScope.get(scopeKey) || 0) > nowMs) return true;
+    if (pendingSubmitIntent && nowMs <= pendingSubmitIntent.until &&
+        Array.isArray(pendingSubmitIntent.scopes) && pendingSubmitIntent.scopes.includes(scopeKey)) {
+      const curVer = Number((scopeStates.get(scopeKey) && scopeStates.get(scopeKey).editVersion) || 0);
+      const frozenVer = Number((pendingSubmitIntent.editVersionByScope && pendingSubmitIntent.editVersionByScope[scopeKey]) || 0);
+      if (curVer === frozenVer) return true;
+    }
+    return false;
+  }
+
+  const SEND_TRIGGER_SELECTOR = [
+    '[data-testid="send-button"]',
+    '[data-testid="chat-composer-send-wrapper"] button',
+    'button.agy-send-button',
+    '.agy-send-button',
+    '[data-testid="chat-composer-stop-and-send"]',
+    'button.agy-stop-and-send-button',
+    '.agy-stop-and-send-button',
+    '[data-testid="voice-dock-send"]'
+  ].join(", ");
+
+  function normalizeSubmitText(s) {
+    return String(s == null ? "" : s).replace(/\r\n/g, "\n").replace(/\s+/g, " ").trim();
+  }
+
+  function abortInFlightPuts(scopeKey) {
+    if (!scopeKey) return;
+    invalidatedPutSeqByScope.set(scopeKey, ++globalClientSeq);
+    if (scopeOpQueueKinds.get(scopeKey) === "put") {
+      scopeOpQueues.delete(scopeKey);
+      scopeOpQueueKinds.delete(scopeKey);
+    }
+    const set = inFlightPutsByScope.get(scopeKey);
+    if (!set || set.size === 0) return;
+    for (const item of Array.from(set)) {
+      if (item && item.controller && typeof item.controller.abort === "function") {
+        try { item.controller.abort(); } catch (_) {}
+      }
+    }
+    set.clear();
+  }
+
+  function isScopeSubmitSuppressed(scopeKey, candidateText) {
+    if (!scopeKey) return false;
+    const now = Date.now();
+    if (pendingSendButtonPress && now <= pendingSendButtonPress.until && pendingSendButtonPress.scopes.includes(scopeKey)) {
+      if (candidateText === undefined) return true;
+      const candNorm = normalizeSubmitText(candidateText);
+      if (!candNorm || candNorm === pendingSendButtonPress.normText) return true;
+    }
+    const sup = submitSuppressionByScope.get(scopeKey);
+    if (!sup) return false;
+    if (now > sup.until) {
+      submitSuppressionByScope.delete(scopeKey);
+      return false;
+    }
+    if (candidateText === undefined) return true;
+    const candNorm = normalizeSubmitText(candidateText);
+    if (candNorm === "") return true;
+    if (candNorm === sup.normText || sha256TextPrefix(String(candidateText).replace(/\r\n/g, "\n")) === sup.textHash) {
+      return true;
+    }
+    // User started typing genuinely different non-empty text after submission -> lift suppression.
+    submitSuppressionByScope.delete(scopeKey);
+    return false;
+  }
 
   function isNewComposerScope(sk) {
     return sk === "new:home" || (typeof sk === "string" && sk.startsWith("new:project:"));
@@ -793,39 +1400,162 @@
     pruneRecentNewToConv(now);
     const entry = recentNewToConvByConv.get(convScope);
     if (!entry) return null;
-    // Anti-false-positive guard: if user manually edited on the /c/<cid> route (e.g. switched from
-    // home/new:project to an existing old conversation and typed a message), NEVER clear the home draft.
-    if (userEditedCurrentRoute) {
+    // Anti-false-positive guard: if user manually navigated to an existing old conversation (not a
+    // submit transition) and typed a message there, NEVER clear the home draft.
+    if (!entry.submitted && userEditedCurrentRoute) {
       recentNewToConvByConv.delete(convScope);
       return null;
     }
     recentNewToConvByConv.delete(convScope);
     if (entry.sourceScope) {
       cancelPushScope(entry.sourceScope);
+      abortInFlightPuts(entry.sourceScope);
     }
     return entry;
   }
   const attachedLexicalEditors = typeof WeakSet !== "undefined" ? new WeakSet() : null;
   let trackedNativeAttachments = []; // [{ el, attId, scopeKey, comp }]
   let suppressNativeRemovalSync = false;
+  const DRAFT_TOAST_DURATION_MS = 3000;
+  const DRAFT_TOAST_EXIT_MS = 180;
   let uploadingCount = 0;
   let uploadErrorMsg = "";
+  let uploadToastIsError = true;
   let uploadErrorTimer = null;
+  let uploadToastExitTimer = null;
   let inboxPopoverOpen = false;
   let lightboxAtt = null;
   let routeStorageGraceUntil = 0;
   let userEditedCurrentRoute = false;
   let initialBootPullDone = false;
+  let activeRouteEpoch = 1;
   let lastRealUserInputAt = 0;
+  let lastRealUserInputEpoch = 0;
+  let staleRouteResidual = null; // { fromScope, toScope, text, textHash, epoch, at }
+  const reconciledRenderedRevByScope = new Map(); // scopeKey -> rev
   let routeHydrationTimers = [];
   let lastLiveEditorSnap = null; // { scopeKey, text, editorStateJson, at }
 
   function hasRecentRealUserInput(windowMs = 2000) {
-    return lastRealUserInputAt > 0 && (Date.now() - lastRealUserInputAt) <= windowMs;
+    return (
+      lastRealUserInputAt > 0 &&
+      lastRealUserInputEpoch === activeRouteEpoch &&
+      (Date.now() - lastRealUserInputAt) <= windowMs
+    );
   }
 
   function markRealUserInput() {
     lastRealUserInputAt = Date.now();
+    lastRealUserInputEpoch = activeRouteEpoch;
+    staleRouteResidual = null;
+  }
+
+  function isStaleRouteResidualText(scopeKey, candidateText) {
+    if (!staleRouteResidual || !scopeKey || staleRouteResidual.fromScope === scopeKey) return false;
+    if (userEditedCurrentRoute || hasRecentRealUserInput()) return false;
+    const txt = String(candidateText == null ? "" : candidateText);
+    if (txt.trim() === "") return false;
+    return sha256TextPrefix(txt) === staleRouteResidual.textHash;
+  }
+
+  function normalizeRenderedUserMsgText(raw) {
+    return String(raw == null ? "" : raw)
+      .replace(/\r\n/g, "\n")
+      .replace(/\u200b/g, "")
+      .replace(/[ \t]+/g, " ")
+      .trim();
+  }
+
+  function countRenderedUserMessageNodes() {
+    try {
+      if (!document || typeof document.querySelectorAll !== "function") return 0;
+      const outer = document.querySelectorAll('[data-testid="user-message"], [data-testid="user-input-step"]');
+      if (outer && outer.length > 0) return outer.length;
+      const fallback = document.querySelectorAll('.agy-user-bubble, [data-testid="user-message-bubble"], [data-bubble-side="user"]');
+      return fallback ? fallback.length : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function findMatchingRenderedUserMessageForDraft(scopeKey, draftText, draftAtts = []) {
+    if (typeof scopeKey !== "string" || !scopeKey.startsWith("conv:") || scopeKey !== getActiveEffectiveScopeKey()) {
+      return false;
+    }
+    const normWant = normalizeRenderedUserMsgText(draftText);
+    if (!normWant) return false;
+    const wantClean = normWant.replace(/^(?:[@/][^\s]+\s+)+/, "").trim();
+    const wantAttCount = Array.isArray(draftAtts) ? draftAtts.length : 0;
+    const matchesMsgText = (node) => {
+      if (!node) return false;
+      const raw = String((node.innerText !== undefined ? node.innerText : node.textContent) || "");
+      const norm = normalizeRenderedUserMsgText(raw);
+      if (!norm) return false;
+      return norm === normWant || (wantClean.length > 0 && norm === wantClean);
+    };
+    try {
+      if (!document || typeof document.querySelectorAll !== "function") return false;
+      let rawNodes = document.querySelectorAll('[data-testid="user-message"], [data-testid="user-input-step"]');
+      if (!rawNodes || rawNodes.length === 0) {
+        rawNodes = document.querySelectorAll(
+          '[data-testid="user-message-bubble"], .agy-user-bubble, .agy-user-bubble-frame, [data-bubble-side="user"]'
+        );
+      }
+      if (!rawNodes || rawNodes.length === 0) return false;
+
+      const uniqueRoots = [];
+      const seenRoots = new Set();
+      for (let i = 0; i < rawNodes.length; i++) {
+        const n = rawNodes[i];
+        if (!n || isInsideComposer(n)) continue;
+        if (typeof n.closest === "function" && n.closest('[data-mgy-drafts-ui="1"], [data-mgy-ai-ui="1"]')) continue;
+        const stepOuter = (typeof n.closest === "function" && n.closest('[data-testid="user-input-step"]')) || null;
+        const msgOuter = (typeof n.closest === "function" && n.closest('[data-testid="user-message"]')) || null;
+        const root = stepOuter || msgOuter || n;
+        if (seenRoots.has(root)) continue;
+        seenRoots.add(root);
+        uniqueRoots.push(root);
+      }
+      if (uniqueRoots.length === 0) return false;
+
+      const startIdx = Math.max(0, uniqueRoots.length - 12);
+      for (let i = uniqueRoots.length - 1; i >= startIdx; i--) {
+        const stepRoot = uniqueRoots[i];
+        let textMatched = matchesMsgText(stepRoot);
+        if (!textMatched && typeof stepRoot.querySelectorAll === "function") {
+          const innerBubbles = stepRoot.querySelectorAll(
+            '[data-testid="user-message-bubble"], .agy-user-bubble, [data-bubble-side="user"]'
+          );
+          for (let b = 0; innerBubbles && b < innerBubbles.length; b++) {
+            if (matchesMsgText(innerBubbles[b])) {
+              textMatched = true;
+              break;
+            }
+          }
+        }
+        if (!textMatched) continue;
+        if (wantAttCount > 0) {
+          if (typeof stepRoot.querySelectorAll === "function") {
+            const mediaNodeList = stepRoot.querySelectorAll(
+              'img, [data-testid*="attachment"], [data-testid="user-message-media-scroll"] > button, [data-testid="user-message-media-scroll"] > div'
+            );
+            const rawMedia = mediaNodeList ? Array.from(mediaNodeList) : [];
+            const distinctMedia = rawMedia.filter(
+              (node, idx) =>
+                node &&
+                !rawMedia.some(
+                  (other, oIdx) => oIdx !== idx && other && typeof other.contains === "function" && other.contains(node)
+                )
+            );
+            if (distinctMedia.length < wantAttCount) {
+              continue;
+            }
+          }
+        }
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   function nowServerMs() {
@@ -836,6 +1566,10 @@
     if (!scopeKey) return;
     const st = getScopeState(scopeKey);
     const now = Date.now();
+    submitSuppressionByScope.delete(scopeKey);
+    if (pendingSendButtonPress && pendingSendButtonPress.scopes.includes(scopeKey)) {
+      pendingSendButtonPress = null;
+    }
     queuedEditGuardByScope.set(scopeKey, {
       at: now,
       serverAt: nowServerMs(),
@@ -881,6 +1615,7 @@
         scopeKey,
         rev: Number(saved.rev || 0) || 0,
         globalRev: Number(saved.globalRev || 0) || 0,
+        editVersion: 0,
         serverDraft: null,
         text: "",
         editorStateJson: null,
@@ -891,8 +1626,8 @@
         lastSyncedTextHash: String(saved.textHash || ""),
         lastSyncedAttSig: String(saved.attSig || ""),
         conflict: null,
-        deleted: false,
-        deletedReason: "",
+        deleted: Boolean(saved.deleted),
+        deletedReason: String(saved.deletedReason || ""),
         updatedAtMs: Number(saved.updatedAtMs || 0) || 0,
       };
       scopeStates.set(scopeKey, st);
@@ -912,12 +1647,16 @@
     st.lastSyncedAttSig = draft.deleted ? "" : attachmentsSignature(draft.attachments || []);
     // Note: NEVER advance lastGlobalRev here! lastGlobalRev is strictly a full/incremental list watermark
     // updated only when GET /gateway/drafts (list) succeeds so single-scope ops never skip concurrent drafts.
+    const prevSaved = persistedRevs[st.scopeKey] || {};
     persistedRevs[st.scopeKey] = {
       rev: st.rev,
       globalRev: st.globalRev,
       textHash: st.lastSyncedTextHash,
       attSig: st.lastSyncedAttSig,
       updatedAtMs: st.updatedAtMs,
+      deleted: st.deleted,
+      deletedReason: st.deletedReason,
+      submittedTextHash: st.deleted ? (prevSaved.submittedTextHash || "") : "",
     };
     savePersistedMeta();
   }
@@ -1270,68 +2009,101 @@
 
   // ---- Eager Attachment Upload (POST /api/v1/attachments) ----
 
-  function showDraftUploadError(message) {
+  function dismissDraftToast() {
+    if (uploadErrorTimer) {
+      clearTimeout(uploadErrorTimer);
+      uploadErrorTimer = null;
+    }
+    if (uploadToastExitTimer) {
+      clearTimeout(uploadToastExitTimer);
+      uploadToastExitTimer = null;
+    }
+    const el = document.getElementById("mgy-draft-upload-err");
+    if (!el || el.style.display === "none") {
+      uploadErrorMsg = "";
+      return;
+    }
+    el.classList.add("is-leaving");
+    uploadToastExitTimer = setTimeout(() => {
+      uploadToastExitTimer = null;
+      uploadErrorMsg = "";
+      const cur = document.getElementById("mgy-draft-upload-err");
+      if (cur) {
+        cur.classList.remove("is-leaving");
+        cur.style.display = "none";
+        cur.textContent = "";
+      }
+    }, DRAFT_TOAST_EXIT_MS);
+  }
+
+  function showDraftToast(message, isError = true) {
     const clean = String(message || "").trim();
     if (!clean) return;
     uploadErrorMsg = clean;
-    if (uploadErrorTimer) clearTimeout(uploadErrorTimer);
+    uploadToastIsError = isError === true || isError === "error";
+    if (uploadErrorTimer) {
+      clearTimeout(uploadErrorTimer);
+      uploadErrorTimer = null;
+    }
+    if (uploadToastExitTimer) {
+      clearTimeout(uploadToastExitTimer);
+      uploadToastExitTimer = null;
+    }
+    renderUploadErrorBanner();
     uploadErrorTimer = setTimeout(() => {
       uploadErrorTimer = null;
-      uploadErrorMsg = "";
-      renderUploadErrorBanner();
-    }, 8000);
-    renderUploadErrorBanner();
+      dismissDraftToast();
+    }, DRAFT_TOAST_DURATION_MS);
+  }
+
+  function showDraftUploadError(message) {
+    showDraftToast(message, true);
   }
 
   function renderUploadErrorBanner() {
     let el = document.getElementById("mgy-draft-upload-err");
     if (!uploadErrorMsg) {
       if (el) {
+        el.classList.remove("is-leaving");
         el.style.display = "none";
         el.textContent = "";
       }
       return;
     }
     ensureStyles();
-    const anchor = findComposerMountAnchor();
     if (!el) {
       el = document.createElement("div");
       el.id = "mgy-draft-upload-err";
-      el.setAttribute("role", "alert");
       el.setAttribute("data-mgy-ai-ui", "1");
       el.setAttribute("data-mgy-drafts-ui", "1");
     }
-    if (anchor) {
-      el.classList.remove("floating");
-      const attBar = document.getElementById("mgy-draft-attachments-bar");
-      const cfBar = document.getElementById("mgy-draft-conflict-bar");
-      const nextPromptBar = document.getElementById("mgy-next-prompt-bar");
-      const beforeEl = (cfBar && cfBar.parentElement === anchor.mountParent)
-        ? cfBar
-        : ((attBar && attBar.parentElement === anchor.mountParent)
-            ? attBar
-            : ((nextPromptBar && nextPromptBar.parentElement === anchor.mountParent) ? nextPromptBar : anchor.cardOuter));
-      if (el.parentElement !== anchor.mountParent || el.nextElementSibling !== beforeEl) {
-        anchor.mountParent.insertBefore(el, beforeEl);
-      }
-    } else if (document.body) {
-      el.classList.add("floating");
-      if (el.parentElement !== document.body) document.body.appendChild(el);
+    if (!el.__mgyToastClickBound) {
+      el.__mgyToastClickBound = true;
+      el.addEventListener("click", (ev) => {
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+        dismissDraftToast();
+      });
     }
+    if (document.body && el.parentElement !== document.body) {
+      document.body.appendChild(el);
+    }
+    el.setAttribute("role", uploadToastIsError ? "alert" : "status");
+    el.classList.remove("is-success", "is-error", "is-leaving");
+    el.classList.add("floating", uploadToastIsError ? "is-error" : "is-success");
     el.style.display = "flex";
+    const iconSvg = uploadToastIsError ? ICONS.alert : (ICONS.check || ICONS.alert);
     el.innerHTML = `
-      <span style="display:inline-flex;color:var(--mgy-dr-danger);flex-shrink:0;">${ICONS.alert}</span>
+      <span style="display:inline-flex;color:#FFFFFF;flex-shrink:0;">${iconSvg}</span>
       <span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(uploadErrorMsg)}</span>
-      <button type="button" class="mgy-dr-icon-btn" data-dr-err-close style="width:calc(20px * var(--app-font-scale, 1));height:calc(20px * var(--app-font-scale, 1));flex-shrink:0;" data-mgy-tip="${esc(T.close)}" aria-label="${esc(T.close)}">${ICONS.close}</button>
+      <button type="button" class="mgy-dr-icon-btn" data-dr-err-close style="width:calc(20px * var(--app-font-scale, 1));height:calc(20px * var(--app-font-scale, 1));flex-shrink:0;color:#FFFFFF;" data-mgy-tip="${esc(T.close)}" aria-label="${esc(T.close)}">${ICONS.close}</button>
     `;
     const cls = el.querySelector("[data-dr-err-close]");
     if (cls) {
       cls.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        uploadErrorMsg = "";
-        if (uploadErrorTimer) { clearTimeout(uploadErrorTimer); uploadErrorTimer = null; }
-        renderUploadErrorBanner();
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+        dismissDraftToast();
       });
     }
   }
@@ -1368,66 +2140,486 @@
     return `${T.uploadErrPrefix} (${cleanName}): ${detail}`;
   }
 
-  async function uploadBytesAsAttachment(bytes, filename, mimeType) {
-    if (!bytes || bytes.length === 0) return null;
-    const sha = sha256Hex(bytes);
-    if (uploadedBySha256.has(sha)) {
-      return { ...uploadedBySha256.get(sha), addedAtMs: Date.now() };
+  function rememberBoundedCache(map, key, value, maxEntries = 128) {
+    if (!key || !value) return;
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= maxEntries) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
     }
-    if (uploadingBySha256.has(sha)) {
-      return uploadingBySha256.get(sha);
+    map.set(key, value);
+  }
+
+  function buildFileQuickMetaKey(file) {
+    if (!file || typeof file !== "object") return "";
+    const name = String(file.name || "").trim();
+    const size = Number(file.size || 0);
+    const lastModified = Number(file.lastModified || 0);
+    const mime = String(file.type || "").trim().toLowerCase();
+    if (!name || !Number.isFinite(size) || size <= 0 || !Number.isFinite(lastModified) || lastModified <= 0) {
+      return "";
+    }
+    return `meta:${name}|${size}|${lastModified}|${mime}`;
+  }
+
+  function hasPendingUploadsForScope(scopeKey) {
+    const target = scopeKey ? String(scopeKey) : getActiveEffectiveScopeKey();
+    if (!target) return false;
+    for (const batch of activeAttachmentBatches.values()) {
+      if (batch && !batch.canceled && batch.scopeKey === target) return true;
+    }
+    for (const entry of activeAttachmentUploads.values()) {
+      if (!entry) continue;
+      if (entry.consumers) {
+        for (const c of entry.consumers) {
+          if (c && !c.aborted && c.scopeKey === target) return true;
+        }
+      } else if (entry.scopeKey === target) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function cancelAttachmentUpload(uploadId) {
+    const id = String(uploadId || "").trim();
+    if (!id) return false;
+    const entry = activeAttachmentUploads.get(id);
+    if (!entry) return false;
+    activeAttachmentUploads.delete(id);
+    if (entry.consumers) {
+      for (const c of Array.from(entry.consumers)) {
+        if (c && !c.aborted) {
+          c.aborted = true;
+          entry.consumers.delete(c);
+          if (typeof c.finishNull === "function") {
+            try { c.finishNull(); } catch (_) {}
+          }
+        }
+      }
+    }
+    if (entry.cleanupCoalesce) {
+      try { entry.cleanupCoalesce(); } catch (_) {}
+    }
+    if (entry.controller && typeof entry.controller.abort === "function") {
+      try { entry.controller.abort(); } catch (_) {}
+    }
+    return true;
+  }
+
+  function cancelAllAttachmentUploads(scopeKey) {
+    const filterScope = scopeKey ? String(scopeKey) : "";
+    const batchesWithActiveEntry = new Set();
+    const matchingUploadIds = new Set();
+    for (const entry of activeAttachmentUploads.values()) {
+      if (!entry) continue;
+      if (entry.consumers) {
+        for (const c of entry.consumers) {
+          if (!c || c.aborted) continue;
+          if (c.batchId) batchesWithActiveEntry.add(c.batchId);
+          if (!filterScope || !c.scopeKey || c.scopeKey === filterScope) {
+            matchingUploadIds.add(`${entry.id}::${c.id || ""}`);
+          }
+        }
+      } else {
+        if (entry.batchId) batchesWithActiveEntry.add(entry.batchId);
+        if (!filterScope || !entry.scopeKey || entry.scopeKey === filterScope) {
+          matchingUploadIds.add(entry.id);
+        }
+      }
+    }
+    let batchWithoutActiveUpload = 0;
+    for (const batch of Array.from(activeAttachmentBatches.values())) {
+      if (!batch) continue;
+      if (filterScope && batch.scopeKey && batch.scopeKey !== filterScope) continue;
+      batch.canceled = true;
+      activeAttachmentBatches.delete(batch.id);
+      if (!batchesWithActiveEntry.has(batch.id)) {
+        batchWithoutActiveUpload++;
+      }
+      if (batch.controller && typeof batch.controller.abort === "function") {
+        try { batch.controller.abort(); } catch (_) {}
+      }
+    }
+    for (const entry of Array.from(activeAttachmentUploads.values())) {
+      if (!entry) continue;
+      if (entry.consumers) {
+        if (!filterScope) {
+          cancelAttachmentUpload(entry.id);
+          continue;
+        }
+        for (const c of Array.from(entry.consumers)) {
+          if (!c || c.aborted) continue;
+          if (!c.scopeKey || c.scopeKey === filterScope) {
+            if (typeof c.abort === "function") {
+              c.abort();
+            }
+          }
+        }
+      } else {
+        if (filterScope && entry.scopeKey && entry.scopeKey !== filterScope) continue;
+        if (cancelAttachmentUpload(entry.id)) {
+          matchingUploadIds.add(entry.id);
+        }
+      }
+    }
+    return matchingUploadIds.size + batchWithoutActiveUpload;
+  }
+
+  async function uploadFileAsAttachment(file, opts = {}) {
+    if (!file || typeof file !== "object") return null;
+    const fileSize = Number(file.size || 0);
+    if (!Number.isFinite(fileSize) || fileSize <= 0) return null;
+    if (opts && opts.signal && opts.signal.aborted) return null;
+
+    const mimeType = String((opts && opts.mimeType) || file.type || "").trim() || "application/octet-stream";
+    const cleanName = String((opts && opts.filename) || file.name || "").trim() ||
+      `pasted-${Date.now().toString(36)}.${extFromMime(mimeType)}`;
+    const uploadNode = String(opts.nodeId || getActiveTargetNodeId());
+    const nodePartKey = draftPartition(uploadNode);
+    const coalesceKey = `${nodePartKey}::${cleanName}::${mimeType}`;
+
+    let perFileMap = uploadingByFileObj ? uploadingByFileObj.get(file) : null;
+    let sharedTask = perFileMap ? perFileMap.get(coalesceKey) : null;
+
+    if (!sharedTask) {
+      const uploadId = `up-${++attachmentUploadSeq}-${Date.now().toString(36)}`;
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const scopeKey = String((opts && opts.scopeKey) || "");
+      const batchId = String((opts && opts.batchId) || "");
+      const cleanupCoalesce = () => {
+        if (perFileMap && perFileMap.get(coalesceKey) === sharedTask) {
+          perFileMap.delete(coalesceKey);
+        }
+      };
+
+      sharedTask = {
+        uploadId,
+        controller,
+        scopeKey,
+        batchId,
+        consumers: new Set(),
+        rawPromise: null,
+      };
+      if (uploadingByFileObj) {
+        if (!perFileMap) {
+          perFileMap = new Map();
+          uploadingByFileObj.set(file, perFileMap);
+        }
+        perFileMap.set(coalesceKey, sharedTask);
+      }
+
+      let bodyRef = file;
+      activeAttachmentUploads.set(uploadId, {
+        id: uploadId,
+        controller,
+        scopeKey,
+        batchId,
+        consumers: sharedTask.consumers,
+        cleanupCoalesce,
+      });
+
+      sharedTask.rawPromise = (async () => {
+        uploadingCount++;
+        renderAttachmentsBar();
+        try {
+          const fetchOpts = {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "X-File-Name": encodeURIComponent(cleanName),
+              "Content-Type": mimeType,
+            },
+            body: bodyRef,
+          };
+          if (controller && controller.signal) {
+            fetchOpts.signal = controller.signal;
+          }
+          bodyRef = null;
+          const res = await nativeFetch(ATTACHMENTS_ENDPOINT, fetchOpts);
+          if (controller && controller.signal && controller.signal.aborted) {
+            return null;
+          }
+          if (!res.ok) {
+            const msg = await parseUploadErrorMessage(res, cleanName);
+            showDraftUploadError(msg);
+            return null;
+          }
+          const data = await res.json();
+          if (controller && controller.signal && controller.signal.aborted) {
+            return null;
+          }
+          if (!data || !data.id) {
+            showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("invalid")}`);
+            return null;
+          }
+          const isImg = String(data.mime || mimeType || "").toLowerCase().startsWith("image/") || data.kind === "image";
+          const descriptor = {
+            attachmentId: String(data.id).toLowerCase(),
+            nodeId: uploadNode,
+            kind: isImg ? "image" : (String(data.kind || "").toLowerCase() || "file"),
+            filename: String(data.name || cleanName),
+            mimeType: String(data.mime || mimeType || ""),
+            sizeBytes: Number(data.size || fileSize) || fileSize,
+            sha256: String(data.sha256 || "").toLowerCase(),
+            gatewayPath: String(data.path || ""),
+            estimatedTokens: Number(data.estimatedTokens || 0) || 0,
+            addedAtMs: Date.now(),
+            addedByDeviceId: DEVICE_ID,
+          };
+          if (descriptor.sha256) {
+            rememberBoundedCache(uploadedBySha256, `${nodePartKey}::${descriptor.sha256}`, descriptor, 256);
+          }
+          return descriptor;
+        } catch (err) {
+          const wasAborted = Boolean(
+            (controller && controller.signal && controller.signal.aborted) ||
+            (err && (err.name === "AbortError" || err.code === 20))
+          );
+          if (!wasAborted) {
+            showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("network")}`);
+          }
+          return null;
+        } finally {
+          bodyRef = null;
+          cleanupCoalesce();
+          activeAttachmentUploads.delete(uploadId);
+          uploadingCount = Math.max(0, uploadingCount - 1);
+          renderAttachmentsBar();
+        }
+      })();
+    }
+
+    const consumer = {
+      id: `c-${++attachmentUploadSeq}`,
+      aborted: false,
+      scopeKey: String((opts && opts.scopeKey) || ""),
+      batchId: String((opts && opts.batchId) || ""),
+      abort: null,
+      finishNull: null,
+    };
+    sharedTask.consumers.add(consumer);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      consumer.finishNull = () => finish(null);
+
+      const onCallerAbort = () => {
+        if (consumer.aborted) return;
+        consumer.aborted = true;
+        sharedTask.consumers.delete(consumer);
+        finish(null);
+        // Only abort the underlying upload if zero non-aborted callers remain waiting on this File
+        if (sharedTask.consumers.size === 0) {
+          cancelAttachmentUpload(sharedTask.uploadId);
+        }
+      };
+      consumer.abort = onCallerAbort;
+
+      if (opts && opts.signal) {
+        if (opts.signal.aborted) {
+          onCallerAbort();
+          return;
+        }
+        if (typeof opts.signal.addEventListener === "function") {
+          opts.signal.addEventListener("abort", onCallerAbort, { once: true });
+        }
+      }
+
+      sharedTask.rawPromise.then(
+        (desc) => {
+          sharedTask.consumers.delete(consumer);
+          if (opts && opts.signal && typeof opts.signal.removeEventListener === "function") {
+            try { opts.signal.removeEventListener("abort", onCallerAbort); } catch (_) {}
+          }
+          if (consumer.aborted) {
+            finish(null);
+            return;
+          }
+          finish(desc ? { ...desc, addedAtMs: Date.now() } : null);
+        },
+        () => {
+          sharedTask.consumers.delete(consumer);
+          finish(null);
+        }
+      );
+    });
+  }
+
+  async function uploadBytesAsAttachment(bytes, filename, mimeType, opts = {}) {
+    if (!bytes || bytes.length === 0) return null;
+    if (opts && opts.signal && opts.signal.aborted) return null;
+    const sha = sha256Hex(bytes);
+    const uploadNode = String(opts.nodeId || getActiveTargetNodeId());
+    const nodePartKey = draftPartition(uploadNode);
+    const cacheKey = `${nodePartKey}::${sha}`;
+    if (uploadedBySha256.has(cacheKey)) {
+      return { ...uploadedBySha256.get(cacheKey), addedAtMs: Date.now() };
     }
     const cleanName = String(filename || "").trim() || `attachment-${sha.slice(0, 8)}.${extFromMime(mimeType)}`;
-    const promise = (async () => {
-      uploadingCount++;
-      renderAttachmentsBar();
-      try {
-        const res = await nativeFetch(ATTACHMENTS_ENDPOINT, {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "X-File-Name": encodeURIComponent(cleanName),
-            "Content-Type": mimeType || "application/octet-stream",
-          },
-          body: bytes,
-        });
-        if (!res.ok) {
-          const msg = await parseUploadErrorMessage(res, cleanName);
-          showDraftUploadError(msg);
-          return null;
+    let sharedTask = uploadingBySha256.get(cacheKey);
+
+    if (!sharedTask) {
+      const uploadId = `up-${++attachmentUploadSeq}-${Date.now().toString(36)}`;
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const scopeKey = String((opts && opts.scopeKey) || "");
+      const batchId = String((opts && opts.batchId) || "");
+      const cleanupCoalesce = () => {
+        if (uploadingBySha256.get(cacheKey) === sharedTask) {
+          uploadingBySha256.delete(cacheKey);
         }
-        const data = await res.json();
-        if (!data || !data.id) {
-          showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("invalid")}`);
-          return null;
-        }
-        const isImg = String(data.mime || mimeType || "").toLowerCase().startsWith("image/") || data.kind === "image";
-        const descriptor = {
-          attachmentId: String(data.id).toLowerCase(),
-          kind: isImg ? "image" : (String(data.kind || "").toLowerCase() || "file"),
-          filename: String(data.name || cleanName),
-          mimeType: String(data.mime || mimeType || ""),
-          sizeBytes: Number(data.size || bytes.length) || bytes.length,
-          sha256: String(data.sha256 || sha).toLowerCase(),
-          gatewayPath: String(data.path || ""),
-          estimatedTokens: Number(data.estimatedTokens || 0) || 0,
-          addedAtMs: Date.now(),
-          addedByDeviceId: DEVICE_ID,
-        };
-        uploadedBySha256.set(sha, descriptor);
-        if (descriptor.sha256) uploadedBySha256.set(descriptor.sha256, descriptor);
-        return descriptor;
-      } catch (_) {
-        showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("network")}`);
-        return null;
-      } finally {
-        uploadingCount = Math.max(0, uploadingCount - 1);
-        uploadingBySha256.delete(sha);
+      };
+
+      sharedTask = {
+        uploadId,
+        controller,
+        scopeKey,
+        batchId,
+        consumers: new Set(),
+        rawPromise: null,
+      };
+      uploadingBySha256.set(cacheKey, sharedTask);
+      activeAttachmentUploads.set(uploadId, {
+        id: uploadId,
+        controller,
+        scopeKey,
+        batchId,
+        consumers: sharedTask.consumers,
+        cleanupCoalesce,
+      });
+
+      sharedTask.rawPromise = (async () => {
+        uploadingCount++;
         renderAttachmentsBar();
+        try {
+          const fetchOpts = {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "X-File-Name": encodeURIComponent(cleanName),
+              "Content-Type": mimeType || "application/octet-stream",
+            },
+            body: bytes,
+          };
+          if (controller && controller.signal) {
+            fetchOpts.signal = controller.signal;
+          }
+          const res = await nativeFetch(ATTACHMENTS_ENDPOINT, fetchOpts);
+          if (controller && controller.signal && controller.signal.aborted) {
+            return null;
+          }
+          if (!res.ok) {
+            const msg = await parseUploadErrorMessage(res, cleanName);
+            showDraftUploadError(msg);
+            return null;
+          }
+          const data = await res.json();
+          if (controller && controller.signal && controller.signal.aborted) {
+            return null;
+          }
+          if (!data || !data.id) {
+            showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("invalid")}`);
+            return null;
+          }
+          const isImg = String(data.mime || mimeType || "").toLowerCase().startsWith("image/") || data.kind === "image";
+          const descriptor = {
+            attachmentId: String(data.id).toLowerCase(),
+            nodeId: uploadNode,
+            kind: isImg ? "image" : (String(data.kind || "").toLowerCase() || "file"),
+            filename: String(data.name || cleanName),
+            mimeType: String(data.mime || mimeType || ""),
+            sizeBytes: Number(data.size || bytes.length) || bytes.length,
+            sha256: String(data.sha256 || sha).toLowerCase(),
+            gatewayPath: String(data.path || ""),
+            estimatedTokens: Number(data.estimatedTokens || 0) || 0,
+            addedAtMs: Date.now(),
+            addedByDeviceId: DEVICE_ID,
+          };
+          rememberBoundedCache(uploadedBySha256, cacheKey, descriptor, 256);
+          if (descriptor.sha256 && descriptor.sha256 !== sha) {
+            rememberBoundedCache(uploadedBySha256, `${nodePartKey}::${descriptor.sha256}`, descriptor, 256);
+          }
+          return descriptor;
+        } catch (err) {
+          const wasAborted = Boolean(
+            (controller && controller.signal && controller.signal.aborted) ||
+            (err && (err.name === "AbortError" || err.code === 20))
+          );
+          if (!wasAborted) {
+            showDraftUploadError(`${T.uploadErrPrefix} (${cleanName}): ${T.uploadErrGeneric("network")}`);
+          }
+          return null;
+        } finally {
+          cleanupCoalesce();
+          activeAttachmentUploads.delete(uploadId);
+          uploadingCount = Math.max(0, uploadingCount - 1);
+          renderAttachmentsBar();
+        }
+      })();
+    }
+
+    const consumer = {
+      id: `cb-${++attachmentUploadSeq}`,
+      aborted: false,
+      scopeKey: String((opts && opts.scopeKey) || ""),
+      batchId: String((opts && opts.batchId) || ""),
+      abort: null,
+      finishNull: null,
+    };
+    sharedTask.consumers.add(consumer);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      consumer.finishNull = () => finish(null);
+      const onCallerAbort = () => {
+        if (consumer.aborted) return;
+        consumer.aborted = true;
+        sharedTask.consumers.delete(consumer);
+        finish(null);
+        if (sharedTask.consumers.size === 0) {
+          cancelAttachmentUpload(sharedTask.uploadId);
+        }
+      };
+      consumer.abort = onCallerAbort;
+
+      if (opts && opts.signal) {
+        if (opts.signal.aborted) {
+          onCallerAbort();
+          return;
+        }
+        if (typeof opts.signal.addEventListener === "function") {
+          opts.signal.addEventListener("abort", onCallerAbort, { once: true });
+        }
       }
-    })();
-    uploadingBySha256.set(sha, promise);
-    return promise;
+
+      sharedTask.rawPromise.then(
+        (desc) => {
+          sharedTask.consumers.delete(consumer);
+          if (opts && opts.signal && typeof opts.signal.removeEventListener === "function") {
+            try { opts.signal.removeEventListener("abort", onCallerAbort); } catch (_) {}
+          }
+          if (consumer.aborted) {
+            finish(null);
+            return;
+          }
+          finish(desc ? { ...desc, addedAtMs: Date.now() } : null);
+        },
+        () => {
+          sharedTask.consumers.delete(consumer);
+          finish(null);
+        }
+      );
+    });
   }
 
   function addAttachmentsToScope(scopeKey, newAtts, markNativeDisplayed) {
@@ -1457,6 +2649,7 @@
     }
     const afterSig = attachmentsSignature(st.attachments);
     if (afterSig !== beforeSig) {
+      st.editVersion = (st.editVersion || 0) + 1;
       st.dirty = true;
       st.deleted = false;
       renderAttachmentsBar();
@@ -1468,58 +2661,106 @@
 
   async function processInlineMediaArray(scopeKey, mediaArr, markNativeDisplayed) {
     if (!scopeKey || !Array.isArray(mediaArr) || mediaArr.length === 0) return;
+    const originScopeKey = String(scopeKey);
+    const batchController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const batch = {
+      id: `batch-${++attachmentBatchSeq}-${Date.now().toString(36)}`,
+      scopeKey: originScopeKey,
+      nodeId: getActiveTargetNodeId(),
+      partition: draftPartition(),
+      canceled: false,
+      controller: batchController,
+    };
+    activeAttachmentBatches.set(batch.id, batch);
     const uploaded = [];
-    for (let i = 0; i < mediaArr.length; i++) {
-      const m = mediaArr[i];
-      if (!m || typeof m !== "object") continue;
-      const mime = String(m.mimeType || m.mime || "application/octet-stream");
-      const rawB64 = m.inlineData || m.base64Data || (m.payload && m.payload.case === "inlineData" ? m.payload.value : "");
-      if (typeof rawB64 === "string" && rawB64.length > 0) {
-        const bytes = decodeBase64ToBytes(rawB64);
-        if (bytes && bytes.length > 0) {
-          const fname = m.fileName || m.filename || m.name || `image-${sha256Hex(bytes).slice(0, 8)}.${extFromMime(mime)}`;
-          const desc = await uploadBytesAsAttachment(bytes, fname, mime);
-          if (desc) uploaded.push(desc);
-        }
-      } else if (typeof m.uri === "string" && m.uri) {
-        const idMatch = m.uri.match(/\/api\/v1\/attachments\/([0-9a-f]{16})/i) || m.uri.match(/([0-9a-f]{16})-[^/\\]+$/i);
-        if (idMatch) {
-          uploaded.push({
-            attachmentId: idMatch[1].toLowerCase(),
-            kind: mime.startsWith("image/") ? "image" : "file",
-            filename: m.fileName || m.filename || idMatch[1],
-            mimeType: mime,
-            addedAtMs: Date.now(),
-            addedByDeviceId: DEVICE_ID,
-          });
+    try {
+      for (let i = 0; i < mediaArr.length; i++) {
+        if (batch.partition !== draftPartition() || batch.canceled || (batchController && batchController.signal.aborted)) break;
+        const m = mediaArr[i];
+        if (!m || typeof m !== "object") continue;
+        const mime = String(m.mimeType || m.mime || "application/octet-stream");
+        const rawB64 = m.inlineData || m.base64Data || (m.payload && m.payload.case === "inlineData" ? m.payload.value : "");
+        if (typeof rawB64 === "string" && rawB64.length > 0) {
+          const bytes = decodeBase64ToBytes(rawB64);
+          if (bytes && bytes.length > 0) {
+            const fname = m.fileName || m.filename || m.name || `image-${sha256Hex(bytes).slice(0, 8)}.${extFromMime(mime)}`;
+            const desc = await uploadBytesAsAttachment(bytes, fname, mime, {
+              scopeKey: originScopeKey,
+              batchId: batch.id, nodeId: batch.nodeId,
+              signal: batchController ? batchController.signal : undefined,
+            });
+            if (batch.partition !== draftPartition() || batch.canceled || (batchController && batchController.signal.aborted)) break;
+            if (desc) uploaded.push(desc);
+          }
+        } else if (typeof m.uri === "string" && m.uri) {
+          const idMatch = m.uri.match(/\/api\/v1\/attachments\/([0-9a-f]{16})/i) || m.uri.match(/([0-9a-f]{16})-[^/\\]+$/i);
+          if (idMatch) {
+            uploaded.push({
+              attachmentId: idMatch[1].toLowerCase(),
+              nodeId: batch.nodeId,
+              kind: mime.startsWith("image/") ? "image" : "file",
+              filename: m.fileName || m.filename || idMatch[1],
+              mimeType: mime,
+              addedAtMs: Date.now(),
+              addedByDeviceId: DEVICE_ID,
+            });
+          }
         }
       }
-    }
-    if (uploaded.length > 0 && addAttachmentsToScope(scopeKey, uploaded, markNativeDisplayed)) {
-      flushScopeNow(scopeKey, { keepalive: false });
+      if (batch.partition === draftPartition() && !batch.canceled && !(batchController && batchController.signal.aborted) && uploaded.length > 0) {
+        const stillOnOrigin = originScopeKey === getActiveEffectiveScopeKey();
+        if (addAttachmentsToScope(originScopeKey, uploaded, Boolean(markNativeDisplayed) && stillOnOrigin)) {
+          await flushScopeNow(originScopeKey, { keepalive: false });
+        }
+      }
+    } finally {
+      activeAttachmentBatches.delete(batch.id);
+      renderAttachmentsBar();
     }
   }
 
   async function handleComposerFilesCaptured(fileList) {
     if (!fileList || fileList.length === 0) return;
-    const scopeKey = getActiveEffectiveScopeKey();
-    if (!scopeKey) return;
+    const originScopeKey = getActiveEffectiveScopeKey();
+    if (!originScopeKey) return;
     const files = Array.from(fileList).slice(0, MAX_ATTACHMENTS_PER_MSG);
+    const batchController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const batch = {
+      id: `batch-${++attachmentBatchSeq}-${Date.now().toString(36)}`,
+      scopeKey: originScopeKey,
+      nodeId: getActiveTargetNodeId(),
+      partition: draftPartition(),
+      canceled: false,
+      controller: batchController,
+    };
+    activeAttachmentBatches.set(batch.id, batch);
     const uploaded = [];
-    for (const file of files) {
-      if (!file || typeof file.arrayBuffer !== "function" || file.size <= 0) continue;
-      // Avoid blocking browser memory on gigantic files > 200MB
-      if (file.size > 200 * 1024 * 1024) continue;
-      try {
-        const buf = await file.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        const fname = file.name || `pasted-${sha256Hex(bytes).slice(0, 8)}.${extFromMime(file.type)}`;
-        const desc = await uploadBytesAsAttachment(bytes, fname, file.type || "application/octet-stream");
-        if (desc) uploaded.push(desc);
-      } catch (_) {}
-    }
-    if (uploaded.length > 0 && addAttachmentsToScope(scopeKey, uploaded, true)) {
-      flushScopeNow(scopeKey, { keepalive: false });
+    try {
+      for (const file of files) {
+        if (batch.partition !== draftPartition() || batch.canceled || (batchController && batchController.signal.aborted)) break;
+        const sz = file ? Number(file.size || 0) : 0;
+        if (!file || !Number.isFinite(sz) || sz <= 0) continue;
+        // Avoid uploading files exceeding Gateway's 200MB ceiling
+        if (sz > 200 * 1024 * 1024) continue;
+        try {
+          const desc = await uploadFileAsAttachment(file, {
+            scopeKey: originScopeKey,
+            batchId: batch.id, nodeId: batch.nodeId,
+            signal: batchController ? batchController.signal : undefined,
+          });
+          if (batch.partition !== draftPartition() || batch.canceled || (batchController && batchController.signal.aborted)) break;
+          if (desc) uploaded.push(desc);
+        } catch (_) {}
+      }
+      if (batch.partition === draftPartition() && !batch.canceled && !(batchController && batchController.signal.aborted) && uploaded.length > 0) {
+        const stillOnOrigin = originScopeKey === getActiveEffectiveScopeKey();
+        if (addAttachmentsToScope(originScopeKey, uploaded, stillOnOrigin)) {
+          await flushScopeNow(originScopeKey, { keepalive: false });
+        }
+      }
+    } finally {
+      activeAttachmentBatches.delete(batch.id);
+      renderAttachmentsBar();
     }
   }
 
@@ -1538,21 +2779,33 @@
       editorStateObj = opts.overrideEditorState || buildLexicalEditorStateFromText(text);
     } else if (isActiveScope) {
       const live = readLiveEditorSnapshot();
-      if (live) {
+      const ignoreLiveForRouteSwitch =
+        live &&
+        (isStaleRouteResidualText(scopeKey, live.text) ||
+          (isInRouteStorageGrace() && !userEditedCurrentRoute && !hasRecentRealUserInput() && live.text !== (st.text || "")));
+      if (live && !ignoreLiveForRouteSwitch) {
         text = live.text;
         editorStateObj = live.editorStateJson;
       } else if (lk) {
         const map = readLocalDraftsMap();
         if (map[lk] && isValidLexicalEditorState(map[lk].editorStateJson)) {
-          editorStateObj = map[lk].editorStateJson;
-          text = extractPlainTextFromLexical(editorStateObj);
+          const candidateTxt = extractPlainTextFromLexical(map[lk].editorStateJson);
+          if (!isStaleRouteResidualText(scopeKey, candidateTxt)) {
+            editorStateObj = map[lk].editorStateJson;
+            text = candidateTxt;
+          }
         }
       }
     } else if (lk) {
       const map = readLocalDraftsMap();
       if (map[lk] && isValidLexicalEditorState(map[lk].editorStateJson)) {
-        editorStateObj = map[lk].editorStateJson;
-        text = extractPlainTextFromLexical(editorStateObj);
+        const candidateTxt = extractPlainTextFromLexical(map[lk].editorStateJson);
+        if (!isStaleRouteResidualText(scopeKey, candidateTxt)) {
+          editorStateObj = map[lk].editorStateJson;
+          text = candidateTxt;
+        } else if (isValidLexicalEditorState(st.editorStateJson)) {
+          editorStateObj = st.editorStateJson;
+        }
       } else if (isValidLexicalEditorState(st.editorStateJson)) {
         editorStateObj = st.editorStateJson;
       }
@@ -1565,12 +2818,29 @@
     let atts = opts.overrideAttachments !== undefined
       ? normalizeAttachmentList(opts.overrideAttachments)
       : normalizeAttachmentList(st.attachments);
-    // Non-clobber guard: never drop existing server attachments when local RAM hasn't explicitly removed them.
-    if (!opts.force && opts.overrideAttachments === undefined && atts.length === 0 &&
-        st.serverDraft && !st.serverDraft.deleted &&
-        Array.isArray(st.serverDraft.attachments) && st.serverDraft.attachments.length > 0 &&
-        (!Array.isArray(st.removedAttachmentIds) || st.removedAttachmentIds.length === 0)) {
-      atts = normalizeAttachmentList(st.serverDraft.attachments);
+    const serverAtts = (st.serverDraft && !st.serverDraft.deleted && Array.isArray(st.serverDraft.attachments))
+      ? normalizeAttachmentList(st.serverDraft.attachments, st.serverDraft.nodeId)
+      : [];
+    const userActivelyClearedAll =
+      text.trim() === "" &&
+      atts.length === 0 &&
+      (userEditedCurrentRoute || hasRecentRealUserInput() || Boolean(opts.userCleared)) &&
+      (!isActiveScope || reconcileNativeDisplayedAttachments(scopeKey, serverAtts).matchedIds.size === 0);
+    let effectiveRemovedIds = Array.isArray(st.removedAttachmentIds) ? st.removedAttachmentIds.slice() : [];
+    if (userActivelyClearedAll && serverAtts.length > 0) {
+      const remSet = new Set(effectiveRemovedIds.map((x) => String(x || "").toLowerCase()).filter(Boolean));
+      for (const sa of serverAtts) remSet.add(sa.attachmentId.toLowerCase());
+      effectiveRemovedIds = [...remSet].slice(-64);
+      st.removedAttachmentIds = effectiveRemovedIds;
+    } else if (
+      !opts.force &&
+      opts.overrideAttachments === undefined &&
+      atts.length === 0 &&
+      serverAtts.length > 0 &&
+      effectiveRemovedIds.length === 0
+    ) {
+      // Non-clobber guard: never drop existing server attachments when local RAM hasn't explicitly removed them.
+      atts = serverAtts;
       st.attachments = atts;
     }
     const isEmpty = text.trim() === "" && atts.length === 0;
@@ -1583,10 +2853,11 @@
       scopeKey,
       baseRev: opts.baseRev !== undefined ? opts.baseRev : (st.rev || 0),
       deviceId: DEVICE_ID,
+      writerId: WRITER_ID,
       deviceLabel: DEVICE_LABEL,
       text: isEmpty ? "" : text,
       attachments: atts,
-      removedAttachmentIds: st.removedAttachmentIds || [],
+      removedAttachmentIds: effectiveRemovedIds,
       clear: isEmpty,
     };
     if (richText) payload.richText = richText;
@@ -1619,173 +2890,284 @@
     }
   }
 
-  async function flushScopeNow(scopeKey, opts = {}) {
-    if (!scopeKey) return;
+  function flushScopeNow(scopeKey, opts = {}) {
+    if (!scopeKey) return Promise.resolve();
     cancelPushScope(scopeKey);
-    const st = getScopeState(scopeKey);
-    // If there is an unresolved conflict on this scope and this isn't a forced resolution, don't clobber.
-    if (st.conflict && !opts.force) return;
+    const partition = draftPartition();
+    if (opts && opts._inlineRetry) {
+      return runFlushScopeNow(scopeKey, opts);
+    }
+    return enqueueScopeNetworkOp(
+      scopeKey,
+      () => partition === draftPartition() ? runFlushScopeNow(scopeKey, opts) : false,
+      { kind: "put", immediateKeepalive: Boolean(opts && opts.keepalive) }
+    );
+  }
 
-    const built = buildPutPayloadForScope(scopeKey, opts);
-    if (!opts.force) {
-      // Skip no-op write if textHash and attachments match last synced state.
-      if (built.isEmpty && st.rev === 0 && !st.serverDraft) {
-        st.dirty = false;
+  async function runFlushScopeNow(scopeKey, opts = {}) {
+      const st = getScopeState(scopeKey);
+      // If there is an unresolved conflict on this scope and this isn't a forced resolution, don't clobber.
+      if (st.conflict && !opts.force) return;
+      if (!opts.force && (isScopeAwaitingSendConfirmation(scopeKey) || pendingWsSendByScope.has(scopeKey) || isScopeSubmitSuppressed(scopeKey, opts.overrideText))) {
         return;
       }
-      if (!st.dirty && built.textHash === st.lastSyncedTextHash && built.attSig === st.lastSyncedAttSig) {
-        return;
-      }
-    }
 
-    let bodyStr = JSON.stringify(built.payload);
-    let useKeepalive = !!opts.keepalive;
-    if (useKeepalive && bodyStr.length > KEEPALIVE_MAX_BYTES) {
-      // Respect browser 64KB keepalive limit: drop richText sidecar so canonical text + attachment IDs still flush!
-      const slim = { ...built.payload };
-      delete slim.richText;
-      bodyStr = JSON.stringify(slim);
-      if (bodyStr.length > KEEPALIVE_MAX_BYTES) useKeepalive = false;
-    }
-
-    try {
-      const res = await nativeFetch(DRAFTS_ENDPOINT, {
-        method: "PUT",
-        credentials: "same-origin",
-        keepalive: useKeepalive,
-        headers: { "Content-Type": "application/json" },
-        body: bodyStr,
-      });
-
-      let data = null;
-      try { data = await res.json(); } catch (_) {}
-
-      if (res.status === 409 && data && data.serverDraft) {
-        // If local push was empty and user has NOT actively edited on this route, silently adopt remote draft.
-        const isActive = scopeKey === getActiveEffectiveScopeKey();
-        if (built.isEmpty && (!isActive || (!userEditedCurrentRoute && !isComposerFocused()))) {
-          applyRemoteDraft(data.serverDraft, { silent: true });
+      const built = buildPutPayloadForScope(scopeKey, opts);
+      if (!opts.force) {
+        if (isScopeSubmitSuppressed(scopeKey, built.text)) {
+          st.dirty = false;
           return;
         }
-        st.conflict = {
-          serverDraft: data.serverDraft,
-          mergedAttachments: normalizeAttachmentList(data.mergedAttachments || data.serverDraft.attachments || []),
-          localText: built.text,
-          localAttachments: normalizeAttachmentList(st.attachments),
+        // Skip no-op write if textHash and attachments match last synced state.
+        if (built.isEmpty && st.rev === 0 && !st.serverDraft) {
+          st.dirty = false;
+          return;
+        }
+        if (!st.dirty && built.textHash === st.lastSyncedTextHash && built.attSig === st.lastSyncedAttSig) {
+          return;
+        }
+      }
+
+      const reqSeq = ++globalClientSeq;
+      const putPartition = draftPartition();
+      const activeNodeForPut = getActiveTargetNodeId();
+      if ((built.payload.attachments || []).some(a => String(a.nodeId || "") !== activeNodeForPut)) return false;
+      if (activeNodeForPut && !built.payload.nodeId) {
+        built.payload.nodeId = activeNodeForPut;
+      }
+      built.payload.clientUpdatedAtMs = nowServerMs();
+      built.payload.clientSeq = reqSeq;
+
+      let bodyStr = JSON.stringify(built.payload);
+      let useKeepalive = !!opts.keepalive;
+      if (useKeepalive && bodyStr.length > KEEPALIVE_MAX_BYTES) {
+        // Respect browser 64KB keepalive limit: drop richText sidecar so canonical text + attachment IDs still flush!
+        const slim = { ...built.payload };
+        delete slim.richText;
+        bodyStr = JSON.stringify(slim);
+        if (bodyStr.length > KEEPALIVE_MAX_BYTES) useKeepalive = false;
+      }
+
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      let trackSet = inFlightPutsByScope.get(scopeKey);
+      if (!trackSet) {
+        trackSet = new Set();
+        inFlightPutsByScope.set(scopeKey, trackSet);
+      }
+      const trackEntry = { seq: reqSeq, controller };
+      trackSet.add(trackEntry);
+
+      try {
+        const fetchOpts = {
+          method: "PUT",
+          credentials: "same-origin",
+          keepalive: useKeepalive,
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
         };
-        st.dirty = true;
-        renderConflictBanner();
-        renderInboxBadgeAndPopover();
-        return;
-      }
-
-      if (!res.ok || !data) return;
-
-      if (data.status === "superseded_by_sent" && data.draft) {
-        const isActive = scopeKey === getActiveEffectiveScopeKey();
-        const qGuard = getActiveQueuedEditGuard(scopeKey);
-        const localSent = localSentMetaByScope.get(scopeKey);
-        const tombAt = Number(data.draft.updatedAtMs || 0);
-        const isPostQueuedEdit = Boolean(
-          qGuard &&
-          built.text.trim() !== "" &&
-          (!tombAt || tombAt <= qGuard.serverAt + 3000)
-        );
-        const isPostLocalSendNewEdit = Boolean(
-          !isPostQueuedEdit &&
-          localSent &&
-          (Date.now() - localSent.at) <= 60000 &&
-          userEditedCurrentRoute &&
-          isActive &&
-          built.text.trim() !== "" &&
-          Number(data.draft.rev || 0) <= (localSent.prevRev + 2) &&
-          (!tombAt || tombAt <= localSent.serverAt + 10000)
-        );
-        if (!opts._retriedAfterSent && (isPostQueuedEdit || isPostLocalSendNewEdit)) {
-          const tombRev = Number(data.draft.rev || 0);
-          if (tombRev > st.rev) st.rev = tombRev;
-          if (Number(data.draft.globalRev || 0) > st.globalRev) {
-            st.globalRev = Number(data.draft.globalRev || 0);
-          }
-          st.serverDraft = data.draft;
-          st.deleted = false;
-          st.deletedReason = "";
-          st.dirty = true;
-          persistedRevs[scopeKey] = {
-            ...(persistedRevs[scopeKey] || {}),
-            rev: st.rev,
-            globalRev: st.globalRev,
-          };
-          savePersistedMeta();
-          return flushScopeNow(scopeKey, { ...opts, baseRev: st.rev, _retriedAfterSent: true });
+        if (controller && controller.signal) {
+          fetchOpts.signal = controller.signal;
         }
-        // Rule 2: Authoritative sent tombstone! Immediately clear local draft & update rev.
-        applyRemoteDraft(data.draft, { forceClearSent: true });
-        return;
-      }
+        const res = await nativeFetch(DRAFTS_ENDPOINT, fetchOpts);
 
-      if (data.draft) {
-        if ((st.deleted && st.deletedReason === "sent") || pendingWsSendByScope.has(scopeKey)) {
-          const dRev = Number(data.draft.rev || 0);
-          if (dRev > st.rev) st.rev = dRev;
-          if (Number(data.draft.globalRev || 0) > st.globalRev) {
-            st.globalRev = Number(data.draft.globalRev || 0);
-          }
+        if (putPartition !== draftPartition() || (controller && controller.signal && controller.signal.aborted) ||
+            reqSeq <= (invalidatedPutSeqByScope.get(scopeKey) || 0)) {
           return;
         }
-        recordSyncedMeta(st, data.draft);
-        st.attachments = normalizeAttachmentList(data.draft.attachments || []);
-        st.removedAttachmentIds = Array.isArray(data.draft.removedAttachmentIds) ? data.draft.removedAttachmentIds : [];
-        st.dirty = false;
-        st.conflict = null;
-        if (!data.draft.deleted) {
-          clearQueuedEditGuard(scopeKey);
-          localSentMetaByScope.delete(scopeKey);
+
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+
+        if (putPartition !== draftPartition() || (controller && controller.signal && controller.signal.aborted) ||
+            reqSeq <= (invalidatedPutSeqByScope.get(scopeKey) || 0)) {
+          return;
         }
 
-        // Write-through to Antigravity's native localStorage so F5 reload never mounts stale text
-        if (!data.draft.deleted && String(data.draft.text || "").trim() !== "") {
-          const syncedLk = mapScopeKeyToLocalKey(scopeKey);
-          if (syncedLk) {
-            const curMap = readLocalDraftsMap();
-            const existingMedia = (curMap[syncedLk] && Array.isArray(curMap[syncedLk].media)) ? curMap[syncedLk].media : [];
-            const nextEditorState = resolveEditorStateFromDraft(data.draft);
-            writeLocalDraftEntry(syncedLk, { editorStateJson: nextEditorState, media: existingMedia });
+        if (res.status === 409 && data && data.serverDraft) {
+          const sd = data.serverDraft;
+          if (
+            built.isEmpty &&
+            !opts._retriedOwnClear409 &&
+            !sd.deleted &&
+            String(sd.updatedByWriterId || "") === WRITER_ID &&
+            Number(sd.clientSeq || 0) <= globalClientSeq &&
+            String(sd.nodeId || "") === activeNodeForPut
+          ) {
+            st.rev = Math.max(st.rev, Number(sd.rev || 0));
+            st.globalRev = Math.max(st.globalRev, Number(sd.globalRev || 0));
+            st.serverDraft = sd;
+            return runFlushScopeNow(scopeKey, { ...opts, baseRev: Number(sd.rev || st.rev), _retriedOwnClear409: true });
           }
+          if (Number(sd.rev || 0) > st.rev) st.rev = Number(sd.rev || 0);
+          if (Number(sd.globalRev || 0) > st.globalRev) st.globalRev = Number(sd.globalRev || 0);
+          st.serverDraft = sd;
+          st.conflict = {
+            serverDraft: sd,
+            mergedAttachments: normalizeAttachmentList(data.mergedAttachments || sd.attachments || [], sd.nodeId),
+            localText: built.text,
+            localAttachments: normalizeAttachmentList(st.attachments),
+          };
+          st.dirty = true;
+          if (built.isEmpty) {
+            showDraftToast(T.conflictTitle(sd.updatedByDeviceLabel || T.otherDevice), true);
+          }
+          renderConflictBanner();
+          renderInboxBadgeAndPopover();
+          return true;
         }
 
-        if (data.status === "merged") {
-          // Rule 3: Server auto-merged (prefix extension or OR-Set attachment union)
-          const remoteText = String(data.draft.text || "");
+        if (!res.ok || !data) return false;
+
+        if (data.status === "superseded_by_delete" && data.draft) {
+          applyRemoteDraft(data.draft, { silent: true, force: true });
+          return true;
+        }
+
+        if (data.status === "superseded_by_sent" && data.draft) {
           const isActive = scopeKey === getActiveEffectiveScopeKey();
-          if (remoteText !== built.text) {
-            if (!isActive || !isComposerFocused()) {
-              applyRemoteDraft(data.draft, { silent: true });
-            } else {
-              // Composer actively focused while server extended text -> non-blocking banner, never yank cursor!
-              st.conflict = {
-                serverDraft: data.draft,
-                mergedAttachments: normalizeAttachmentList(data.draft.attachments || []),
-                localText: built.text,
-                localAttachments: normalizeAttachmentList(st.attachments),
-              };
+          const qGuard = getActiveQueuedEditGuard(scopeKey);
+          const localSent = localSentMetaByScope.get(scopeKey);
+          const tombAt = Number(data.draft.updatedAtMs || 0);
+          const isPostQueuedEdit = Boolean(
+            qGuard &&
+            built.text.trim() !== "" &&
+            (!tombAt || tombAt <= qGuard.serverAt + 3000)
+          );
+          const isPostLocalSendNewEdit = Boolean(
+            !isPostQueuedEdit &&
+            !isScopeSubmitSuppressed(scopeKey, built.text) &&
+            localSent &&
+            (Date.now() - localSent.at) <= 60000 &&
+            userEditedCurrentRoute &&
+            isActive &&
+            built.text.trim() !== "" &&
+            Number(data.draft.rev || 0) <= (localSent.prevRev + 2) &&
+            (!tombAt || tombAt <= localSent.serverAt + 10000)
+          );
+          if (!opts._retriedAfterSent && (isPostQueuedEdit || isPostLocalSendNewEdit)) {
+            const tombRev = Number(data.draft.rev || 0);
+            if (tombRev > st.rev) st.rev = tombRev;
+            if (Number(data.draft.globalRev || 0) > st.globalRev) {
+              st.globalRev = Number(data.draft.globalRev || 0);
+            }
+            st.serverDraft = data.draft;
+            st.deleted = false;
+            st.deletedReason = "";
+            st.dirty = true;
+            persistedRevs[scopeKey] = {
+              ...(persistedRevs[scopeKey] || {}),
+              rev: st.rev,
+              globalRev: st.globalRev,
+              deleted: false,
+              deletedReason: "",
+            };
+            savePersistedMeta();
+            return flushScopeNow(scopeKey, { ...opts, baseRev: st.rev, _retriedAfterSent: true, _inlineRetry: true });
+          }
+          // Rule 2: Authoritative sent tombstone! Immediately clear local draft & update rev.
+          applyRemoteDraft(data.draft, { forceClearSent: true });
+          return;
+        }
+
+        if (data.draft) {
+          if ((st.deleted && (st.deletedReason === "sent" || st.deletedReason === "deleted")) ||
+              isScopeAwaitingSendConfirmation(scopeKey) ||
+              pendingWsSendByScope.has(scopeKey) ||
+              isScopeSubmitSuppressed(scopeKey, built.text)) {
+            const dRev = Number(data.draft.rev || 0);
+            if (dRev > st.rev) st.rev = dRev;
+            if (Number(data.draft.globalRev || 0) > st.globalRev) {
+              st.globalRev = Number(data.draft.globalRev || 0);
+            }
+            return;
+          }
+
+          const isActiveNow = scopeKey === getActiveEffectiveScopeKey();
+          const curLiveNow = isActiveNow ? readLiveEditorSnapshot() : null;
+          const curLocalTextNow = curLiveNow ? curLiveNow.text : String(st.text || "");
+          const curLocalHashNow = sha256TextPrefix(curLocalTextNow);
+          const curLocalAttSigNow = attachmentsSignature(st.attachments || []);
+          const localAdvancedDuringFlight =
+            curLocalHashNow !== built.textHash || curLocalAttSigNow !== built.attSig;
+
+          if (data.status === "stale_ignored" || (data.status !== "merged" && localAdvancedDuringFlight)) {
+            recordSyncedMeta(st, data.draft);
+            if (curLocalTextNow.trim() !== "" || (Array.isArray(st.attachments) && st.attachments.length > 0)) {
+              st.deleted = false;
+              st.deletedReason = "";
+            }
+            st.dirty = (curLocalHashNow !== st.lastSyncedTextHash) || (curLocalAttSigNow !== st.lastSyncedAttSig);
+            if (st.dirty && !pushTimers.has(scopeKey)) {
+              schedulePushScope(scopeKey);
+            }
+            renderAllUI();
+            return true;
+          }
+
+          recordSyncedMeta(st, data.draft);
+          st.attachments = normalizeAttachmentList(data.draft.attachments || [], data.draft.nodeId);
+          st.removedAttachmentIds = Array.isArray(data.draft.removedAttachmentIds) ? data.draft.removedAttachmentIds : [];
+          st.dirty = false;
+          st.conflict = null;
+          writeLocalPersistedAttachments(scopeKey, data.draft.deleted ? [] : st.attachments);
+          if (!data.draft.deleted) {
+            clearQueuedEditGuard(scopeKey);
+            localSentMetaByScope.delete(scopeKey);
+          }
+
+          if (!data.draft.deleted && String(data.draft.text || "").trim() !== "") {
+            const syncedLk = mapScopeKeyToLocalKey(scopeKey);
+            if (syncedLk) {
+              const curMap = readLocalDraftsMap();
+              const existingMedia = (curMap[syncedLk] && Array.isArray(curMap[syncedLk].media)) ? curMap[syncedLk].media : [];
+              const nextEditorState = resolveEditorStateFromDraft(data.draft);
+              writeLocalDraftEntry(syncedLk, { editorStateJson: nextEditorState, media: existingMedia });
             }
           }
+
+          if (data.status === "merged") {
+            const remoteText = String(data.draft.text || "");
+            const isActive = scopeKey === getActiveEffectiveScopeKey();
+            if (remoteText !== built.text) {
+              if (!isActive || !isComposerFocused()) {
+                applyRemoteDraft(data.draft, { silent: true });
+              } else {
+                st.conflict = {
+                  serverDraft: data.draft,
+                  mergedAttachments: normalizeAttachmentList(data.draft.attachments || [], data.draft.nodeId),
+                  localText: curLocalTextNow,
+                  localAttachments: normalizeAttachmentList(st.attachments),
+                };
+              }
+            }
+          }
+          renderAllUI();
+          return opts.requireSavedDraft && (data.status === "ok" || data.status === "updated") ? data.draft : true;
         }
-        renderAllUI();
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        trackSet.delete(trackEntry);
       }
-    } catch (_) {}
   }
 
   function flushAllDirtyScopes(keepalive) {
-    if (isProgrammaticHydrating || applyingRemoteStorage) return;
+    if (isProgrammaticHydrating || applyingRemoteStorage) return Promise.resolve();
     const toFlush = new Set();
     for (const [k, st] of scopeStates.entries()) {
-      if ((st.dirty || pushTimers.has(k)) && !st.conflict) toFlush.add(k);
+      if ((st.dirty || pushTimers.has(k)) && !st.conflict && !st.deleted && !isScopeAwaitingSendConfirmation(k) && !pendingWsSendByScope.has(k) && !isScopeSubmitSuppressed(k)) {
+        toFlush.add(k);
+      }
     }
+    const tasks = [];
     for (const k of toFlush) {
-      flushScopeNow(k, { keepalive: !!keepalive });
+      tasks.push(flushScopeNow(k, { keepalive: !!keepalive }));
     }
+    for (const q of scopeOpQueues.values()) {
+      if (q) tasks.push(q);
+    }
+    return tasks.length > 0 ? Promise.all(tasks) : Promise.resolve();
   }
 
   // ---- Applying Incoming Remote Drafts (Focus Protection + Sent Tombstones) ----
@@ -1806,6 +3188,11 @@
 
   function applyRemoteDraft(draft, opts = {}) {
     if (!draft || !draft.scopeKey) return;
+    const activeNode = getActiveTargetNodeId();
+    const draftNode = String(draft.nodeId || "").trim();
+    if (activeNode !== draftNode) {
+      return;
+    }
     if (opts.isInitialBoot) initialBootPullDone = true;
     const scopeKey = String(draft.scopeKey);
     const st = getScopeState(scopeKey);
@@ -1816,7 +3203,9 @@
 
     const isActive = scopeKey === getActiveEffectiveScopeKey();
     const localKey = mapScopeKeyToLocalKey(scopeKey) || (isActive ? getActiveLocalKey() : null);
-    const isFromSelf = Boolean(draft.updatedByDeviceId && draft.updatedByDeviceId === DEVICE_ID);
+    const isFromSelf = draft.updatedByWriterId
+      ? draft.updatedByWriterId === WRITER_ID
+      : Boolean(draft.updatedByDeviceId && draft.updatedByDeviceId === DEVICE_ID);
     const incomingHasAtts = Array.isArray(draft.attachments) && draft.attachments.length > 0;
     const needsInitialHydration = Boolean(
       opts.isInitialBoot &&
@@ -1877,7 +3266,16 @@
           liveTextForSent.trim() !== "" &&
           (!draftUpdatedAt || draftUpdatedAt <= qGuard.serverAt + 3000)
         );
-        if (sentRacedQueuedEdit) {
+        const hasTrackedInFlightSend = Boolean(activeSendContextsByScope.has(scopeKey) && activeSendContextsByScope.get(scopeKey).size > 0);
+        const hasPostSendLocalEdits = Boolean(
+          hasNewerEditThanInFlightSend(scopeKey) ||
+          (!hasTrackedInFlightSend &&
+            (st.dirty || pushTimers.has(scopeKey)) &&
+            !isScopeSubmitSuppressed(scopeKey, liveTextForSent) &&
+            (liveTextForSent.trim() !== "" || (Array.isArray(st.attachments) && st.attachments.length > 0)) &&
+            localSentMetaByScope.has(scopeKey))
+        );
+        if (sentRacedQueuedEdit || hasPostSendLocalEdits) {
           if (incomingRev > st.rev) {
             st.rev = incomingRev;
           }
@@ -1887,7 +3285,9 @@
           st.serverDraft = draft;
           st.deleted = false;
           st.deletedReason = "";
-          st.text = liveTextForSent;
+          if (liveTextForSent !== "") {
+            st.text = liveTextForSent;
+          }
           if (liveSnapForSent && isValidLexicalEditorState(liveSnapForSent.editorStateJson)) {
             st.editorStateJson = liveSnapForSent.editorStateJson;
           }
@@ -1922,6 +3322,7 @@
       }
 
       cancelPushScope(scopeKey);
+      abortInFlightPuts(scopeKey);
       pendingWsSendByScope.delete(scopeKey);
       recordSyncedMeta(st, draft);
       st.text = "";
@@ -1943,11 +3344,57 @@
         if (linked) {
           linkedWsSourceScopeByConv.delete(scopeKey);
           if (Date.now() - linked.at <= 30000 && linked.sourceScope && linked.sourceScope !== scopeKey) {
-            setTimeout(() => {
-              const srcSt = scopeStates.get(linked.sourceScope);
-              if (srcSt && srcSt.deleted) return;
-              markScopesSentLocally([linked.sourceScope], linked.activeLk, linked.resumedScope, linked.isSendingFromHome, true);
-            }, 120);
+            const srcScope = linked.sourceScope;
+            const srcSnap = (linked.frozenCtx && linked.frozenCtx.byScope) ? linked.frozenCtx.byScope.get(srcScope) : null;
+            const curSrcSt = getScopeState(srcScope);
+            const frozenEditVer = srcSnap ? Number(srcSnap.editVersion || 0) : Number(curSrcSt.editVersion || 0);
+            const frozenBaseRev = srcSnap ? Number(srcSnap.baseRev || 0) : getConfirmedScopeBaseRev(srcScope);
+            const priorText = srcSnap ? String(srcSnap.text || "") : String(curSrcSt.text || "");
+            const priorAtts = (srcSnap && Array.isArray(srcSnap.attachments))
+              ? srcSnap.attachments
+              : (Array.isArray(curSrcSt.attachments) ? curSrcSt.attachments : []);
+            const priorAttIds = priorAtts.map((a) => String((a && a.attachmentId) || "").trim().toLowerCase()).filter(Boolean);
+            const priorHash = priorText.trim() !== "" || priorAttIds.length ? sha256TextPrefix(priorText.replace(/\r\n/g, "\n")) : "";
+            const serverAlreadyTombstoned = Boolean(curSrcSt.serverDraft && curSrcSt.serverDraft.deleted);
+
+            // Immediately confirm linked new:* source draft locally (clearing __home__ & updating mgy_draft_revs)
+            if (linked.frozenCtx) {
+              confirmScopesSent(linked.frozenCtx, { sendConditionalDelete: false });
+            } else {
+              markScopesSentLocally([srcScope], linked.activeLk, linked.resumedScope, linked.isSendingFromHome, false);
+            }
+
+            // Issue conditional DELETE after a brief grace window unless server already pushed source tombstone or user re-edited
+            if (!serverAlreadyTombstoned && (frozenBaseRev > 0 || priorHash || priorAttIds.length > 0)) {
+              const sentPartition = draftPartition();
+              setTimeout(() => {
+                if (sentPartition !== draftPartition()) return;
+                const latestSt = scopeStates.get(srcScope);
+                if (latestSt && latestSt.serverDraft && latestSt.serverDraft.deleted) return;
+                if (latestSt && Number(latestSt.editVersion || 0) > frozenEditVer) return;
+                sendConditionalSentDelete(srcScope, frozenBaseRev, frozenEditVer, nowServerMs(), {
+                  sentTextHash: priorHash,
+                  sentAttachmentIds: priorAttIds,
+                  originWriterId: srcSnap ? srcSnap.originWriterId : "",
+                });
+              }, 80);
+            }
+          }
+        } else if (scopeKey.startsWith("conv:") && !userEditedCurrentRoute) {
+          const nowSentMs = Date.now();
+          const pendingNew = recentNewToConvByConv.get(scopeKey);
+          const hasSubmittedTransition = Boolean(
+            (pendingNew && pendingNew.submitted && (nowSentMs - pendingNew.at) <= RECENT_NEW_TO_CONV_TTL_MS) ||
+            (pendingStartCascadeIntent && nowSentMs <= pendingStartCascadeIntent.until)
+          );
+          const transitionId = pendingNew?.clientMsgId || pendingStartCascadeIntent?.id;
+          if (hasSubmittedTransition && transitionId) {
+            const resolvedCtx = resolveSingleSendDraftContext(scopeKey.slice(5), transitionId);
+            const sourceScopes = resolvedCtx.scopes.filter((sk) => sk && sk !== scopeKey);
+            if (sourceScopes.length > 0) {
+              resolvedCtx.scopes = sourceScopes;
+              confirmScopesSent(resolvedCtx, { sendConditionalDelete: true });
+            }
           }
         }
       }
@@ -1969,7 +3416,7 @@
     // Case 2: Non-deleted remote draft update
     const remoteText = String(draft.text || "");
     const remoteHash = draft.textHash || sha256TextPrefix(remoteText);
-    const remoteAtts = normalizeAttachmentList(draft.attachments || []);
+    const remoteAtts = normalizeAttachmentList(draft.attachments || [], draft.nodeId);
 
     // Check current local text for comparison
     let currentLocalText = st.text || "";
@@ -2041,6 +3488,29 @@
     // Safe to apply silently!
     cancelPushScope(scopeKey);
     recordSyncedMeta(st, draft);
+    if (opts.userInitiated) {
+      staleRouteResidual = null;
+    }
+    // Before auto-hydrating an active conv:<cid> draft into an empty composer, check if the conversation
+    // DOM already renders this exact sent user message; if so, skip auto-hydration and conditionally reconcile!
+    if (
+      !opts.userInitiated &&
+      !draft.deleted &&
+      isActive &&
+      scopeKey.startsWith("conv:") &&
+      remoteText.trim() !== "" &&
+      (readLiveEditorSnapshot()?.text || "").trim() === ""
+    ) {
+      st.text = remoteText;
+      st.richText = draft.richText || null;
+      st.attachments = remoteAtts;
+      st.removedAttachmentIds = Array.isArray(draft.removedAttachmentIds) ? draft.removedAttachmentIds : [];
+      st.dirty = false;
+      st.conflict = null;
+      if (maybeReconcileAlreadyRenderedConvDraft(scopeKey, st, draft)) {
+        return;
+      }
+    }
     st.text = remoteText;
     st.richText = draft.richText || null;
     st.attachments = remoteAtts;
@@ -2081,32 +3551,43 @@
     }
     pullInFlight = true;
     try {
+      const partition = draftPartition();
       const isInitial = !!opts.initial;
-      let url = DRAFTS_ENDPOINT;
+      const activeNode = getActiveTargetNodeId();
+      const qParams = new URLSearchParams();
       if (isInitial) {
-        url = DRAFTS_ENDPOINT + "?includeDeleted=1";
+        qParams.set("includeDeleted", "1");
       } else if (opts.scopeKey) {
-        url = DRAFTS_ENDPOINT + "?scopeKey=" + encodeURIComponent(opts.scopeKey);
+        qParams.set("scopeKey", String(opts.scopeKey));
       } else if (lastGlobalRev > 0) {
-        url = DRAFTS_ENDPOINT + "?sinceRev=" + encodeURIComponent(String(lastGlobalRev));
+        qParams.set("sinceRev", String(lastGlobalRev));
       } else {
-        url = DRAFTS_ENDPOINT + "?includeDeleted=1";
+        qParams.set("includeDeleted", "1");
       }
+      if (activeNode) {
+        qParams.set("nodeId", activeNode);
+      }
+      const url = `${DRAFTS_ENDPOINT}?${qParams.toString()}`;
 
       const res = await nativeFetch(url, { credentials: "same-origin" });
       if (!res.ok) return;
       const data = await res.json();
-      if (!data || typeof data !== "object") return;
+      if (partition !== draftPartition() || !data || typeof data !== "object") return;
 
-      // ONLY advance list watermark lastGlobalRev on a full or ?sinceRev= list fetch (never single-scope ?scopeKey=).
       const isListFetch = !opts.scopeKey;
       const serverScopes = new Set();
-      if (data.draft && data.draft.scopeKey) {
+      const acceptForCurrentNode = (d) => {
+        if (!d || !d.scopeKey) return false;
+        const dn = String(d.nodeId || "").trim();
+        if (activeNode !== dn) return false;
+        return true;
+      };
+      if (data.draft && acceptForCurrentNode(data.draft)) {
         serverScopes.add(data.draft.scopeKey);
         applyRemoteDraft(data.draft, { isInitialBoot: isInitial });
       } else if (isPlainObject(data.drafts)) {
         for (const d of Object.values(data.drafts)) {
-          if (!d || !d.scopeKey) continue;
+          if (!acceptForCurrentNode(d)) continue;
           serverScopes.add(d.scopeKey);
           applyRemoteDraft(d, { isInitialBoot: isInitial });
         }
@@ -2114,7 +3595,6 @@
 
       if (isListFetch && typeof data.globalRev === "number") {
         if (data.globalRev < lastGlobalRev) {
-          // Gateway store was reset -> trigger one full re-pull
           lastGlobalRev = 0;
           savePersistedMeta();
           pullQueued = true;
@@ -2124,17 +3604,43 @@
         }
       }
 
-      // On initial boot, push any non-empty local drafts that the server doesn't know about yet!
       if (isInitial) {
         const localMap = readLocalDraftsMap();
-        for (const [lk, entry] of Object.entries(localMap)) {
+        const localAttsMap = readLocalPersistedAttachmentsMap();
+        const candidateLocalKeys = new Set(Object.keys(localMap));
+        for (const skAtt of Object.keys(localAttsMap)) {
+          if (!serverScopes.has(skAtt)) {
+            const persistedAtts = normalizeAttachmentList(localAttsMap[skAtt]);
+            if (persistedAtts.length > 0) {
+              const stAtt = getScopeState(skAtt);
+              stAtt.deleted = false;
+              stAtt.deletedReason = "";
+              stAtt.attachments = mergeAttachmentsORSet(stAtt.attachments || [], [], persistedAtts, []);
+              stAtt.dirty = true;
+            }
+          }
+        }
+        for (const lk of candidateLocalKeys) {
+          const entry = localMap[lk];
           const sk = mapLocalKeyToScopeKey(lk);
           if (!sk || serverScopes.has(sk)) continue;
           const txt = extractPlainTextFromLexical(entry && entry.editorStateJson);
           const hasMedia = entry && Array.isArray(entry.media) && entry.media.length > 0;
-          if (txt.trim() !== "" || hasMedia) {
+          const persistedAtts = normalizeAttachmentList(localAttsMap[sk] || []);
+          if (txt.trim() !== "" || hasMedia || persistedAtts.length > 0) {
+            const savedMeta = persistedRevs[sk];
+            const txtHash = sha256TextPrefix(txt);
+            if (savedMeta && savedMeta.deleted && !hasMedia && persistedAtts.length === 0 && (!savedMeta.submittedTextHash || savedMeta.submittedTextHash === txtHash)) {
+              writeLocalDraftEntry(lk, null);
+              continue;
+            }
             const st = getScopeState(sk);
+            st.deleted = false;
+            st.deletedReason = "";
             st.text = txt;
+            if (persistedAtts.length > 0) {
+              st.attachments = mergeAttachmentsORSet(st.attachments || [], [], persistedAtts, []);
+            }
             st.dirty = true;
             if (hasMedia) {
               processInlineMediaArray(sk, entry.media, lk === getActiveLocalKey());
@@ -2169,33 +3675,82 @@
     if (!scopeKey) return;
     const st = getScopeState(scopeKey);
     cancelPushScope(scopeKey);
+    abortInFlightPuts(scopeKey);
+    const seenBaseRev = Number(
+      (st.conflict && st.conflict.serverDraft && st.conflict.serverDraft.rev) ||
+      (st.serverDraft && st.serverDraft.rev) ||
+      st.rev ||
+      0
+    );
+    const delSeq = ++globalClientSeq;
+    const delTs = nowServerMs();
     const params = new URLSearchParams({
       scopeKey,
       reason: "deleted",
       deviceId: DEVICE_ID,
+      writerId: WRITER_ID,
       deviceLabel: DEVICE_LABEL,
       force: "1",
+      clientTsMs: String(delTs),
+      clientSeq: String(delSeq),
     });
+    if (seenBaseRev > 0) {
+      params.set("baseRev", String(seenBaseRev));
+    }
+    const activeNode = getActiveTargetNodeId();
+    if (activeNode) {
+      params.set("nodeId", activeNode);
+    }
     try {
       const res = await nativeFetch(`${DRAFTS_ENDPOINT}?${params.toString()}`, {
         method: "DELETE",
         credentials: "same-origin",
       });
+      if (res.status === 409) {
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+        if (data && data.serverDraft) {
+          const sd = data.serverDraft;
+          recordSyncedMeta(st, sd);
+          st.text = String(sd.text || "");
+          st.richText = sd.richText || null;
+          st.attachments = normalizeAttachmentList(sd.attachments || [], sd.nodeId);
+          st.removedAttachmentIds = Array.isArray(sd.removedAttachmentIds) ? sd.removedAttachmentIds : [];
+          st.dirty = false;
+          st.conflict = null;
+          st.deleted = Boolean(sd.deleted);
+          showDraftToast(T.conflictTitle(sd.updatedByDeviceLabel || T.otherDevice), true);
+        }
+        renderAllUI();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
+        writeLocalPersistedAttachments(scopeKey, []);
         if (data && data.draft) {
           applyRemoteDraft(data.draft, { silent: true, force: true });
           return;
         }
       }
     } catch (_) {}
-    // Optimistically mark deleted locally
     st.deleted = true;
     st.deletedReason = "deleted";
     st.text = "";
     st.attachments = [];
     st.conflict = null;
     st.dirty = false;
+    writeLocalPersistedAttachments(scopeKey, []);
+    persistedRevs[scopeKey] = {
+      ...(persistedRevs[scopeKey] || {}),
+      rev: st.rev,
+      globalRev: st.globalRev,
+      textHash: sha256TextPrefix(""),
+      attSig: "",
+      updatedAtMs: delTs,
+      deleted: true,
+      deletedReason: "deleted",
+    };
+    savePersistedMeta();
     const lk = mapScopeKeyToLocalKey(scopeKey);
     if (lk) writeLocalDraftEntry(lk, null);
     renderAllUI();
@@ -2238,6 +3793,7 @@
     // If resuming a conv:* draft into a DIFFERENT conversation, copy its text + attachments into current scope
     if (scopeKey.startsWith("conv:") && scopeKey !== naturalScope) {
       const targetSt = getScopeState(naturalScope);
+      targetSt.editVersion = (targetSt.editVersion || 0) + 1;
       targetSt.text = plainText;
       targetSt.attachments = mergeAttachmentsORSet(targetSt.attachments, [], st.attachments, []);
       targetSt.dirty = true;
@@ -2269,6 +3825,7 @@
     const st = scopeStates.get(scopeKey);
     if (!st || !st.conflict || !st.conflict.serverDraft) return;
     const baseRev = Number(st.conflict.serverDraft.rev || st.rev || 0);
+    st.editVersion = (st.editVersion || 0) + 1;
     st.conflict = null;
     st.dirty = true;
     renderConflictBanner();
@@ -2298,6 +3855,7 @@
     );
 
     const editorStateJson = buildLexicalEditorStateFromText(mergedText);
+    st.editVersion = (st.editVersion || 0) + 1;
     st.conflict = null;
     st.text = mergedText;
     st.attachments = mergedAtts;
@@ -2326,6 +3884,33 @@
 
   const nativeFetch = window.fetch.bind(window);
   const SEND_MSG_RE = /\/exa\.language_server_pb\.[^/]+\/SendUserCascadeMessage(?:\?|$)/;
+  const START_CASCADE_RE = /\/exa\.language_server_pb\.[^/]+\/StartCascade(?:\?|$)/;
+
+  function onStartCascadeDetected() {
+    const activeLk = getActiveLocalKey();
+    const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
+    const naturalScope = mapLocalKeyToScopeKey(activeLk);
+    if (getActiveCascadeId() || !isNewComposerScope(naturalScope)) return;
+    const snap = (pendingSubmitIntent && Date.now() <= pendingSubmitIntent.until)
+      ? pendingSubmitIntent
+      : capturePreSubmitSnapshot();
+    const now = Date.now();
+    pendingStartCascadeIntent = {
+      ...snap,
+      sourceScope: naturalScope,
+      resumedScope: snap.resumedScope || resumedScope,
+      activeLk,
+      isFromHome: true,
+      at: now,
+      until: now + 20000,
+    };
+    cancelPushScope(naturalScope);
+    abortInFlightPuts(naturalScope);
+    if (resumedScope && resumedScope !== naturalScope) {
+      cancelPushScope(resumedScope);
+      abortInFlightPuts(resumedScope);
+    }
+  }
 
   function collectEmbeddedAttachmentInfo(rawObj) {
     const embeddedIds = new Set();
@@ -2370,72 +3955,880 @@
     return { embeddedIds, embeddedShas };
   }
 
-  async function readFetchBodyText(input, init) {
-    const isReq = typeof Request !== "undefined" && input instanceof Request;
-    const body = init && init.body !== undefined ? init.body : null;
-    if (body === null) {
-      if (!isReq) return null;
-      try { return await input.clone().text(); } catch (_) { return null; }
-    }
+  async function readSendBody(input, init) {
+    const body = init?.body ?? (typeof Request !== "undefined" && input instanceof Request ? input.clone() : null);
     if (typeof body === "string") return body;
-    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-      try { return new TextDecoder().decode(body); } catch (_) { return null; }
-    }
-    if (typeof Blob !== "undefined" && body instanceof Blob) {
-      try { return await body.text(); } catch (_) { return null; }
-    }
+    if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    if (body instanceof ArrayBuffer) return new Uint8Array(body);
+    if (typeof body?.arrayBuffer === "function") return new Uint8Array(await body.arrayBuffer());
     return null;
   }
 
-  window.fetch = async function (input, init) {
+  // SendUserCascadeMessage: cascade_id = 1, repeated items = 2, item.text = 1.
+  // Never assign a staged submission to an opaque or truncated protobuf by queue order.
+  function readNativeSend(body) {
+    if (!(body instanceof Uint8Array)) return null;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    function fields(bytes, visit) {
+      let pos = 0;
+      const readVarint = () => {
+        let value = 0;
+        for (let shift = 0; shift < 70 && pos < bytes.length; shift += 7) {
+          const b = bytes[pos++];
+          value += (b & 127) * 2 ** shift;
+          if (!(b & 128)) return value;
+        }
+        throw new Error("invalid varint");
+      };
+      while (pos < bytes.length) {
+        const tag = readVarint();
+        if (tag < 8 || tag > 0xffffffff) throw new Error("invalid tag");
+        switch (tag & 7) {
+          case 0: readVarint(); break;
+          case 1: pos += 8; break;
+          case 2: {
+            const length = readVarint();
+            if (length > bytes.length - pos) throw new Error("invalid length");
+            visit(tag >>> 3, bytes.subarray(pos, pos + length));
+            pos += length;
+            break;
+          }
+          case 5: pos += 4; break;
+          default: throw new Error("invalid wire type");
+        }
+      }
+      if (pos !== bytes.length) throw new Error("truncated field");
+    }
     try {
-      const isReq = typeof Request !== "undefined" && input instanceof Request;
-      const rawUrl = typeof input === "string" ? input : (isReq ? input.url : String(input || ""));
-      const method = String((init && init.method) || (isReq && input.method) || "GET").toUpperCase();
-      if (method === "POST" && SEND_MSG_RE.test(rawUrl)) {
-        const bodyText = await readFetchBodyText(input, init);
-        if (bodyText && bodyText.trim().startsWith("{")) {
-          let payload = null;
-          try { payload = JSON.parse(bodyText); } catch (_) { payload = null; }
-          if (isPlainObject(payload) && typeof payload.cascadeId === "string" && payload.cascadeId.trim()) {
-            const targetCid = payload.cascadeId.trim();
-            const convScope = "conv:" + targetCid;
-            const activeLk = getActiveLocalKey();
-            const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
-            const activeNaturalScope = mapLocalKeyToScopeKey(activeLk);
-            const isSendingFromHome = !getActiveCascadeId() && isNewComposerScope(activeNaturalScope);
-            const recentNew = consumeRecentNewSourceForConv(convScope);
-            const recentSourceScope = (recentNew && recentNew.sourceScope) || "";
+      let cid = "", text = "";
+      fields(body, (id, data) => {
+        if (id === 1) cid = decoder.decode(data);
+        if (id === 2) fields(data, (field, value) => { if (field === 1) text += decoder.decode(value); });
+      });
+      return cid ? { cid, text } : null;
+    } catch (_) { return null; }
+  }
 
-            // Candidate scopes whose roaming attachments belong to this message
-            const candidateScopes = [];
-            if (resumedScope) candidateScopes.push(resumedScope);
-            candidateScopes.push(convScope);
-            if (isSendingFromHome && activeNaturalScope && !candidateScopes.includes(activeNaturalScope)) {
-              candidateScopes.push(activeNaturalScope);
-            }
-            if (recentSourceScope && !candidateScopes.includes(recentSourceScope)) {
-              candidateScopes.push(recentSourceScope);
-            }
+  function readHeaderValue(hdrs, lowerName) {
+    if (!hdrs) return "";
+    if (typeof hdrs.get === "function") {
+      return String(hdrs.get(lowerName) || "").trim();
+    }
+    if (Array.isArray(hdrs)) {
+      for (let i = 0; i < hdrs.length; i++) {
+        const pair = hdrs[i];
+        if (Array.isArray(pair) && pair.length >= 2 && String(pair[0] || "").toLowerCase() === lowerName) {
+          return String(pair[1] || "").trim();
+        }
+      }
+      return "";
+    }
+    if (typeof hdrs === "object") {
+      const keys = Object.keys(hdrs);
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i].toLowerCase() === lowerName) {
+          return String(hdrs[keys[i]] || "").trim();
+        }
+      }
+    }
+    return "";
+  }
 
+  function hasPreserveDraftHeader(input, init) {
+    const fromInit = init && init.headers ? readHeaderValue(init.headers, "x-mgy-preserve-draft") : "";
+    if (fromInit) return fromInit === "1";
+    const isReq = typeof Request !== "undefined" && input instanceof Request;
+    const fromReq = isReq && input.headers ? readHeaderValue(input.headers, "x-mgy-preserve-draft") : "";
+    return fromReq === "1";
+  }
+
+  function rejectedReceipt(m) {
+    if (!isPlainObject(m)) return false;
+    if (m.ok === false || m.accepted === false || m.success === false || m.error) return true;
+    if (m.code != null && !["", "ok", "0"].includes(String(m.code).trim().toLowerCase())) return true;
+    return [m.httpStatus, m.statusCode, m.status].some(status => status != null &&
+      (Number.isFinite(Number(status)) ? Number(status) >= 300 : !["", "ok", "success"].includes(String(status).toLowerCase())));
+  }
+
+  async function evaluateUpstreamSendOutcome(res, sendCtx, reqUrl) {
+    if (!res) return "unconfirmed";
+    const header = (name) => res.headers && typeof res.headers.get === "function"
+      ? String(res.headers.get(name) || "").trim() : "";
+    const status = header("x-mgy-send-status").toLowerCase();
+    if (status === "unknown" || (!status && (res.status >= 500 || res.status === 408))) return "unconfirmed";
+    if (!res.ok || (status && status !== "accepted" && status !== "replayed_accepted")) return "rejected";
+    const echoed = header("x-client-message-id");
+    if (echoed && echoed !== sendCtx.clientMsgId) return "unconfirmed";
+    const ct = header("content-type").split(";")[0].toLowerCase();
+    if (ct === "application/proto") return status || "unconfirmed";
+    if (ct.includes("html")) return "unconfirmed";
+    let body;
+    try {
+      const reader = typeof res.clone === "function" ? res.clone() : res;
+      body = await reader.json();
+    } catch (_) { return "unconfirmed"; }
+    if (!isPlainObject(body)) return "unconfirmed";
+    const parts = [body, body.result, body.end].filter(isPlainObject);
+    if (parts.some(rejectedReceipt)) return "rejected";
+    if (status) return status;
+    for (const part of parts) {
+      if (part.ok === true || part.accepted === true || part.success === true) return "accepted";
+      for (const key of ["stepId", "messageId", "trajectoryId", "queuedMessageId", "turnId"]) {
+        if (typeof part[key] === "string" && part[key].trim()) return "accepted";
+      }
+    }
+    // A direct Connect unary Empty response is valid. Old gateway 200 {}
+    // also represents dedup and supersession, so cannot confirm a submission.
+    return Object.keys(body).length === 0 && !String(reqUrl).includes("/api/") ? "accepted" : "unconfirmed";
+  }
+
+  function resolveSingleSendDraftContext(
+    targetCid,
+    explicitClientId = "",
+    targetNodeId = getActiveTargetNodeId(),
+    wireText = null,
+    nativePayloadClientId = ""
+  ) {
+    const convScope = targetCid ? ("conv:" + targetCid) : "";
+    const activeCid = getActiveCascadeId();
+    const activeLk = getActiveLocalKey();
+    const activeNaturalScope = mapLocalKeyToScopeKey(activeLk);
+    const isSendingFromHome = !activeCid && isNewComposerScope(activeNaturalScope);
+    const recentNew = convScope ? consumeRecentNewSourceForConv(convScope) : null;
+    const startIntent = (!recentNew && pendingStartCascadeIntent && Date.now() <= pendingStartCascadeIntent.until && !userEditedCurrentRoute)
+      ? pendingStartCascadeIntent
+      : null;
+    if (startIntent) pendingStartCascadeIntent = null;
+
+    let resumedScope = "";
+    if (targetCid && activeCid === targetCid) {
+      resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
+    } else if (!activeCid) {
+      resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
+    }
+    if (!resumedScope) {
+      resumedScope = (recentNew && recentNew.resumedScope) || (startIntent && startIntent.resumedScope) || "";
+    }
+
+    const homeSourceScope = (isSendingFromHome ? activeNaturalScope : "") ||
+      (recentNew && recentNew.sourceScope) ||
+      (startIntent && startIntent.sourceScope) ||
+      "";
+
+    const primaryDraftScope = resumedScope || homeSourceScope || convScope || activeNaturalScope;
+    // When resuming an external draft (e.g. new:home) inside an existing conversation conv:<cid>,
+    // ONLY consume/clear resumedScope — NEVER include or delete conv:<cid>'s own unsent draft!
+    const exclusiveScope = Boolean(resumedScope && convScope && resumedScope !== convScope);
+    const scopes = [];
+    if (primaryDraftScope) scopes.push(primaryDraftScope);
+    if (!exclusiveScope && convScope && convScope !== primaryDraftScope && !scopes.includes(convScope)) {
+      scopes.push(convScope);
+    }
+
+    const now = Date.now();
+    const partition = draftPartition(targetNodeId);
+    const eligible = (intent) => intent && intent.partition === partition && now <= intent.until &&
+      intent.scopes && scopes.some((sk) => intent.scopes.includes(sk));
+    while (pendingSubmitQueue.length && now > pendingSubmitQueue[0].until) pendingSubmitQueue.shift();
+    // The native host normally supplies no ID. Bind it to a single matching
+    // submitted value before writing an ID. Never dequeue by scope or replace
+    // the native payload with text from a different pending submission.
+    const normalizeWireCandidateText = (s) =>
+      String(s == null ? "" : s)
+        .replace(/\r\n/g, "\n")
+        .replace(/\u200b/g, "")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+    const stripLexicalMentionPrefixes = (s) =>
+      normalizeWireCandidateText(s)
+        .replace(/^(?:[@/][^\s]+\s+)+/, "")
+        .trim();
+    const wireMatchesCandidateText = (wire, cand) => {
+      if (wire === null || wire === undefined) return false;
+      const rawW = String(wire).replace(/\r\n/g, "\n");
+      const rawC = String(cand == null ? "" : cand).replace(/\r\n/g, "\n");
+      if (rawW === rawC) return true;
+      const nw = normalizeWireCandidateText(rawW);
+      const nc = normalizeWireCandidateText(rawC);
+      if (nw === nc) return true;
+      if (nw.length > 0) {
+        const sc = stripLexicalMentionPrefixes(rawC);
+        if (sc.length > 0 && nw === sc) return true;
+      }
+      return false;
+    };
+
+    const cleanExplicitId = String(explicitClientId || "").trim();
+    const cleanPayloadId = String(nativePayloadClientId || "").trim();
+    const candidates = pendingSubmitQueue.filter(eligible);
+    if (eligible(startIntent) && !candidates.some(x => x.id === startIntent.id)) candidates.push(startIntent);
+    let matching;
+    if (cleanExplicitId) {
+      matching = candidates.filter((item) => item.id === cleanExplicitId);
+    } else {
+      const payloadIdMatches = cleanPayloadId ? candidates.filter((item) => item.id === cleanPayloadId) : [];
+      matching = payloadIdMatches.length > 0
+        ? payloadIdMatches
+        : candidates.filter((item) => wireMatchesCandidateText(wireText, item.text));
+    }
+    // If user double-pressed Enter on identical text, claim the latest matching intent and prune redundant older duplicates.
+    const matchedSubmit = matching.length >= 1 ? matching[matching.length - 1] : null;
+    // Only treat an unmatched ID as external/replay when it came from an explicit gateway/HTTP header (never Antigravity 2.42's native random payload.clientMessageId UUID!).
+    const isExternalOrReplay = partition !== draftPartition() ||
+      (!matchedSubmit && Boolean(cleanExplicitId || candidates.length));
+    if (matchedSubmit) {
+      const matchedIds = new Set(matching.map((m) => m.id));
+      for (let i = pendingSubmitQueue.length - 1; i >= 0; i--) {
+        if (matchedIds.has(pendingSubmitQueue[i].id)) {
+          pendingSubmitQueue.splice(i, 1);
+        }
+      }
+      if (pendingSubmitIntent && matchedIds.has(pendingSubmitIntent.id)) pendingSubmitIntent = null;
+      if (matchedIds.size > 1) {
+        const redundantIds = new Set([...matchedIds].filter((id) => id !== matchedSubmit.id));
+        if (redundantIds.size > 0) {
+          const pruned = loadRecoverableSubmissions(partition).filter((x) => !redundantIds.has(x.clientMsgId));
+          saveRecoverableSubmissions(pruned, partition);
+        }
+      }
+    }
+
+    const preSubmitMaxClientSeq = (matchedSubmit && Number(matchedSubmit.preSubmitMaxClientSeq || 0) > 0)
+      ? Number(matchedSubmit.preSubmitMaxClientSeq)
+      : globalClientSeq;
+
+    const byScope = new Map();
+    for (const sk of scopes) {
+      const st = scopeStates.get(sk);
+      const curEditVer = Number((st && st.editVersion) || 0);
+      const intentHasScope = Boolean(matchedSubmit && matchedSubmit.editVersionByScope && Object.prototype.hasOwnProperty.call(matchedSubmit.editVersionByScope, sk));
+      const intentEditVer = intentHasScope ? Number(matchedSubmit.editVersionByScope[sk] || 0) : curEditVer;
+      const useIntentSnap = Boolean(intentHasScope);
+
+      if (!isExternalOrReplay && curEditVer <= intentEditVer) {
+        cancelPushScope(sk);
+        abortInFlightPuts(sk);
+      }
+
+      const sd = (st && st.serverDraft && !st.serverDraft.deleted) ? st.serverDraft : null;
+      const frozenBaseRev = (useIntentSnap && matchedSubmit.syncedBaseRevByScope && matchedSubmit.syncedBaseRevByScope[sk] !== undefined)
+        ? Number(matchedSubmit.syncedBaseRevByScope[sk] || 0)
+        : ((useIntentSnap && matchedSubmit.baseRevByScope && matchedSubmit.baseRevByScope[sk] !== undefined)
+            ? Number(matchedSubmit.baseRevByScope[sk] || 0)
+            : (sd ? Number(sd.rev || getConfirmedScopeBaseRev(sk) || 0) : getConfirmedScopeBaseRev(sk)));
+      const frozenEditVersion = useIntentSnap ? intentEditVer : curEditVer;
+      const frozenOriginWriter = (useIntentSnap && matchedSubmit.syncedOriginWriterByScope && matchedSubmit.syncedOriginWriterByScope[sk])
+        ? String(matchedSubmit.syncedOriginWriterByScope[sk])
+        : ((useIntentSnap && matchedSubmit.originWriterByScope && matchedSubmit.originWriterByScope[sk])
+            ? String(matchedSubmit.originWriterByScope[sk])
+            : ((sd && sd.updatedByWriterId) ? String(sd.updatedByWriterId) : WRITER_ID));
+
+      let frozenText = "";
+      if (useIntentSnap && matchedSubmit) {
+        if (matchedSubmit.textByScope && matchedSubmit.textByScope[sk] !== undefined) {
+          frozenText = String(matchedSubmit.textByScope[sk] || "");
+        } else if (sk === (matchedSubmit.primaryScope || primaryDraftScope)) {
+          frozenText = String(matchedSubmit.text || "");
+        } else if (st && !st.deleted && String(st.text || "") !== "") {
+          frozenText = String(st.text);
+        }
+      } else if (!isExternalOrReplay && st && !st.deleted && String(st.text || "") !== "") {
+        frozenText = String(st.text);
+      } else if (!isExternalOrReplay && sk === getActiveEffectiveScopeKey()) {
+        const live = readLiveEditorSnapshot();
+        if (live && live.text && !isStaleRouteResidualText(sk, live.text)) frozenText = String(live.text);
+      }
+
+      let frozenEditorState = null;
+      if (useIntentSnap && matchedSubmit) {
+        if (matchedSubmit.editorStateByScope && isValidLexicalEditorState(matchedSubmit.editorStateByScope[sk])) {
+          frozenEditorState = matchedSubmit.editorStateByScope[sk];
+        } else if (sk === (matchedSubmit.primaryScope || primaryDraftScope) && isValidLexicalEditorState(matchedSubmit.editorStateJson)) {
+          frozenEditorState = matchedSubmit.editorStateJson;
+        }
+      }
+      if (!frozenEditorState) {
+        frozenEditorState = (!isExternalOrReplay && st && isValidLexicalEditorState(st.editorStateJson))
+          ? st.editorStateJson
+          : buildLexicalEditorStateFromText(frozenText);
+      }
+
+      const rawFrozenAtts = (useIntentSnap && matchedSubmit && matchedSubmit.attachmentsByScope && Array.isArray(matchedSubmit.attachmentsByScope[sk]))
+        ? cloneAttachmentsList(matchedSubmit.attachmentsByScope[sk])
+        : ((!isExternalOrReplay && st && !st.deleted && Array.isArray(st.attachments) && st.attachments.length > 0)
+            ? cloneAttachmentsList(st.attachments)
+            : []);
+      const frozenAtts = rawFrozenAtts.filter((a) => {
+        const attNode = String((a && a.nodeId) || "").trim();
+        if (attNode !== targetNodeId) {
+          return false;
+        }
+        return true;
+      });
+
+      let syncedTextHash = "";
+      if (useIntentSnap && matchedSubmit && matchedSubmit.syncedTextHashByScope && matchedSubmit.syncedTextHashByScope[sk]) {
+        syncedTextHash = String(matchedSubmit.syncedTextHashByScope[sk]);
+      } else if (sd) {
+        syncedTextHash = String(sd.textHash || sha256TextPrefix(String(sd.text || "").replace(/\r\n/g, "\n")));
+      } else if (st && st.lastSyncedTextHash && frozenBaseRev > 0) {
+        syncedTextHash = String(st.lastSyncedTextHash);
+      }
+
+      let syncedAttachmentIds = null;
+      if (useIntentSnap && matchedSubmit && matchedSubmit.syncedAttachmentIdsByScope && Array.isArray(matchedSubmit.syncedAttachmentIdsByScope[sk])) {
+        syncedAttachmentIds = matchedSubmit.syncedAttachmentIdsByScope[sk].slice();
+      } else if (sd) {
+        const sdAtts = normalizeAttachmentList(sd.attachments || [], sd.nodeId);
+        const submittedIds = new Set(frozenAtts.map((a) => String((a && a.attachmentId) || "").trim().toLowerCase()).filter(Boolean));
+        const removedIds = new Set(((st && st.removedAttachmentIds) || []).map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
+        const hasUnconsumed = sdAtts.some((a) => {
+          const aid = a.attachmentId.toLowerCase();
+          return !submittedIds.has(aid) && !removedIds.has(aid);
+        });
+        if (!hasUnconsumed) {
+          syncedAttachmentIds = sdAtts.map((a) => a.attachmentId.toLowerCase());
+        }
+      }
+
+      const hadRemote = Boolean(
+        frozenBaseRev > 0 ||
+        (useIntentSnap && matchedSubmit && matchedSubmit.hadRemoteByScope && matchedSubmit.hadRemoteByScope[sk]) ||
+        (!isExternalOrReplay && st && st.serverDraft && !st.serverDraft.deleted)
+      );
+
+      byScope.set(sk, {
+        scopeKey: sk,
+        baseRev: frozenBaseRev,
+        originWriterId: frozenOriginWriter,
+        syncedTextHash,
+        syncedAttachmentIds,
+        preSubmitMaxClientSeq,
+        editVersion: frozenEditVersion,
+        text: frozenText,
+        editorStateJson: frozenEditorState,
+        attachments: frozenAtts,
+        hadRemote,
+      });
+    }
+
+    const sendCtx = {
+      clientMsgId: cleanExplicitId || cleanPayloadId || (matchedSubmit && matchedSubmit.id) || newSubmitId(),
+      wireClientMessageId: cleanPayloadId,
+      partition,
+      fromFrozenSubmit: Boolean(matchedSubmit),
+      isExternalOrReplay,
+      preSubmitMaxClientSeq,
+      targetNodeId,
+      targetCid,
+      convScope,
+      primaryDraftScope,
+      exclusiveScope,
+      extraDraftScopeKey: (convScope && primaryDraftScope && primaryDraftScope !== convScope) ? primaryDraftScope : "",
+      scopes,
+      byScope,
+      activeLk: (recentNew && recentNew.activeLk) || activeLk,
+      resumedScope,
+      isSendingFromHome: Boolean(isSendingFromHome || homeSourceScope),
+      at: now,
+    };
+    stageRecoverableSubmission(sendCtx, matchedSubmit?.id);
+    return sendCtx;
+  }
+
+  function incrementInFlightHttpSend(scopes) {
+    for (const sk of scopes) {
+      if (!sk) continue;
+      inFlightHttpSendsByScope.set(sk, (inFlightHttpSendsByScope.get(sk) || 0) + 1);
+    }
+  }
+
+  function decrementInFlightHttpSend(scopes) {
+    for (const sk of scopes) {
+      if (!sk) continue;
+      const next = (inFlightHttpSendsByScope.get(sk) || 0) - 1;
+      if (next > 0) inFlightHttpSendsByScope.set(sk, next);
+      else inFlightHttpSendsByScope.delete(sk);
+    }
+  }
+
+  function sendConditionalSentDelete(scopeKey, frozenBaseRev, frozenEditVersion, serverNow, condOpts = {}) {
+    const hasBaseRev = Number(frozenBaseRev) > 0;
+    const sentTextHash = condOpts && condOpts.sentTextHash ? String(condOpts.sentTextHash) : "";
+    const sentAttIds = (condOpts && Array.isArray(condOpts.sentAttachmentIds)) ? condOpts.sentAttachmentIds.filter(Boolean) : [];
+    if (!scopeKey || (!hasBaseRev && !sentTextHash && sentAttIds.length === 0)) {
+      return Promise.resolve();
+    }
+    const partition = draftPartition();
+    const originNode = getActiveTargetNodeId();
+    const execDeleteAttempt = async (attemptBaseRev, attemptOriginWriter, attemptTextHash, attemptAttIds, isRetry) => {
+      if (partition !== draftPartition()) return;
+      const curBefore = scopeStates.get(scopeKey);
+      // If user already started a newer edit before this queued DELETE ran, skip DELETE so newer draft is never wiped!
+      if (curBefore && Number(curBefore.editVersion || 0) > Number(frozenEditVersion || 0)) {
+        return;
+      }
+      const attemptHasBaseRev = Number(attemptBaseRev) > 0;
+      const delSeq = ++globalClientSeq;
+      const qs = new URLSearchParams({
+        scopeKey,
+        reason: "sent",
+        deviceId: DEVICE_ID,
+        writerId: WRITER_ID,
+        deviceLabel: DEVICE_LABEL,
+        clientTsMs: String(serverNow || nowServerMs()),
+        clientSeq: String(delSeq),
+      });
+      if (originNode) {
+        qs.set("nodeId", originNode);
+        qs.set("originNodeId", originNode);
+      }
+      if (attemptTextHash) qs.set("sentTextHash", attemptTextHash);
+      if (attemptAttIds.length) qs.set("sentAttachmentIds", attemptAttIds.join(","));
+      if (attemptHasBaseRev) {
+        qs.set("baseRev", String(Number(attemptBaseRev)));
+        if (attemptOriginWriter) {
+          qs.set("originWriterId", String(attemptOriginWriter));
+        }
+      } else {
+        qs.set("originWriterId", attemptOriginWriter ? String(attemptOriginWriter) : WRITER_ID);
+      }
+      try {
+        const res = await nativeFetch(`${DRAFTS_ENDPOINT}?${qs.toString()}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+          keepalive: true,
+        });
+        if (!res) return;
+        let data = null;
+        if (typeof res.json === "function") {
+          try { data = await res.json(); } catch (_) {}
+        }
+        if (partition !== draftPartition()) return;
+        const cur = getScopeState(scopeKey);
+        if (res.status === 409) {
+          const sDraft = data && (data.serverDraft || data.draft);
+          // Controlled single retry ONLY when an in-flight PUT from THIS exact tab session (WRITER_ID)
+          // issued BEFORE Enter (clientSeq <= preSubmitMaxClientSeq) landed right before abortInFlightPuts,
+          // and the user has performed zero post-Enter local edits on the same node.
+          const maxPreSeq = Number((condOpts && condOpts.preSubmitMaxClientSeq) || 0);
+          if (
+            !isRetry &&
+            sDraft &&
+            !sDraft.deleted &&
+            Number(sDraft.rev || 0) > 0 &&
+            String(sDraft.updatedByWriterId || "") === WRITER_ID &&
+            maxPreSeq > 0 &&
+            Number(sDraft.clientSeq || 0) <= maxPreSeq &&
+            Number(cur.editVersion || 0) === Number(frozenEditVersion || 0) &&
+            !cur.dirty &&
+            !getActiveQueuedEditGuard(scopeKey) &&
+            String(sDraft.nodeId || "") === String(originNode || "")
+          ) {
+            const retryHash = String(sDraft.textHash || sha256TextPrefix(String(sDraft.text || "").replace(/\r\n/g, "\n")));
+            const retryAttIds = normalizeAttachmentList(sDraft.attachments || [], sDraft.nodeId).map((a) => a.attachmentId.toLowerCase());
+            await execDeleteAttempt(Number(sDraft.rev), WRITER_ID, retryHash, retryAttIds, true);
+            return;
+          }
+          // Cross-tab or cross-device newer draft exists: align rev & serverDraft, NEVER retry with force=1!
+          if (sDraft) {
+            const sRev = Number(sDraft.rev || 0);
+            if (sRev > cur.rev) cur.rev = sRev;
+            if (Number(sDraft.globalRev || 0) > cur.globalRev) {
+              cur.globalRev = Number(sDraft.globalRev || 0);
+            }
+            cur.serverDraft = sDraft;
+            persistedRevs[scopeKey] = {
+              ...(persistedRevs[scopeKey] || {}),
+              rev: cur.rev,
+              globalRev: cur.globalRev,
+              deleted: Boolean(sDraft.deleted),
+              deletedReason: String(sDraft.deletedReason || ""),
+            };
+            savePersistedMeta();
+          }
+          return;
+        }
+        if (res.ok && data && data.draft) {
+          const dRev = Number(data.draft.rev || 0);
+          if (dRev > cur.rev) cur.rev = dRev;
+          if (Number(data.draft.globalRev || 0) > cur.globalRev) {
+            cur.globalRev = Number(data.draft.globalRev || 0);
+          }
+          if (Number(cur.editVersion || 0) === Number(frozenEditVersion || 0) && !cur.dirty && !getActiveQueuedEditGuard(scopeKey)) {
+            recordSyncedMeta(cur, data.draft);
+            if (condOpts && condOpts.autoReconcileRendered) {
+              cur.text = "";
+              cur.editorStateJson = null;
+              cur.richText = null;
+              cur.attachments = [];
+              cur.removedAttachmentIds = [];
+              cur.conflict = null;
+              cur.deleted = true;
+              cur.deletedReason = "sent";
+              cur.lastSyncedTextHash = sha256TextPrefix("");
+              cur.lastSyncedAttSig = "";
+              writeLocalPersistedAttachments(scopeKey, []);
+              nativeDisplayedIdsByScope.delete(scopeKey);
+              trackedNativeAttachments = trackedNativeAttachments.filter((t) => t.scopeKey !== scopeKey);
+              lastAppliedToEditorByScope.delete(scopeKey);
+              pendingLiveApplyByScope.delete(scopeKey);
+              const mappedLk = mapScopeKeyToLocalKey(scopeKey);
+              if (mappedLk) {
+                writeLocalDraftEntry(mappedLk, null);
+                if (resumedScopeByLocalKey.get(mappedLk) === scopeKey) {
+                  resumedScopeByLocalKey.delete(mappedLk);
+                }
+              }
+              if (scopeKey === getActiveEffectiveScopeKey()) {
+                applyTextToLiveEditor("", { userInitiated: false });
+                lastLiveEditorSnap = {
+                  scopeKey,
+                  text: "",
+                  editorStateJson: buildLexicalEditorStateFromText(""),
+                  at: Date.now(),
+                };
+              }
+              renderAllUI();
+            }
+          } else {
+            persistedRevs[scopeKey] = {
+              ...(persistedRevs[scopeKey] || {}),
+              rev: cur.rev,
+              globalRev: cur.globalRev,
+            };
+            savePersistedMeta();
+          }
+        }
+      } catch (_) {}
+    };
+    return enqueueScopeNetworkOp(scopeKey, () => execDeleteAttempt(
+      frozenBaseRev,
+      (condOpts && condOpts.originWriterId) ? String(condOpts.originWriterId) : "",
+      sentTextHash,
+      sentAttIds,
+      false
+    ), { kind: "delete" });
+  }
+
+  function confirmScopesSent(ctx, opts = {}) {
+    if (!ctx || !Array.isArray(ctx.scopes) || ctx.scopes.length === 0) return;
+    if (ctx.isExternalOrReplay) return;
+    clearRecoverableSubmissionOnAccept(ctx);
+    if (ctx.partition !== undefined && ctx.partition !== draftPartition()) return;
+    untrackActiveSendContext(ctx);
+    const now = Date.now();
+    const serverNow = nowServerMs();
+    let anyUneditedCleared = false;
+
+    for (const sk of ctx.scopes) {
+      const snap = (ctx.byScope && ctx.byScope.get(sk)) || null;
+      const st = getScopeState(sk);
+      const frozenEditVer = snap ? Number(snap.editVersion || 0) : Number(st.editVersion || 0);
+      // Strictly use the frozen baseRev from the time of submission — NEVER Math.max with getLatestKnownRev(sk)!
+      const frozenBaseRev = snap ? Number(snap.baseRev || 0) : getConfirmedScopeBaseRev(sk);
+      const priorText = snap ? String(snap.text || "") : String(st.text || "");
+      const priorAtts = (snap && Array.isArray(snap.attachments))
+        ? snap.attachments
+        : (Array.isArray(st.attachments) ? st.attachments : []);
+      const priorAttIds = priorAtts.map((a) => String((a && a.attachmentId) || "").trim().toLowerCase()).filter(Boolean);
+      const priorHash = priorText.trim() !== "" || priorAttIds.length ? sha256TextPrefix(priorText.replace(/\r\n/g, "\n")) : "";
+      const deleteTextHash = (frozenBaseRev > 0 && snap && snap.syncedTextHash) ? String(snap.syncedTextHash) : priorHash;
+      const deleteAttIds = (frozenBaseRev > 0 && snap && Array.isArray(snap.syncedAttachmentIds)) ? snap.syncedAttachmentIds : priorAttIds;
+      const preSubmitMaxClientSeq = Number((snap && snap.preSubmitMaxClientSeq) || ctx.preSubmitMaxClientSeq || 0);
+
+      pendingWsSendByScope.delete(sk);
+
+      // N06 guard: if the user typed or attached new content AFTER the send started, preserve their new edits!
+      if (Number(st.editVersion || 0) > frozenEditVer) {
+        submitSuppressionByScope.delete(sk);
+        st.deleted = false;
+        st.deletedReason = "";
+        st.dirty = true;
+        flushScopeNow(sk, { keepalive: false });
+        continue;
+      }
+
+      // If another device delivered a newer active remote revision (st.rev > frozenBaseRev) while our send was
+      // queued/in-flight, keep the newer remote state in memory while still allowing conditional DELETE at frozenBaseRev.
+      if (!st.deleted && frozenBaseRev > 0 && Number(st.rev || 0) > frozenBaseRev) {
+        if (opts.sendConditionalDelete !== false) {
+          sendConditionalSentDelete(sk, frozenBaseRev, frozenEditVer, serverNow, {
+            sentTextHash: deleteTextHash,
+            sentAttachmentIds: deleteAttIds,
+            originWriterId: snap ? snap.originWriterId : "",
+            preSubmitMaxClientSeq,
+          });
+        }
+        continue;
+      }
+
+      anyUneditedCleared = true;
+      cancelPushScope(sk);
+      abortInFlightPuts(sk);
+      clearQueuedEditGuard(sk);
+      const alreadySentDeleted = Boolean(st.deleted && st.deletedReason === "sent" && !st.dirty);
+
+      localSentMetaByScope.set(sk, { at: now, serverAt: serverNow, prevRev: frozenBaseRev });
+      submitSuppressionByScope.set(sk, {
+        at: now,
+        serverAt: serverNow,
+        textHash: priorHash || sha256TextPrefix(""),
+        normText: normalizeSubmitText(priorText),
+        until: now + SUBMIT_SUPPRESS_TTL_MS,
+      });
+
+      st.text = "";
+      st.editorStateJson = null;
+      st.richText = null;
+      st.attachments = [];
+      st.removedAttachmentIds = [];
+      st.dirty = false;
+      st.conflict = null;
+      st.deleted = true;
+      st.deletedReason = "sent";
+      st.lastSyncedTextHash = sha256TextPrefix("");
+      st.lastSyncedAttSig = "";
+
+      persistedRevs[sk] = {
+        ...(persistedRevs[sk] || {}),
+        rev: Math.max(Number(st.rev || 0), frozenBaseRev),
+        globalRev: Number(st.globalRev || (persistedRevs[sk] && persistedRevs[sk].globalRev) || 0),
+        textHash: sha256TextPrefix(""),
+        attSig: "",
+        updatedAtMs: serverNow,
+        deleted: true,
+        deletedReason: "sent",
+        submittedTextHash: priorHash || (persistedRevs[sk] && persistedRevs[sk].submittedTextHash) || "",
+      };
+      savePersistedMeta();
+
+      nativeDisplayedIdsByScope.delete(sk);
+      trackedNativeAttachments = trackedNativeAttachments.filter((t) => t.scopeKey !== sk);
+      lastAppliedToEditorByScope.delete(sk);
+      pendingLiveApplyByScope.delete(sk);
+      if (lastLiveEditorSnap && lastLiveEditorSnap.scopeKey === sk) {
+        lastLiveEditorSnap = { scopeKey: sk, text: "", editorStateJson: buildLexicalEditorStateFromText(""), at: now };
+      }
+
+      const mappedLk = mapScopeKeyToLocalKey(sk);
+      if (mappedLk) {
+        writeLocalDraftEntry(mappedLk, null);
+      }
+
+      const hasPriorDraft = Boolean(frozenBaseRev > 0 || deleteTextHash || deleteAttIds.length > 0 || (snap && snap.hadRemote));
+      if (opts.sendConditionalDelete !== false && !alreadySentDeleted && hasPriorDraft) {
+        sendConditionalSentDelete(sk, frozenBaseRev, frozenEditVer, serverNow, {
+          sentTextHash: deleteTextHash,
+          sentAttachmentIds: deleteAttIds,
+          originWriterId: snap ? snap.originWriterId : "",
+          preSubmitMaxClientSeq,
+        });
+      }
+    }
+
+    if (ctx.resumedScope) {
+      resumedScopeByLocalKey.delete(ctx.activeLk);
+    }
+    if (anyUneditedCleared && (ctx.isSendingFromHome || ctx.scopes.some(isNewComposerScope))) {
+      writeLocalDraftEntry("__home__", null);
+      resumedScopeByLocalKey.delete("__home__");
+    }
+    if (anyUneditedCleared) {
+      userEditedCurrentRoute = false;
+    }
+    renderAllUI();
+  }
+
+  function restoreScopesAfterRejectedSend(ctx, unconfirmed = false) {
+    if (!ctx || !Array.isArray(ctx.scopes) || ctx.scopes.length === 0) return;
+    if (ctx.isExternalOrReplay) return;
+    // A lost response does not stop a detached gateway request. Keep its
+    // original in_flight record eligible for receipt checks after reconnect.
+    if (!unconfirmed) markRecoverableSubmissionFailed(ctx);
+    if (ctx.partition !== undefined && ctx.partition !== draftPartition()) return;
+    untrackActiveSendContext(ctx);
+    const activeScope = getActiveEffectiveScopeKey();
+
+    for (const sk of ctx.scopes) {
+      pendingWsSendByScope.delete(sk);
+      submitSuppressionByScope.delete(sk);
+      if (pendingStartCascadeIntent && (pendingStartCascadeIntent.sourceScope === sk || pendingStartCascadeIntent.resumedScope === sk)) {
+        pendingStartCascadeIntent = null;
+      }
+      if (pendingHomeWsSend && pendingHomeWsSend.sourceScope === sk) {
+        pendingHomeWsSend = null;
+      }
+      const snap = ctx.byScope ? ctx.byScope.get(sk) : null;
+      if (!snap) continue;
+      const st = getScopeState(sk);
+      // Only restore frozen draft into live composer if user did not enter newer edits while failed send was in flight;
+      // if user DID enter newer edits, keep newer edits active and ensure they schedule a save while the failed copy
+      // remains persisted in RECOVERABLE_SENDS_KEY!
+      if (Number(st.editVersion || 0) !== Number(snap.editVersion || 0)) {
+        if (st.dirty && !pushTimers.has(sk)) {
+          schedulePushScope(sk);
+        }
+        continue;
+      }
+      st.deleted = false;
+      st.deletedReason = "";
+      if (!st.text && snap.text) {
+        st.text = snap.text;
+        st.editorStateJson = snap.editorStateJson || buildLexicalEditorStateFromText(snap.text);
+      }
+      if ((!Array.isArray(st.attachments) || st.attachments.length === 0) && Array.isArray(snap.attachments) && snap.attachments.length > 0) {
+        st.attachments = cloneAttachmentsList(snap.attachments);
+      }
+      const lk = mapScopeKeyToLocalKey(sk) || (sk === activeScope ? getActiveLocalKey() : null);
+      if (lk && (st.text || (Array.isArray(st.attachments) && st.attachments.length > 0))) {
+        const es = isValidLexicalEditorState(st.editorStateJson)
+          ? st.editorStateJson
+          : buildLexicalEditorStateFromText(st.text || "");
+        writeLocalDraftEntry(lk, { editorStateJson: es, media: [] });
+      }
+      if (sk === activeScope && snap.text) {
+        const live = readLiveEditorSnapshot();
+        if (!live || live.text === "") {
+          applyTextToLiveEditor(snap.text, {
+            editorStateJson: snap.editorStateJson,
+            userInitiated: true,
+            keepFocus: true,
+          });
+        }
+      }
+      if (st.dirty && !pushTimers.has(sk)) {
+        schedulePushScope(sk);
+      }
+    }
+    renderAllUI();
+  }
+
+  async function dispatchDraftSend(input, init, rawUrl, ctx) {
+    const headers = init.headers;
+    if (!headers.has("x-client-message-id")) headers.set("X-Client-Message-Id", ctx.clientMsgId);
+    if (ctx.isExternalOrReplay) return nativeFetch(input, init);
+
+    const primary = ctx.byScope.get(ctx.primaryDraftScope);
+    if (primary?.baseRev) headers.set("X-Mgy-Draft-Base-Rev", String(primary.baseRev));
+    headers.set("X-Mgy-Draft-Origin-Writer", primary?.originWriterId || WRITER_ID);
+    if (ctx.extraDraftScopeKey) headers.set("X-Mgy-Draft-Scope", ctx.extraDraftScopeKey);
+    if (ctx.exclusiveScope) headers.set("X-Mgy-Draft-Exclusive-Scope", "1");
+
+    trackActiveSendContext(ctx);
+    incrementInFlightHttpSend(ctx.scopes);
+    let res;
+    try {
+      res = await nativeFetch(input, init);
+    } catch (err) {
+      // Keep the frozen copy in the inbox. Do not reinsert a possibly
+      // delivered message into the composer without checking its receipt.
+      if (ctx.partition === draftPartition()) {
+        const hasCopy = loadRecoverableSubmissions(ctx.partition).some(x =>
+          x.clientMsgId === ctx.clientMsgId && x.status === "in_flight"
+        );
+        if (hasCopy) untrackActiveSendContext(ctx);
+        else restoreScopesAfterRejectedSend(ctx, true); // storage unavailable
+      }
+      throw err;
+    } finally {
+      if (ctx.partition === draftPartition()) {
+        decrementInFlightHttpSend(ctx.scopes);
+        if (!res) renderInboxBadgeAndPopover();
+      }
+    }
+    const outcome = await evaluateUpstreamSendOutcome(res, ctx, rawUrl);
+    if (outcome === "accepted") {
+      confirmScopesSent(ctx, { sendConditionalDelete: true });
+    } else if (outcome === "replayed_accepted" && ctx.fromFrozenSubmit) {
+      confirmScopesSent(ctx, { sendConditionalDelete: false });
+    } else {
+      restoreScopesAfterRejectedSend(ctx, outcome === "unconfirmed");
+    }
+    return res;
+  }
+
+  window.fetch = async function (input, init) {
+    // Never fall through to a second native fetch when preparing or
+    // dispatching a send throws.
+    const isReq = typeof Request !== "undefined" && input instanceof Request;
+    const rawUrl = typeof input === "string" ? input : (isReq ? input.url : String(input || ""));
+    const method = String((init && init.method) || (isReq && input.method) || "GET").toUpperCase();
+    if (method === "POST" && START_CASCADE_RE.test(rawUrl)) {
+      onStartCascadeDetected();
+    }
+    if (method === "POST" && SEND_MSG_RE.test(rawUrl)) {
+      if (hasPreserveDraftHeader(input, init)) {
+        return nativeFetch.apply(window, arguments);
+      }
+      const requestHeaders = new Headers(init?.headers || (isReq ? input.headers : undefined));
+      const sendNode = requestHeaders.get("x-mgy-target-node") || extractTargetNodeFromUrl(rawUrl);
+      const sendPartition = draftPartition(sendNode);
+      if (sendPartition !== draftPartition()) return nativeFetch.apply(window, arguments);
+      const body = await readSendBody(input, init);
+      if (sendPartition !== draftPartition()) {
+        // The host resolves its route at dispatch time. Refuse to deliver
+        // the previous partition's request on the newly selected route.
+        throw new DOMException("Draft route changed", "AbortError");
+      }
+      const bodyText = typeof body === "string" ? body : body ? new TextDecoder().decode(body) : "";
+      if (bodyText && bodyText.trim().startsWith("{")) {
+        let payload = null;
+        try { payload = JSON.parse(bodyText); } catch (_) { payload = null; }
+        if (isPlainObject(payload) && typeof payload.cascadeId === "string" && payload.cascadeId.trim()) {
+          const targetCid = payload.cascadeId.trim();
+          const incomingHdrs = requestHeaders;
+          const explicitReqClientId = String(
+            incomingHdrs.get("x-client-message-id") ||
+            incomingHdrs.get("x-mgy-client-msg-id") ||
+            incomingHdrs.get("idempotency-key") ||
+            ""
+          ).trim();
+          const nativePayloadClientId = String(
+            payload.clientMessageId ||
+            (isPlainObject(payload.metadata) && payload.metadata.clientMessageId) ||
+            ""
+          ).trim();
+          const wireText = Array.isArray(payload.items)
+            ? payload.items.map(item => String(item?.text || "")).join("")
+            : (typeof payload.text === "string" ? payload.text : null);
+          const sendCtx = resolveSingleSendDraftContext(targetCid, explicitReqClientId, sendNode, wireText, nativePayloadClientId);
+          const primarySnap = sendCtx.byScope.get(sendCtx.primaryDraftScope);
+          const primaryAtts = (primarySnap ? primarySnap.attachments : []).filter((a) => {
+            const attNode = String((a && a.nodeId) || "").trim();
+            if (attNode !== sendNode) return false;
+            return true;
+          });
+
+          let modified = false;
+          if (sendCtx.fromFrozenSubmit && primarySnap) {
+            const frozenAttachPayload = [];
+            const seenFrozen = new Set();
+            for (const a of primaryAtts) {
+              const id = String(a.attachmentId || "").toLowerCase();
+              if (!id || seenFrozen.has(id)) continue;
+              seenFrozen.add(id);
+              frozenAttachPayload.push({ id });
+            }
+            if (frozenAttachPayload.length > 0) {
+              payload.attachments = frozenAttachPayload.slice(0, MAX_ATTACHMENTS_PER_MSG);
+              modified = true;
+            } else if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
+              delete payload.attachments;
+              modified = true;
+            }
+          } else if (!sendCtx.isExternalOrReplay) {
             const { embeddedIds, embeddedShas } = collectEmbeddedAttachmentInfo(payload);
             const toAttach = [];
             const seenAttach = new Set();
-            for (const sk of candidateScopes) {
-              const st = scopeStates.get(sk);
-              if (!st || st.deleted || !Array.isArray(st.attachments) || st.attachments.length === 0) continue;
-              for (const a of st.attachments) {
-                const id = String(a.attachmentId || "").toLowerCase();
-                const sha = String(a.sha256 || "").toLowerCase();
-                if (!id || seenAttach.has(id)) continue;
-                if (embeddedIds.has(id) || (sha && embeddedShas.has(sha))) continue;
-                seenAttach.add(id);
-                toAttach.push({ id });
-              }
+            for (const a of primaryAtts) {
+              const id = String(a.attachmentId || "").toLowerCase();
+              const sha = String(a.sha256 || "").toLowerCase();
+              if (!id || seenAttach.has(id)) continue;
+              if (embeddedIds.has(id) || (sha && embeddedShas.has(sha))) continue;
+              seenAttach.add(id);
+              toAttach.push({ id });
             }
-
-            const extraDraftScopeKey = resumedScope || (isSendingFromHome ? activeNaturalScope : "") || recentSourceScope;
-            let modified = false;
             if (toAttach.length > 0) {
               const existing = Array.isArray(payload.attachments) ? payload.attachments : [];
               const remainingSlots = Math.max(0, MAX_ATTACHMENTS_PER_MSG - existing.length);
@@ -2444,262 +4837,627 @@
                 modified = true;
               }
             }
-            if (extraDraftScopeKey) {
-              payload.draftScopeKey = extraDraftScopeKey;
-              // Ensure Gateway applyAttachmentsToMessage sets attachmentsApplied=true so
-              // draftScopeKey & attachments are both stripped cleanly before upstream forwarding.
-              if (!Array.isArray(payload.attachments)) {
-                payload.attachments = [];
-              }
-              modified = true;
-            }
+          }
 
-            let fetchPromise;
-            if (modified) {
-              const nextBody = JSON.stringify(payload);
-              const hdrs = new Headers((init && init.headers) || (isReq ? input.headers : undefined));
-              hdrs.delete("content-length");
-              if (!hdrs.has("content-type")) hdrs.set("content-type", "application/json");
-              const nextInit = Object.assign({}, init || {}, {
-                method: "POST",
-                headers: hdrs,
-                body: nextBody,
-              });
-              if (isReq && (!init || !init.credentials)) {
-                nextInit.credentials = input.credentials;
-              }
-              if (isReq && (!init || !init.signal) && input.signal) {
-                nextInit.signal = input.signal;
-              }
-              fetchPromise = nativeFetch(rawUrl, nextInit);
-            } else {
-              fetchPromise = nativeFetch.apply(window, arguments);
+          if (!sendCtx.isExternalOrReplay && sendCtx.extraDraftScopeKey) {
+            payload.draftScopeKey = sendCtx.extraDraftScopeKey;
+            if (!Array.isArray(payload.attachments)) {
+              payload.attachments = [];
             }
+            modified = true;
+          }
 
-            return fetchPromise.then((res) => {
-              if (res && res.ok) {
-                markScopesSentLocally(candidateScopes, activeLk, resumedScope, isSendingFromHome || Boolean(recentSourceScope), false);
-              }
-              return res;
-            });
+          const nextInit = { ...(init || {}), method: "POST", headers: incomingHdrs };
+          if (modified) {
+            nextInit.body = JSON.stringify(payload);
+            incomingHdrs.delete("content-length");
           }
-        } else {
-          // Binary Protobuf SendUserCascadeMessage (Desktop Web native ConnectRPC transport):
-          // Extract UUID cascadeId from body prefix or active URL, clear drafts locally AND send authoritative sent tombstone!
-          const activeLk = getActiveLocalKey();
-          const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
-          const activeNaturalScope = mapLocalKeyToScopeKey(activeLk);
-          const isSendingFromHome = !getActiveCascadeId() && isNewComposerScope(activeNaturalScope);
-          const headSlice = typeof bodyText === "string" ? bodyText.slice(0, MAX_WS_SCAN_BYTES) : "";
-          const cidFieldMatch = headSlice.match(/"cascadeId"\s*:\s*"([^"]+)"/);
-          const uuidMatch = cidFieldMatch ? null : headSlice.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/);
-          const targetCid = (cidFieldMatch && cidFieldMatch[1]) || (uuidMatch && uuidMatch[0]) || getActiveCascadeId();
-          const recentNew = targetCid ? consumeRecentNewSourceForConv("conv:" + targetCid) : null;
-          const recentSourceScope = (recentNew && recentNew.sourceScope) || "";
-          const candidateScopes = [];
-          if (resumedScope) candidateScopes.push(resumedScope);
-          if (targetCid) candidateScopes.push("conv:" + targetCid);
-          if (isSendingFromHome && activeNaturalScope && !candidateScopes.includes(activeNaturalScope)) {
-            candidateScopes.push(activeNaturalScope);
-          }
-          if (recentSourceScope && !candidateScopes.includes(recentSourceScope)) {
-            candidateScopes.push(recentSourceScope);
-          }
-          return nativeFetch.apply(window, arguments).then((res) => {
-            if (res && res.ok && candidateScopes.length > 0) {
-              markScopesSentLocally(candidateScopes, activeLk, resumedScope, isSendingFromHome || Boolean(recentSourceScope), true);
-            }
-            return res;
-          });
+          if (!incomingHdrs.has("content-type")) incomingHdrs.set("content-type", "application/json");
+          return dispatchDraftSend(input, nextInit, rawUrl, sendCtx);
         }
+      } else {
+        // Binary Protobuf SendUserCascadeMessage (Desktop Web native ConnectRPC transport)
+        const native = readNativeSend(body);
+        const targetCid = native?.cid || getActiveCascadeId();
+        const hdrs = requestHeaders;
+        const explicit = hdrs.get("x-client-message-id") || hdrs.get("x-mgy-client-msg-id") || hdrs.get("idempotency-key") || "";
+        const sendCtx = resolveSingleSendDraftContext(targetCid, explicit, sendNode, native?.text ?? null);
+        return dispatchDraftSend(input, { ...(init || {}), headers: hdrs }, rawUrl, sendCtx);
       }
-    } catch (_) {}
+    }
     return nativeFetch.apply(window, arguments);
   };
 
-  function markScopesSentLocally(candidateScopes, activeLk, resumedScope, isSendingFromHome, sendDeleteFallback) {
-    const now = Date.now();
-    const serverNow = nowServerMs();
-    for (const sk of candidateScopes) {
-      cancelPushScope(sk);
-      clearQueuedEditGuard(sk);
+  function markScopesSentLocally(candidateScopes, activeLk, resumedScope, isSendingFromHome, sendDeleteFallback, submittedTextHint) {
+    const scopes = Array.isArray(candidateScopes) ? candidateScopes.filter(Boolean) : [];
+    const byScope = new Map();
+    for (const sk of scopes) {
       const st = scopeStates.get(sk);
-      localSentMetaByScope.set(sk, { at: now, serverAt: serverNow, prevRev: Number((st && st.rev) || 0) });
-      if (st) {
-        st.text = "";
-        st.richText = null;
-        st.attachments = [];
-        st.removedAttachmentIds = [];
-        st.dirty = false;
-        st.conflict = null;
-        st.deleted = true;
-        st.deletedReason = "sent";
-        st.lastSyncedTextHash = sha256TextPrefix("");
-        st.lastSyncedAttSig = "";
-      }
-      nativeDisplayedIdsByScope.delete(sk);
-      trackedNativeAttachments = trackedNativeAttachments.filter((t) => t.scopeKey !== sk);
-      lastAppliedToEditorByScope.delete(sk);
-      pendingWsSendByScope.delete(sk);
-      pendingLiveApplyByScope.delete(sk);
-      if (sendDeleteFallback) {
-        const qs = new URLSearchParams({
-          scopeKey: sk,
-          reason: "sent",
-          deviceId: DEVICE_ID,
-          deviceLabel: DEVICE_LABEL,
-          force: "1",
-        });
-        nativeFetch(`${DRAFTS_ENDPOINT}?${qs.toString()}`, {
-          method: "DELETE",
-          credentials: "same-origin",
-          keepalive: true,
-        }).then((res) => (res && res.ok && typeof res.json === "function") ? res.json() : null)
-          .then((data) => {
-            if (!data || !data.draft) return;
-            const cur = scopeStates.get(sk);
-            if (!cur) return;
-            const dRev = Number(data.draft.rev || 0);
-            if (dRev > cur.rev) cur.rev = dRev;
-            if (Number(data.draft.globalRev || 0) > cur.globalRev) {
-              cur.globalRev = Number(data.draft.globalRev || 0);
-            }
-            if (!cur.dirty && !getActiveQueuedEditGuard(sk)) {
-              recordSyncedMeta(cur, data.draft);
-            } else {
-              persistedRevs[sk] = {
-                ...(persistedRevs[sk] || {}),
-                rev: cur.rev,
-                globalRev: cur.globalRev,
-              };
-              savePersistedMeta();
-            }
-          }).catch(() => {});
-      }
+      const baseRev = getConfirmedScopeBaseRev(sk);
+      byScope.set(sk, {
+        scopeKey: sk,
+        baseRev,
+        editVersion: Number((st && st.editVersion) || 0),
+        text: String(submittedTextHint !== undefined ? submittedTextHint : ((st && st.text) || "")),
+        editorStateJson: (st && st.editorStateJson) || null,
+        attachments: (st && !st.deleted) ? cloneAttachmentsList(st.attachments) : [],
+        hadRemote: baseRev > 0,
+      });
     }
-    if (resumedScope) resumedScopeByLocalKey.delete(activeLk);
-    if (isSendingFromHome || candidateScopes.some(isNewComposerScope)) {
-      writeLocalDraftEntry("__home__", null);
-      resumedScopeByLocalKey.delete("__home__");
-    }
-    userEditedCurrentRoute = false;
-    renderAllUI();
+    confirmScopesSent(
+      {
+        scopes,
+        byScope,
+        activeLk,
+        resumedScope,
+        isSendingFromHome: Boolean(isSendingFromHome),
+      },
+      { sendConditionalDelete: Boolean(sendDeleteFallback) }
+    );
   }
 
-  // Also intercept /connect-websocket SendUserCascadeMessage frames so Desktop Web cancels
-  // any pending debounce push while the send is in flight, WITHOUT prematurely wiping local draft
-  // before server confirmation (Gateway WS drafts_changed sent tombstone confirms and clears).
+  // Also intercept /connect-websocket (including E2EEWebSocket) SendUserCascadeMessage & StartCascade frames
+  // so Desktop Web cancels/aborts any pending debounce or in-flight PUT while the send is in flight.
   try {
-    if (typeof WebSocket !== "undefined" && WebSocket.prototype && typeof WebSocket.prototype.send === "function") {
-      const origWSSend = WebSocket.prototype.send;
-      const sendMarkerBytes = utf8Bytes("SendUserCascadeMessage");
-      const bytesContainSendMarker = (u8) => {
-        if (!u8 || u8.length < sendMarkerBytes.length) return false;
-        outer: for (let i = 0; i <= u8.length - sendMarkerBytes.length; i++) {
-          for (let j = 0; j < sendMarkerBytes.length; j++) {
-            if (u8[i + j] !== sendMarkerBytes[j]) continue outer;
+    const sendMarkerBytes = utf8Bytes("SendUserCascadeMessage");
+    const startMarkerBytes = utf8Bytes("StartCascade");
+    const hookedConnectSockets = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+    const inFlightWsSendsBySocket = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+    let wsAnonStreamSeq = 0;
+
+    const bytesContainMarker = (u8, marker) => {
+      if (!u8 || u8.length < marker.length) return false;
+      outer: for (let i = 0; i <= u8.length - marker.length; i++) {
+        for (let j = 0; j < marker.length; j++) {
+          if (u8[i + j] !== marker[j]) continue outer;
+        }
+        return true;
+      }
+      return false;
+    };
+    const containsMarkerSync = (data, strMarker, byteMarker) => {
+      if (typeof data === "string") return data.slice(0, MAX_WS_SCAN_BYTES).includes(strMarker);
+      let u8 = null;
+      if (data instanceof ArrayBuffer) u8 = new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_SCAN_BYTES));
+      else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_SCAN_BYTES));
+      return bytesContainMarker(u8, byteMarker);
+    };
+    const decodeWsHeadText = (data) => {
+      try {
+        if (typeof data === "string") return data.slice(0, MAX_WS_SCAN_BYTES);
+        if (data instanceof ArrayBuffer) {
+          return new TextDecoder().decode(new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_SCAN_BYTES)));
+        }
+        if (ArrayBuffer.isView(data)) {
+          return new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_SCAN_BYTES)));
+        }
+      } catch (_) {}
+      return "";
+    };
+    const MAX_WS_LARGE_FRAME_BYTES = 8 * 1024 * 1024;
+    const scrubWsLargeJsonStrings = (rawStr) => {
+      if (typeof rawStr !== "string" || rawStr.length <= 2048) return rawStr;
+      return rawStr.replace(/("(?:inlineData|base64Data|thumbnail)"\s*:\s*")[^"]{256,}(")/g, "$1$2");
+    };
+    const extractWsPayloadText = (payload) => {
+      if (!isPlainObject(payload)) return undefined;
+      if (Array.isArray(payload.items)) {
+        const parts = [];
+        for (const item of payload.items) {
+          if (!item || typeof item !== "object") continue;
+          if (typeof item.text === "string") {
+            parts.push(item.text);
+          } else if (isPlainObject(item.slashCommand) && isPlainObject(item.slashCommand.info) && typeof item.slashCommand.info.name === "string" && item.slashCommand.info.name.trim()) {
+            const name = item.slashCommand.info.name.trim();
+            parts.push(name.startsWith("/") ? name : ("/" + name));
           }
-          return true;
         }
-        return false;
-      };
-      const containsSendMarkerSync = (data) => {
-        if (typeof data === "string") return data.slice(0, MAX_WS_SCAN_BYTES).includes("SendUserCascadeMessage");
-        let u8 = null;
-        if (data instanceof ArrayBuffer) u8 = new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_SCAN_BYTES));
-        else if (ArrayBuffer.isView(data)) u8 = new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_SCAN_BYTES));
-        return bytesContainSendMarker(u8);
-      };
-      const extractWsCascadeId = (data) => {
-        try {
-          let head = "";
-          if (typeof data === "string") head = data.slice(0, MAX_WS_SCAN_BYTES);
-          else if (data instanceof ArrayBuffer) head = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_SCAN_BYTES)));
-          else if (ArrayBuffer.isView(data)) head = new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_SCAN_BYTES)));
-          if (!head) return "";
-          const m = head.match(/"cascadeId"\s*:\s*"([^"]+)"/) || head.match(/"cascade_id"\s*:\s*"([^"]+)"/);
-          return (m && m[1]) ? m[1].trim() : "";
-        } catch (_) {
+        return parts.join("");
+      }
+      if (typeof payload.text === "string") return payload.text;
+      if (Array.isArray(payload.media) || Array.isArray(payload.attachments)) return "";
+      return undefined;
+    };
+    const unwrapConnectFrameBytesToJsonText = (u8) => {
+      if (!(u8 instanceof Uint8Array) || u8.byteLength === 0) return "";
+      let slice = u8;
+      if (u8.byteLength >= 6 && (u8[0] === 0 || u8[0] === 1)) {
+        const frameLen = ((u8[1] << 24) >>> 0) + ((u8[2] << 16) >>> 0) + ((u8[3] << 8) >>> 0) + (u8[4] >>> 0);
+        if (frameLen > 0 && frameLen <= u8.byteLength - 5 && u8[5] === 0x7b) {
+          slice = u8.subarray(5, 5 + frameLen);
+        }
+      }
+      return new TextDecoder().decode(slice);
+    };
+    const decodeFullWsCandidateText = (data) => {
+      try {
+        if (typeof data === "string") {
+          return data.length > MAX_WS_LARGE_FRAME_BYTES ? data.slice(0, MAX_WS_LARGE_FRAME_BYTES) : data;
+        }
+        if (data instanceof ArrayBuffer) {
+          const u8 = new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_LARGE_FRAME_BYTES));
+          return unwrapConnectFrameBytesToJsonText(u8);
+        }
+        if (ArrayBuffer.isView(data)) {
+          const u8 = new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_LARGE_FRAME_BYTES));
+          return unwrapConnectFrameBytesToJsonText(u8);
+        }
+      } catch (_) {}
+      return "";
+    };
+    const extractWsSendEnvelope = (data) => {
+      const fullRaw = decodeFullWsCandidateText(data);
+      const head = fullRaw ? fullRaw.slice(0, MAX_WS_SCAN_BYTES) : decodeWsHeadText(data);
+      if (!fullRaw && !head) return { cascadeId: "", streamId: "" };
+      const parseFromFrameObj = (frame) => {
+        if (!isPlainObject(frame)) return null;
+        let payload = isPlainObject(frame.payload) ? frame.payload : null;
+        if (!payload && typeof frame.data === "string" && frame.data.length > 0) {
+          const rawBytes = decodeBase64ToBytes(frame.data);
+          if (rawBytes && rawBytes.byteLength > 0) {
+            const innerTxt = scrubWsLargeJsonStrings(unwrapConnectFrameBytesToJsonText(rawBytes));
+            if (innerTxt && innerTxt.trimStart().startsWith("{")) {
+              try {
+                const innerObj = JSON.parse(innerTxt);
+                if (isPlainObject(innerObj)) payload = isPlainObject(innerObj.payload) ? innerObj.payload : innerObj;
+              } catch (_) {}
+            }
+          }
+        }
+        if (!payload) payload = frame;
+        const readWsHeaderCI = (hdrObj, lowerName) => {
+          if (!isPlainObject(hdrObj)) return "";
+          for (const [k, v] of Object.entries(hdrObj)) {
+            if (String(k || "").trim().toLowerCase() !== lowerName) continue;
+            if (typeof v === "string") return v.trim();
+            if (Array.isArray(v)) {
+              for (const item of v) {
+                const s = String(item == null ? "" : item).trim();
+                if (s) return s;
+              }
+              return "";
+            }
+          }
           return "";
+        };
+        const frameHdrObj = isPlainObject(frame.headers) ? frame.headers : null;
+        const metaHdrObj = isPlainObject(payload.metadata) && isPlainObject(payload.metadata.headers)
+          ? payload.metadata.headers
+          : null;
+        const cid = String(payload.cascadeId || payload.cascade_id || "").trim();
+        const text = extractWsPayloadText(payload);
+        const headerClientId =
+          readWsHeaderCI(frameHdrObj, "x-client-message-id") ||
+          readWsHeaderCI(frameHdrObj, "x-mgy-client-msg-id") ||
+          readWsHeaderCI(frameHdrObj, "idempotency-key") ||
+          readWsHeaderCI(metaHdrObj, "x-client-message-id") ||
+          readWsHeaderCI(metaHdrObj, "x-mgy-client-msg-id") ||
+          readWsHeaderCI(metaHdrObj, "idempotency-key");
+        const payloadClientId = String(
+          payload.clientMessageId ||
+          (isPlainObject(payload.metadata) && payload.metadata.clientMessageId) ||
+          ""
+        ).trim();
+        const preserveDraft =
+          readWsHeaderCI(frameHdrObj, "x-mgy-preserve-draft") === "1" ||
+          readWsHeaderCI(frameHdrObj, "x-mgy-draft-preserve-draft") === "1" ||
+          readWsHeaderCI(metaHdrObj, "x-mgy-preserve-draft") === "1" ||
+          readWsHeaderCI(metaHdrObj, "x-mgy-draft-preserve-draft") === "1";
+        if (cid || text !== undefined) {
+          return {
+            cascadeId: cid,
+            streamId: String(frame.streamId || "").trim(),
+            headerClientId,
+            payloadClientId,
+            preserveDraft,
+            text,
+          };
         }
+        return null;
       };
-      const onWsSendDetected = (explicitCid) => {
-        const activeLk = getActiveLocalKey();
-        const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
-        const activeNaturalScope = mapLocalKeyToScopeKey(activeLk);
-        const activeCid = explicitCid || getActiveCascadeId();
-        const isSendingFromHome = !getActiveCascadeId() && isNewComposerScope(activeNaturalScope);
-        const recentNew = activeCid ? consumeRecentNewSourceForConv("conv:" + activeCid) : null;
-        const recentSourceScope = (recentNew && recentNew.sourceScope) || "";
-        const scopes = [];
-        if (resumedScope) scopes.push(resumedScope);
-        if (activeCid) scopes.push("conv:" + activeCid);
-        if (isSendingFromHome && activeNaturalScope && !scopes.includes(activeNaturalScope)) scopes.push(activeNaturalScope);
-        if (recentSourceScope && !scopes.includes(recentSourceScope)) scopes.push(recentSourceScope);
-        const linkedSourceScope = resumedScope || (isSendingFromHome ? activeNaturalScope : "") || recentSourceScope;
-        if (activeCid && linkedSourceScope && linkedSourceScope !== ("conv:" + activeCid)) {
-          linkedWsSourceScopeByConv.set("conv:" + activeCid, {
-            sourceScope: linkedSourceScope,
-            activeLk: (recentNew && recentNew.activeLk) || activeLk,
-            resumedScope,
-            isSendingFromHome: isSendingFromHome || Boolean(recentSourceScope),
-            at: Date.now(),
-          });
-        }
-        const now = Date.now();
-        const serverNow = nowServerMs();
-        const until = now + 6000;
-        for (const sk of scopes) {
-          cancelPushScope(sk);
-          clearQueuedEditGuard(sk);
-          const st = scopeStates.get(sk);
-          localSentMetaByScope.set(sk, { at: now, serverAt: serverNow, prevRev: Number((st && st.rev) || 0) });
-          pendingWsSendByScope.set(sk, until);
-        }
-        // Immediately hide roaming attachment bar during the ~20ms in-flight WS send so it never
-        // flashes when Antigravity unmounts native attachment chips right before Gateway tombstone arrives.
-        renderAttachmentsBar();
-        // Schedule a lightweight confirmation pull if WS tombstone has not arrived after 1.5s,
-        // and clean up / re-reconcile after the 6s window expires (e.g. if upstream rejected the send).
-        if (scopes.length > 0) {
-          setTimeout(() => {
-            for (const sk of scopes) {
-              if (pendingWsSendByScope.has(sk)) {
-                pullDraftsFromGateway({ scopeKey: sk });
-              }
-            }
-          }, 1500);
-          setTimeout(() => {
-            let changed = false;
-            for (const sk of scopes) {
-              if ((pendingWsSendByScope.get(sk) || 0) <= Date.now()) {
-                pendingWsSendByScope.delete(sk);
-                changed = true;
-              }
-            }
-            if (changed) {
-              checkTrackedNativeRemovals();
-              renderAttachmentsBar();
-            }
-          }, 6100);
-        }
-      };
-      WebSocket.prototype.send = function (data) {
+      if (fullRaw && fullRaw.trimStart().startsWith("{")) {
         try {
-          if (typeof this.url === "string" && this.url.includes("/connect-websocket")) {
-            if (typeof Blob !== "undefined" && data instanceof Blob) {
-              data.slice(0, MAX_WS_SCAN_BYTES).arrayBuffer().then((buf) => {
-                const u8 = new Uint8Array(buf);
-                if (bytesContainSendMarker(u8)) {
-                  onWsSendDetected(extractWsCascadeId(u8));
-                }
-              }).catch(() => {});
-            } else if (containsSendMarkerSync(data)) {
-              onWsSendDetected(extractWsCascadeId(data));
-            }
+          const scrubbed = scrubWsLargeJsonStrings(fullRaw);
+          const parsed = parseFromFrameObj(JSON.parse(scrubbed));
+          if (parsed) return parsed;
+        } catch (_) {}
+      }
+      let streamId = "";
+      const sm = head.match(/"streamId"\s*:\s*"([^"]+)"/);
+      if (sm && sm[1]) streamId = sm[1].trim();
+      const cm = (fullRaw || head).match(/"cascadeId"\s*:\s*"([^"]+)"/) || (fullRaw || head).match(/"cascade_id"\s*:\s*"([^"]+)"/);
+      let regexText;
+      const tm = (fullRaw || head).match(/"text"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+      if (tm && tm[1] !== undefined) {
+        try { regexText = JSON.parse(`"${tm[1]}"`); } catch (_) { regexText = tm[1]; }
+      }
+      if (cm && cm[1]) return { cascadeId: cm[1].trim(), streamId, ...(regexText !== undefined ? { text: regexText } : {}) };
+      if (!streamId) {
+        const um = head.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/);
+        if (um && um[0]) return { cascadeId: um[0], streamId: "", ...(regexText !== undefined ? { text: regexText } : {}) };
+      }
+      return { cascadeId: "", streamId };
+    };
+
+    const bindWsInstanceConfirmationListeners = (wsInstance) => {
+      if (!wsInstance || typeof wsInstance !== "object") return null;
+      if (!inFlightWsSendsBySocket) return null;
+      let streamMap = inFlightWsSendsBySocket.get(wsInstance);
+      if (!streamMap) {
+        streamMap = new Map();
+        inFlightWsSendsBySocket.set(wsInstance, streamMap);
+      }
+      if (typeof wsInstance.addEventListener !== "function") return streamMap;
+      if (hookedConnectSockets && hookedConnectSockets.has(wsInstance)) return streamMap;
+      if (hookedConnectSockets) hookedConnectSockets.add(wsInstance);
+
+      const MAX_WS_JSON_FRAME_BYTES = 4 * 1024 * 1024;
+      const decodeWsFullFrameText = (data) => {
+        try {
+          if (typeof data === "string") {
+            return { text: data.slice(0, MAX_WS_JSON_FRAME_BYTES), truncated: data.length > MAX_WS_JSON_FRAME_BYTES };
+          }
+          if (data instanceof ArrayBuffer) {
+            const truncated = data.byteLength > MAX_WS_JSON_FRAME_BYTES;
+            return {
+              text: new TextDecoder().decode(new Uint8Array(data, 0, Math.min(data.byteLength, MAX_WS_JSON_FRAME_BYTES))),
+              truncated,
+            };
+          }
+          if (ArrayBuffer.isView(data)) {
+            const truncated = data.byteLength > MAX_WS_JSON_FRAME_BYTES;
+            return {
+              text: new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset, Math.min(data.byteLength, MAX_WS_JSON_FRAME_BYTES))),
+              truncated,
+            };
           }
         } catch (_) {}
+        return { text: "", truncated: false };
+      };
+
+      const handleDecodedWsTerminalFrame = (decoded) => {
+        if (!streamMap || streamMap.size === 0 || !decoded) return;
+        const raw = decoded.text;
+        if (!raw || !raw.trim().startsWith("{")) return;
+        if (decoded.truncated) {
+          const sm = raw.match(/"streamId"\s*:\s*"([^"]+)"/);
+          if (sm && sm[1] && streamMap.has(sm[1].trim())) {
+            streamMap.delete(sm[1].trim());
+          }
+          return;
+        }
+        let msg = null;
+        try {
+          msg = JSON.parse(raw);
+        } catch (_) {
+          const sm = raw.match(/"streamId"\s*:\s*"([^"]+)"/);
+          if (sm && sm[1] && streamMap.has(sm[1].trim())) {
+            streamMap.delete(sm[1].trim());
+          }
+          return;
+        }
+        if (!isPlainObject(msg)) return;
+        const sid = String(msg.streamId || msg.id || "").trim();
+        if (!sid || !streamMap.has(sid)) return;
+
+        const hasError = msg.type === "error" || [msg, msg.end, msg.result].some(rejectedReceipt);
+        const isHeadersFrame = String(msg.type || "").trim().toLowerCase() === "headers";
+        const isEnd = !isHeadersFrame && Boolean(
+          msg.type === "end" ||
+          msg.end === true ||
+          isPlainObject(msg.end) ||
+          msg.flags === 2 ||
+          msg.done === true
+        );
+        if (!hasError && !isEnd) return;
+
+        const ctx = streamMap.get(sid);
+        streamMap.delete(sid);
+        if (ctx?.partition === draftPartition() && ctx.convScope) {
+          linkedWsSourceScopeByConv.delete(ctx.convScope);
+        }
+        if (hasError) {
+          restoreScopesAfterRejectedSend(ctx);
+        } else {
+          confirmScopesSent(ctx, { sendConditionalDelete: true });
+        }
+      };
+
+      wsInstance.addEventListener("message", (ev) => {
+        if (!streamMap || streamMap.size === 0 || !ev) return;
+        if (typeof Blob !== "undefined" && ev.data instanceof Blob) {
+          const truncated = ev.data.size > MAX_WS_JSON_FRAME_BYTES;
+          ev.data.slice(0, MAX_WS_JSON_FRAME_BYTES).arrayBuffer().then((buf) => {
+            handleDecodedWsTerminalFrame({
+              text: new TextDecoder().decode(new Uint8Array(buf)),
+              truncated,
+            });
+          }).catch(() => {});
+          return;
+        }
+        handleDecodedWsTerminalFrame(decodeWsFullFrameText(ev.data));
+      });
+
+      const handleDisconnectBeforeEnd = () => {
+        if (!streamMap || streamMap.size === 0) return;
+        const remaining = Array.from(streamMap.values());
+        streamMap.clear();
+        for (const ctx of remaining) {
+          if (ctx?.partition === draftPartition() && ctx.convScope) {
+            linkedWsSourceScopeByConv.delete(ctx.convScope);
+            const convSt = scopeStates.get(ctx.convScope);
+            if (convSt && convSt.deleted && convSt.deletedReason === "sent") {
+              continue;
+            }
+          }
+          restoreScopesAfterRejectedSend(ctx);
+        }
+      };
+      wsInstance.addEventListener("close", handleDisconnectBeforeEnd);
+      wsInstance.addEventListener("error", handleDisconnectBeforeEnd);
+      return streamMap;
+    };
+
+    const onWsSendDetected = (wsInstance, envelope) => {
+      if (envelope && envelope.preserveDraft) return null;
+      const explicitCid = (envelope && envelope.cascadeId) || "";
+      const streamId = (envelope && envelope.streamId) || "";
+      const activeCid = explicitCid || getActiveCascadeId();
+      const sendCtx = resolveSingleSendDraftContext(
+        activeCid,
+        envelope?.headerClientId || envelope?.clientId || "",
+        getActiveTargetNodeId(),
+        envelope?.text ?? null,
+        envelope?.payloadClientId || ""
+      );
+      if (sendCtx.isExternalOrReplay) return sendCtx;
+      trackActiveSendContext(sendCtx);
+      const scopes = sendCtx.scopes;
+      const linkedSourceScope = sendCtx.primaryDraftScope;
+      const now = Date.now();
+
+      if (activeCid && linkedSourceScope && linkedSourceScope !== ("conv:" + activeCid)) {
+        const srcSnap = sendCtx.byScope.get(linkedSourceScope);
+        const sourceOnlyByScope = new Map();
+        if (srcSnap) sourceOnlyByScope.set(linkedSourceScope, srcSnap);
+        linkedWsSourceScopeByConv.set("conv:" + activeCid, {
+          sourceScope: linkedSourceScope,
+          activeLk: sendCtx.activeLk,
+          resumedScope: sendCtx.resumedScope,
+          isSendingFromHome: sendCtx.isSendingFromHome,
+          frozenCtx: {
+            partition: sendCtx.partition,
+            clientMsgId: sendCtx.clientMsgId,
+            scopes: [linkedSourceScope],
+            byScope: sourceOnlyByScope,
+            activeLk: sendCtx.activeLk,
+            resumedScope: sendCtx.resumedScope,
+            isSendingFromHome: sendCtx.isSendingFromHome,
+          },
+          at: now,
+        });
+      } else if (!activeCid && linkedSourceScope) {
+        const srcSnap = sendCtx.byScope.get(linkedSourceScope);
+        const sourceOnlyByScope = new Map();
+        if (srcSnap) sourceOnlyByScope.set(linkedSourceScope, srcSnap);
+        pendingHomeWsSend = {
+          sourceScope: linkedSourceScope,
+          activeLk: sendCtx.activeLk,
+          resumedScope: sendCtx.resumedScope,
+          frozenCtx: {
+            partition: sendCtx.partition,
+            clientMsgId: sendCtx.clientMsgId,
+            scopes: [linkedSourceScope],
+            byScope: sourceOnlyByScope,
+            activeLk: sendCtx.activeLk,
+            resumedScope: sendCtx.resumedScope,
+            isSendingFromHome: true,
+          },
+          at: now,
+          until: now + 15000,
+        };
+      }
+
+      const until = now + 6000;
+      for (const sk of scopes) {
+        clearQueuedEditGuard(sk);
+        pendingWsSendByScope.set(sk, until);
+      }
+
+      const streamMap = bindWsInstanceConfirmationListeners(wsInstance);
+      if (streamMap) {
+        const key = streamId || `__ws_anon_${++wsAnonStreamSeq}`;
+        streamMap.set(key, sendCtx);
+      }
+
+      // Hide roaming attachment bar during in-flight WS send so it never flashes while native chips unmount
+      renderAttachmentsBar();
+
+      if (scopes.length > 0) {
+        setTimeout(() => {
+          if (sendCtx.partition !== draftPartition()) return;
+          for (const sk of scopes) {
+            if (pendingWsSendByScope.has(sk)) {
+              pullDraftsFromGateway({ scopeKey: sk });
+            }
+          }
+        }, 1500);
+        setTimeout(() => {
+          if (sendCtx.partition !== draftPartition()) return;
+          let changed = false;
+          for (const sk of scopes) {
+            if ((pendingWsSendByScope.get(sk) || 0) <= Date.now()) {
+              pendingWsSendByScope.delete(sk);
+              changed = true;
+            }
+          }
+          if (changed) {
+            checkTrackedNativeRemovals();
+            renderAttachmentsBar();
+          }
+        }, 6100);
+      }
+      return sendCtx;
+    };
+
+    const injectDraftProofHeadersIntoWsStartJson = (rawJson, sendCtx) => {
+      if (typeof rawJson !== "string" || !sendCtx || sendCtx.isExternalOrReplay) return rawJson;
+      if (!rawJson.trimStart().startsWith("{")) return rawJson;
+      const primary = sendCtx.byScope && sendCtx.byScope.get(sendCtx.primaryDraftScope);
+      const convSnap = (sendCtx.convScope && sendCtx.byScope) ? sendCtx.byScope.get(sendCtx.convScope) : null;
+      const proofSnap = (primary && Number(primary.baseRev) > 0) ? primary : ((convSnap && Number(convSnap.baseRev) > 0) ? convSnap : primary);
+      const wantBaseRev = Number((proofSnap && proofSnap.baseRev) || 0);
+      const wantWriter = String((proofSnap && proofSnap.originWriterId) || "").trim();
+      const wantExtraScope = String(sendCtx.extraDraftScopeKey || (sendCtx.exclusiveScope ? sendCtx.primaryDraftScope : "") || "").trim();
+      if (wantBaseRev <= 0 && !wantExtraScope) return rawJson;
+      try {
+        const frame = JSON.parse(rawJson);
+        if (!isPlainObject(frame)) return rawJson;
+        const fType = String(frame.type || "").trim().toLowerCase();
+        if (fType && fType !== "start") return rawJson;
+        if (!isPlainObject(frame.payload) && typeof frame.data !== "string") return rawJson;
+        const nextHeaders = isPlainObject(frame.headers) ? { ...frame.headers } : {};
+        const useArrayHeaderValues = Object.values(nextHeaders).some((v) => Array.isArray(v));
+        const formatHeaderVal = (val) => (useArrayHeaderValues ? [String(val)] : String(val));
+        const hasHeaderCI = (name) => {
+          const lower = name.toLowerCase();
+          return Object.keys(nextHeaders).some((k) => k.toLowerCase() === lower);
+        };
+        const consumedAttSource = proofSnap
+          ? (Array.isArray(proofSnap.syncedAttachmentIds)
+              ? proofSnap.syncedAttachmentIds
+              : (Array.isArray(proofSnap.attachments)
+                  ? proofSnap.attachments.map((a) => String((a && a.attachmentId) || "").trim().toLowerCase())
+                  : []))
+          : [];
+        const sortedSentAttIds = Array.from(
+          new Set(consumedAttSource.map((id) => String(id || "").trim().toLowerCase()).filter(Boolean))
+        ).sort();
+        let changed = false;
+        if (wantBaseRev > 0 && wantWriter) {
+          if (!hasHeaderCI("X-Mgy-Draft-Base-Rev")) {
+            nextHeaders["X-Mgy-Draft-Base-Rev"] = formatHeaderVal(wantBaseRev);
+            changed = true;
+          }
+          if (!hasHeaderCI("X-Mgy-Draft-Origin-Writer")) {
+            nextHeaders["X-Mgy-Draft-Origin-Writer"] = formatHeaderVal(wantWriter);
+            changed = true;
+          }
+          if (sortedSentAttIds.length > 0 && !hasHeaderCI("X-Mgy-Draft-Sent-Attachments")) {
+            nextHeaders["X-Mgy-Draft-Sent-Attachments"] = formatHeaderVal(sortedSentAttIds.join(","));
+            changed = true;
+          }
+        }
+        if (wantExtraScope && !hasHeaderCI("X-Mgy-Draft-Scope")) {
+          nextHeaders["X-Mgy-Draft-Scope"] = formatHeaderVal(wantExtraScope);
+          changed = true;
+        }
+        if (sendCtx.exclusiveScope && !hasHeaderCI("X-Mgy-Draft-Exclusive-Scope")) {
+          nextHeaders["X-Mgy-Draft-Exclusive-Scope"] = formatHeaderVal("1");
+          changed = true;
+        }
+        if (!changed) return rawJson;
+        const outFrame = {};
+        for (const k of Object.keys(frame)) {
+          if ((k === "payload" || k === "data") && !Object.prototype.hasOwnProperty.call(outFrame, "headers")) {
+            outFrame.headers = nextHeaders;
+          }
+          outFrame[k] = k === "headers" ? nextHeaders : frame[k];
+        }
+        if (!Object.prototype.hasOwnProperty.call(outFrame, "headers")) {
+          outFrame.headers = nextHeaders;
+        }
+        return JSON.stringify(outFrame);
+      } catch (_) {
+        return rawJson;
+      }
+    };
+
+    const observedWsFrames = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+    let lastStringWsFrame = "";
+    let lastStringWsFrameAt = 0;
+    let lastStringWsResult = null;
+    const inspectConnectWsFrame = (wsInstance, wsUrl, data) => {
+      try {
+        if (typeof wsUrl !== "string" || !wsUrl.includes("/connect-websocket")) return data;
+        if (data && typeof data === "object" && observedWsFrames) {
+          if (observedWsFrames.has(data)) return data;
+          observedWsFrames.add(data);
+        } else if (typeof data === "string") {
+          const t = Date.now();
+          const sig = data.length + ":" + data.slice(0, 256);
+          if (sig === lastStringWsFrame && (t - lastStringWsFrameAt) < 15) {
+            return typeof lastStringWsResult === "string" ? lastStringWsResult : data;
+          }
+          lastStringWsFrame = sig;
+          lastStringWsFrameAt = t;
+          lastStringWsResult = null;
+        }
+        if (typeof Blob !== "undefined" && data instanceof Blob) {
+          const framePartition = draftPartition();
+          data.slice(0, MAX_WS_LARGE_FRAME_BYTES).arrayBuffer().then((buf) => {
+            if (framePartition !== draftPartition()) return;
+            const u8 = new Uint8Array(buf);
+            if (bytesContainMarker(u8, startMarkerBytes)) {
+              onStartCascadeDetected();
+            }
+            if (bytesContainMarker(u8, sendMarkerBytes)) {
+              onWsSendDetected(wsInstance, extractWsSendEnvelope(u8));
+            }
+          }).catch(() => {});
+          return data;
+        }
+        if (containsMarkerSync(data, "StartCascade", startMarkerBytes)) {
+          onStartCascadeDetected();
+        }
+        if (containsMarkerSync(data, "SendUserCascadeMessage", sendMarkerBytes)) {
+          const sendCtx = onWsSendDetected(wsInstance, extractWsSendEnvelope(data));
+          if (typeof data === "string" && sendCtx && !sendCtx.isExternalOrReplay) {
+            const injected = injectDraftProofHeadersIntoWsStartJson(data, sendCtx);
+            if (typeof injected === "string" && injected !== data) {
+              lastStringWsResult = injected;
+              lastStringWsFrame = injected.length + ":" + injected.slice(0, 256);
+              lastStringWsFrameAt = Date.now();
+              return injected;
+            }
+          }
+        }
+      } catch (_) {}
+      return data;
+    };
+
+    const prevWsHook = window.__MGY_ON_WS_SEND__;
+    window.__MGY_ON_WS_SEND__ = function (wsUrl, data, wsInstance) {
+      if (typeof prevWsHook === "function") {
+        try {
+          const prevOut = prevWsHook(wsUrl, data, wsInstance);
+          if (typeof prevOut === "string" && typeof data === "string") data = prevOut;
+        } catch (_) {}
+      }
+      return inspectConnectWsFrame(wsInstance || null, wsUrl, data);
+    };
+
+    if (typeof WebSocket !== "undefined" && WebSocket.prototype && typeof WebSocket.prototype.send === "function") {
+      const origWSSend = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        const nextData = inspectConnectWsFrame(this, this && this.url, data);
+        if (typeof nextData === "string" && typeof data === "string" && nextData !== data) {
+          return origWSSend.call(this, nextData);
+        }
         return origWSSend.apply(this, arguments);
+      };
+    }
+    if (window.__MGY_E2EE__ && window.__MGY_E2EE__.E2EEWebSocket && window.__MGY_E2EE__.E2EEWebSocket.prototype &&
+        typeof window.__MGY_E2EE__.E2EEWebSocket.prototype.send === "function" &&
+        window.__MGY_E2EE__.E2EEWebSocket.prototype !== (typeof WebSocket !== "undefined" ? WebSocket.prototype : null)) {
+      const e2eeProto = window.__MGY_E2EE__.E2EEWebSocket.prototype;
+      const origE2EESend = e2eeProto.send;
+      e2eeProto.send = function (data) {
+        const nextData = inspectConnectWsFrame(this, this && this.url, data);
+        if (typeof nextData === "string" && typeof data === "string" && nextData !== data) {
+          return origE2EESend.call(this, nextData);
+        }
+        return origE2EESend.apply(this, arguments);
       };
     }
   } catch (_) {}
@@ -2731,7 +5489,7 @@
         : mapLocalKeyToScopeKey(lk);
       if (!sk) continue;
 
-      // Skip localStorage echoes while a WS send is in flight awaiting server confirmation
+      // Skip localStorage echoes while a WS/HTTP send confirmation or UI submit suppression is active
       const wsSendUntil = pendingWsSendByScope.get(sk) || 0;
       if (wsSendUntil > Date.now()) continue;
 
@@ -2741,11 +5499,13 @@
       if (!initialBootPullDone && !hasRecentRealUserInput()) continue;
       const nextEntry = nextMap[lk];
       if (!nextEntry) {
+        if (isScopeAwaitingSendConfirmation(sk) || isScopeSubmitSuppressed(sk, "")) continue;
         // Ignore Antigravity's native eviction / route-switch cleanup when user is not actively clearing this composer!
         if ((isInRouteStorageGrace() && !userEditedCurrentRoute) || lk !== activeLk || !isComposerFocused()) continue;
         const emptyHash = sha256TextPrefix("");
         if (st.text === "" && st.lastSyncedTextHash === emptyHash) continue;
         // Only clear text; if roaming attachments remain, keep them until explicitly removed or sent!
+        st.editVersion = (st.editVersion || 0) + 1;
         st.text = "";
         st.editorStateJson = null;
         st.richText = null;
@@ -2754,12 +5514,32 @@
         schedulePushScope(sk);
       } else {
         const txt = extractPlainTextFromLexical(nextEntry.editorStateJson);
+        if (txt === "" && isScopeAwaitingSendConfirmation(sk)) continue;
+        if (isScopeSubmitSuppressed(sk, txt)) {
+          writeLocalDraftEntry(lk, null);
+          continue;
+        }
         const txtHash = sha256TextPrefix(txt);
         const hasMedia = Array.isArray(nextEntry.media) && nextEntry.media.length > 0;
         if (hasMedia) {
           processInlineMediaArray(sk, nextEntry.media, lk === activeLk);
         }
+        // Anti-cross-conversation leakage guard: reject non-active route background localStorage writes,
+        // route-switch grace window echoes, and stale reused-Lexical residual text from previous conversation!
+        const isGraceEcho = isInRouteStorageGrace() && !userEditedCurrentRoute && !hasRecentRealUserInput();
+        const isResidualEcho = isStaleRouteResidualText(sk, txt);
+        if (lk !== activeLk || isGraceEcho || isResidualEcho) {
+          if (lk === activeLk && (isGraceEcho || isResidualEcho) && txt.trim() !== "" && txt !== String(st.text || "")) {
+            if (hasMedia) {
+              writeLocalDraftEntry(lk, { editorStateJson: buildLexicalEditorStateFromText(st.text || ""), media: nextEntry.media });
+            } else if (String(st.text || "").trim() === "") {
+              writeLocalDraftEntry(lk, null);
+            }
+          }
+          continue;
+        }
         if (txtHash === st.lastSyncedTextHash && txt === st.text) continue;
+        st.editVersion = (st.editVersion || 0) + 1;
         st.text = txt;
         if (isValidLexicalEditorState(nextEntry.editorStateJson)) {
           st.editorStateJson = nextEntry.editorStateJson;
@@ -2772,14 +5552,19 @@
   }
 
   if (origStorageSetItem && origStorageRemoveItem) {
+    if (origStorageGetItem) {
+      Storage.prototype.getItem = function (k) {
+        return origStorageGetItem.call(this, this === window.localStorage && k === STORAGE_KEY ? draftStorageKey(k) : k);
+      };
+    }
     Storage.prototype.setItem = function (k, v) {
-      origStorageSetItem.call(this, k, v);
+      origStorageSetItem.call(this, this === window.localStorage && k === STORAGE_KEY ? draftStorageKey(k) : k, v);
       if (this === window.localStorage && k === STORAGE_KEY && !applyingRemoteStorage && !isProgrammaticHydrating) {
         handleLocalStorageDraftsMutation(String(v));
       }
     };
     Storage.prototype.removeItem = function (k) {
-      origStorageRemoveItem.call(this, k);
+      origStorageRemoveItem.call(this, this === window.localStorage && k === STORAGE_KEY ? draftStorageKey(k) : k);
       if (this === window.localStorage && k === STORAGE_KEY && !applyingRemoteStorage && !isProgrammaticHydrating) {
         handleLocalStorageDraftsMutation("");
       }
@@ -2905,7 +5690,10 @@
       if (msg.type !== "drafts_changed" || !msg.draft) return;
       const d = msg.draft;
       // Ignore own echo UNLESS it is an authoritative "sent" tombstone
-      if (d.updatedByDeviceId && d.updatedByDeviceId === DEVICE_ID && d.deletedReason !== "sent") {
+      const isOwnEcho = d.updatedByWriterId
+        ? d.updatedByWriterId === WRITER_ID
+        : Boolean(d.updatedByDeviceId && d.updatedByDeviceId === DEVICE_ID);
+      if (isOwnEcho && d.deletedReason !== "sent") {
         return;
       }
       if (d.scopeKey) {
@@ -2918,8 +5706,66 @@
 
   // ---- Route Change & Lifecycle Flush ----
 
+  let lastDraftPartition = draftPartition();
+  const draftStatesByPartition = new Map();
+  function switchDraftPartition(next) {
+    for (const sk of pushTimers.keys()) cancelPushScope(sk);
+    for (const sk of inFlightPutsByScope.keys()) abortInFlightPuts(sk);
+    for (const batch of activeAttachmentBatches.values()) {
+      batch.canceled = true;
+      if (batch.controller) batch.controller.abort();
+    }
+    draftStatesByPartition.set(lastDraftPartition, new Map(scopeStates));
+    scopeStates.clear();
+    for (const [sk, st] of draftStatesByPartition.get(next) || []) scopeStates.set(sk, st);
+    draftStatesByPartition.delete(next);
+    lastDraftPartition = next;
+    for (const map of [resumedScopeByLocalKey, nativeDisplayedIdsByScope, pendingLiveApplyByScope,
+      inFlightHttpSendsByScope, pendingWsSendByScope, linkedWsSourceScopeByConv, recentNewToConvByConv,
+      activeSendContextsByScope, queuedEditGuardByScope, localSentMetaByScope, submitSuppressionByScope,
+      scopeOpQueues, scopeOpQueueKinds]) map.clear();
+    pendingSubmitIntent = pendingStartCascadeIntent = pendingHomeWsSend = pendingSendButtonPress = null;
+    trackedNativeAttachments = [];
+    lastLiveEditorSnap = null;
+    lastLocalStorageSnapshot = readLocalDraftsMap();
+    persistedRevs = loadPersistedRevs();
+    lastGlobalRev = Number(rawGetItem(draftStorageKey(GLOBAL_REV_KEY)) || 0);
+    userEditedCurrentRoute = false;
+    clearRouteHydrationTimers();
+    const current = scopeStates.get(getActiveEffectiveScopeKey());
+    applyTextToLiveEditor(current && !current.deleted ? current.text : "", { userInitiated: true });
+    renderAllUI();
+    checkUnresolvedSubmissions();
+    pullDraftsFromGateway({ initial: true });
+  }
+
   let lastRouteKey = location.pathname + location.search;
   let lastActiveScopeKey = getActiveEffectiveScopeKey();
+
+  function maybeReconcileAlreadyRenderedConvDraft(scopeKey, st, draftLike) {
+    if (!scopeKey || !scopeKey.startsWith("conv:") || scopeKey !== getActiveEffectiveScopeKey()) return false;
+    const wantText = String((draftLike && draftLike.text !== undefined ? draftLike.text : (st && st.text)) || "");
+    if (wantText.trim() === "") return false;
+    const atts = normalizeAttachmentList((draftLike && draftLike.attachments) || (st && st.attachments) || [], draftLike && draftLike.nodeId);
+    if (!findMatchingRenderedUserMessageForDraft(scopeKey, wantText, atts)) return false;
+    const rev = Number((draftLike && draftLike.rev) || (st && st.serverDraft && st.serverDraft.rev) || (st && st.rev) || 0);
+    const lk = mapScopeKeyToLocalKey(scopeKey);
+    if (lk) writeLocalDraftEntry(lk, null);
+    if (rev > 0 && reconciledRenderedRevByScope.get(scopeKey) !== rev) {
+      reconciledRenderedRevByScope.set(scopeKey, rev);
+      const writer = String((draftLike && draftLike.updatedByWriterId) || (st && st.serverDraft && st.serverDraft.updatedByWriterId) || "");
+      const textHash = String((draftLike && draftLike.textHash) || sha256TextPrefix(wantText.replace(/\r\n/g, "\n")));
+      const attIds = atts.map((a) => a.attachmentId.toLowerCase());
+      sendConditionalSentDelete(scopeKey, rev, Number((st && st.editVersion) || 0), nowServerMs(), {
+        originWriterId: writer,
+        sentTextHash: textHash,
+        sentAttachmentIds: attIds,
+        autoReconcileRendered: true,
+      });
+    }
+    renderAllUI();
+    return true;
+  }
 
   function hydrateActiveRouteIfClean(targetScope) {
     if (!targetScope || targetScope !== getActiveEffectiveScopeKey()) return false;
@@ -2928,12 +5774,16 @@
     if (!st || st.deleted || st.dirty || st.conflict) return true;
     const wantText = String((st.serverDraft ? st.serverDraft.text : st.text) || "");
     if (wantText.trim() === "") return true;
+    if (maybeReconcileAlreadyRenderedConvDraft(targetScope, st, st.serverDraft || st)) {
+      return true;
+    }
     const ed = findComposerEditable();
     if (!ed || (ed.tagName !== "TEXTAREA" && !ed.__lexicalEditor)) return false; // wait until Lexical attaches
     const live = readLiveEditorSnapshot();
     if (!live) return false; // composer not mounted yet, keep retrying
-    if (live.text.trim() === wantText.trim()) return true;
-    if (live.text.trim() === "") {
+    if (live.text.trim() === wantText.trim() && !isStaleRouteResidualText(targetScope, live.text)) return true;
+    if (live.text.trim() === "" || isStaleRouteResidualText(targetScope, live.text)) {
+      staleRouteResidual = null;
       const editorStateJson = resolveEditorStateFromDraft(st.serverDraft || { text: wantText, textHash: sha256TextPrefix(wantText), richText: st.richText });
       applyTextToLiveEditor(wantText, {
         editorStateJson,
@@ -2946,8 +5796,32 @@
     return true;
   }
 
+  function isScopeInSubmitTransition(sk, nowMs = Date.now()) {
+    if (!sk) return false;
+    if (isScopeAwaitingSendConfirmation(sk, nowMs)) return true;
+    if (isScopeSubmitSuppressed(sk)) return true;
+    if ((pendingWsSendByScope.get(sk) || 0) > nowMs) return true;
+    if (pendingStartCascadeIntent && nowMs <= pendingStartCascadeIntent.until &&
+        (pendingStartCascadeIntent.sourceScope === sk || pendingStartCascadeIntent.resumedScope === sk)) {
+      return true;
+    }
+    if (pendingHomeWsSend && nowMs <= pendingHomeWsSend.until && pendingHomeWsSend.sourceScope === sk) {
+      return true;
+    }
+    return false;
+  }
+
   function onRouteChanged() {
     const nextRoute = location.pathname + location.search;
+    const partition = draftPartition();
+    if (partition !== lastDraftPartition) {
+      lastRouteKey = nextRoute;
+      activeRouteEpoch += 1;
+      staleRouteResidual = null;
+      switchDraftPartition(partition);
+      lastActiveScopeKey = getActiveEffectiveScopeKey();
+      return;
+    }
     if (nextRoute === lastRouteKey) return;
     const prevScope = lastActiveScopeKey;
     lastRouteKey = nextRoute;
@@ -2955,13 +5829,66 @@
     lastActiveScopeKey = nextScope;
 
     const nowRouteMs = Date.now();
+    if (prevScope !== nextScope) {
+      activeRouteEpoch += 1;
+      const liveOnSwitch = readLiveEditorSnapshot();
+      const prevStSnap = prevScope ? scopeStates.get(prevScope) : null;
+      const leavingText = String(
+        (liveOnSwitch && liveOnSwitch.text) ||
+        (lastLiveEditorSnap && lastLiveEditorSnap.scopeKey === prevScope && lastLiveEditorSnap.text) ||
+        (prevStSnap && !prevStSnap.deleted && prevStSnap.text) ||
+        ""
+      );
+      if (staleRouteResidual && staleRouteResidual.fromScope === nextScope) {
+        staleRouteResidual = null;
+      } else if (prevScope && leavingText.trim() !== "") {
+        const leavingHash = sha256TextPrefix(leavingText);
+        const nextSt = nextScope ? scopeStates.get(nextScope) : null;
+        const nextHasSameDraft = Boolean(
+          nextSt &&
+          !nextSt.deleted &&
+          String(nextSt.text || "").trim() !== "" &&
+          sha256TextPrefix(nextSt.text) === leavingHash
+        );
+        if (!nextHasSameDraft) {
+          staleRouteResidual = {
+            fromScope: prevScope,
+            toScope: nextScope || "",
+            text: leavingText,
+            textHash: leavingHash,
+            epoch: activeRouteEpoch,
+            at: nowRouteMs,
+          };
+        }
+      }
+    }
     pruneRecentNewToConv(nowRouteMs);
+    const submitTransitionFromPrev = isScopeInSubmitTransition(prevScope, nowRouteMs);
     if (isNewComposerScope(prevScope) && typeof nextScope === "string" && nextScope.startsWith("conv:")) {
+      const prevLk = mapScopeKeyToLocalKey(prevScope) || "__home__";
+      const prevResumed = resumedScopeByLocalKey.get(prevLk) ||
+        (pendingSubmitIntent && pendingSubmitIntent.resumedScope) ||
+        (pendingStartCascadeIntent && pendingStartCascadeIntent.resumedScope) ||
+        "";
       recentNewToConvByConv.set(nextScope, {
         sourceScope: prevScope,
-        activeLk: mapScopeKeyToLocalKey(prevScope) || "__home__",
+        resumedScope: prevResumed,
+        activeLk: prevLk,
+        submitted: submitTransitionFromPrev,
+        clientMsgId: submitTransitionFromPrev ? (pendingSubmitIntent?.id || pendingStartCascadeIntent?.id) : "",
         at: nowRouteMs,
       });
+      if (pendingHomeWsSend && nowRouteMs <= pendingHomeWsSend.until && pendingHomeWsSend.sourceScope === prevScope) {
+        linkedWsSourceScopeByConv.set(nextScope, {
+          sourceScope: prevScope,
+          activeLk: pendingHomeWsSend.activeLk || "__home__",
+          resumedScope: pendingHomeWsSend.resumedScope || "",
+          isSendingFromHome: true,
+          frozenCtx: pendingHomeWsSend.frozenCtx || null,
+          at: nowRouteMs,
+        });
+        pendingHomeWsSend = null;
+      }
     }
 
     routeStorageGraceUntil = nowRouteMs + 350;
@@ -2969,28 +5896,36 @@
     clearRouteHydrationTimers();
 
     // Flush previous scope using its ALREADY captured st.text / lastLiveEditorSnap (never read new route DOM!)
-    // IMPORTANT: Do NOT delete nativeDisplayedIdsByScope(prevScope) on route switch so returning to prevScope
-    // never causes duplicate attachment rendering alongside native Antigravity composer thumbnails.
+    // CRITICAL: If leaving prevScope due to a message submit (/ -> /c/<cid>), NEVER flush prevScope back
+    // as a draft; instead cancel & abort any pending PUT and ensure home localStorage is clean!
     if (prevScope && prevScope !== nextScope) {
       trackedNativeAttachments = trackedNativeAttachments.filter((t) => t.scopeKey !== prevScope);
-      const prevSt = scopeStates.get(prevScope);
-      if (prevSt && !prevSt.conflict && !prevSt.deleted) {
-        if (lastLiveEditorSnap && lastLiveEditorSnap.scopeKey === prevScope && lastLiveEditorSnap.text !== prevSt.text) {
-          const snapHash = sha256TextPrefix(lastLiveEditorSnap.text);
-          if (snapHash !== prevSt.lastSyncedTextHash) {
-            prevSt.text = lastLiveEditorSnap.text;
-            if (isValidLexicalEditorState(lastLiveEditorSnap.editorStateJson)) {
-              prevSt.editorStateJson = lastLiveEditorSnap.editorStateJson;
-            }
-            prevSt.dirty = true;
-          }
+      if (submitTransitionFromPrev) {
+        cancelPushScope(prevScope);
+        abortInFlightPuts(prevScope);
+        if (isScopeSubmitSuppressed(prevScope) && isNewComposerScope(prevScope)) {
+          writeLocalDraftEntry("__home__", null);
         }
-        if (prevSt.dirty || pushTimers.has(prevScope)) {
-          flushScopeNow(prevScope, {
-            keepalive: true,
-            overrideText: prevSt.text,
-            overrideEditorState: prevSt.editorStateJson,
-          });
+      } else {
+        const prevSt = scopeStates.get(prevScope);
+        if (prevSt && !prevSt.conflict && !prevSt.deleted) {
+          if (lastLiveEditorSnap && lastLiveEditorSnap.scopeKey === prevScope && lastLiveEditorSnap.text !== prevSt.text) {
+            const snapHash = sha256TextPrefix(lastLiveEditorSnap.text);
+            if (snapHash !== prevSt.lastSyncedTextHash) {
+              prevSt.text = lastLiveEditorSnap.text;
+              if (isValidLexicalEditorState(lastLiveEditorSnap.editorStateJson)) {
+                prevSt.editorStateJson = lastLiveEditorSnap.editorStateJson;
+              }
+              prevSt.dirty = true;
+            }
+          }
+          if (prevSt.dirty || pushTimers.has(prevScope)) {
+            flushScopeNow(prevScope, {
+              keepalive: true,
+              overrideText: prevSt.text,
+              overrideEditorState: prevSt.editorStateJson,
+            });
+          }
         }
       }
     }
@@ -3015,6 +5950,11 @@
     if (isProgrammaticHydrating || applyingRemoteStorage) return;
     const sk = getActiveEffectiveScopeKey();
     if (!sk) return;
+    if (isScopeInSubmitTransition(sk)) {
+      cancelPushScope(sk);
+      abortInFlightPuts(sk);
+      return;
+    }
     const st = scopeStates.get(sk);
     if (!st || st.conflict || st.deleted) return;
     const snap = readLiveEditorSnapshot();
@@ -3522,32 +6462,52 @@
         flex-wrap: wrap;
       }
 
-      /* Upload Error Banner */
-      #mgy-draft-upload-err {
-        width: 100%;
+      /* Top-Center 3000ms Two-Color Global Floating Toast */
+      #mgy-draft-upload-err,
+      #mgy-draft-upload-err.floating {
+        position: fixed;
+        top: calc(14px + env(safe-area-inset-top, 0px));
+        left: 50%;
+        right: auto;
+        bottom: auto;
+        transform: translateX(-50%);
+        z-index: 99995;
+        width: max-content;
+        max-width: min(460px, calc(100vw - 24px));
         display: none;
         align-items: center;
         gap: 8px;
-        padding: 8px;
-        margin-bottom: 8px;
-        border-radius: var(--agy-radius-card, 19px);
-        border: 1px solid var(--mgy-dr-danger);
-        background: var(--mgy-dr-danger-soft);
-        color: var(--mgy-dr-fg);
+        padding: 10px 16px;
+        margin: 0;
+        border-radius: var(--agy-radius-field, 18px);
+        border: 1px solid #991B1B;
+        background: #B91C1C;
+        color: #FFFFFF;
         font-family: inherit;
-        font-size: var(--text-sm, calc(0.75rem * var(--app-font-scale, 1)));
+        font-size: var(--text-sm, calc(0.8125rem * var(--app-font-scale, 1)));
+        font-weight: 500;
         line-height: 1.4;
+        box-shadow: var(--mgy-dr-shadow);
+        pointer-events: auto;
+        cursor: pointer;
+        user-select: none;
+        transition: opacity 180ms ease-out, transform 180ms ease-out;
         animation: mgyDraftSlideIn 140ms ease-out;
       }
-      #mgy-draft-upload-err.floating {
-        position: fixed;
-        bottom: 18px;
-        right: 18px;
-        z-index: 99994;
-        width: auto;
-        max-width: min(380px, calc(100vw - 36px));
-        background: var(--mgy-dr-surface);
-        box-shadow: var(--mgy-dr-shadow);
+      #mgy-draft-upload-err.is-success {
+        background: #15803D;
+        border-color: #166534;
+        color: #FFFFFF;
+      }
+      #mgy-draft-upload-err.is-error {
+        background: #B91C1C;
+        border-color: #991B1B;
+        color: #FFFFFF;
+      }
+      #mgy-draft-upload-err.is-leaving {
+        opacity: 0;
+        transform: translate(-50%, -8px);
+        pointer-events: none;
       }
 
       /* Lightbox Modal for Full Image Preview */
@@ -3632,6 +6592,7 @@
       const sk = st.scopeKey;
       const isSessionOrNew = sk.startsWith("session:") || sk.startsWith("new:");
       const fromOtherDevice = !!(d && d.updatedByDeviceId && d.updatedByDeviceId !== DEVICE_ID);
+      if (!fromOtherDevice && isScopeInSubmitTransition(sk)) continue;
       const isCurrentActiveEmptyOrDifferent = sk !== activeScope;
 
       // Include: all session:*, all new:* (except an already-active local-only new:home with no remote edits),
@@ -3657,6 +6618,10 @@
     if (!document.body) return;
     ensureStyles();
     const items = getInboxDraftsList();
+    const recoverableItems = getRecoverableSubmissions().filter((x) =>
+      x && (x.status === "failed_recoverable" || !isScopeAwaitingSendConfirmation(x.scopeKey))
+    );
+    const totalCount = items.length + recoverableItems.length;
 
     let btn = document.getElementById("mgy-drafts-inbox-btn");
     if (!btn) {
@@ -3691,7 +6656,7 @@
       }
     }
 
-    if (items.length === 0) {
+    if (totalCount === 0) {
       btn.style.display = "none";
       btn.dataset.renderSig = "";
       inboxPopoverOpen = false;
@@ -3705,13 +6670,13 @@
 
     btn.style.display = "inline-flex";
     btn.classList.toggle("active", inboxPopoverOpen);
-    const btnSig = String(items.length);
+    const btnSig = `${items.length}:${recoverableItems.length}`;
     if (btn.dataset.renderSig !== btnSig) {
       btn.dataset.renderSig = btnSig;
-      const tipTxt = `${T.inboxTitle} (${items.length})`;
+      const tipTxt = `${T.inboxTitle} (${totalCount})`;
       btn.setAttribute("data-mgy-tip", tipTxt);
       btn.setAttribute("aria-label", tipTxt);
-      btn.innerHTML = `${ICONS.inbox}<span class="mgy-dr-label">${esc(T.inboxBtn)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(items.length))}</span>`;
+      btn.innerHTML = `${ICONS.inbox}<span class="mgy-dr-label">${esc(T.inboxBtn)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(totalCount))}</span>`;
     }
 
     let pop = document.getElementById("mgy-drafts-popover");
@@ -3738,14 +6703,19 @@
     pop.style.maxHeight = `${Math.round(maxH)}px`;
 
     const activeCid = getActiveCascadeId();
+    const recSig = recoverableItems.map((r) => `${r.clientMsgId}@${r.status}@${(r.text || "").length}@${attachmentsSignature(r.attachments || [])}`).join("||");
     const popSig = activeCid + "::" + items.map(({ st, text, atts }) =>
       `${st.scopeKey}@${st.rev}@${st.updatedAtMs}@${text.length}@${attachmentsSignature(atts)}`
-    ).join("||");
+    ).join("||") + "::rec:" + recSig;
     if (pop.dataset.renderSig === popSig) return;
     pop.dataset.renderSig = popSig;
+    while (pop.children && pop.children.length > 0) {
+      const ch = pop.children.pop();
+      if (ch && typeof ch.remove === "function") ch.remove();
+    }
     pop.innerHTML = `
       <div class="mgy-dr-pop-hdr">
-        <span class="mgy-dr-pop-title">${ICONS.inbox}<span>${esc(T.inboxTitle)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(items.length))}</span></span>
+        <span class="mgy-dr-pop-title">${ICONS.inbox}<span>${esc(T.inboxTitle)}</span><span class="mgy-dr-badge">${esc(T.inboxCount(totalCount))}</span></span>
         <span style="display:inline-flex;align-items:center;gap:2px;">
           <button type="button" class="mgy-dr-icon-btn" data-dr-refresh data-mgy-tip="${esc(T.refresh)}" aria-label="${esc(T.refresh)}">${ICONS.refresh}</button>
           <button type="button" class="mgy-dr-icon-btn" data-dr-close data-mgy-tip="${esc(T.close)}" aria-label="${esc(T.close)}">${ICONS.close}</button>
@@ -3779,8 +6749,9 @@
               <div class="mgy-dr-card-text">${esc(previewText)}</div>
               ${attHtml}
               <div class="mgy-dr-card-actions">
-                <button type="button" class="mgy-dr-btn primary" data-dr-resume="${esc(sk)}">${ICONS.arrowDownLeft}<span>${esc(T.resumeBtn)}</span></button>
-                ${isOtherConv ? `<button type="button" class="mgy-dr-btn" data-dr-open="${esc(sk.slice(5))}">${ICONS.external}<span>${esc(T.openConvBtn)}</span></button>` : ""}
+                ${isOtherConv
+                  ? `<button type="button" class="mgy-dr-btn primary" data-dr-open="${esc(sk.slice(5))}">${ICONS.external}<span>${esc(T.openConvBtn)}</span></button><button type="button" class="mgy-dr-btn" data-dr-resume="${esc(sk)}">${ICONS.arrowDownLeft}<span>${esc(T.copyHereBtn || T.resumeBtn)}</span></button>`
+                  : `<button type="button" class="mgy-dr-btn primary" data-dr-resume="${esc(sk)}">${ICONS.arrowDownLeft}<span>${esc(T.resumeBtn)}</span></button>`}
                 <button type="button" class="mgy-dr-btn danger-ghost" data-dr-delete="${esc(sk)}" data-mgy-tip="${esc(T.deleteBtn)}" aria-label="${esc(T.deleteBtn)}">${ICONS.trash}</button>
               </div>
             </div>
@@ -3822,6 +6793,58 @@
         if (sk) deleteRemoteDraft(sk);
       });
     });
+
+    if (recoverableItems.length > 0) {
+      const recListEl = document.createElement("div");
+      recListEl.setAttribute("id", "mgy-dr-recoverable-list");
+      recListEl.classList.add("mgy-dr-pop-list");
+      for (const rec of recoverableItems) {
+        const card = document.createElement("div");
+        card.classList.add("mgy-dr-card");
+        card.setAttribute("data-dr-recoverable-card", rec.clientMsgId);
+
+        const preview = document.createElement("div");
+        preview.classList.add("mgy-dr-card-text");
+        const recAttCount = Array.isArray(rec.attachments) ? rec.attachments.length : 0;
+        const previewTxt = String(rec.text || "").trim() || T.attachmentsOnly;
+        preview.textContent = recAttCount > 0 ? `${previewTxt} (${T.attachmentsCount(recAttCount)})` : previewTxt;
+        card.appendChild(preview);
+
+        const actions = document.createElement("div");
+        actions.classList.add("mgy-dr-card-actions");
+
+        const restoreBtn = document.createElement("button");
+        restoreBtn.type = "button";
+        restoreBtn.classList.add("mgy-dr-btn", "primary");
+        restoreBtn.setAttribute("id", "mgy-dr-restore-" + rec.clientMsgId);
+        restoreBtn.setAttribute("data-dr-restore", rec.clientMsgId);
+        restoreBtn.textContent = T.resumeBtn || "恢复提交";
+        restoreBtn.addEventListener("click", (ev) => {
+          if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+          if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+          restoreFailedSubmission(rec.clientMsgId);
+        });
+        actions.appendChild(restoreBtn);
+
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.classList.add("mgy-dr-btn", "danger-ghost");
+        dismissBtn.setAttribute("id", "mgy-dr-dismiss-rec-" + rec.clientMsgId);
+        dismissBtn.setAttribute("data-dr-dismiss-recoverable", rec.clientMsgId);
+        dismissBtn.textContent = T.deleteBtn || "丢弃";
+        dismissBtn.addEventListener("click", (ev) => {
+          if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+          if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+          removeRecoverableSubmissionById(rec.clientMsgId);
+          renderInboxBadgeAndPopover();
+        });
+        actions.appendChild(dismissBtn);
+
+        card.appendChild(actions);
+        recListEl.appendChild(card);
+      }
+      pop.appendChild(recListEl);
+    }
   }
 
   function findComposerMountAnchor() {
@@ -4081,6 +7104,7 @@
     if (nset) nset.delete(cleanId);
     nativeGraceUntilById.delete(cleanId);
     trackedNativeAttachments = trackedNativeAttachments.filter((t) => !(t.scopeKey === scopeKey && t.attId === cleanId));
+    st.editVersion = (st.editVersion || 0) + 1;
     st.dirty = true;
     renderAllUI();
     flushScopeNow(scopeKey, { keepalive: false });
@@ -4091,6 +7115,7 @@
     if (suppressNativeRemovalSync || isProgrammaticHydrating) return;
     const activeScope = getActiveEffectiveScopeKey();
     if (!activeScope || activeScope !== lastActiveScopeKey) return;
+    if (isScopeAwaitingSendConfirmation(activeScope)) return;
     const wsSendUntil = pendingWsSendByScope.get(activeScope) || 0;
     if (wsSendUntil > Date.now()) return;
     const st = scopeStates.get(activeScope);
@@ -4158,7 +7183,8 @@
         ${ICONS.cloud}
         ${resumedScope ? `<span class="mgy-dr-pill">${esc(T.resumedPrefix)}: ${esc(resumedLabel)}</span>` : ""}
         <span>${uploadingCount > 0 ? esc(T.uploadingAtt) : esc(T.syncedHint)}</span>
-        ${resumedScope ? `<button type="button" class="mgy-dr-icon-btn" data-dr-unlink style="margin-left:auto;width:calc(20px * var(--app-font-scale, 1));height:calc(20px * var(--app-font-scale, 1));" data-mgy-tip="${esc(T.unlinkSession)}" aria-label="${esc(T.unlinkSession)}">${ICONS.close}</button>` : ""}
+        ${uploadingCount > 0 ? `<button type="button" class="mgy-dr-icon-btn" data-dr-cancel-uploads style="margin-left:auto;width:calc(20px * var(--app-font-scale, 1));height:calc(20px * var(--app-font-scale, 1));" data-mgy-tip="${esc(T.close)}" aria-label="${esc(T.close)}">${ICONS.close}</button>` : ""}
+        ${resumedScope ? `<button type="button" class="mgy-dr-icon-btn" data-dr-unlink style="${uploadingCount > 0 ? "" : "margin-left:auto;"}width:calc(20px * var(--app-font-scale, 1));height:calc(20px * var(--app-font-scale, 1));" data-mgy-tip="${esc(T.unlinkSession)}" aria-label="${esc(T.unlinkSession)}">${ICONS.close}</button>` : ""}
       </div>
       ${roamingAtts.length > 0 ? `
         <div class="mgy-dr-att-strip">
@@ -4185,6 +7211,15 @@
         </div>
       ` : ""}
     `;
+
+    const cancelUploadsBtn = bar.querySelector("[data-dr-cancel-uploads]");
+    if (cancelUploadsBtn) {
+      cancelUploadsBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelAllAttachmentUploads(activeScope);
+      });
+    }
 
     const unlinkBtn = bar.querySelector("[data-dr-unlink]");
     if (unlinkBtn) {
@@ -4234,6 +7269,7 @@
     const next = list.slice();
     const [moved] = next.splice(fromIdx, 1);
     next.splice(toIdx, 0, moved);
+    st.editVersion = (st.editVersion || 0) + 1;
     st.attachments = next;
     st.dirty = true;
     renderAttachmentsBar();
@@ -4270,6 +7306,7 @@
       next[nativeSlots[i]] = nativeItems[i];
     }
     if (attachmentsSignature(next) !== attachmentsSignature(list)) {
+      st.editVersion = (st.editVersion || 0) + 1;
       st.attachments = next;
       st.dirty = true;
       reconcileNativeDisplayedAttachments(activeScope, next);
@@ -4706,18 +7743,35 @@
 
   function onLiveComposerEdited(overrideSnap) {
     if (isProgrammaticHydrating || applyingRemoteStorage) return;
-    if (!initialBootPullDone && !hasRecentRealUserInput() && !(overrideSnap && overrideSnap.userInitiated)) return;
+    const isExplicitUserInit = Boolean(overrideSnap && overrideSnap.userInitiated);
+    if (!initialBootPullDone && !hasRecentRealUserInput() && !isExplicitUserInit) return;
     const sk = getActiveEffectiveScopeKey();
     if (!sk) return;
+    if (!isExplicitUserInit && isInRouteStorageGrace() && !userEditedCurrentRoute && !hasRecentRealUserInput()) {
+      return;
+    }
     const snap = overrideSnap || readLiveEditorSnapshot();
     if (!snap) return;
+    if (!isExplicitUserInit && isStaleRouteResidualText(sk, snap.text)) {
+      return;
+    }
+    // Ignore automatic empty clear emitted by host composer right after Enter/Send while awaiting send confirmation
+    if (snap.text === "" && !isExplicitUserInit && isScopeAwaitingSendConfirmation(sk)) {
+      return;
+    }
+    if (!isExplicitUserInit && isScopeSubmitSuppressed(sk, snap.text)) {
+      return;
+    }
     const st = getScopeState(sk);
     const nextHash = sha256TextPrefix(snap.text);
     // CRITICAL ANTI-WIPE GUARD: If RAM has never held non-empty text for this scope in this
     // page lifecycle (st.text === "") and the editor reports empty (""), NEVER treat that as a
     // user-initiated clear even if localStorage["mgy_draft_revs"] had a non-empty lastSyncedTextHash!
-    if (snap.text.trim() === "" && String(st.text || "").trim() === "" && !hasRecentRealUserInput()) {
+    if (snap.text.trim() === "" && String(st.text || "").trim() === "" && !hasRecentRealUserInput() && !isExplicitUserInit) {
       return;
+    }
+    if (isExplicitUserInit) {
+      staleRouteResidual = null;
     }
     lastLiveEditorSnap = {
       scopeKey: sk,
@@ -4732,6 +7786,7 @@
     if (nextHash === sha256TextPrefix(st.text) && nextHash === st.lastSyncedTextHash) return;
     userEditedCurrentRoute = true;
     pendingLiveApplyByScope.delete(sk);
+    submitSuppressionByScope.delete(sk);
     const activeQGuard = getActiveQueuedEditGuard(sk);
     if (activeQGuard) {
       if (snap.text.trim() !== "") {
@@ -4742,6 +7797,7 @@
         clearQueuedEditGuard(sk);
       }
     }
+    st.editVersion = (st.editVersion || 0) + 1;
     st.text = snap.text;
     if (isValidLexicalEditorState(snap.editorStateJson)) {
       st.editorStateJson = snap.editorStateJson;
@@ -4912,8 +7968,256 @@
     }
   }
 
+  function findSendTriggerButton(target) {
+    const el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!el || el.nodeType !== 1 || typeof el.closest !== "function") return null;
+    if (el.closest('[data-mgy-drafts-ui="1"]')) return null;
+    const matched = el.closest(SEND_TRIGGER_SELECTOR);
+    if (!matched) return null;
+    const btn = (matched.tagName === "BUTTON" || matched.getAttribute("role") === "button")
+      ? matched
+      : (matched.closest('button, [role="button"]') || matched);
+    if (btn.disabled || btn.getAttribute("aria-disabled") === "true" || btn.hasAttribute("disabled")) {
+      return null;
+    }
+    return btn;
+  }
+
+  function hasOpenComposerAutocompleteMenu() {
+    try {
+      if (typeof document.querySelectorAll !== "function") return false;
+      const menus = document.querySelectorAll(
+        '[role="listbox"]:not([data-closed]):not([hidden]), [data-lexical-typeahead], .lexical-typeahead-menu'
+      );
+      for (let i = 0; i < menus.length; i++) {
+        const m = menus[i];
+        if (!m || (typeof m.closest === "function" && m.closest('[data-mgy-drafts-ui="1"]'))) continue;
+        if (m.style && (m.style.display === "none" || m.style.visibility === "hidden")) continue;
+        if (typeof m.getBoundingClientRect === "function") {
+          const r = m.getBoundingClientRect();
+          if (r && r.width > 0 && r.height > 0) return true;
+        } else {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function cloneAttachmentsList(list) {
+    return normalizeAttachmentList(list).map((a) => ({ ...a }));
+  }
+
+  function hasPendingUploadsForActiveComposer() {
+    const activeLk = getActiveLocalKey();
+    const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
+    const naturalScope = mapLocalKeyToScopeKey(activeLk);
+    if (resumedScope && hasPendingUploadsForScope(resumedScope)) return true;
+    if (naturalScope && hasPendingUploadsForScope(naturalScope)) return true;
+    return false;
+  }
+
+  function capturePreSubmitSnapshot() {
+    const activeLk = getActiveLocalKey();
+    const resumedScope = resumedScopeByLocalKey.get(activeLk) || "";
+    const naturalScope = mapLocalKeyToScopeKey(activeLk);
+    const effectiveScope = resumedScope || naturalScope;
+    const exclusiveScope = Boolean(resumedScope && naturalScope && resumedScope !== naturalScope && naturalScope.startsWith("conv:"));
+    const scopes = [];
+    if (effectiveScope) scopes.push(effectiveScope);
+    if (!exclusiveScope && naturalScope && naturalScope !== effectiveScope) scopes.push(naturalScope);
+    const live = readLiveEditorSnapshot();
+    const st = effectiveScope ? scopeStates.get(effectiveScope) : null;
+    let text = live ? String(live.text || "") : String((st && st.text) || "");
+    let editorStateJson = (live && isValidLexicalEditorState(live.editorStateJson))
+      ? live.editorStateJson
+      : ((st && isValidLexicalEditorState(st.editorStateJson)) ? st.editorStateJson : null);
+    if (!text && activeLk) {
+      const map = readLocalDraftsMap();
+      if (map[activeLk] && isValidLexicalEditorState(map[activeLk].editorStateJson)) {
+        editorStateJson = map[activeLk].editorStateJson;
+        text = extractPlainTextFromLexical(editorStateJson);
+      }
+    }
+    if (!text && st && !st.deleted && st.text) {
+      text = String(st.text);
+    }
+    if (!editorStateJson) {
+      editorStateJson = buildLexicalEditorStateFromText(text);
+    }
+    const baseRevByScope = {};
+    const originWriterByScope = {};
+    const editVersionByScope = {};
+    const syncedBaseRevByScope = {};
+    const syncedOriginWriterByScope = {};
+    const syncedTextHashByScope = {};
+    const syncedAttachmentIdsByScope = {};
+    const textByScope = {};
+    const editorStateByScope = {};
+    const attachmentsByScope = {};
+    const hadRemoteByScope = {};
+    for (const sk of scopes) {
+      const s = scopeStates.get(sk);
+      const sd = (s && s.serverDraft && !s.serverDraft.deleted) ? s.serverDraft : null;
+      // Freeze server-persisted baseline rev & writer so <800ms unsynced tail edits never trigger self-409!
+      const rev = sd ? Number(sd.rev || getConfirmedScopeBaseRev(sk) || 0) : getConfirmedScopeBaseRev(sk);
+      baseRevByScope[sk] = rev;
+      syncedBaseRevByScope[sk] = rev;
+      const syncedWriter = (sd && sd.updatedByWriterId) ? String(sd.updatedByWriterId) : WRITER_ID;
+      originWriterByScope[sk] = syncedWriter;
+      syncedOriginWriterByScope[sk] = syncedWriter;
+      editVersionByScope[sk] = Number((s && s.editVersion) || 0);
+      textByScope[sk] = sk === effectiveScope ? text : String((s && !s.deleted && s.text) || "");
+      editorStateByScope[sk] = sk === effectiveScope
+        ? editorStateJson
+        : ((s && isValidLexicalEditorState(s.editorStateJson)) ? s.editorStateJson : buildLexicalEditorStateFromText(textByScope[sk]));
+      attachmentsByScope[sk] = (s && !s.deleted) ? cloneAttachmentsList(s.attachments) : [];
+      if (sd) {
+        syncedTextHashByScope[sk] = String(sd.textHash || sha256TextPrefix(String(sd.text || "").replace(/\r\n/g, "\n")));
+        const sdAtts = normalizeAttachmentList(sd.attachments || [], sd.nodeId);
+        const subIds = new Set(attachmentsByScope[sk].map((a) => String((a && a.attachmentId) || "").trim().toLowerCase()).filter(Boolean));
+        const remIds = new Set(((s && s.removedAttachmentIds) || []).map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
+        const hasUnconsumed = sdAtts.some((a) => {
+          const aid = a.attachmentId.toLowerCase();
+          return !subIds.has(aid) && !remIds.has(aid);
+        });
+        if (!hasUnconsumed) {
+          syncedAttachmentIdsByScope[sk] = sdAtts.map((a) => a.attachmentId.toLowerCase());
+        }
+      } else if (s && s.lastSyncedTextHash && rev > 0) {
+        syncedTextHashByScope[sk] = String(s.lastSyncedTextHash);
+      }
+      hadRemoteByScope[sk] = Boolean(rev > 0 || sd);
+    }
+    const hasAtts = scopes.some((sk) => attachmentsByScope[sk] && attachmentsByScope[sk].length > 0);
+    const hasServerOrSynced = scopes.some((sk) => {
+      const s = scopeStates.get(sk);
+      return Boolean(s && !s.deleted && (String(s.text || "").trim() !== "" || (s.serverDraft && !s.serverDraft.deleted) || pushTimers.has(sk)));
+    });
+    return {
+      id: newSubmitId(),
+      partition: draftPartition(),
+      targetNodeId: getActiveTargetNodeId(),
+      preSubmitMaxClientSeq: globalClientSeq,
+      scopes,
+      exclusiveScope,
+      activeLk,
+      resumedScope,
+      naturalScope,
+      effectiveScope,
+      primaryScope: effectiveScope,
+      text,
+      editorStateJson,
+      textHash: sha256TextPrefix(text.replace(/\r\n/g, "\n")),
+      normText: normalizeSubmitText(text),
+      baseRevByScope,
+      originWriterByScope,
+      syncedBaseRevByScope,
+      syncedOriginWriterByScope,
+      syncedTextHashByScope,
+      syncedAttachmentIdsByScope,
+      editVersionByScope,
+      textByScope,
+      editorStateByScope,
+      attachmentsByScope,
+      hadRemoteByScope,
+      hasContent: text.trim() !== "" || hasAtts || hasServerOrSynced,
+    };
+  }
+
+  function armPreSubmitButtonFreeze() {
+    const snap = capturePreSubmitSnapshot();
+    if (!snap.hasContent || snap.scopes.length === 0) return null;
+    const now = Date.now();
+    pendingSendButtonPress = {
+      ...snap,
+      at: now,
+      until: now + 1500,
+    };
+    for (const sk of snap.scopes) {
+      cancelPushScope(sk);
+    }
+    return pendingSendButtonPress;
+  }
+
+  function handleUserSubmitTriggered(_source, preSnap) {
+    const snap = (preSnap && preSnap.hasContent && (Date.now() - (preSnap.at || 0)) <= 2000)
+      ? preSnap
+      : capturePreSubmitSnapshot();
+    pendingSendButtonPress = null;
+    if (!snap || !snap.hasContent || snap.scopes.length === 0) return false;
+    const now = Date.now();
+    const isFromHome = !getActiveCascadeId() && snap.scopes.some(isNewComposerScope);
+    for (const sk of snap.scopes) {
+      cancelPushScope(sk);
+      abortInFlightPuts(sk);
+    }
+    const frozenIntent = {
+      ...snap,
+      isFromHome,
+      at: now,
+      until: now + SUBMIT_SUPPRESS_TTL_MS,
+    };
+    pendingSubmitIntent = frozenIntent;
+    while (pendingSubmitQueue.length >= 16) {
+      pendingSubmitQueue.shift();
+    }
+    pendingSubmitQueue.push(frozenIntent);
+    stagePreSubmitSnapshot(frozenIntent);
+    if (isFromHome && snap.naturalScope) {
+      pendingStartCascadeIntent = {
+        ...snap,
+        sourceScope: snap.naturalScope,
+        resumedScope: snap.resumedScope,
+        activeLk: snap.activeLk,
+        isFromHome: true,
+        at: now,
+        until: now + 20000,
+      };
+    }
+    return true;
+  }
+
+  function blockSubmitWhileUploading(ev) {
+    if (!hasPendingUploadsForActiveComposer()) return false;
+    if (ev) {
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+    }
+    pendingSendButtonPress = null;
+    showDraftUploadError(T.uploadPendingSendWarn);
+    return true;
+  }
+
   function installDocumentListeners() {
     let composing = false;
+    const handledSendClickEvents = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+    const onPotentialSendPress = (ev) => {
+      if (ev && ev.button !== undefined && ev.button !== 0) return;
+      const btn = findSendTriggerButton(ev && ev.target);
+      if (!btn) return;
+      if (blockSubmitWhileUploading(ev)) return;
+      armPreSubmitButtonFreeze();
+    };
+    const onPotentialSendClick = (ev) => {
+      if (!ev) return;
+      if (handledSendClickEvents && typeof ev === "object") {
+        if (handledSendClickEvents.has(ev)) return;
+      }
+      const btn = findSendTriggerButton(ev.target);
+      if (!btn) return;
+      if (handledSendClickEvents && typeof ev === "object") {
+        handledSendClickEvents.add(ev);
+      }
+      if (blockSubmitWhileUploading(ev)) return;
+      handleUserSubmitTriggered("button", pendingSendButtonPress);
+    };
+    document.addEventListener("pointerdown", onPotentialSendPress, true);
+    document.addEventListener("mousedown", onPotentialSendPress, true);
+    document.addEventListener("click", onPotentialSendClick, true);
+    document.addEventListener("click", onPotentialSendClick, false);
+
     document.addEventListener("compositionstart", (ev) => {
       if (isInsideComposer(ev.target)) {
         composing = true;
@@ -4930,13 +8234,30 @@
     }, false);
     document.addEventListener("beforeinput", (ev) => {
       if (isInsideComposer(ev.target) && ev.isTrusted !== false) {
+        const it = String(ev.inputType || "");
+        if (it === "insertParagraph" && !ev.shiftKey) return;
         markRealUserInput();
         markMobileFilePickerInputResolved();
       }
     }, true);
     document.addEventListener("keydown", (ev) => {
       if (!isInsideComposer(ev.target)) return;
-      if (ev.key && (ev.key.length === 1 || ev.key === "Backspace" || ev.key === "Delete" || ev.key === "Enter")) {
+      if (ev.key === "Enter") {
+        const isIme = Boolean(composing || ev.isComposing || ev.keyCode === 229);
+        const isModifierSubmit = Boolean((ev.metaKey || ev.ctrlKey) && !ev.altKey && !isIme);
+        const isPlainEnterSubmit = Boolean(!isIme && !ev.shiftKey && !ev.altKey && !ev.metaKey && !ev.ctrlKey && !hasOpenComposerAutocompleteMenu());
+        if (isModifierSubmit || isPlainEnterSubmit) {
+          if (blockSubmitWhileUploading(ev)) return;
+          if (!ev.defaultPrevented) {
+            handleUserSubmitTriggered("keydown", null);
+          }
+          return;
+        }
+        markRealUserInput();
+        markMobileFilePickerInputResolved();
+        return;
+      }
+      if (ev.key && (ev.key.length === 1 || ev.key === "Backspace" || ev.key === "Delete")) {
         markRealUserInput();
         markMobileFilePickerInputResolved();
       }
@@ -4955,13 +8276,20 @@
       }
     }, true);
 
-    // Flush immediately on composer blur (ONLY if genuinely dirty and not mid-hydration)
+    // Flush immediately on composer blur (ONLY if genuinely dirty, not mid-hydration, and NOT clicking a send button!)
     document.addEventListener("focusout", (ev) => {
       if (isProgrammaticHydrating || applyingRemoteStorage) return;
       if (isInsideComposer(ev.target)) {
+        if (ev && ev.relatedTarget && findSendTriggerButton(ev.relatedTarget)) {
+          if (!hasPendingUploadsForActiveComposer()) {
+            armPreSubmitButtonFreeze();
+          }
+          return;
+        }
         const sk = getActiveEffectiveScopeKey();
+        if (isScopeInSubmitTransition(sk) || pendingWsSendByScope.has(sk)) return;
         const st = scopeStates.get(sk);
-        if (st && !st.conflict && (st.dirty || pushTimers.has(sk))) {
+        if (st && !st.conflict && !st.deleted && (st.dirty || pushTimers.has(sk))) {
           flushScopeNow(sk, { keepalive: true });
         }
       } else if (pendingLiveApplyByScope.size > 0) {
@@ -4979,13 +8307,22 @@
     // Capture pasted files AND schedule microtask sync for single-line / multiline Markdown text pastes!
     document.addEventListener("paste", (ev) => {
       if (isProgrammaticHydrating || !isInsideComposer(ev.target)) return;
-      markRealUserInput();
       attachLexicalUpdateListenerIfNeeded();
-      const files = ev.clipboardData && ev.clipboardData.files;
-      if (files && files.length > 0) {
+      const cd = ev.clipboardData;
+      const files = cd && cd.files;
+      const hasFiles = Boolean(files && files.length > 0);
+      let pastedText = "";
+      if (cd && typeof cd.getData === "function") {
+        try { pastedText = String(cd.getData("text/plain") || ""); } catch (_) {}
+      }
+      const hasPlainText = pastedText.trim().length > 0 || (!hasFiles && (!cd || typeof cd.getData !== "function"));
+      if (hasFiles) {
         handleComposerFilesCaptured(files);
       }
-      scheduleMicrotaskComposerSync();
+      if (hasPlainText) {
+        markRealUserInput();
+        scheduleMicrotaskComposerSync();
+      }
     }, true);
 
     document.addEventListener("cut", (ev) => {
@@ -5089,8 +8426,44 @@
     });
 
     window.addEventListener("online", () => {
+      checkUnresolvedSubmissions();
       flushAllDirtyScopes(false);
       pullDraftsFromGateway({ initial: false });
+    });
+
+    // Cross-tab localStorage synchronization: reflect tombstones/deletes written by sibling tabs immediately
+    // so an inactive tab never displays stale inbox badges or re-uploads an already-submitted home draft.
+    window.addEventListener("storage", (ev) => {
+      if (!ev || applyingRemoteStorage) return;
+      if (ev.key === draftStorageKey(REVS_KEY)) {
+        const nextRevs = loadPersistedRevs();
+        persistedRevs = nextRevs;
+        let uiDirty = false;
+        for (const [sk, meta] of Object.entries(nextRevs)) {
+          if (!meta || typeof meta !== "object") continue;
+          const st = scopeStates.get(sk);
+          if (meta.deleted && st && (!st.deleted || Number(meta.rev || 0) >= Number(st.rev || 0))) {
+            cancelPushScope(sk);
+            abortInFlightPuts(sk);
+            st.deleted = true;
+            st.deletedReason = String(meta.deletedReason || "sent");
+            st.text = "";
+            st.richText = null;
+            st.attachments = [];
+            st.dirty = false;
+            st.conflict = null;
+            st.rev = Math.max(Number(st.rev || 0), Number(meta.rev || 0));
+            st.globalRev = Math.max(Number(st.globalRev || 0), Number(meta.globalRev || 0));
+            st.lastSyncedTextHash = sha256TextPrefix("");
+            st.lastSyncedAttSig = "";
+            uiDirty = true;
+          }
+        }
+        if (uiDirty) renderAllUI();
+      } else if (ev.key === draftStorageKey(STORAGE_KEY)) {
+        lastLocalStorageSnapshot = readLocalDraftsMap();
+        renderAllUI({ silent: true });
+      }
     });
 
     window.addEventListener("resize", () => {
@@ -5186,8 +8559,51 @@
   // ---- Boot & DOM Observer ----
 
   let domRafScheduled = false;
+  let renderedMsgCheckTimer = null;
+  let lastRenderedMsgCheckAt = 0;
+  let lastObservedUserMsgCount = 0;
+  let lastObservedUserMsgScope = "";
+
+  function checkDelayedRenderedUserMessagesForActiveConv() {
+    const sk = getActiveEffectiveScopeKey();
+    if (!sk || !sk.startsWith("conv:")) {
+      lastObservedUserMsgScope = sk || "";
+      lastObservedUserMsgCount = 0;
+      return;
+    }
+    const count = countRenderedUserMessageNodes();
+    const scopeChanged = sk !== lastObservedUserMsgScope;
+    const increased = scopeChanged ? count > 0 : count > lastObservedUserMsgCount;
+    lastObservedUserMsgScope = sk;
+    lastObservedUserMsgCount = count;
+    if (!increased || userEditedCurrentRoute) return;
+    const st = scopeStates.get(sk);
+    if (!st || st.deleted || st.dirty || st.conflict) return;
+    maybeReconcileAlreadyRenderedConvDraft(sk, st, st.serverDraft || st);
+  }
+
+  function scheduleRenderedUserMessagesCheck() {
+    const sk = getActiveEffectiveScopeKey();
+    if (!sk || !sk.startsWith("conv:") || userEditedCurrentRoute) return;
+    const st = scopeStates.get(sk);
+    if (!st || st.deleted || st.dirty || st.conflict) return;
+    const now = Date.now();
+    const elapsed = now - lastRenderedMsgCheckAt;
+    if (elapsed >= 200) {
+      lastRenderedMsgCheckAt = now;
+      checkDelayedRenderedUserMessagesForActiveConv();
+      return;
+    }
+    if (renderedMsgCheckTimer) return;
+    renderedMsgCheckTimer = setTimeout(() => {
+      renderedMsgCheckTimer = null;
+      lastRenderedMsgCheckAt = Date.now();
+      checkDelayedRenderedUserMessagesForActiveConv();
+    }, Math.max(40, 200 - elapsed));
+  }
 
   function onDomMutated() {
+    scheduleRenderedUserMessagesCheck();
     if (domRafScheduled) return;
     domRafScheduled = true;
     requestAnimationFrame(() => {
@@ -5195,6 +8611,7 @@
       onRouteChanged();
       attachLexicalUpdateListenerIfNeeded();
       checkTrackedNativeRemovals();
+      checkDelayedRenderedUserMessagesForActiveConv();
       hydrateActiveRouteIfClean(getActiveEffectiveScopeKey());
       renderAllUI({ silent: true });
     });
@@ -5206,6 +8623,7 @@
     attachLexicalUpdateListenerIfNeeded();
     renderAllUI();
     connectEventsSocket();
+    checkUnresolvedSubmissions();
     // Kick off initial pull immediately (0ms delay) so authoritative Gateway draft hydrates
     // before any stale localStorage/Lexical edit can race, with an offline fallback timer.
     pullDraftsFromGateway({ initial: true });
@@ -5297,6 +8715,7 @@
   try {
     window.__MGY_DESKTOP_DRAFTS__ = {
       deviceId: DEVICE_ID,
+      writerId: WRITER_ID,
       deviceLabel: DEVICE_LABEL,
       MAX_ATTACHMENTS_PER_MSG,
       CONFLICT_MERGE_DIVIDER,
@@ -5315,13 +8734,31 @@
       resolveConflictMergeBoth,
       reconcileNativeDisplayedAttachments,
       removeAttachmentFromScope,
+      buildFileQuickMetaKey,
+      uploadFileAsAttachment,
+      uploadBytesAsAttachment,
+      handleComposerFilesCaptured,
+      showDraftToast,
+      showDraftUploadError,
+      cancelAttachmentUpload,
+      cancelAllAttachmentUploads,
+      hasPendingUploadsForScope,
+      getActiveUploadIds: () => Array.from(activeAttachmentUploads.keys()),
       getScopeState,
+      pullDraftsFromGateway,
+      flushScopeNow,
+      renderAllUI,
+      renderInboxBadgeAndPopover,
       refresh: () => pullDraftsFromGateway({ initial: false }),
       flush: () => flushAllDirtyScopes(false),
       getScopes: () => Array.from(scopeStates.values()),
       getActiveDrafts: getActiveDraftsSnapshot,
+      getInboxDrafts: getInboxDraftsList,
+      getRecoverableSubmissions,
+      restoreFailedSubmission,
       resumeDraft: resumeRemoteDraftIntoComposer,
       deleteDraft: deleteRemoteDraft,
+      deleteRemoteDraft,
       unstickClosedMobileSheets,
       onMobileFilePickerClicked,
       onMobileFilePickerReturned,

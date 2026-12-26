@@ -1,10 +1,12 @@
 package inspector
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -40,7 +42,7 @@ type CLISupervisorStatus struct {
 type CLISupervisorConfig struct {
 	// BinaryPath optionally overrides automatic lookup of `agy` / `antigravity-cli`.
 	BinaryPath string
-	// PreferCLI indicates the user explicitly requested CLI mode (e.g. `mgy -cli` or
+	// PreferCLI indicates the user explicitly requested CLI mode (e.g. `aggy -cli` or
 	// MGY_PREFER_TARGET=cli). When true, CLISupervisor launches a managed CLI instance even if
 	// a Desktop App instance is currently running (unless a healthy CLI instance is already active).
 	PreferCLI bool
@@ -506,7 +508,7 @@ func (s *CLISupervisor) runLoop(ctx context.Context) {
 		slog.Info("[CLI-Supervisor] 🚀 已自动托管启动 Antigravity CLI (agy remote-control serve)", "pid", pid, "binary", filepath.Base(binPath))
 		if len(conflictPIDs) > 0 {
 			slog.Warn(
-				"[CLI-Supervisor] ⚠️  [双进程分脑警告] 检测到外部已存在无 --csrf_token 的 agy remote-control serve，本次自动托管已启动第 2 个 agy 实例；两个进程共用 ~/.gemini/antigravity-cli/ 但内存状态隔离，可能导致移动端与官方 Remote Control 网页端会话不同步并额外占用内存。请按需二选一：方案 A（mgy 唯一托管）停掉外部旧 agy 服务（如 systemctl --user disable --now / agy remote-control stop），仅保留 mgy 托管进程；方案 B（外部独立托管，重启/升级 mgy 不中断任务）由外部服务传入随机 --csrf_token 运行唯一 agy，并在 ~/.multigravity/.env 配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0（详见 docs/agy_cli_guide.md）",
+				"[CLI-Supervisor] ⚠️  [双进程分脑警告] 检测到外部已存在无 --csrf_token 的 agy remote-control serve，本次自动托管已启动第 2 个 agy 实例；两个进程共用 ~/.gemini/antigravity-cli/ 但内存状态隔离，可能导致移动端与官方 Remote Control 网页端会话不同步并额外占用内存。请按需二选一：方案 A（aggy 唯一托管）停掉外部旧 agy 服务（如 systemctl --user disable --now / agy remote-control stop），仅保留 aggy 托管进程；方案 B（外部独立托管，重启/升级 aggy 不中断任务）由外部服务传入随机 --csrf_token 运行唯一 agy，并在 ~/.agy/.env 配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0（详见 docs/agy_cli_guide.md）",
 				"external_pids", conflictPIDs,
 				"managed_pid", pid,
 			)
@@ -687,56 +689,85 @@ func generateRandomUUIDv4() (string, error) {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// ResolveCLIBinary locates the Antigravity CLI binary (`agy` or `antigravity-cli`).
-// Precedence:
-//  1. Explicit path argument (from MGY_CLI_BINARY / MULTIGRAVITY_CLI_BINARY)
-//  2. PATH lookup for `agy`, then `antigravity-cli`
-//  3. Standard user/system installation paths (helps background services with minimal PATH)
-func ResolveCLIBinary(explicit string) (string, error) {
-	explicit = strings.Trim(strings.TrimSpace(explicit), `"'`)
-	if explicit != "" {
-		if strings.ContainsAny(explicit, `/\`) {
-			if fi, err := os.Stat(explicit); err == nil && !fi.IsDir() {
-				return explicit, nil
-			}
-			return "", fmt.Errorf("configured CLI binary %q not found", explicit)
-		}
-		if p, err := exec.LookPath(explicit); err == nil {
-			return p, nil
-		}
-		return "", fmt.Errorf("configured CLI binary %q not found in PATH", explicit)
+// isGatewayExecutable reports whether candidate is the AnGe-Gravity gateway binary itself
+// (by inode/path match with os.Executable(), symlink target basename aggy/mgy/gateway,
+// or embedded Go module/banner signature in a legacy gateway binary named agy).
+func isGatewayExecutable(candidate string) bool {
+	if strings.TrimSpace(candidate) == "" {
+		return false
 	}
-
-	isSelfExec := func(candidate string) bool {
-		selfExec, err := os.Executable()
-		if err != nil || strings.TrimSpace(selfExec) == "" {
-			return false
-		}
-		if a, errA := filepath.EvalSymlinks(selfExec); errA == nil {
+	resolved := candidate
+	if b, errB := filepath.EvalSymlinks(candidate); errB == nil && strings.TrimSpace(b) != "" {
+		resolved = b
+	}
+	if selfExec, err := os.Executable(); err == nil && strings.TrimSpace(selfExec) != "" {
+		if a, errA := filepath.EvalSymlinks(selfExec); errA == nil && strings.TrimSpace(a) != "" {
 			selfExec = a
-		}
-		resolved := candidate
-		if b, errB := filepath.EvalSymlinks(candidate); errB == nil {
-			resolved = b
 		}
 		if fiA, errA := os.Stat(selfExec); errA == nil {
 			if fiB, errB := os.Stat(resolved); errB == nil && os.SameFile(fiA, fiB) {
 				return true
 			}
 		}
-		return filepath.Clean(selfExec) == filepath.Clean(resolved)
-	}
-
-	for _, name := range []string{"agy", "antigravity-cli"} {
-		if p, err := exec.LookPath(name); err == nil && !isSelfExec(p) {
-			return p, nil
+		if filepath.Clean(selfExec) == filepath.Clean(resolved) {
+			return true
 		}
 	}
 
-	home, _ := os.UserHomeDir()
+	switch strings.ToLower(filepath.Base(resolved)) {
+	case "aggy", "aggy.exe", "mgy", "mgy.exe", "gateway", "gateway.exe":
+		return true
+	}
+
+	fi, err := os.Stat(resolved)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 {
+		return false
+	}
+	f, err := os.Open(resolved)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	const (
+		chunkSize = 64 * 1024
+		overlap   = 64
+		maxScan   = 128 * 1024 * 1024
+	)
+	sigMod := []byte("antigravity-mobile/cmd/gateway")
+	sigBanner := []byte("AnGe-Gravity (")
+	buf := make([]byte, overlap+chunkSize)
+	carry := 0
+	var scanned int64
+	for scanned < maxScan {
+		n, rerr := f.Read(buf[carry:])
+		if n > 0 {
+			window := buf[:carry+n]
+			if bytes.Contains(window, sigMod) || bytes.Contains(window, sigBanner) {
+				return true
+			}
+			scanned += int64(n)
+			if len(window) >= overlap {
+				copy(buf[:overlap], window[len(window)-overlap:])
+				carry = overlap
+			} else {
+				copy(buf[:len(window)], window)
+				carry = len(window)
+			}
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				break
+			}
+			break
+		}
+	}
+	return false
+}
+
+func cliBinaryFallbacks(goos, home, localAppData string) []string {
 	var fallbacks []string
-	if runtime.GOOS == "windows" {
-		localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	if goos == "windows" {
 		if home != "" {
 			fallbacks = append(fallbacks,
 				filepath.Join(home, ".local", "bin", "agy.exe"),
@@ -752,24 +783,83 @@ func ResolveCLIBinary(explicit string) (string, error) {
 				filepath.Join(localAppData, "Programs", "antigravity-cli", "antigravity-cli.exe"),
 			)
 		}
-	} else {
-		if home != "" {
-			fallbacks = append(fallbacks,
-				filepath.Join(home, ".local", "bin", "agy"),
-				filepath.Join(home, ".local", "bin", "antigravity-cli"),
-				filepath.Join(home, ".antigravity", "bin", "agy"),
-			)
-		}
+		return fallbacks
+	}
+	if home != "" {
 		fallbacks = append(fallbacks,
-			"/opt/homebrew/bin/agy",
-			"/usr/local/bin/agy",
-			"/opt/homebrew/bin/antigravity-cli",
-			"/usr/local/bin/antigravity-cli",
+			filepath.Join(home, ".local", "bin", "agy"),
+			filepath.Join(home, ".local", "bin", "antigravity-cli"),
+			filepath.Join(home, ".antigravity", "bin", "agy"),
 		)
 	}
+	fallbacks = append(fallbacks,
+		"/opt/homebrew/bin/agy",
+		"/usr/local/bin/agy",
+		"/opt/homebrew/bin/antigravity-cli",
+		"/usr/local/bin/antigravity-cli",
+	)
+	if goos == "darwin" {
+		fallbacks = append(fallbacks, "/Applications/Gemini.app/Contents/Helpers/agy")
+		if home != "" {
+			fallbacks = append(fallbacks, filepath.Join(home, "Applications", "Gemini.app", "Contents", "Helpers", "agy"))
+		}
+	}
+	return fallbacks
+}
 
-	for _, candidate := range fallbacks {
-		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() && !isSelfExec(candidate) {
+func isUsableCLICandidate(path string, goos string) bool {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	if goos != "windows" && fi.Mode()&0111 == 0 {
+		return false
+	}
+	return !isGatewayExecutable(path)
+}
+
+// ResolveCLIBinary locates Google's official Antigravity CLI binary (`agy` or `antigravity-cli`).
+// Precedence:
+//  1. Explicit path argument (from MGY_CLI_BINARY / MULTIGRAVITY_CLI_BINARY)
+//  2. PATH scan for `agy`, then `antigravity-cli` (skipping AnGe-Gravity `aggy` / legacy gateway binaries)
+//  3. Standard user/system installation paths (including /Applications/Gemini.app/Contents/Helpers/agy on macOS)
+func ResolveCLIBinary(explicit string) (string, error) {
+	explicit = strings.Trim(strings.TrimSpace(explicit), `"'`)
+	if explicit != "" {
+		if strings.ContainsAny(explicit, `/\`) {
+			if fi, err := os.Stat(explicit); err == nil && !fi.IsDir() {
+				return explicit, nil
+			}
+			return "", fmt.Errorf("configured CLI binary %q not found", explicit)
+		}
+		if p, err := exec.LookPath(explicit); err == nil {
+			return p, nil
+		}
+		return "", fmt.Errorf("configured CLI binary %q not found in PATH", explicit)
+	}
+
+	pathDirs := filepath.SplitList(os.Getenv("PATH"))
+	for _, name := range []string{"agy", "antigravity-cli"} {
+		for _, dir := range pathDirs {
+			if strings.TrimSpace(dir) == "" {
+				continue
+			}
+			candidates := []string{filepath.Join(dir, name)}
+			if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(name), ".exe") {
+				candidates = []string{filepath.Join(dir, name+".exe"), filepath.Join(dir, name)}
+			}
+			for _, cand := range candidates {
+				if isUsableCLICandidate(cand, runtime.GOOS) {
+					return cand, nil
+				}
+			}
+		}
+	}
+
+	home, _ := os.UserHomeDir()
+	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	for _, candidate := range cliBinaryFallbacks(runtime.GOOS, home, localAppData) {
+		if isUsableCLICandidate(candidate, runtime.GOOS) {
 			return candidate, nil
 		}
 	}

@@ -13,7 +13,7 @@ struct ContentView: View {
     @State private var didAttemptAutoFallback = false
     @State private var showQRPhotoPicker = false
     @State private var qrDelivery: WebQRDelivery?
-    @State private var scanErrorAlert: String?
+    @State private var toast: NativeTopToastItem?
 
     private var backdropColor: Color {
         if let hex = webTheme?.backgroundHex, let parsed = Color(hex: hex) {
@@ -33,7 +33,9 @@ struct ContentView: View {
                 DesktopWorkbenchWebView(
                     url: launchURL,
                     reloadToken: store.reloadToken,
+                    verifiedGatewayID: store.activeProfile?.verifiedGatewayID,
                     allowedHosts: store.currentAllowedHosts,
+                    hasLoadError: loadError != nil,
                     qrDelivery: qrDelivery,
                     onThemeChanged: { update in
                         webTheme = update
@@ -53,6 +55,7 @@ struct ContentView: View {
                             store.switchEndpoint(to: fallback)
                         } else {
                             loadError = message
+                            toast = NativeTopToastItem(message: message, isError: true)
                         }
                     },
                     onOpenHostManager: {
@@ -64,10 +67,19 @@ struct ContentView: View {
                     onPickQRPhoto: {
                         showQRPhotoPicker = true
                     },
-                    onPairCodeConsumed: {
-                        store.pendingPairCode = nil
+                    onPairCodeConsumed: { attempt, pageURL, gatewayID in
+                        store.completePairing(attempt: attempt, pageURL: pageURL, gatewayID: gatewayID)
+                    },
+                    canDeliver: { attempt, pageURL, gatewayID in
+                        store.reloadToken == attempt &&
+                            PairingLinkParser.sameOrigin(pageURL, store.buildLaunchURL()) &&
+                            store.canDeliverNotificationToActiveGateway(gatewayID: gatewayID)
+                    },
+                    onError: { message in
+                        toast = NativeTopToastItem(message: message, isError: true)
                     }
                 )
+                .id(store.reloadToken)
                 .ignoresSafeArea(.container)
                 .onChange(of: store.reloadToken) { _, _ in
                     loadError = nil
@@ -90,8 +102,8 @@ struct ContentView: View {
                     }
                 }
 
-                if let loadError {
-                    offlineOverlay(message: loadError)
+                if loadError != nil {
+                    offlineOverlay()
                 }
             } else {
                 GatewaySetupView(
@@ -103,6 +115,14 @@ struct ContentView: View {
                 )
             }
         }
+        .overlay(alignment: .top) {
+            NativeTopFloatingToastBanner(
+                toast: toast,
+                isDark: webTheme?.isDark ?? (systemColorScheme == .dark),
+                onDismiss: { toast = nil }
+            )
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: toast)
         .sheet(isPresented: $showHostManager) {
             GatewaySetupView(
                 store: store,
@@ -138,18 +158,10 @@ struct ContentView: View {
                     if store.activeProfile != nil {
                         qrDelivery = WebQRDelivery(code: nil, errorMessage: msg)
                     } else {
-                        scanErrorAlert = msg
+                        toast = NativeTopToastItem(message: msg, isError: true)
                     }
                 }
             }
-        }
-        .alert("二维码识别", isPresented: Binding(
-            get: { scanErrorAlert != nil },
-            set: { if !$0 { scanErrorAlert = nil } }
-        )) {
-            Button("确定", role: .cancel) { scanErrorAlert = nil }
-        } message: {
-            Text(scanErrorAlert ?? "")
         }
     }
 
@@ -158,24 +170,21 @@ struct ContentView: View {
         guard !trimmed.isEmpty else { return }
 
         if let parsed = PairingLinkParser.parse(trimmed) {
-            let scannedHost = URL(string: parsed.primaryURL)?.host?.lowercased()
-            let currentHosts = store.currentAllowedHosts
-            if store.activeProfile != nil, let scannedHost, currentHosts.contains(scannedHost) {
-                qrDelivery = WebQRDelivery(code: trimmed, errorMessage: nil)
-                return
-            }
+            // A complete URI starts its own pairing attempt even if two
+            // gateways share a hostname or this endpoint is a fallback.
+            qrDelivery = nil
             didAttemptAutoFallback = false
             loadError = nil
             store.connect(parsed: parsed)
-        } else if store.activeProfile != nil {
+        } else if store.activeProfile != nil, trimmed.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
             // Bare pairing code scanned while already on a gateway pairing page.
             qrDelivery = WebQRDelivery(code: trimmed, errorMessage: nil)
         } else {
-            scanErrorAlert = "无法识别该配对二维码，请扫描电脑端 agy pair 生成的二维码"
+            toast = NativeTopToastItem(message: "无法识别该配对二维码，请扫描电脑端 aggy pair 生成的二维码", isError: true)
         }
     }
 
-    private func offlineOverlay(message: String) -> some View {
+    private func offlineOverlay() -> some View {
         let isDark = webTheme?.isDark ?? false
         let cardBg = isDark ? Color(red: 0.082, green: 0.09, blue: 0.11) : Color.white
         let border = isDark ? Color.white.opacity(0.1) : Color(red: 0.894, green: 0.894, blue: 0.906)
@@ -199,11 +208,6 @@ struct ContentView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(subColor)
                     }
-                    Text(message)
-                        .font(.system(size: 13))
-                        .foregroundStyle(subColor)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 2)
                 }
 
                 VStack(spacing: 10) {

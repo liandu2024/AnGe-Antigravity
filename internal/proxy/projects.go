@@ -16,6 +16,8 @@ import (
 // ProjectItem represents a discovered upstream project or workspace.
 type ProjectItem struct {
 	ID           string     `json:"id,omitempty"`
+	NodeID       string     `json:"nodeId,omitempty"`
+	NodeName     string     `json:"nodeName,omitempty"`
 	Name         string     `json:"name"`
 	Alias        string     `json:"alias,omitempty"`
 	URI          string     `json:"uri"`

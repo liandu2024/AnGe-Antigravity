@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+var wsUpstreamNetDialContext = localtls.DialContext
 
 // allowedOrigins holds trusted origins loaded from MULTIGRAVITY_ALLOWED_ORIGINS (or ALLOWED_ORIGINS).
 // Format: comma-separated list of origins, e.g. "https://my-ddns.example.com,https://[2001:db8::1]:58900"
@@ -386,7 +389,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Dial upstream language_server
 	upstreamURL := fmt.Sprintf("%s://127.0.0.1:%d/connect-websocket", cur.UpstreamWSScheme(), cur.Port)
 	dialer := websocket.Dialer{
-		NetDialContext:    localtls.DialContext,
+		NetDialContext:    wsUpstreamNetDialContext,
 		TLSClientConfig:   localtls.ClientConfig(),
 		NetDialTLSContext: localtls.DialTLSContext,
 		HandshakeTimeout:  5 * time.Second,
@@ -463,30 +466,95 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	const wsWriteChunkTimeout = 10 * time.Second
 
 	type wsPendingSend struct {
-		streamID    string
-		cascadeID   string
-		payloadHead []byte
+		seq           uint64
+		streamID      string
+		cascadeID     string
+		payloadHead   []byte
+		preSnap       PreSendDraftSnapshot
+		preserveDraft bool
 	}
 	var (
-		pendingSendMu sync.Mutex
-		pendingSends  []wsPendingSend
+		pendingSendMu  sync.Mutex
+		pendingSendSeq uint64
+		pendingSends   []wsPendingSend
 	)
-	enqueuePendingSend := func(streamID, cid string, head []byte) {
+	enqueuePendingSend := func(streamID, cid string, head []byte) uint64 {
 		if cid == "" {
-			return
+			return 0
 		}
 		headCopy := append([]byte(nil), head...)
+		extraScope := extractJSONStringField(headCopy, "draftScopeKey")
+		sentText := extractSentTextFromJSONPayload(headCopy)
+		preserve := isPreservedToolCommandText(sentText)
+		// Trust only a complete start envelope. A stream ID, the current
+		// server revision or a matching message alone never proves ownership.
+		var env struct {
+			Headers map[string]json.RawMessage `json:"headers"`
+			Payload json.RawMessage            `json:"payload"`
+		}
+		envOK := json.Unmarshal(headCopy, &env) == nil
+		if envOK {
+			if extractWSHeaderValue(env.Headers, HeaderMgyDraftPreserveDraft) == "1" ||
+				extractWSHeaderValue(env.Headers, "X-Mgy-Preserve-Draft") == "1" {
+				preserve = true
+			}
+			extraScope = firstNonEmpty(extractWSHeaderValue(env.Headers, HeaderMgyDraftScope), extraScope)
+		}
+		var preSnap PreSendDraftSnapshot
+		if preserve {
+			p.ProtectDraftForPreservedToolOp(cid, extraScope, time.Now().UnixMilli())
+		} else if envOK && len(env.Payload) > 0 {
+			baseRevRaw := extractWSHeaderValue(env.Headers, HeaderMgyDraftBaseRev)
+			rev, err := strconv.ParseUint(baseRevRaw, 10, 64)
+			excl := extractWSHeaderValue(env.Headers, HeaderMgyDraftExclusiveScope) == "1"
+			originWriter := extractWSHeaderValue(env.Headers, HeaderMgyDraftOriginWriter)
+			preSnap = p.CapturePreSendDraftSnapshotForNode(p.sendTargetNodeScope(r), cid, extraScope,
+				excl, rev, baseRevRaw != "" && err == nil, originWriter)
+			if hasWSHeaderCI(env.Headers, HeaderMgyDraftSentAttachments) {
+				rawSentAtts := extractWSHeaderValue(env.Headers, HeaderMgyDraftSentAttachments)
+				var ids []string
+				for _, part := range strings.Split(rawSentAtts, ",") {
+					if id := strings.ToLower(strings.TrimSpace(part)); id != "" {
+						ids = append(ids, id)
+					}
+				}
+				preSnap.SentAttachmentIDs = ids
+				preSnap.HasSentAttachmentIDs = true
+			}
+			headCopy = env.Payload
+		}
 		pendingSendMu.Lock()
+		pendingSendSeq++
+		seq := pendingSendSeq
 		if len(pendingSends) >= 32 {
 			pendingSends = pendingSends[1:]
 		}
-		pendingSends = append(pendingSends, wsPendingSend{streamID: streamID, cascadeID: cid, payloadHead: headCopy})
+		pendingSends = append(pendingSends, wsPendingSend{
+			seq:           seq,
+			streamID:      streamID,
+			cascadeID:     cid,
+			payloadHead:   headCopy,
+			preSnap:       preSnap,
+			preserveDraft: preserve,
+		})
+		pendingSendMu.Unlock()
+		return seq
+	}
+	discardPendingSend := func(seq uint64) {
+		if seq == 0 {
+			return
+		}
+		pendingSendMu.Lock()
+		for i, ps := range pendingSends {
+			if ps.seq == seq {
+				pendingSends = append(pendingSends[:i], pendingSends[i+1:]...)
+				break
+			}
+		}
 		pendingSendMu.Unlock()
 	}
-	confirmOrAbortPendingSend := func(respHead []byte) {
-		respStreamID := extractJSONStringField(respHead, "streamId")
-		respType := extractJSONStringField(respHead, "type")
-		isErr := isUpstreamWSErrorFrame(respHead)
+	confirmOrAbortPendingSend := func(msgType int, respHead []byte) {
+		info := inspectUpstreamWSFrame(msgType, respHead)
 
 		pendingSendMu.Lock()
 		if len(pendingSends) == 0 {
@@ -494,26 +562,27 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		idx := -1
-		if respStreamID != "" {
-			// JSON /connect-websocket multiplexed frame: strictly match by streamId so
-			// unrelated streaming RPC responses never pop a pending SendUserCascadeMessage.
+		if info.streamID != "" {
+			// JSON /connect-websocket multiplexed frame: strictly match by streamId and
+			// ONLY complete on an explicit terminal frame (end/done/flags==2) or error frame
+			// (never on headers, data, heartbeat, or clean close before end).
 			for i, ps := range pendingSends {
-				if ps.streamID == respStreamID {
+				if ps.streamID == info.streamID {
 					idx = i
 					break
 				}
 			}
-			if idx < 0 {
-				pendingSendMu.Unlock()
-				return
-			}
-			// Wait for the final "end" frame (which carries statusCode/error) unless an error already arrived.
-			if respType == "data" && !isErr {
+			if idx < 0 || !info.isTerminal {
 				pendingSendMu.Unlock()
 				return
 			}
 		} else {
-			// Legacy / binary non-multiplexed frame fallback: only match entries without a streamID.
+			if info.isControlFrame || (info.frameType == "data" && !info.isErr) {
+				pendingSendMu.Unlock()
+				return
+			}
+			// Legacy / binary non-multiplexed frame fallback:
+			// 1) Prefer an explicit cascadeId match in respHead.
 			if len(respHead) > 0 {
 				for i, ps := range pendingSends {
 					if ps.streamID == "" && ps.cascadeID != "" && bytes.Contains(respHead, []byte(ps.cascadeID)) {
@@ -522,12 +591,29 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if idx < 0 {
-				for i, ps := range pendingSends {
-					if ps.streamID == "" {
-						idx = i
-						break
+			// 2) If respHead did not echo cascadeId, NEVER match heartbeats or generic {"ok":true} frames;
+			//    only match a sole streamId-less pending send on a binary ConnectRPC response or explicit
+			//    RPC terminal/result/error frame that carries no conflicting cascadeId.
+			if idx < 0 && len(respHead) > 0 {
+				respCascadeID := extractCascadeIDFromBinaryBody(respHead)
+				if respCascadeID == "" {
+					respCascadeID = extractJSONStringField(respHead, "cascadeId")
+				}
+				if respCascadeID == "" {
+					respCascadeID = extractJSONStringField(respHead, "cascade_id")
+				}
+				soleLegacyIdx := -1
+				legacyCount := 0
+				if respCascadeID == "" {
+					for i, ps := range pendingSends {
+						if ps.streamID == "" {
+							legacyCount++
+							soleLegacyIdx = i
+						}
 					}
+				}
+				if legacyCount == 1 && (msgType == websocket.BinaryMessage || info.isTerminal || info.hasExplicitResult || info.isErr) {
+					idx = soleLegacyIdx
 				}
 			}
 			if idx < 0 {
@@ -539,20 +625,15 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		pendingSends = append(pendingSends[:idx], pendingSends[idx+1:]...)
 		pendingSendMu.Unlock()
 
-		if isErr {
+		if info.isErr {
 			slog.Warn("[WS] SendUserCascadeMessage received upstream error frame; preserving draft", "cascadeId", shortCascadeID(ps.cascadeID))
 			return
 		}
-		p.MarkDraftSentFromPayload(ps.cascadeID, ps.payloadHead)
-	}
-	flushCleanPendingSends := func() {
-		pendingSendMu.Lock()
-		batch := pendingSends
-		pendingSends = nil
-		pendingSendMu.Unlock()
-		for _, ps := range batch {
-			p.MarkDraftSentFromPayload(ps.cascadeID, ps.payloadHead)
+		if ps.preserveDraft {
+			p.ProtectDraftForPreservedToolOp(ps.cascadeID, "", time.Now().UnixMilli())
+			return
 		}
+		p.MarkDraftSentFromWS(ps.preSnap, ps.payloadHead)
 	}
 
 	// Pump: Client -> Upstream (streaming — avoids loading full messages into memory)
@@ -560,6 +641,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer wg.Done()
 		defer closeBoth()
 		const initialMethodScanBytes = 4096
+		const maxHeaderStripPrefixBytes = 65536
 		for {
 			msgType, r, err := clientConn.NextReader()
 			if err != nil {
@@ -574,6 +656,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			buf := GetLargeBuffer()
 			rawBuf := buf.Bytes()[:cap(buf.Bytes())]
 			var scanBuf []byte
+			var outPrefixBuf []byte
+			prefixFlushed := msgType != websocket.TextMessage
+			var jsonScrubber *wsInlineMediaStreamScrubber
 			isSendMsg := false
 			var sentCascadeID string
 			var copyErr error
@@ -590,6 +675,14 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 						scanBuf = append(scanBuf, chunk[:take]...)
 						if bytes.Contains(scanBuf, []byte("SendUserCascadeMessage")) {
 							isSendMsg = true
+							trimmed := bytes.TrimLeft(scanBuf, " \t\r\n")
+							if len(trimmed) > 0 && trimmed[0] == '{' {
+								jsonScrubber = newWSInlineMediaStreamScrubber(maxBinaryCascadeIDScanBytes)
+								jsonScrubber.Write(scanBuf)
+								if n > take {
+									jsonScrubber.Write(chunk[take:])
+								}
+							}
 							// Capture any remaining bytes from this chunk up to 64 KB.
 							if n > take && len(scanBuf) < maxBinaryCascadeIDScanBytes {
 								extraRoom := maxBinaryCascadeIDScanBytes - len(scanBuf)
@@ -600,21 +693,61 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 								scanBuf = append(scanBuf, extra...)
 							}
 						}
-					} else if isSendMsg && len(scanBuf) < maxBinaryCascadeIDScanBytes {
-						room := maxBinaryCascadeIDScanBytes - len(scanBuf)
-						take := n
-						if take > room {
-							take = room
+					} else if isSendMsg {
+						if jsonScrubber != nil {
+							jsonScrubber.Write(chunk)
 						}
-						scanBuf = append(scanBuf, chunk[:take]...)
+						if len(scanBuf) < maxBinaryCascadeIDScanBytes {
+							room := maxBinaryCascadeIDScanBytes - len(scanBuf)
+							take := n
+							if take > room {
+								take = room
+							}
+							scanBuf = append(scanBuf, chunk[:take]...)
+						}
 					}
 					if isSendMsg && sentCascadeID == "" {
 						sentCascadeID = extractCascadeIDFromBinaryBody(scanBuf)
+						if sentCascadeID == "" && jsonScrubber != nil {
+							sentCascadeID = extractCascadeIDFromBinaryBody(jsonScrubber.Bytes())
+						}
 					}
-					_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-					if _, wErr := w.Write(chunk); wErr != nil {
-						copyErr = wErr
-						break
+					if !prefixFlushed {
+						room := maxHeaderStripPrefixBytes - len(outPrefixBuf)
+						if len(chunk) <= room {
+							outPrefixBuf = append(outPrefixBuf, chunk...)
+							if len(outPrefixBuf) == maxHeaderStripPrefixBytes {
+								cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+								_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+								if _, wErr := w.Write(cleaned); wErr != nil {
+									copyErr = wErr
+									break
+								}
+								prefixFlushed = true
+								outPrefixBuf = nil
+							}
+						} else {
+							outPrefixBuf = append(outPrefixBuf, chunk[:room]...)
+							cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+							if _, wErr := w.Write(cleaned); wErr != nil {
+								copyErr = wErr
+								break
+							}
+							prefixFlushed = true
+							outPrefixBuf = nil
+							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+							if _, wErr := w.Write(chunk[room:]); wErr != nil {
+								copyErr = wErr
+								break
+							}
+						}
+					} else {
+						_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+						if _, wErr := w.Write(chunk); wErr != nil {
+							copyErr = wErr
+							break
+						}
 					}
 				}
 				if readErr != nil {
@@ -625,18 +758,35 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			PutLargeBuffer(buf)
+			if copyErr == nil && !prefixFlushed && len(outPrefixBuf) > 0 {
+				cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+				_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+				if _, wErr := w.Write(cleaned); wErr != nil {
+					copyErr = wErr
+				}
+				prefixFlushed = true
+				outPrefixBuf = nil
+			}
+			var queuedSeq uint64
+			if copyErr == nil && isSendMsg {
+				effectiveScan := scanBuf
+				if jsonScrubber != nil && !jsonScrubber.truncated && len(jsonScrubber.Bytes()) > 0 {
+					effectiveScan = jsonScrubber.Bytes()
+				}
+				if sentCascadeID == "" {
+					sentCascadeID = extractCascadeIDFromBinaryBody(effectiveScan)
+				}
+				sentStreamID := extractJSONStringField(effectiveScan, "streamId")
+				if sentCascadeID != "" {
+					// Enqueue BEFORE w.Close() flushes the final WebSocket frame upstream so a fast
+					// loopback response frame can never arrive before pendingSends records the streamId.
+					queuedSeq = enqueuePendingSend(sentStreamID, sentCascadeID, effectiveScan)
+				}
+			}
 			_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 			if closeErr := w.Close(); closeErr != nil || copyErr != nil {
+				discardPendingSend(queuedSeq)
 				break
-			}
-			if isSendMsg {
-				if sentCascadeID == "" {
-					sentCascadeID = extractCascadeIDFromBinaryBody(scanBuf)
-				}
-				sentStreamID := extractJSONStringField(scanBuf, "streamId")
-				if sentCascadeID != "" {
-					enqueuePendingSend(sentStreamID, sentCascadeID, scanBuf)
-				}
 			}
 		}
 	}()
@@ -646,14 +796,12 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer wg.Done()
 		defer closeBoth()
 
-		const maxNormalizeSize = 128 * 1024 // 128KB: only file tree/stat responses ever need FILE_TYPE_ enum normalization
+		const maxNormalizeSize = 128 * 128 * 8 // 128KB: only file tree/stat responses ever need FILE_TYPE_ enum normalization
 
 		for {
 			msgType, r, err := upstreamConn.NextReader()
 			if err != nil {
-				if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-					flushCleanPendingSends()
-				}
+				// Connection closed (normal or abnormal): NEVER mark unconfirmed pendingSends as sent!
 				break
 			}
 			upstreamConn.SetReadDeadline(time.Now().Add(wsTimeout))
@@ -685,9 +833,8 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 
-			confirmOrAbortPendingSend(peekBuf.Bytes())
-
 			if peekBuf.Len() <= maxNormalizeSize {
+				confirmOrAbortPendingSend(msgType, peekBuf.Bytes())
 				// Entire message fit within 128KB — check for FILE_TYPE_ enum strings
 				raw := peekBuf.Bytes()
 				_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
@@ -708,8 +855,8 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Message is larger than 128KB (e.g. multi-MB conversation trajectory, large files)
-			// It NEVER requires FILE_TYPE_ replacement. Stream it directly to avoid multi-MB memory allocations!
+			// Message is larger than 128KB: capture up to maxWSJSONInspectBytes when pendingSends exist
+			// so oversized JSON terminal frames (>128KB) with trailing error fields are parsed completely.
 			streamStart := time.Now()
 			_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 			w, err := clientConn.NextWriter(msgType)
@@ -718,6 +865,14 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			dw := &deadlineRefreshingWriter{conn: clientConn, w: w, timeout: wsWriteChunkTimeout}
+
+			pendingSendMu.Lock()
+			needFullInspect := len(pendingSends) > 0
+			pendingSendMu.Unlock()
+			var inspectCap bytes.Buffer
+			if needFullInspect {
+				_, _ = inspectCap.Write(peekBuf.Bytes())
+			}
 
 			// 1. Write the already-read prefix
 			prefixLen := peekBuf.Len()
@@ -729,13 +884,20 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			PutLargeBuffer(peekBuf)
 
 			// 2. Stream the rest directly from upstream reader to client writer with per-chunk deadline refresh
+			var copyTarget io.Writer = dw
+			if needFullInspect {
+				copyTarget = io.MultiWriter(dw, &cappedBufferWriter{buf: &inspectCap, max: maxWSJSONInspectBytes + 1})
+			}
 			streamBuf := GetLargeBuffer()
-			streamedBytes, copyErr := io.CopyBuffer(dw, r, streamBuf.Bytes()[:cap(streamBuf.Bytes())])
+			streamedBytes, copyErr := io.CopyBuffer(copyTarget, r, streamBuf.Bytes()[:cap(streamBuf.Bytes())])
 			PutLargeBuffer(streamBuf)
 
 			totalBytes := int64(prefixLen) + streamedBytes
 			_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 			closeErr := w.Close()
+			if needFullInspect && closeErr == nil && copyErr == nil {
+				confirmOrAbortPendingSend(msgType, inspectCap.Bytes())
+			}
 			slog.Info(fmt.Sprintf("[WS] Streamed large message: %d bytes (%.2f MB) in %v", totalBytes, float64(totalBytes)/(1024*1024), time.Since(streamStart)))
 			if closeErr != nil || copyErr != nil {
 				break
@@ -744,6 +906,216 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	wg.Wait()
+}
+
+func hasWSHeaderCI(headers map[string]json.RawMessage, name string) bool {
+	if len(headers) == 0 || name == "" {
+		return false
+	}
+	for k := range headers {
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractWSHeaderValue(headers map[string]json.RawMessage, name string) string {
+	if len(headers) == 0 || name == "" {
+		return ""
+	}
+	for k, raw := range headers {
+		if !strings.EqualFold(strings.TrimSpace(k), name) || len(raw) == 0 {
+			continue
+		}
+		var scalar string
+		if json.Unmarshal(raw, &scalar) == nil {
+			return strings.TrimSpace(scalar)
+		}
+		var arr []string
+		if json.Unmarshal(raw, &arr) == nil {
+			for _, item := range arr {
+				if trimmed := strings.TrimSpace(item); trimmed != "" {
+					return trimmed
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func containsFoldASCII(haystack []byte, lowerNeedle string) bool {
+	nLen := len(lowerNeedle)
+	if nLen == 0 || len(haystack) < nLen {
+		return false
+	}
+	limit := len(haystack) - nLen
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := 0; j < nLen; j++ {
+			c := haystack[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+// stripPrivateMgyWSHeaders removes gateway-private X-Mgy-Draft-* and X-Mgy-Preserve-Draft
+// entries from the top-level "headers" JSON object of an outgoing /connect-websocket frame
+// prefix without requiring the trailing payload (e.g. >200KB media[].inlineData) to be buffered.
+func stripPrivateMgyWSHeaders(prefix []byte) []byte {
+	if !containsFoldASCII(prefix, "x-mgy-") {
+		return prefix
+	}
+	idx := 0
+	for idx < len(prefix) && (prefix[idx] == ' ' || prefix[idx] == '\t' || prefix[idx] == '\r' || prefix[idx] == '\n') {
+		idx++
+	}
+	if idx >= len(prefix) || prefix[idx] != '{' {
+		return prefix
+	}
+
+	depth := 1
+	inStr := false
+	esc := false
+	expectKey := true
+	strStart := -1
+
+	for i := idx + 1; i < len(prefix); i++ {
+		c := prefix[i]
+		if inStr {
+			if esc {
+				esc = false
+				continue
+			}
+			if c == '\\' {
+				esc = true
+				continue
+			}
+			if c == '"' {
+				inStr = false
+				if depth == 1 && expectKey {
+					rawKey := prefix[strStart : i+1]
+					isHeadersKey := bytes.Equal(rawKey, []byte(`"headers"`))
+					if !isHeadersKey && bytes.ContainsRune(rawKey, '\\') {
+						var decodedKey string
+						isHeadersKey = json.Unmarshal(rawKey, &decodedKey) == nil && decodedKey == "headers"
+					}
+					if isHeadersKey {
+						j := i + 1
+						for j < len(prefix) && (prefix[j] == ' ' || prefix[j] == '\t' || prefix[j] == '\r' || prefix[j] == '\n') {
+							j++
+						}
+						if j >= len(prefix) || prefix[j] != ':' {
+							return prefix
+						}
+						j++
+						for j < len(prefix) && (prefix[j] == ' ' || prefix[j] == '\t' || prefix[j] == '\r' || prefix[j] == '\n') {
+							j++
+						}
+						if j >= len(prefix) || prefix[j] != '{' {
+							return prefix
+						}
+						hdrStart := j
+						subDepth := 0
+						subStr := false
+						subEsc := false
+						hdrEnd := -1
+						for k := hdrStart; k < len(prefix); k++ {
+							sc := prefix[k]
+							if subStr {
+								if subEsc {
+									subEsc = false
+									continue
+								}
+								if sc == '\\' {
+									subEsc = true
+									continue
+								}
+								if sc == '"' {
+									subStr = false
+								}
+								continue
+							}
+							if sc == '"' {
+								subStr = true
+								continue
+							}
+							if sc == '{' {
+								subDepth++
+							} else if sc == '}' {
+								subDepth--
+								if subDepth == 0 {
+									hdrEnd = k + 1
+									break
+								}
+							}
+						}
+						if hdrEnd <= hdrStart {
+							return prefix
+						}
+						var hdrMap map[string]json.RawMessage
+						if json.Unmarshal(prefix[hdrStart:hdrEnd], &hdrMap) != nil {
+							return prefix
+						}
+						removed := false
+						for hk := range hdrMap {
+							low := strings.ToLower(strings.TrimSpace(hk))
+							if strings.HasPrefix(low, "x-mgy-draft-") || low == "x-mgy-preserve-draft" {
+								delete(hdrMap, hk)
+								removed = true
+							}
+						}
+						if !removed {
+							return prefix
+						}
+						rebuilt, err := json.Marshal(hdrMap)
+						if err != nil {
+							return prefix
+						}
+						out := make([]byte, 0, len(prefix)-(hdrEnd-hdrStart)+len(rebuilt))
+						out = append(out, prefix[:hdrStart]...)
+						out = append(out, rebuilt...)
+						out = append(out, prefix[hdrEnd:]...)
+						return out
+					}
+				}
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+			esc = false
+			strStart = i
+		case ':':
+			if depth == 1 {
+				expectKey = false
+			}
+		case ',':
+			if depth == 1 {
+				expectKey = true
+			}
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth <= 0 {
+				return prefix
+			}
+		}
+	}
+	return prefix
 }
 
 type deadlineRefreshingWriter struct {
@@ -780,11 +1152,212 @@ var upstreamWSErrorTokens = [][]byte{
 	[]byte(`"statusCode":5`),
 }
 
+type wsUpstreamFrameInfo struct {
+	streamID          string
+	frameType         string
+	isTerminal        bool
+	isErr             bool
+	isControlFrame    bool
+	hasExplicitResult bool
+}
+
+func wsJSONNumberValue(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case json.Number:
+		if parsed, err := n.Int64(); err == nil {
+			return parsed, true
+		}
+	case string:
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			if parsed, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return 0, false
+}
+
+const maxWSJSONInspectBytes = 4 * 1024 * 1024
+
+type cappedBufferWriter struct {
+	buf *bytes.Buffer
+	max int
+}
+
+func (c *cappedBufferWriter) Write(p []byte) (int, error) {
+	if c.buf.Len() < c.max {
+		room := c.max - c.buf.Len()
+		take := len(p)
+		if take > room {
+			take = room
+		}
+		_, _ = c.buf.Write(p[:take])
+	}
+	return len(p), nil
+}
+
+func wsJSONMapHasError(m map[string]any) bool {
+	if len(m) == 0 {
+		return false
+	}
+	if m["ok"] == false || m["accepted"] == false || m["success"] == false {
+		return true
+	}
+	if errVal, exists := m["error"]; exists && errVal != nil {
+		switch ev := errVal.(type) {
+		case bool:
+			if ev {
+				return true
+			}
+		case string:
+			if strings.TrimSpace(ev) != "" {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	for _, statusKey := range []string{"statusCode", "status", "httpStatus"} {
+		if raw, ok := m[statusKey]; ok && raw != nil {
+			if codeNum, numOK := wsJSONNumberValue(raw); numOK && codeNum >= 300 {
+				return true
+			}
+			if s, strOK := raw.(string); strOK {
+				low := strings.ToLower(strings.TrimSpace(s))
+				if low != "" && low != "ok" && low != "success" && low != "200" {
+					return true
+				}
+			}
+		}
+	}
+	if rawCode, ok := m["code"]; ok && rawCode != nil {
+		switch cv := rawCode.(type) {
+		case float64:
+			if int64(cv) != 0 {
+				return true
+			}
+		case json.Number:
+			if n, err := cv.Int64(); err == nil && n != 0 {
+				return true
+			}
+		case string:
+			low := strings.ToLower(strings.TrimSpace(cv))
+			if low != "" && low != "0" && low != "ok" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func inspectUpstreamWSFrame(msgType int, head []byte) wsUpstreamFrameInfo {
+	var out wsUpstreamFrameInfo
+	if len(head) == 0 {
+		return out
+	}
+	trimmed := bytes.TrimSpace(head)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		if len(trimmed) <= maxWSJSONInspectBytes {
+			var obj map[string]any
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
+			dec.UseNumber()
+			if err := dec.Decode(&obj); err == nil && obj != nil && dec.Decode(new(any)) == io.EOF {
+				if sid, ok := obj["streamId"].(string); ok {
+					out.streamID = strings.TrimSpace(sid)
+				}
+				if ft, ok := obj["type"].(string); ok {
+					out.frameType = strings.ToLower(strings.TrimSpace(ft))
+				}
+				switch out.frameType {
+				case "heartbeat", "ping", "pong", "keepalive", "headers", "ack":
+					out.isControlFrame = true
+				}
+				out.isErr = out.frameType == "error" || wsJSONMapHasError(obj)
+				if endSub, ok := obj["end"].(map[string]any); ok {
+					if wsJSONMapHasError(endSub) {
+						out.isErr = true
+					}
+				}
+				if resSub, ok := obj["result"].(map[string]any); ok {
+					out.hasExplicitResult = true
+					if wsJSONMapHasError(resSub) {
+						out.isErr = true
+					}
+				} else if _, hasRes := obj["result"]; hasRes {
+					out.hasExplicitResult = true
+				}
+				endBool, _ := obj["end"].(bool)
+				_, endIsObj := obj["end"].(map[string]any)
+				doneBool, _ := obj["done"].(bool)
+				flagsNum, hasFlags := wsJSONNumberValue(obj["flags"])
+				out.isTerminal = out.isErr ||
+					out.frameType == "end" ||
+					endBool ||
+					endIsObj ||
+					doneBool ||
+					(hasFlags && flagsNum == 2)
+				if out.frameType == "headers" && !out.isErr {
+					out.isTerminal = false
+				}
+				return out
+			}
+		}
+		// Incomplete, truncated, or >maxWSJSONInspectBytes JSON frame: NEVER allow an unparsed
+		// JSON terminal frame to falsely confirm a sent draft!
+		out.streamID = strings.TrimSpace(extractJSONStringField(head, "streamId"))
+		out.frameType = strings.ToLower(strings.TrimSpace(extractJSONStringField(head, "type")))
+		switch out.frameType {
+		case "heartbeat", "ping", "pong", "keepalive", "headers", "ack":
+			out.isControlFrame = true
+		}
+		out.isErr = true
+		out.isTerminal = out.frameType == "end" || isUpstreamWSErrorFrame(head)
+		return out
+	}
+
+	// Fallback for binary frames
+	out.streamID = strings.TrimSpace(extractJSONStringField(head, "streamId"))
+	out.frameType = strings.ToLower(strings.TrimSpace(extractJSONStringField(head, "type")))
+	switch out.frameType {
+	case "heartbeat", "ping", "pong", "keepalive", "headers", "ack":
+		out.isControlFrame = true
+	}
+	out.isErr = isUpstreamWSErrorFrame(head)
+	out.isTerminal = out.isErr || out.frameType == "end"
+	if msgType == websocket.BinaryMessage && out.streamID == "" {
+		out.hasExplicitResult = true
+	}
+	return out
+}
+
 // isUpstreamWSErrorFrame inspects the leading bytes of a connect-websocket upstream response
 // frame to detect ConnectRPC / HTTP error envelopes before confirming a sent-draft tombstone.
 func isUpstreamWSErrorFrame(head []byte) bool {
 	if len(head) == 0 {
 		return false
+	}
+	trimmed := bytes.TrimSpace(head)
+	if len(trimmed) > 0 && trimmed[0] == '{' && len(trimmed) <= 65536 {
+		var obj map[string]any
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.UseNumber()
+		if err := dec.Decode(&obj); err == nil && obj != nil && dec.Decode(new(any)) == io.EOF {
+			if ft, _ := obj["type"].(string); strings.EqualFold(strings.TrimSpace(ft), "error") {
+				return true
+			}
+			if wsJSONMapHasError(obj) {
+				return true
+			}
+			if endSub, ok := obj["end"].(map[string]any); ok && wsJSONMapHasError(endSub) {
+				return true
+			}
+			if resSub, ok := obj["result"].(map[string]any); ok && wsJSONMapHasError(resSub) {
+				return true
+			}
+			return false
+		}
 	}
 	scan := head
 	if len(scan) > 4096 {
@@ -793,6 +1366,26 @@ func isUpstreamWSErrorFrame(head []byte) bool {
 	for _, tok := range upstreamWSErrorTokens {
 		if bytes.Contains(scan, tok) {
 			return true
+		}
+	}
+	for _, key := range []string{`"statusCode"`, `"status"`} {
+		if idx := bytes.Index(scan, []byte(key)); idx >= 0 {
+			rest := bytes.TrimLeft(scan[idx+len(key):], " \t\r\n")
+			if len(rest) > 0 && rest[0] == ':' {
+				rest = bytes.TrimLeft(rest[1:], " \t\r\n")
+				if len(rest) >= 3 && rest[0] >= '3' && rest[0] <= '9' && rest[1] >= '0' && rest[1] <= '9' && rest[2] >= '0' && rest[2] <= '9' {
+					return true
+				}
+			}
+		}
+	}
+	if idx := bytes.Index(scan, []byte(`"code"`)); idx >= 0 {
+		rest := bytes.TrimLeft(scan[idx+len(`"code"`):], " \t\r\n")
+		if len(rest) > 0 && rest[0] == ':' {
+			rest = bytes.TrimLeft(rest[1:], " \t\r\n")
+			if len(rest) > 0 && rest[0] >= '1' && rest[0] <= '9' {
+				return true
+			}
 		}
 	}
 	return false
@@ -902,7 +1495,7 @@ func (p *Proxy) handleVoiceHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	voiceUpstreamCloseGrace    = 150 * time.Millisecond
+	voiceUpstreamCloseGrace     = 150 * time.Millisecond
 	voicePostCloseRefreshDelays = []time.Duration{600 * time.Millisecond, 1800 * time.Millisecond}
 )
 

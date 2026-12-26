@@ -1657,14 +1657,49 @@ func (p *Proxy) startCascadeForProject(ctx context.Context, projectID, folderURI
 	return ""
 }
 
+func ensureProjectsDirReady(dir string) error {
+	clean := filepath.Clean(dir)
+	if err := os.MkdirAll(clean, 0o755); err == nil {
+		return nil
+	} else {
+		// Handle symlinked dotfile directories (e.g. ~/.gemini/config -> dotfiles target not yet created)
+		for cur := clean; cur != "/" && cur != "." && cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
+			lfi, lErr := os.Lstat(cur)
+			if lErr == nil && (lfi.Mode()&os.ModeSymlink) != 0 {
+				target, rErr := os.Readlink(cur)
+				if rErr == nil && strings.TrimSpace(target) != "" {
+					if !filepath.IsAbs(target) {
+						target = filepath.Join(filepath.Dir(cur), target)
+					}
+					if mkErr := os.MkdirAll(target, 0o755); mkErr == nil {
+						return os.MkdirAll(clean, 0o755)
+					}
+				}
+			}
+		}
+		return err
+	}
+}
+
 func writeFallbackGeminiProjectFile(projectID, name string, resourceObj map[string]interface{}) error {
 	dirs := getGeminiConfigProjectsDirs()
 	if len(dirs) == 0 {
 		return fmt.Errorf("cannot resolve projects config directory")
 	}
-	projDir := filepath.Clean(dirs[0])
-	if err := os.MkdirAll(projDir, 0o755); err != nil {
-		return err
+	var projDir string
+	var lastErr error
+	for _, cand := range dirs {
+		c := filepath.Clean(cand)
+		if err := ensureProjectsDirReady(c); err == nil {
+			projDir = c
+			lastErr = nil
+			break
+		} else {
+			lastErr = err
+		}
+	}
+	if projDir == "" {
+		return lastErr
 	}
 	doc := map[string]interface{}{
 		"id":   projectID,

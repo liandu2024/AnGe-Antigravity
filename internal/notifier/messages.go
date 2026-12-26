@@ -470,3 +470,32 @@ func msgRedactedLiveActivityHighRiskFor(lang string) string {
 		"Yüksek riskli onay bekleniyor",
 	)
 }
+
+// RedactedForwardedText builds fresh copy from the event type alone. A child
+// node can have a different privacy setting and supply per-language overrides.
+func RedactedForwardedText(category, lang string) (string, string) {
+	switch category {
+	case "action", "antigravity_action":
+		return msgTitleApprovalFor(lang), msgRedactedActionBodyFor(lang, "", false)
+	case "antigravity_action_high":
+		return msgTitleHighRiskApprovalFor(lang), msgRedactedActionBodyFor(lang, "", true)
+	case "antigravity_proceed":
+		return msgTitleProceedFor(lang), msgRedactedProceedBodyFor(lang, 0)
+	case "done", "antigravity_complete":
+		return msgTitleCompletedFor(lang), msgRedactedCompletedBodyFor(lang, 0)
+	case "error", "antigravity_error":
+		return msgTitleFailedFor(lang), msgRedactedFailedBodyFor(lang)
+	case "quota_alert":
+		return msgRedactedQuotaCopyFor(lang, "info")
+	case "cockpit_alert":
+		return msgTitleCockpitOfflineFor(lang), msgRedactedCockpitBodyFor(lang)
+	}
+	title := msgRedactedSessionTitleFor(lang)
+	switch category {
+	case "task_stall_alert", "antigravity_stall":
+		title = msgTitleStallAlertFor(lang)
+	case "cache_miss_alert":
+		title = msgTitleCacheMissAlertFor(lang)
+	}
+	return title, i18n.T5For(i18n.ResolveLang(lang), "请打开客户端查看详情。", "請開啟用戶端檢視詳情。", "Open the app for details.", "アプリで詳細を確認してください。", "Ayrıntılar için uygulamayı açın.")
+}

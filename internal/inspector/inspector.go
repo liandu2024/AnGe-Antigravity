@@ -1,12 +1,12 @@
 package inspector
 
 import (
-	"log/slog"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -98,10 +98,19 @@ type BackoffResetter interface {
 	ResetBackoff()
 }
 
+// EpochUpdateRegistrar is optionally implemented by UpstreamDiscoverer so subscribers can
+// bind each update notification to the Inspector generation epoch captured at publication time
+// and re-verify under their own state lock that the epoch is still active before writing.
+type EpochUpdateRegistrar interface {
+	OnEpochUpdate(fn func(epoch uint64, info InstanceInfo))
+	IsPublishEpochActive(epoch uint64) bool
+}
+
 var (
 	_ UpstreamDiscoverer          = (*Inspector)(nil)
 	_ ForceScanner                = (*Inspector)(nil)
 	_ BackoffResetter             = (*Inspector)(nil)
+	_ EpochUpdateRegistrar        = (*Inspector)(nil)
 	_ FailureReasonReporter       = (*Inspector)(nil)
 	_ ExternalCLIConflictReporter = (*Inspector)(nil)
 )
@@ -173,8 +182,12 @@ type Inspector struct {
 	pollInterval time.Duration
 	httpClient   *http.Client
 	stopCh       chan struct{}
-	stopOnce     sync.Once
-	listeners    []func(InstanceInfo)
+	runCtx       context.Context
+	runCancel    context.CancelFunc
+	epoch        uint64
+	running      bool
+	stopped      bool
+	listeners    []func(uint64, InstanceInfo)
 
 	// PERF-3: exponential backoff for the expensive ps+lsof full-scan path.
 	failedScanMu      sync.Mutex
@@ -359,9 +372,41 @@ func (i *Inspector) RefreshExternalCLIMissingCSRFPIDs(excludePID int) []int {
 
 // OnUpdate registers a listener callback called when instance info changes.
 func (i *Inspector) OnUpdate(fn func(InstanceInfo)) {
+	if fn == nil {
+		return
+	}
+	i.OnEpochUpdate(func(_ uint64, info InstanceInfo) {
+		fn(info)
+	})
+}
+
+// OnEpochUpdate registers a listener callback receiving the Inspector generation epoch captured at publication.
+func (i *Inspector) OnEpochUpdate(fn func(epoch uint64, info InstanceInfo)) {
+	if fn == nil {
+		return
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.listeners = append(i.listeners, fn)
+}
+
+// IsEpochActive reports whether the Inspector is actively started in the given generation epoch.
+func (i *Inspector) IsEpochActive(epoch uint64) bool {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.running && !i.stopped && i.epoch == epoch
+}
+
+// IsPublishEpochActive reports whether an update published under epoch is still valid to apply.
+// Once Start() has run (epoch > 0), it requires running && !stopped && i.epoch == epoch;
+// for standalone unstarted unit-test scans (epoch == 0), it permits publication only while !stopped && i.epoch == 0.
+func (i *Inspector) IsPublishEpochActive(epoch uint64) bool {
+	if epoch > 0 {
+		return i.IsEpochActive(epoch)
+	}
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return !i.stopped && i.epoch == 0
 }
 
 // Current returns the current instance info (copy).
@@ -375,40 +420,152 @@ func (i *Inspector) Current() *InstanceInfo {
 	return &cp
 }
 
-// Start begins periodic background discovery.
+// Start begins periodic background discovery. Safe to call repeatedly across dynamic /admin engine toggles.
 func (i *Inspector) Start() {
-	// Immediate first discovery
-	i.Scan()
 	i.mu.Lock()
+	if i.running {
+		i.mu.Unlock()
+		return
+	}
+	if i.runCancel != nil {
+		i.runCancel()
+	}
+	i.epoch++
+	startEpoch := i.epoch
+	runCtx, runCancel := context.WithCancel(context.Background())
+	stopCh := make(chan struct{})
+	i.runCtx = runCtx
+	i.runCancel = runCancel
+	i.stopCh = stopCh
+	i.running = true
+	i.stopped = false
+	i.mu.Unlock()
+
+	// Immediate first discovery bound to this generation.
+	i.scanForEpoch(false, startEpoch, runCtx)
+	i.mu.Lock()
+	if !i.running || i.epoch != startEpoch {
+		i.mu.Unlock()
+		return
+	}
 	i.initialScanDone = true
 	i.mu.Unlock()
 
-	go func() {
+	go func(stop <-chan struct{}, ep uint64, ctx context.Context) {
 		ticker := time.NewTicker(i.pollInterval)
 		defer ticker.Stop()
 
 		for {
 			select {
-			case <-i.stopCh:
+			case <-stop:
+				return
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				i.Scan()
+				i.scanForEpoch(false, ep, ctx)
 			}
 		}
-	}()
+	}(stopCh, startEpoch, runCtx)
 }
 
-// Stop halts the inspector polling loop. Safe to call multiple times.
+// Stop halts the inspector polling loop, cancels in-flight scans, advances the generation epoch
+// so late results cannot resurrect stale instances, clears cached online state, and synchronously
+// notifies subscribers of the offline transition. Safe to call multiple times.
 func (i *Inspector) Stop() {
-	i.stopOnce.Do(func() {
-		close(i.stopCh)
-	})
+	i.mu.Lock()
+	i.epoch++
+	stopEpoch := i.epoch
+	i.stopped = true
+	stopCh := i.stopCh
+	wasRunning := i.running
+	hadCurrent := i.current != nil
+	runCancel := i.runCancel
+	i.running = false
+	i.stopCh = nil
+	i.runCtx = nil
+	i.runCancel = nil
+	i.current = nil
+	i.currentMeta = instanceMeta{}
+	i.lastFailureReason = ReasonNone
+	i.lastLoggedReason = ReasonNone
+	var listeners []func(uint64, InstanceInfo)
+	if wasRunning || hadCurrent {
+		listeners = append([]func(uint64, InstanceInfo){}, i.listeners...)
+	}
+	i.mu.Unlock()
+
+	if runCancel != nil {
+		runCancel()
+	}
+	if wasRunning && stopCh != nil {
+		close(stopCh)
+	}
+	for _, fn := range listeners {
+		fn(stopEpoch, InstanceInfo{})
+	}
+}
+
+// ConfigureHermeticScanForTest stubs out OS process/port/loopback probes for cross-package unit tests
+// so Start() never invokes host `ps`/`lsof` or loopback TCP connections.
+func (i *Inspector) ConfigureHermeticScanForTest(pid, port int, scheme, csrfToken string) {
+	i.mu.Lock()
+	i.findCandidatesFn = func(context.Context) processScanResult {
+		if pid <= 0 {
+			return processScanResult{}
+		}
+		return processScanResult{
+			Candidates: []processCandidate{{PID: pid, CSRFToken: csrfToken, Priority: 4, IsCLI: true}},
+			AppRunning: true,
+		}
+	}
+	i.findPortsFn = func(_ context.Context, targetPID int) ([]int, error) {
+		if targetPID == pid && port > 0 {
+			return []int{port}, nil
+		}
+		return nil, nil
+	}
+	i.verifyPortSchemeFn = func(gotScheme string, gotPort int, gotToken string) bool {
+		return gotPort == port && normalizeUpstreamScheme(gotScheme) == normalizeUpstreamScheme(scheme) && gotToken == csrfToken
+	}
+	i.lookupCmdlinesFn = func(pids []int) map[int]string {
+		out := make(map[int]string, len(pids))
+		for _, p := range pids {
+			if p == pid {
+				out[p] = "agy --csrf_token=" + csrfToken + " remote-control serve"
+			}
+		}
+		return out
+	}
+	i.mu.Unlock()
 }
 
 var (
 	csrfRegex = regexp.MustCompile(`--csrf_token[=\s]+([0-9a-fA-F-]+)`)
 	lsofRegex = regexp.MustCompile(`:(\d+)\s+\(LISTEN\)`)
 )
+
+func (i *Inspector) currentScanContext() (uint64, context.Context, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if i.stopped && !i.running {
+		return 0, nil, false
+	}
+	ctx := i.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return i.epoch, ctx, true
+}
+
+func (i *Inspector) isEpochActiveLocked(scanEpoch uint64) bool {
+	if i.stopped || i.epoch != scanEpoch {
+		return false
+	}
+	if scanEpoch > 0 && !i.running {
+		return false
+	}
+	return true
+}
 
 // Scan performs one inspection pass to detect and verify the language_server instance.
 // Daemon discovery files (~/.gemini/antigravity/daemon/{hub,ls}_*.json) are checked first so
@@ -484,16 +641,16 @@ func managedCandidatePriority(mc *ManagedCandidate) (bool, int) {
 	return true, 4
 }
 
-func (i *Inspector) probeManagedCandidate(mc *ManagedCandidate, prio int) (*InstanceInfo, instanceMeta) {
-	if mc == nil || mc.PID <= 0 || strings.TrimSpace(mc.CSRFToken) == "" {
+func (i *Inspector) probeManagedCandidate(ctx context.Context, mc *ManagedCandidate, prio int) (*InstanceInfo, instanceMeta) {
+	if mc == nil || mc.PID <= 0 || strings.TrimSpace(mc.CSRFToken) == "" || ctx.Err() != nil {
 		return nil, instanceMeta{}
 	}
 	findPorts := i.findListeningPorts
 	if i.findPortsFn != nil {
 		findPorts = i.findPortsFn
 	}
-	ports, err := findPorts(context.Background(), mc.PID)
-	if err != nil || len(ports) == 0 {
+	ports, err := findPorts(ctx, mc.PID)
+	if err != nil || len(ports) == 0 || ctx.Err() != nil {
 		return nil, instanceMeta{}
 	}
 	token := strings.TrimSpace(mc.CSRFToken)
@@ -503,7 +660,10 @@ func (i *Inspector) probeManagedCandidate(mc *ManagedCandidate, prio int) (*Inst
 	}
 	for _, port := range ports {
 		for _, scheme := range i.probeSchemes() {
-			if i.verifyScheme(scheme, port, token) {
+			if ctx.Err() != nil {
+				return nil, instanceMeta{}
+			}
+			if i.verifySchemeCtx(ctx, scheme, port, token) {
 				return &InstanceInfo{
 						PID:          mc.PID,
 						Port:         port,
@@ -539,6 +699,13 @@ func (i *Inspector) verify(port int, csrfToken string) bool {
 }
 
 func (i *Inspector) verifyScheme(scheme string, port int, csrfToken string) bool {
+	return i.verifySchemeCtx(context.Background(), scheme, port, csrfToken)
+}
+
+func (i *Inspector) verifySchemeCtx(ctx context.Context, scheme string, port int, csrfToken string) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
 	scheme = normalizeUpstreamScheme(scheme)
 	if i.verifyPortSchemeFn != nil {
 		return i.verifyPortSchemeFn(scheme, port, csrfToken)
@@ -546,7 +713,7 @@ func (i *Inspector) verifyScheme(scheme string, port int, csrfToken string) bool
 	if i.verifyPortFn != nil {
 		return i.verifyPortFn(port, csrfToken)
 	}
-	return i.verifyPortScheme(scheme, port, csrfToken)
+	return i.verifyPortSchemeCtx(ctx, scheme, port, csrfToken)
 }
 
 func (i *Inspector) lookupCmdlines(pids []int) map[int]string {
@@ -557,10 +724,25 @@ func (i *Inspector) lookupCmdlines(pids []int) map[int]string {
 }
 
 func (i *Inspector) scan(force bool) *InstanceInfo {
+	scanEpoch, scanCtx, ok := i.currentScanContext()
+	if !ok {
+		return nil
+	}
+	return i.scanForEpoch(force, scanEpoch, scanCtx)
+}
+
+func (i *Inspector) scanForEpoch(force bool, scanEpoch uint64, scanCtx context.Context) *InstanceInfo {
+	if scanCtx == nil {
+		scanCtx = context.Background()
+	}
 	i.scanMu.Lock()
 	defer i.scanMu.Unlock()
 
 	i.mu.RLock()
+	if !i.isEpochActiveLocked(scanEpoch) || scanCtx.Err() != nil {
+		i.mu.RUnlock()
+		return nil
+	}
 	var curr *InstanceInfo
 	if i.current != nil {
 		cp := *i.current
@@ -614,7 +796,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 			currValidMeta = true
 		}
 
-		if !currExcluded && i.verifyScheme(curr.UpstreamScheme(), curr.Port, curr.CSRFToken) {
+		if !currExcluded && i.verifySchemeCtx(scanCtx, curr.UpstreamScheme(), curr.Port, curr.CSRFToken) {
 			currHealthy = true
 		}
 	}
@@ -626,6 +808,10 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 			csrfToken:  curr.CSRFToken,
 			fromDaemon: false,
 		}
+	}
+
+	if scanCtx.Err() != nil {
+		return nil
 	}
 
 	// 1. Collect daemon discovery candidates ({hub,ls}_*.json) once for this scan pass.
@@ -643,12 +829,13 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 		shouldTryManagedFirst := !sameAsManaged && !higherOrEqualDaemon && (!currHealthy || managedPrio > currMeta.priority)
 		if shouldTryManagedFirst {
 			probedManaged = true
-			if mInfo, mMeta := i.probeManagedCandidate(managed, managedPrio); mInfo != nil {
+			if mInfo, mMeta := i.probeManagedCandidate(scanCtx, managed, managedPrio); mInfo != nil {
+				if !i.updateWithMetaForEpoch(scanEpoch, mInfo, mMeta) {
+					return nil
+				}
 				i.failedScanMu.Lock()
 				i.failedBackoff = 0
 				i.failedScanMu.Unlock()
-
-				i.updateWithMeta(mInfo, mMeta)
 				return mInfo
 			}
 		}
@@ -657,23 +844,26 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 	// 1b. Authoritative fast path: check daemon discovery files ({hub,ls}_*.json),
 	// respecting process exclusions, priority ordering, and stickiness for a healthy current instance.
 	if dInfo, dMeta := i.findFromDaemonWithCandidates(daemonCands, curr, currMeta, currHealthy); dInfo != nil {
+		if !i.updateWithMetaForEpoch(scanEpoch, dInfo, dMeta) {
+			return nil
+		}
 		i.failedScanMu.Lock()
 		i.failedBackoff = 0
 		i.failedScanMu.Unlock()
-
-		i.updateWithMeta(dInfo, dMeta)
 		return dInfo
 	}
 
 	// Stick with the current healthy, non-excluded instance when no strictly higher-precedence
 	// daemon or managed candidate superseded it.
 	if currHealthy {
-		// If an external conflicting CLI process was previously recorded, periodically re-check
-		// so the split-brain warning clears automatically once the user stops the external process.
 		i.mu.RLock()
+		stillActive := i.isEpochActiveLocked(scanEpoch)
 		hasConflict := len(i.externalCLIMissingCSRFPIDs) > 0
 		lastRefresh := i.lastExternalCLIRefreshAt
 		i.mu.RUnlock()
+		if !stillActive || scanCtx.Err() != nil {
+			return nil
+		}
 		if hasConflict && time.Since(lastRefresh) >= 30*time.Second {
 			i.RefreshExternalCLIMissingCSRFPIDs(curr.PID)
 		}
@@ -684,12 +874,13 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 	// candidate (for example because a higher-priority daemon file turned out to be stale), probe
 	// the managed PID directly before entering the expensive process-table fallback scan.
 	if managedOK && !probedManaged {
-		if mInfo, mMeta := i.probeManagedCandidate(managed, managedPrio); mInfo != nil {
+		if mInfo, mMeta := i.probeManagedCandidate(scanCtx, managed, managedPrio); mInfo != nil {
+			if !i.updateWithMetaForEpoch(scanEpoch, mInfo, mMeta) {
+				return nil
+			}
 			i.failedScanMu.Lock()
 			i.failedBackoff = 0
 			i.failedScanMu.Unlock()
-
-			i.updateWithMeta(mInfo, mMeta)
 			return mInfo
 		}
 	}
@@ -715,10 +906,19 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 
 	var procRes processScanResult
 	if i.findCandidatesFn != nil {
-		procRes = i.findCandidatesFn(context.Background())
+		procRes = i.findCandidatesFn(scanCtx)
 	} else {
-		procRes = i.findProcessCandidates(context.Background())
+		procRes = i.findProcessCandidates(scanCtx)
 	}
+	if scanCtx.Err() != nil {
+		return nil
+	}
+	i.mu.RLock()
+	if !i.isEpochActiveLocked(scanEpoch) {
+		i.mu.RUnlock()
+		return nil
+	}
+	i.mu.RUnlock()
 
 	findPorts := i.findListeningPorts
 	if i.findPortsFn != nil {
@@ -736,7 +936,10 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 	var observedMissingCSRFPIDs []int
 
 	for _, cand := range procRes.Candidates {
-		ports, err := findPorts(context.Background(), cand.PID)
+		if scanCtx.Err() != nil {
+			return nil
+		}
+		ports, err := findPorts(scanCtx, cand.PID)
 		if err != nil || len(ports) == 0 {
 			continue
 		}
@@ -749,11 +952,10 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 		for _, port := range ports {
 			for _, token := range tokensToTry {
 				for _, scheme := range i.probeSchemes() {
-					if i.verifyScheme(scheme, port, token) {
-						i.failedScanMu.Lock()
-						i.failedBackoff = 0
-						i.failedScanMu.Unlock()
-
+					if scanCtx.Err() != nil {
+						return nil
+					}
+					if i.verifySchemeCtx(scanCtx, scheme, port, token) {
 						appDataDir := ""
 						if cand.IsCLI {
 							appDataDir = defaultCLIDataDir()
@@ -768,14 +970,19 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 							AppDataDir:   appDataDir,
 							IsCLI:        cand.IsCLI || IsAntigravityCLIDataDir(appDataDir),
 						}
-						i.updateWithMeta(info, instanceMeta{
+						if !i.updateWithMetaForEpoch(scanEpoch, info, instanceMeta{
 							pid:        cand.PID,
 							port:       port,
 							scheme:     scheme,
 							csrfToken:  token,
 							fromDaemon: false,
 							priority:   cand.Priority,
-						})
+						}) {
+							return nil
+						}
+						i.failedScanMu.Lock()
+						i.failedBackoff = 0
+						i.failedScanMu.Unlock()
 						if envCSRF == "" {
 							exclude := make(map[int]struct{}, len(daemonPIDs)+2)
 							for pid := range daemonPIDs {
@@ -798,7 +1005,7 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 		// A running agy/antigravity-cli process listening on a local TCP port with no daemon
 		// discovery file and no --csrf_token (nor MGY_UPSTREAM_CSRF_TOKEN) generates its CSRF
 		// token only in memory, so verification cannot succeed until started with --csrf_token
-		// or managed by mgy (`mgy -cli` / MGY_AUTO_START_CLI=1).
+		// or managed by aggy (`aggy -cli` / MGY_AUTO_START_CLI=1).
 		if cand.IsCLI && cand.CSRFToken == "" && envCSRF == "" {
 			cliMissingCSRF = true
 			if cand.Priority > 0 && cand.PID > 0 {
@@ -808,6 +1015,13 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 			}
 		}
 	}
+
+	i.mu.RLock()
+	if !i.isEpochActiveLocked(scanEpoch) || scanCtx.Err() != nil {
+		i.mu.RUnlock()
+		return nil
+	}
+	i.mu.RUnlock()
 
 	i.setExternalCLIMissingCSRFPIDs(observedMissingCSRFPIDs)
 
@@ -820,7 +1034,9 @@ func (i *Inspector) scan(force bool) *InstanceInfo {
 	case len(procRes.Candidates) > 0 || procRes.AppRunning:
 		reason = ReasonLSNotReady
 	}
-	i.markUnhealthyWithReason(reason)
+	if !i.markUnhealthyWithReasonForEpoch(scanEpoch, reason) {
+		return nil
+	}
 	i.recordFailedScan()
 	return nil
 }
@@ -847,16 +1063,27 @@ func (i *Inspector) markUnhealthy() {
 }
 
 func (i *Inspector) markUnhealthyWithReason(reason string) {
+	i.mu.RLock()
+	ep := i.epoch
+	i.mu.RUnlock()
+	_ = i.markUnhealthyWithReasonForEpoch(ep, reason)
+}
+
+func (i *Inspector) markUnhealthyWithReasonForEpoch(scanEpoch uint64, reason string) bool {
 	i.mu.Lock()
+	if !i.isEpochActiveLocked(scanEpoch) {
+		i.mu.Unlock()
+		return false
+	}
 	var notify bool
-	var listeners []func(InstanceInfo)
+	var listeners []func(uint64, InstanceInfo)
 	var disconnected InstanceInfo
 
 	if i.current != nil && i.current.IsHealthy {
 		i.current.IsHealthy = false
 		disconnected = *i.current
 		notify = true
-		listeners = append([]func(InstanceInfo){}, i.listeners...)
+		listeners = append([]func(uint64, InstanceInfo){}, i.listeners...)
 		slog.Warn("[Inspector] ⚠️  Antigravity 实例已断开")
 	}
 
@@ -866,10 +1093,10 @@ func (i *Inspector) markUnhealthyWithReason(reason string) {
 			i.lastLoggedReason = reason
 			switch reason {
 			case ReasonLSAccessDenied:
-				slog.Warn("[Inspector] ⚠️  检测到 language_server 进程但无权读取命令行（Windows 管理员权限隔离）；请以管理员身份运行 mgy 或普通权限启动 Antigravity")
+				slog.Warn("[Inspector] ⚠️  检测到 language_server 进程但无权读取命令行（Windows 管理员权限隔离）；请以管理员身份运行 aggy 或普通权限启动 Antigravity")
 			case ReasonCLIMissingCSRF:
 				conflictPIDs := cloneIntSlice(i.externalCLIMissingCSRFPIDs)
-				slog.Warn("[Inspector] ⚠️  检测到外部 Antigravity CLI (agy remote-control serve) 正在运行，但未生成 daemon/*.json 且启动参数缺少 --csrf_token（Token 仅在内存中，mgy 无法直接复用）；请按需二选一避免双进程分脑：方案 A（mgy 唯一托管）先停掉外部旧 agy 服务再运行 `mgy -cli` 或在 ~/.multigravity/.env 配置 MGY_AUTO_START_CLI=1；方案 B（外部独立托管，重启/升级 mgy 不中断任务）为外部 agy 传入随机 --csrf_token 启动并配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0（详见 docs/agy_cli_guide.md）", "external_pids", conflictPIDs)
+				slog.Warn("[Inspector] ⚠️  检测到外部 Antigravity CLI (agy remote-control serve) 正在运行，但未生成 daemon/*.json 且启动参数缺少 --csrf_token（Token 仅在内存中，aggy 无法直接复用）；请按需二选一避免双进程分脑：方案 A（aggy 唯一托管）先停掉外部旧 agy 服务再运行 `aggy -cli` 或在 ~/.agy/.env 配置 MGY_AUTO_START_CLI=1；方案 B（外部独立托管，重启/升级 aggy 不中断任务）为外部 agy 传入随机 --csrf_token 启动并配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0（详见 docs/agy_cli_guide.md）", "external_pids", conflictPIDs)
 			case ReasonLSNotReady:
 				slog.Info("[Inspector] ⏳ 检测到 Antigravity 已启动，等待 language_server 本地服务就绪...")
 			}
@@ -879,9 +1106,13 @@ func (i *Inspector) markUnhealthyWithReason(reason string) {
 
 	if notify {
 		for _, fn := range listeners {
-			fn(disconnected)
+			if !i.IsPublishEpochActive(scanEpoch) {
+				break
+			}
+			fn(scanEpoch, disconnected)
 		}
 	}
+	return true
 }
 
 func (i *Inspector) update(newInfo *InstanceInfo) {
@@ -889,9 +1120,20 @@ func (i *Inspector) update(newInfo *InstanceInfo) {
 }
 
 func (i *Inspector) updateWithMeta(newInfo *InstanceInfo, meta instanceMeta) {
+	i.mu.RLock()
+	ep := i.epoch
+	i.mu.RUnlock()
+	_ = i.updateWithMetaForEpoch(ep, newInfo, meta)
+}
+
+func (i *Inspector) updateWithMetaForEpoch(scanEpoch uint64, newInfo *InstanceInfo, meta instanceMeta) bool {
 	i.mu.Lock()
+	if !i.isEpochActiveLocked(scanEpoch) {
+		i.mu.Unlock()
+		return false
+	}
 	var notify bool
-	var listeners []func(InstanceInfo)
+	var listeners []func(uint64, InstanceInfo)
 
 	if i.current == nil ||
 		i.current.PID != newInfo.PID ||
@@ -903,7 +1145,7 @@ func (i *Inspector) updateWithMeta(newInfo *InstanceInfo, meta instanceMeta) {
 			slog.Info(fmt.Sprintf("[Inspector] ✅ 已连接 Antigravity 实例 (PID %d, %s://127.0.0.1:%d)", newInfo.PID, newInfo.UpstreamScheme(), newInfo.Port))
 		}
 		notify = true
-		listeners = append([]func(InstanceInfo){}, i.listeners...)
+		listeners = append([]func(uint64, InstanceInfo){}, i.listeners...)
 	}
 	i.current = newInfo
 	i.currentMeta = meta
@@ -913,9 +1155,13 @@ func (i *Inspector) updateWithMeta(newInfo *InstanceInfo, meta instanceMeta) {
 
 	if notify {
 		for _, fn := range listeners {
-			fn(*newInfo)
+			if !i.IsPublishEpochActive(scanEpoch) {
+				break
+			}
+			fn(scanEpoch, *newInfo)
 		}
 	}
+	return true
 }
 
 // verifyPort checks if the HTTPS port responds positively to GetStatus RPC with the CSRF token.
@@ -925,9 +1171,16 @@ func (i *Inspector) verifyPort(port int, csrfToken string) bool {
 
 // verifyPortScheme checks if the loopback port responds positively to GetStatus RPC using scheme ("https" or "http").
 func (i *Inspector) verifyPortScheme(scheme string, port int, csrfToken string) bool {
+	return i.verifyPortSchemeCtx(context.Background(), scheme, port, csrfToken)
+}
+
+func (i *Inspector) verifyPortSchemeCtx(ctx context.Context, scheme string, port int, csrfToken string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	url := fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetStatus", normalizeUpstreamScheme(scheme), port)
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewBufferString("{}"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBufferString("{}"))
 	if err != nil {
 		return false
 	}
@@ -1312,4 +1565,3 @@ func (i *Inspector) findFromDaemonWithCandidates(candidates []DaemonCandidate, c
 	}
 	return nil, instanceMeta{}
 }
-

@@ -171,6 +171,8 @@ func isRestrictedInnerHeader(name string) bool {
 	case "accept-encoding", "cf-connecting-ip", "cf-ipcountry", "cf-ray",
 		"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded":
 		return true
+	case "x-mgy-preserve-draft", "x-mgy-draft-scope":
+		return false
 	}
 	return strings.HasPrefix(lower, "x-mgy-")
 }
@@ -359,18 +361,19 @@ func isRelayDesktopI18nCatalogPath(path string) bool {
 
 func isRelayStaticWebPath(method, path string) bool {
 	// Read-only static AnGe-Gravity workbench shell assets so browsers can bootstrap Web Crypto E2EE.
-	// Note: `/desktop` on relay transport only serves the unprivileged static E2EE bootstrap shell;
+	// Note: `/desktop` and `/chatgpt` on relay transport only serve the unprivileged static E2EE bootstrap shell;
 	// the authenticated Workbench HTML (with CSRF config) is fetched strictly inside `/api/v1/e2ee/rpc`.
 	if method == http.MethodGet || method == http.MethodHead {
 		switch path {
-		case "/", "/index.html", "/desktop", "/desktop/", "/pwa", "/pwa/", "/sw.js", "/favicon.ico",
+		case "/", "/index.html", "/desktop", "/desktop/", "/chatgpt", "/chatgpt/", "/pwa", "/pwa/", "/sw.js", "/favicon.ico",
+			"/admin", "/admin/", "/admin.css", "/admin.js",
 			"/manifest.json", "/manifest-en.json", "/manifest-ja.json", "/manifest-zh-hant.json", "/manifest-tr.json",
 			"/manifest-desktop.json", "/manifest-desktop-en.json", "/manifest-desktop-ja.json", "/manifest-desktop-zh-hant.json", "/manifest-desktop-tr.json",
 			"/main.js", "/jetbox.css", "/compiled_tailwind.css", "/prism_bundle.js",
 			"/diff_worker.js", "/audio_processor.js", "/icon.png":
 			return true
 		}
-		if strings.HasPrefix(path, "/js/") || strings.HasPrefix(path, "/icons/") || strings.HasPrefix(path, "/symbols-icons/") || isRelayDesktopI18nCatalogPath(path) {
+		if strings.HasPrefix(path, "/_chatgpt/") || strings.HasPrefix(path, "/js/") || strings.HasPrefix(path, "/icons/") || strings.HasPrefix(path, "/symbols-icons/") || isRelayDesktopI18nCatalogPath(path) {
 			return true
 		}
 	}

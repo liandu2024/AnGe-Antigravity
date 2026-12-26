@@ -778,47 +778,65 @@ func (p *Proxy) HandleNarration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. Fallback to macOS `say` synthesizing AAC (.m4a) cleanly when upstream narration service is unavailable locally.
+	// 2. Fallback to macOS `say` synthesizing AAC (.m4a), or WAVE PCM (.wav) when CoreAudio AAC codec is unavailable in headless/sandboxed sessions.
 	if _, err := exec.LookPath("say"); err == nil {
-		tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("mgy-narr-%d.m4a", time.Now().UnixNano()))
-		defer os.Remove(tmpFile)
-		sayCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		sayArgs := []string{"-o", tmpFile, "--data-format=aac"}
-		if voice != "" {
-			sayArgs = append(sayArgs, "-v", voice)
-		}
-		if wpm > 0 {
-			sayArgs = append(sayArgs, "-r", strconv.Itoa(wpm))
-		}
-		sayArgs = append(sayArgs, "--", text)
-		cmd := exec.CommandContext(sayCtx, "say", sayArgs...)
-		runErr := cmd.Run()
-		cancel()
-		if runErr != nil && (voice != "" || wpm > 0) {
-			// Retry without voice or rate flag in case the specified voice/rate is unavailable
-			retryCtx, retryCancel := context.WithTimeout(r.Context(), 20*time.Second)
-			retryCmd := exec.CommandContext(retryCtx, "say", "-o", tmpFile, "--data-format=aac", "--", text)
-			runErr = retryCmd.Run()
-			retryCancel()
-			if runErr == nil {
-				voice = ""
-				multiplier = 1.0
-			}
-		}
-		if runErr == nil {
-			if data, readErr := os.ReadFile(tmpFile); readErr == nil && len(data) > 0 {
-				w.Header().Set("Content-Type", "audio/mp4")
-				w.Header().Set("X-Narration-Source", "macos-say")
-				if voice != "" {
-					w.Header().Set("X-Narration-Voice", voice)
+		runSayWithFormat := func(ext string, fmtArgs []string, contentType string) bool {
+			curVoice := voice
+			curMultiplier := multiplier
+			tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("mgy-narr-%d%s", time.Now().UnixNano(), ext))
+			defer os.Remove(tmpFile)
+
+			buildArgs := func(useVoiceAndRate bool) []string {
+				args := make([]string, 0, len(fmtArgs)+7)
+				args = append(args, "-o", tmpFile)
+				args = append(args, fmtArgs...)
+				if useVoiceAndRate {
+					if curVoice != "" {
+						args = append(args, "-v", curVoice)
+					}
+					if wpm > 0 {
+						args = append(args, "-r", strconv.Itoa(wpm))
+					}
 				}
-				if multiplier > 0 {
-					w.Header().Set("X-Narration-Rate", fmt.Sprintf("%.2f", multiplier))
-				}
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(data)
-				return
+				args = append(args, "--", text)
+				return args
 			}
+
+			sayCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+			runErr := exec.CommandContext(sayCtx, "say", buildArgs(true)...).Run()
+			cancel()
+			if runErr != nil && (curVoice != "" || wpm > 0) {
+				retryCtx, retryCancel := context.WithTimeout(r.Context(), 20*time.Second)
+				runErr = exec.CommandContext(retryCtx, "say", buildArgs(false)...).Run()
+				retryCancel()
+				if runErr == nil {
+					curVoice = ""
+					curMultiplier = 1.0
+				}
+			}
+			if runErr != nil {
+				return false
+			}
+			data, readErr := os.ReadFile(tmpFile)
+			if readErr != nil || len(data) == 0 {
+				return false
+			}
+			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("X-Narration-Source", "macos-say")
+			if curVoice != "" {
+				w.Header().Set("X-Narration-Voice", curVoice)
+			}
+			if curMultiplier > 0 {
+				w.Header().Set("X-Narration-Rate", fmt.Sprintf("%.2f", curMultiplier))
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return true
+		}
+
+		if runSayWithFormat(".m4a", []string{"--data-format=aac"}, "audio/mp4") ||
+			runSayWithFormat(".wav", []string{"--file-format=WAVE", "--data-format=LEI16@22050"}, "audio/wav") {
+			return
 		}
 	}
 

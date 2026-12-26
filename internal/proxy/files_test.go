@@ -1599,3 +1599,145 @@ func TestRestrictedFileHandlersSetStructuredMgyErrorHeader(t *testing.T) {
 		t.Fatalf("HandleZipEntry X-Mgy-Error = %q, want %q", got, ErrCodeFileAccessRestricted)
 	}
 }
+
+func TestIsSafeReadableFilePath_CodexArtifactsAllowlistAndSecretGuards(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ALLOWED_WORKSPACE_ROOTS", "")
+	t.Setenv("MULTIGRAVITY_ALLOWED_WORKSPACE_ROOTS", "")
+	resetWorkspaceRootsForTest()
+	t.Cleanup(resetWorkspaceRootsForTest)
+
+	// Allowed read-only Codex artifact subdirectories
+	vizDir := filepath.Join(home, ".codex", "visualizations", "2026", "12", "14", "thread-1", "report")
+	genImgDir := filepath.Join(home, ".codex", "generated_images")
+	artDir := filepath.Join(home, ".codex", "artifacts")
+	wtDir := filepath.Join(home, ".codex", "worktrees", "wt1")
+	sessDir := filepath.Join(home, ".codex", "sessions", "2026")
+	for _, d := range []string{vizDir, genImgDir, artDir, wtDir, sessDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	readmePath := filepath.Join(vizDir, "README.md")
+	csvPath := filepath.Join(vizDir, "initial.csv")
+	imgPath := filepath.Join(genImgDir, "shot.png")
+	artPath := filepath.Join(artDir, "summary.txt")
+	wtPath := filepath.Join(wtDir, "main.go")
+	if err := os.WriteFile(readmePath, []byte("# Open-Box iPhone 真机复核\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(csvPath, []byte("ts,cpu\n1,0.38\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgPath, []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(artPath, []byte("artifact ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wtPath, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sensitive Codex files & nested traps that MUST remain strictly blocked
+	authPath := filepath.Join(home, ".codex", "auth.json")
+	cfgPath := filepath.Join(home, ".codex", "config.toml")
+	agentsPath := filepath.Join(home, ".codex", "AGENTS.md")
+	sqlitePath := filepath.Join(home, ".codex", "state_5.sqlite")
+	sessPath := filepath.Join(sessDir, "rollout.jsonl")
+	nestedEnvPath := filepath.Join(vizDir, ".env")
+	nestedAuthPath := filepath.Join(vizDir, "auth.json")
+	nestedSSHDir := filepath.Join(vizDir, ".ssh")
+	nestedCodexDir := filepath.Join(artDir, ".codex")
+	for _, d := range []string{nestedSSHDir, nestedCodexDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nestedSSHKey := filepath.Join(nestedSSHDir, "id_rsa")
+	nestedCodexFile := filepath.Join(nestedCodexDir, "note.txt")
+	for _, f := range []string{authPath, cfgPath, agentsPath, sqlitePath, sessPath, nestedEnvPath, nestedAuthPath, nestedSSHKey, nestedCodexFile} {
+		if err := os.WriteFile(f, []byte("secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	escapeLink := filepath.Join(vizDir, "escape.md")
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(authPath, escapeLink); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p := &Proxy{}
+
+	// 1. Allowed artifact paths succeed on read-only endpoints, but remain blocked for write/workspace IsSafeFilePath.
+	for _, allowed := range []string{readmePath, csvPath, imgPath, artPath, wtPath} {
+		if !IsSafeReadableFilePath(allowed) {
+			t.Errorf("IsSafeReadableFilePath(%q) = false, want true", allowed)
+		}
+		if IsSafeFilePath(allowed) {
+			t.Errorf("IsSafeFilePath(%q) = true, want false (write/workspace roots must stay blocked)", allowed)
+		}
+	}
+
+	// HTTP content read on visualizations README.md (absolute path, file:// URI, and ~/ shorthand)
+	for _, uri := range []string{
+		readmePath,
+		filePathToURI(readmePath),
+		"~/.codex/visualizations/2026/12/14/thread-1/report/README.md",
+	} {
+		rr := httptest.NewRecorder()
+		p.HandleFileContent(rr, httptest.NewRequest(http.MethodGet, "/api/v1/files/content?uri="+url.QueryEscape(uri), nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("HandleFileContent(%q) status = %d, want 200: %s", uri, rr.Code, rr.Body.String())
+		}
+		if !strings.Contains(rr.Body.String(), "Open-Box iPhone") {
+			t.Fatalf("HandleFileContent(%q) unexpected body: %s", uri, rr.Body.String())
+		}
+	}
+
+	// HTTP raw read on generated_images/shot.png
+	rawRR := httptest.NewRecorder()
+	p.HandleFileRaw(rawRR, httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+url.QueryEscape(filePathToURI(imgPath)), nil))
+	if rawRR.Code != http.StatusOK {
+		t.Fatalf("HandleFileRaw(%q) status = %d, want 200: %s", imgPath, rawRR.Code, rawRR.Body.String())
+	}
+
+	// 2. All sensitive Codex paths, nested secrets, and symlink escapes must return 403 Forbidden.
+	blocked := []string{
+		authPath,
+		cfgPath,
+		agentsPath,
+		sqlitePath,
+		sessPath,
+		nestedEnvPath,
+		nestedAuthPath,
+		nestedSSHKey,
+		nestedCodexFile,
+		filepath.Join(home, ".codex", "visualizations"),
+	}
+	if runtime.GOOS != "windows" {
+		blocked = append(blocked, escapeLink)
+	}
+	for _, bad := range blocked {
+		if IsSafeReadableFilePath(bad) {
+			t.Errorf("IsSafeReadableFilePath(%q) = true, want false", bad)
+		}
+		rr := httptest.NewRecorder()
+		p.HandleFileContent(rr, httptest.NewRequest(http.MethodGet, "/api/v1/files/content?uri="+url.QueryEscape(filePathToURI(bad)), nil))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("HandleFileContent(%q) status = %d, want 403: %s", bad, rr.Code, rr.Body.String())
+		}
+		rRaw := httptest.NewRecorder()
+		p.HandleFileRaw(rRaw, httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+url.QueryEscape(filePathToURI(bad)), nil))
+		if rRaw.Code != http.StatusForbidden {
+			t.Errorf("HandleFileRaw(%q) status = %d, want 403: %s", bad, rRaw.Code, rRaw.Body.String())
+		}
+	}
+}

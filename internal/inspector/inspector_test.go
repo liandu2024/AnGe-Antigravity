@@ -4,17 +4,45 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type inMemoryEndpointRouter struct {
+	mu       sync.RWMutex
+	handlers map[string]http.Handler
+}
+
+func newInMemoryEndpointRouter() *inMemoryEndpointRouter {
+	return &inMemoryEndpointRouter{handlers: make(map[string]http.Handler)}
+}
+
+func (rt *inMemoryEndpointRouter) register(scheme string, port int, h http.Handler) {
+	rt.mu.Lock()
+	rt.handlers[fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)] = h
+	rt.mu.Unlock()
+}
+
+func (rt *inMemoryEndpointRouter) RoundTrip(r *http.Request) (*http.Response, error) {
+	key := r.URL.Scheme + "://" + r.URL.Host
+	rt.mu.RLock()
+	h, ok := rt.handlers[key]
+	rt.mu.RUnlock()
+	if !ok || h == nil {
+		return nil, fmt.Errorf("connection refused: %s", key)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	resp := rec.Result()
+	resp.Request = r
+	return resp, nil
+}
 
 func TestRegexParsing(t *testing.T) {
 	samplePs := `89479 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --csrf_token 5aacbcc0-cf40-4b94-8f17-986485a8d0d5 --app_data_dir antigravity`
@@ -45,6 +73,9 @@ language_ 89479 user        8u  IPv4 0x43b49ab6df4a4122      0t0  TCP 127.0.0.1:
 }
 
 func TestLiveScan(t *testing.T) {
+	if os.Getenv("MGY_LIVE_SCAN_TEST") == "" {
+		t.Skip("skipping host live scan test in hermetic offline mode")
+	}
 	insp := NewInspector(10 * time.Second)
 	info := insp.Scan()
 	if info == nil {
@@ -57,7 +88,9 @@ func TestLiveScan(t *testing.T) {
 }
 
 func TestDaemonDiscovery(t *testing.T) {
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const port = 50443
+	router := newInMemoryEndpointRouter()
+	router.register("https", port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/exa.language_server_pb.LanguageServerService/GetStatus" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -66,16 +99,6 @@ func TestDaemonDiscovery(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	}))
-	defer ts.Close()
-
-	u, err := url.Parse(ts.URL)
-	if err != nil {
-		t.Fatalf("failed to parse url: %v", err)
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil {
-		t.Fatalf("failed to parse port: %v", err)
-	}
 
 	tmpDir := t.TempDir()
 	daemonDirOverride = tmpDir
@@ -98,6 +121,7 @@ func TestDaemonDiscovery(t *testing.T) {
 	}
 
 	insp := NewInspector(10 * time.Second)
+	insp.httpClient.Transport = router
 	info := insp.Scan()
 	if info == nil {
 		t.Fatalf("expected discovery info, got nil")
@@ -212,10 +236,9 @@ func TestDaemonDiscoveryAntigravityCLIFallbackAndDedup(t *testing.T) {
 		http.NotFound(w, r)
 	})
 
-	cliSrv := httptest.NewTLSServer(okHandler)
-	defer cliSrv.Close()
-	cliURL, _ := url.Parse(cliSrv.URL)
-	cliPort, _ := strconv.Atoi(cliURL.Port())
+	const cliPort = 51443
+	router := newInMemoryEndpointRouter()
+	router.register("https", cliPort, okHandler)
 
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
@@ -231,6 +254,7 @@ func TestDaemonDiscoveryAntigravityCLIFallbackAndDedup(t *testing.T) {
 	}
 
 	insp := NewInspector(10 * time.Second)
+	insp.httpClient.Transport = router
 	info := insp.Scan()
 	if info == nil {
 		t.Fatalf("expected discovery from ~/.gemini/antigravity-cli/daemon, got nil")
@@ -257,10 +281,8 @@ func TestDaemonDiscoveryAntigravityCLIFallbackAndDedup(t *testing.T) {
 	}
 
 	// When both Desktop and CLI daemon files are live, Desktop must take precedence.
-	desktopSrv := httptest.NewTLSServer(okHandler)
-	defer desktopSrv.Close()
-	desktopURL, _ := url.Parse(desktopSrv.URL)
-	desktopPort, _ := strconv.Atoi(desktopURL.Port())
+	const desktopPort = 52443
+	router.register("https", desktopPort, okHandler)
 
 	desktopDaemonDir := filepath.Join(tmpHome, ".gemini", "antigravity", "daemon")
 	if err := os.MkdirAll(desktopDaemonDir, 0700); err != nil {
@@ -294,15 +316,13 @@ func TestDaemonPreemptsFallbackInstance(t *testing.T) {
 		http.NotFound(w, r)
 	})
 
-	fallbackSrv := httptest.NewTLSServer(okHandler)
-	defer fallbackSrv.Close()
-	fallbackURL, _ := url.Parse(fallbackSrv.URL)
-	fallbackPort, _ := strconv.Atoi(fallbackURL.Port())
-
-	desktopSrv := httptest.NewTLSServer(okHandler)
-	defer desktopSrv.Close()
-	desktopURL, _ := url.Parse(desktopSrv.URL)
-	desktopPort, _ := strconv.Atoi(desktopURL.Port())
+	const (
+		fallbackPort = 57443
+		desktopPort  = 58443
+	)
+	router := newInMemoryEndpointRouter()
+	router.register("https", fallbackPort, okHandler)
+	router.register("https", desktopPort, okHandler)
 
 	tmpDir := t.TempDir()
 	daemonDirOverride = tmpDir
@@ -311,6 +331,7 @@ func TestDaemonPreemptsFallbackInstance(t *testing.T) {
 	})
 
 	insp := NewInspector(10 * time.Second)
+	insp.httpClient.Transport = router
 	// Simulate inspector having previously latched onto a still-healthy fallback instance (e.g. PID 76967)
 	insp.current = &InstanceInfo{
 		PID:          76967,
@@ -958,10 +979,14 @@ func TestDaemonDiscoveryPreferTargetEnv(t *testing.T) {
 }
 
 func TestInspector_HTTPOnlyDaemonDiscovery_v242(t *testing.T) {
-	// Spin up a real plain-HTTP loopback mock matching Antigravity 2.42.0 language_server
-	// (httpsPort: 0, httpPort: <port>).
-	const token = "csrf-v242-http-only"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Plain-HTTP in-memory mock matching Antigravity 2.42.0 language_server
+	// (httpsPort: 0, httpPort: <port>), zero TCP port binding.
+	const (
+		token    = "csrf-v242-http-only"
+		httpPort = 55880
+	)
+	router := newInMemoryEndpointRouter()
+	router.register("http", httpPort, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/exa.language_server_pb.LanguageServerService/GetStatus" {
 			http.NotFound(w, r)
 			return
@@ -973,16 +998,6 @@ func TestInspector_HTTPOnlyDaemonDiscovery_v242(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	defer srv.Close()
-
-	_, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatalf("split host port: %v", err)
-	}
-	httpPort, err := strconv.Atoi(portStr)
-	if err != nil {
-		t.Fatalf("atoi port: %v", err)
-	}
 
 	dir := t.TempDir()
 	origOverride := daemonDirOverride
@@ -1002,6 +1017,7 @@ func TestInspector_HTTPOnlyDaemonDiscovery_v242(t *testing.T) {
 	}
 
 	insp := NewInspector(10 * time.Second)
+	insp.httpClient.Transport = router
 	insp.lookupCmdlinesFn = func([]int) map[int]string {
 		return map[int]string{
 			6042: `/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --override_ide_name antigravity --subclient_type hub --override_ide_version 2.42.0 --https_server_port 0 --http_server_port 0 --host_bridge_url=http://127.0.0.1:55845`,

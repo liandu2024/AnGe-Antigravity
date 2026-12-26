@@ -142,8 +142,8 @@ func pairingCardCopyFor(lang string) pairingCardCopy {
 			expiresPrefix: "剩余有效期 ",
 			expiredBadge:  "已过期",
 			expiredTitle:  "配对二维码已过期",
-			expiredHint:   "请重新运行 mgy pair -open 获取新的二维码",
-			footer:        "此页面由本机 mgy CLI 离线生成，配对码一次性使用，5 分钟后自动失效。",
+			expiredHint:   "请重新运行 aggy pair -open 获取新的二维码",
+			footer:        "此页面由本机 aggy CLI 离线生成，配对码一次性使用，5 分钟后自动失效。",
 		}
 	case i18n.LangZhHant:
 		return pairingCardCopy{
@@ -160,8 +160,8 @@ func pairingCardCopyFor(lang string) pairingCardCopy {
 			expiresPrefix: "剩餘有效期 ",
 			expiredBadge:  "已過期",
 			expiredTitle:  "配對 QR Code 已過期",
-			expiredHint:   "請重新執行 mgy pair -open 取得新的 QR Code",
-			footer:        "此頁面由本機 mgy CLI 離線產生，配對碼僅限單次使用，5 分鐘後自動失效。",
+			expiredHint:   "請重新執行 aggy pair -open 取得新的 QR Code",
+			footer:        "此頁面由本機 aggy CLI 離線產生，配對碼僅限單次使用，5 分鐘後自動失效。",
 		}
 	case i18n.LangJa:
 		return pairingCardCopy{
@@ -178,8 +178,8 @@ func pairingCardCopyFor(lang string) pairingCardCopy {
 			expiresPrefix: "有効期限 残り ",
 			expiredBadge:  "期限切れ",
 			expiredTitle:  "QR コードの有効期限が切れました",
-			expiredHint:   "mgy pair -open を再実行して新しい QR コードを発行してください",
-			footer:        "このページはローカルの mgy CLI でオフライン生成されました。コードは 1 回限り・5 分間有効です。",
+			expiredHint:   "aggy pair -open を再実行して新しい QR コードを発行してください",
+			footer:        "このページはローカルの aggy CLI でオフライン生成されました。コードは 1 回限り・5 分間有効です。",
 		}
 	case i18n.LangTr:
 		return pairingCardCopy{
@@ -196,8 +196,8 @@ func pairingCardCopyFor(lang string) pairingCardCopy {
 			expiresPrefix: "Kalan süre: ",
 			expiredBadge:  "Süresi Doldu",
 			expiredTitle:  "Eşleştirme QR Kodunun Süresi Doldu",
-			expiredHint:   "Yeni bir QR kod oluşturmak için mgy pair -open komutunu tekrar çalıştırın",
-			footer:        "Yerel mgy CLI tarafından çevrimdışı oluşturuldu. Tek kullanımlık eşleştirme kodu 5 dakika geçerlidir.",
+			expiredHint:   "Yeni bir QR kod oluşturmak için aggy pair -open komutunu tekrar çalıştırın",
+			footer:        "Yerel aggy CLI tarafından çevrimdışı oluşturuldu. Tek kullanımlık eşleştirme kodu 5 dakika geçerlidir.",
 		}
 	default:
 		return pairingCardCopy{
@@ -214,8 +214,8 @@ func pairingCardCopyFor(lang string) pairingCardCopy {
 			expiresPrefix: "Expires in ",
 			expiredBadge:  "Expired",
 			expiredTitle:  "Pairing QR Code Expired",
-			expiredHint:   "Run mgy pair -open again to generate a fresh QR code",
-			footer:        "Generated offline by local mgy CLI. Single-use pairing code valid for 5 minutes.",
+			expiredHint:   "Run aggy pair -open again to generate a fresh QR code",
+			footer:        "Generated offline by local aggy CLI. Single-use pairing code valid for 5 minutes.",
 		}
 	}
 }

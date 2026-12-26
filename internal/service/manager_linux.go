@@ -57,7 +57,7 @@ func (m *linuxManager) Install(ctx context.Context, cfg InstallConfig) (InstallR
 	if err != nil {
 		return InstallResult{}, err
 	}
-	args, err := BuildServiceArgs(norm, false)
+	args, err := BuildServiceArgs(norm, true)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -74,6 +74,9 @@ func (m *linuxManager) Install(ctx context.Context, cfg InstallConfig) (InstallR
 		return InstallResult{}, fmt.Errorf("create log directory: %w", err)
 	}
 
+	if _, err := m.installedService(); err != nil {
+		return InstallResult{}, err
+	}
 	tmpPath := m.unitPath + ".tmp"
 	if err := os.WriteFile(tmpPath, []byte(unitContent), 0600); err != nil {
 		return InstallResult{}, fmt.Errorf("write systemd unit: %w", err)
@@ -121,85 +124,151 @@ func (m *linuxManager) Install(ctx context.Context, cfg InstallConfig) (InstallR
 	}, nil
 }
 
-func (m *linuxManager) Uninstall(ctx context.Context) (bool, error) {
-	_, statErr := os.Stat(m.unitPath)
-	existed := statErr == nil
-
-	_, _ = runSystemctl(ctx, "disable", "--now", DefaultLinuxUnit)
-	if existed {
-		if err := os.Remove(m.unitPath); err != nil && !os.IsNotExist(err) {
-			return false, fmt.Errorf("remove systemd unit: %w", err)
-		}
+func (m *linuxManager) installedService() (Status, error) {
+	path, unit, _, _ := findInstalledLinuxUnit(m.homeDir)
+	st := Status{Backend: m.BackendName(), Name: unit, ConfigPath: path, LogPath: m.logPath, State: "not installed"}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return st, nil
 	}
-	_, _ = runSystemctl(ctx, "daemon-reload")
-	return existed, nil
+	if err != nil {
+		return st, err
+	}
+	bin, owned := isOwnedLinuxUnit(path, m.homeDir, string(raw))
+	if !owned {
+		return st, ErrForeignService
+	}
+	st.Installed, st.State, st.BinaryPath = true, "inactive", bin
+	st.Port, _ = linuxUnitPortAndHTTPCheck(raw)
+	return st, nil
 }
 
-func (m *linuxManager) Start(ctx context.Context) error {
-	if _, err := os.Stat(m.unitPath); err != nil {
-		if os.IsNotExist(err) {
-			return ErrNotInstalled
+func (m *linuxManager) Uninstall(ctx context.Context) (bool, error) {
+	st, err := m.installedService()
+	if err != nil || !st.Installed {
+		return false, err
+	}
+	if out, err := runSystemctl(ctx, "disable", "--now", st.Name); err != nil {
+		return false, fmt.Errorf("disable %s: %w (%s)", st.Name, err, strings.TrimSpace(out))
+	}
+	if err := os.Remove(st.ConfigPath); err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("remove systemd unit: %w", err)
+	}
+	_, err = runSystemctl(ctx, "daemon-reload")
+	return true, err
+}
+
+func resolveLinuxUnitPortAndHTTPCheck(unitPath string) (int, bool) {
+	raw, err := os.ReadFile(unitPath)
+	if err != nil {
+		return extractServicePortAndHTTPModeFromArgs(nil)
+	}
+	return linuxUnitPortAndHTTPCheck(raw)
+}
+
+func linuxUnitPortAndHTTPCheck(raw []byte) (int, bool) {
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
 		}
+		if strings.HasPrefix(line, "ExecStart=") {
+			if _, rest, ok := splitSystemdExecStartValue(strings.TrimPrefix(line, "ExecStart=")); ok {
+				return extractServicePortAndHTTPModeFromArgs(strings.Fields(rest))
+			}
+		}
+	}
+	return extractServicePortAndHTTPModeFromArgs(nil)
+}
+
+func (m *linuxManager) verifyRollback(ctx context.Context, unit, binary string, active, enabled bool) error {
+	st, err := m.Status(ctx)
+	if err != nil {
 		return err
 	}
-	if out, err := runSystemctl(ctx, "start", DefaultLinuxUnit); err != nil {
-		return fmt.Errorf("systemctl --user start failed: %w (%s)", err, strings.TrimSpace(out))
+	if !st.Installed || st.Name != unit || st.BinaryPath != binary || st.Running != active ||
+		isLinuxUnitEnabled(ctx, m.migrationEnv(), unit) != enabled {
+		return fmt.Errorf("rollback did not restore %s (active=%t, enabled=%t, binary=%s)", unit, active, enabled, binary)
+	}
+	if active {
+		actual, err := os.Stat(fmt.Sprintf("/proc/%d/exe", st.PID))
+		if err != nil {
+			return err
+		}
+		expected, err := os.Stat(binary)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(actual, expected) {
+			return fmt.Errorf("rollback PID %d does not run %s", st.PID, binary)
+		}
 	}
 	return nil
 }
 
+func (m *linuxManager) migrationEnv() MigrationEnv {
+	curBin, _ := ResolveBinaryPath("")
+	bakBin, targetBin := resolveUpgradeBackupEnv(curBin)
+	runner := func(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
+		return string(out), err
+	}
+	return MigrationEnv{
+		HomeDir:             m.homeDir,
+		DataDir:             m.dataDir,
+		NewBinaryPath:       curBin,
+		RunCmd:              runner,
+		OldBinaryBackupPath: bakBin,
+		TargetBinaryPath:    targetBin,
+		VerifyRestoredLinux: m.verifyRollback,
+		VerifyRunning: BuildProductionServiceVerifier(ProductionVerifyOptions{
+			BinaryPath: curBin,
+			StatusFn:   m.Status,
+			RunCmd:     runner,
+			ResolvePortFn: func() (int, bool) {
+				return resolveLinuxUnitPortAndHTTPCheck(m.unitPath)
+			},
+		}),
+	}
+}
+
+func (m *linuxManager) Start(ctx context.Context) error {
+	_, err := StartLinuxWithMigration(ctx, m.migrationEnv())
+	return err
+}
+
 func (m *linuxManager) Stop(ctx context.Context) error {
-	if _, err := os.Stat(m.unitPath); err != nil {
-		if os.IsNotExist(err) {
-			return ErrNotInstalled
-		}
+	st, err := m.installedService()
+	if err != nil {
 		return err
 	}
-	if out, err := runSystemctl(ctx, "stop", DefaultLinuxUnit); err != nil {
+	if !st.Installed {
+		return ErrNotInstalled
+	}
+	if out, err := runSystemctl(ctx, "stop", st.Name); err != nil {
 		return fmt.Errorf("systemctl --user stop failed: %w (%s)", err, strings.TrimSpace(out))
 	}
 	return nil
 }
 
 func (m *linuxManager) Restart(ctx context.Context) error {
-	if _, err := os.Stat(m.unitPath); err != nil {
-		if os.IsNotExist(err) {
-			return ErrNotInstalled
-		}
-		return err
-	}
-	if out, err := runSystemctl(ctx, "restart", DefaultLinuxUnit); err != nil {
-		return fmt.Errorf("systemctl --user restart failed: %w (%s)", err, strings.TrimSpace(out))
-	}
-	return nil
+	_, err := RestartLinuxWithMigration(ctx, m.migrationEnv())
+	return err
 }
 
 func (m *linuxManager) Status(ctx context.Context) (Status, error) {
-	st := Status{
-		Backend:    m.BackendName(),
-		Name:       m.ServiceName(),
-		ConfigPath: m.unitPath,
-		LogPath:    m.logPath,
-		State:      "not installed",
-	}
-
-	raw, err := os.ReadFile(m.unitPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return st, nil
-		}
+	st, err := m.installedService()
+	if err != nil || !st.Installed {
 		return st, err
 	}
-	st.Installed = true
-	st.State = "inactive"
-	st.BinaryPath = extractSystemdExecBinary(string(raw))
-
 	out, err := runSystemctl(ctx, "show", "--no-pager",
 		"-p", "ActiveState",
 		"-p", "SubState",
 		"-p", "MainPID",
 		"-p", "UnitFileState",
-		DefaultLinuxUnit)
+		st.Name)
 	if err == nil {
 		var activeState, subState, unitState string
 		for _, line := range strings.Split(out, "\n") {
@@ -225,7 +294,7 @@ func (m *linuxManager) Status(ctx context.Context) (Status, error) {
 			if subState != "" {
 				st.State = fmt.Sprintf("%s (%s)", activeState, subState)
 			}
-			st.Running = activeState == "active" || activeState == "activating"
+			st.Running = activeState == "active" && st.PID > 0
 		}
 		if unitState != "" {
 			st.Detail = "unit=" + unitState + ", Restart=always"
@@ -240,23 +309,4 @@ func runSystemctl(ctx context.Context, args ...string) (string, error) {
 	fullArgs := append([]string{"--user"}, args...)
 	out, err := exec.CommandContext(cctx, "systemctl", fullArgs...).CombinedOutput()
 	return string(out), err
-}
-
-func extractSystemdExecBinary(unit string) string {
-	for _, rawLine := range strings.Split(unit, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !strings.HasPrefix(line, "ExecStart=") {
-			continue
-		}
-		val := strings.TrimSpace(strings.TrimPrefix(line, "ExecStart="))
-		if strings.HasPrefix(val, `"`) {
-			if end := strings.Index(val[1:], `"`); end >= 0 {
-				return val[1 : 1+end]
-			}
-		}
-		if fields := strings.Fields(val); len(fields) > 0 {
-			return fields[0]
-		}
-	}
-	return ""
 }

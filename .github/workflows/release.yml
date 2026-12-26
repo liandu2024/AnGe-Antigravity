@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release Tag (e.g. v1.5.0 or v1.5.0-beta.1)'
         required: false
-        default: 'v1.7.0'
+        default: 'v1.8.0'
       prerelease:
         description: 'Mark as Pre-release (auto-enabled when tag contains "-")'
         type: boolean
@@ -129,7 +129,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
           APK_PATH=$(find android/app/build/outputs/apk/direct/release -name "*.apk" | head -n 1)
           if [ -z "$APK_PATH" ]; then
@@ -181,7 +181,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
 
           APP_SRC="$RUNNER_TEMP/Multigravity.xcarchive/Products/Applications/Multigravity.app"
@@ -261,24 +261,24 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
           VERSION_NUM="${TAG_NAME#v}"
 
           # 1. 编译 Apple Silicon (M系列)
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/agy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/aggy ./cmd/gateway
           # 2. 编译 Intel Mac (x86_64)
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/aggy ./cmd/gateway
 
           # 3. 合成 Universal 二进制
-          llvm-lipo -create -output dist/universal/agy dist/arm64/agy dist/amd64/agy
-          chmod +x dist/arm64/agy dist/amd64/agy dist/universal/agy
+          llvm-lipo -create -output dist/universal/aggy dist/arm64/aggy dist/amd64/aggy
+          chmod +x dist/arm64/aggy dist/amd64/aggy dist/universal/aggy
 
       - name: Package macOS Tarballs
         run: |
-          tar -czf dist/multigravity-darwin-arm64.tar.gz -C dist/arm64 agy
-          tar -czf dist/multigravity-darwin-amd64.tar.gz -C dist/amd64 agy
-          tar -czf dist/multigravity-darwin-universal.tar.gz -C dist/universal agy
+          ./scripts/package-release-archive.sh dist/arm64/aggy dist/multigravity-darwin-arm64.tar.gz
+          ./scripts/package-release-archive.sh dist/amd64/aggy dist/multigravity-darwin-amd64.tar.gz
+          ./scripts/package-release-archive.sh dist/universal/aggy dist/multigravity-darwin-universal.tar.gz
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -314,13 +314,13 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
           VERSION_NUM="${TAG_NAME#v}"
 
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy.exe ./cmd/gateway
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/aggy.exe ./cmd/gateway
 
-          (cd dist/amd64 && zip -q -9 ../out/multigravity-windows-amd64.zip agy.exe)
+          ./scripts/package-release-archive.sh dist/amd64/aggy.exe dist/out/multigravity-windows-amd64.zip
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -353,16 +353,16 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
           VERSION_NUM="${TAG_NAME#v}"
 
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/agy ./cmd/gateway
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/agy ./cmd/gateway
-          chmod +x dist/amd64/agy dist/arm64/agy
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/aggy ./cmd/gateway
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/arm64/aggy ./cmd/gateway
+          chmod +x dist/amd64/aggy dist/arm64/aggy
 
-          tar -czf dist/out/multigravity-linux-amd64.tar.gz -C dist/amd64 agy
-          tar -czf dist/out/multigravity-linux-arm64.tar.gz -C dist/arm64 agy
+          ./scripts/package-release-archive.sh dist/amd64/aggy dist/out/multigravity-linux-amd64.tar.gz
+          ./scripts/package-release-archive.sh dist/arm64/aggy dist/out/multigravity-linux-arm64.tar.gz
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -417,6 +417,16 @@ jobs:
           name: linux-binaries
           path: release-assets
 
+      - name: Verify Dual-Binary Release Archives (aggy + v1.7.0 gateway)
+        run: |
+          ./scripts/package-release-archive.sh --verify \
+            release-assets/multigravity-darwin-arm64.tar.gz \
+            release-assets/multigravity-darwin-amd64.tar.gz \
+            release-assets/multigravity-darwin-universal.tar.gz \
+            release-assets/multigravity-linux-amd64.tar.gz \
+            release-assets/multigravity-linux-arm64.tar.gz \
+            release-assets/multigravity-windows-amd64.zip
+
       - name: Generate SHA-256 Checksums
         run: |
           (cd release-assets && rm -f checksums.txt && sha256sum -- * > checksums.txt)
@@ -434,7 +444,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.7.0}"
+            TAG_NAME="${INPUT_TAG:-v1.8.0}"
           fi
 
           # Any tag containing "-" (e.g. v1.2.8-beta.1, v1.2.8-rc.1, v1.2.8-alpha.1)
@@ -456,15 +466,15 @@ jobs:
               cat > "$BODY_PATH" <<EOF
           > 🧪 **预发布测试版 / Pre-release Build (\`${TAG_NAME}\`)**
           >
-          > - 此版本仅供内测与尝鲜体验，**不会推送给正式版用户**（\`mgy update\` / Android 应用内更新 / 一键安装脚本均自动跳过）。
-          > - **网关更新至本测试版**：运行 \`mgy update ${TAG_NAME}\`；测试完毕后运行 \`mgy update\` 即可切回最新正式版。
+          > - 此版本仅供内测与尝鲜体验，**不会推送给正式版用户**（\`aggy update\` / Android 应用内更新 / 一键安装脚本均自动跳过）。
+          > - **网关更新至本测试版**：运行 \`aggy update ${TAG_NAME}\`；测试完毕后运行 \`aggy update\` 即可切回最新正式版。
           > - **Android 测试安装**：直接下载下方 \`Multigravity-${TAG_NAME}.apk\` 安装即可（与正式版同签名，可直接覆盖升级）。
           > - **iOS 自签安装**：下载下方 \`Multigravity-${TAG_NAME}-unsigned.ipa\` 并使用 AltStore / SideStore / Sideloadly / 轻松签 / 巨魔等工具自签安装（自签版不包含官方远程 APNs 推送；免费 Apple ID 自签时移除扩展即可）。
           >
           > ---
           >
-          > - This is a **Pre-release** build for testing only and **will not be pushed to stable users** (\`mgy update\`, Android in-app updater, and install scripts ignore pre-releases).
-          > - **Gateway CLI**: run \`mgy update ${TAG_NAME}\` to install this build, or \`mgy update\` to return to the latest stable release.
+          > - This is a **Pre-release** build for testing only and **will not be pushed to stable users** (\`aggy update\`, Android in-app updater, and install scripts ignore pre-releases).
+          > - **Gateway CLI**: run \`aggy update ${TAG_NAME}\` to install this build, or \`aggy update\` to return to the latest stable release.
           > - **Android**: download and install \`Multigravity-${TAG_NAME}.apk\` below (signed with the same release key for seamless upgrades).
           > - **iOS (Self-Sign / Sideload)**: download \`Multigravity-${TAG_NAME}-unsigned.ipa\` below and sign with AltStore, SideStore, Sideloadly, TrollStore, etc. (self-signed builds do not receive official remote APNs push; remove app extensions when signing with a free Apple ID).
           EOF

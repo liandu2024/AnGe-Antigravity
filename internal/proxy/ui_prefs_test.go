@@ -123,7 +123,36 @@ func TestUIPrefsDefaultsUpdateAndReset(t *testing.T) {
 		t.Fatalf("expected 400 for invalid sendMessageShortcut, got %d", badShortcutRec.Code)
 	}
 
-	// 5. DELETE resets to defaults (30 minutes, 18px, empty sendMessageShortcut) and advances UpdatedAt.
+	// 4c. Synced native conversationWidth ("40rem" | "48rem" | "60rem" | "100%") partial updates & validation.
+	putWidth := httptest.NewRequest(http.MethodPut, "/gateway/ui-prefs", bytes.NewBufferString(`{"conversationWidth":"60rem"}`))
+	putWidthRec := httptest.NewRecorder()
+	p.HandleUIPrefs(putWidthRec, putWidth)
+	if putWidthRec.Code != http.StatusOK {
+		t.Fatalf("PUT conversationWidth expected 200, got %d: %s", putWidthRec.Code, putWidthRec.Body.String())
+	}
+	if err := json.Unmarshal(putWidthRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode conversationWidth PUT: %v", err)
+	}
+	if got.ConversationWidth != ConversationWidthWide || got.GlobalCornerRadius != 12 {
+		t.Fatalf("unexpected conversationWidth partial update: %+v", got)
+	}
+	resetUIPrefsCache()
+	reloadedWidth, err := loadUIPrefs()
+	if err != nil {
+		t.Fatalf("reload conversationWidth prefs: %v", err)
+	}
+	if reloadedWidth.ConversationWidth != ConversationWidthWide {
+		t.Fatalf("conversationWidth did not persist across reload: %+v", reloadedWidth)
+	}
+
+	badWidth := httptest.NewRequest(http.MethodPut, "/gateway/ui-prefs", bytes.NewBufferString(`{"conversationWidth":"999px"}`))
+	badWidthRec := httptest.NewRecorder()
+	p.HandleUIPrefs(badWidthRec, badWidth)
+	if badWidthRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid conversationWidth, got %d", badWidthRec.Code)
+	}
+
+	// 5. DELETE resets to defaults (30 minutes, 18px, empty sendMessageShortcut, empty conversationWidth) and advances UpdatedAt.
 	delReq := httptest.NewRequest(http.MethodDelete, "/gateway/ui-prefs", nil)
 	delRec := httptest.NewRecorder()
 	p.HandleUIPrefs(delRec, delReq)
@@ -133,7 +162,7 @@ func TestUIPrefsDefaultsUpdateAndReset(t *testing.T) {
 	if err := json.Unmarshal(delRec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode DELETE: %v", err)
 	}
-	if got.CompletedTaskDismissMinutes != 30 || got.GlobalCornerRadius != 18 || got.SendMessageShortcut != "" {
+	if got.CompletedTaskDismissMinutes != 30 || got.GlobalCornerRadius != 18 || got.SendMessageShortcut != "" || got.ConversationWidth != "" {
 		t.Fatalf("DELETE did not restore defaults: %+v", got)
 	}
 

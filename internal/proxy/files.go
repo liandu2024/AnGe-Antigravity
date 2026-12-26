@@ -768,11 +768,46 @@ var sensitiveDirSubstrings = []string{
 	"/.gemini/antigravity-cli/daemon/", "/.gemini/antigravity-cli/presence/",
 }
 
+// codexReadableArtifactSubdirs lists non-secret Codex output/artifact subdirectories
+// under ~/.codex/ that may be opened read-only via file preview endpoints while keeping
+// ~/.codex/auth.json, config.toml, AGENTS.md, sessions/, sqlite DBs, etc. strictly blocked.
+var codexReadableArtifactSubdirs = []string{
+	"/.codex/visualizations/",
+	"/.codex/generated_images/",
+	"/.codex/artifacts/",
+	"/.codex/worktrees/",
+}
+
+func isAllowedCodexReadableArtifactPath(slashPath string) bool {
+	firstIdx := strings.Index(slashPath, "/.codex/")
+	if firstIdx < 0 {
+		return false
+	}
+	// Reject nested "/.codex/" segments so paths like ~/.codex/artifacts/.../.codex/auth.json cannot bypass.
+	if strings.LastIndex(slashPath, "/.codex/") != firstIdx {
+		return false
+	}
+	tail := slashPath[firstIdx:]
+	for _, allowedPrefix := range codexReadableArtifactSubdirs {
+		if strings.HasPrefix(tail, allowedPrefix) && len(tail) > len(allowedPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasSensitiveDirComponent(resolved string) bool {
+	return hasSensitiveDirComponentForPath(resolved, false)
+}
+
+func hasSensitiveDirComponentForPath(resolved string, allowCodexArtifacts bool) bool {
 	// Lower-cased: macOS/Windows file systems are case-insensitive, so ~/.AWS must match /.aws/.
 	slashPath := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(resolved), `\`, "/"))
 	for _, sd := range sensitiveDirSubstrings {
 		if strings.Contains(slashPath, sd) || strings.HasSuffix(slashPath, strings.TrimSuffix(sd, "/")) {
+			if allowCodexArtifacts && sd == "/.codex/" && isAllowedCodexReadableArtifactPath(slashPath) {
+				continue
+			}
 			return true
 		}
 	}
@@ -1173,24 +1208,25 @@ func resetWorkspaceRootsForTest() {
 // and is not a credential or secret file. Default allowlist is the user's home
 // (agent-generated PPTX/PDF/HTML/images live on Desktop, Downloads, Websites, etc.).
 func IsSafeFilePath(path string) bool {
-	return isSafePathUnderRoots(path, AllowedWorkspaceRoots())
+	return isSafePathUnderRoots(path, AllowedWorkspaceRoots(), false)
 }
 
 // IsSafeReadableFilePath validates that the resolved path is within an allowed read-only
-// directory (AllowedReadableFileRoots, including system temp directories in default mode)
+// directory (AllowedReadableFileRoots, including system temp directories in default mode
+// and non-secret Codex output artifact subdirectories under ~/.codex/)
 // and is not a credential or secret file.
 func IsSafeReadableFilePath(path string) bool {
-	return isSafePathUnderRoots(path, AllowedReadableFileRoots())
+	return isSafePathUnderRoots(path, AllowedReadableFileRoots(), true)
 }
 
-func isSafePathUnderRoots(path string, roots []string) bool {
+func isSafePathUnderRoots(path string, roots []string, allowCodexArtifacts bool) bool {
 	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return false
 	}
 	clean := filepath.Clean(path)
 	resolved := evalSymlinksExistingPrefix(clean)
 
-	if hasSensitiveDirComponent(resolved) {
+	if hasSensitiveDirComponentForPath(resolved, allowCodexArtifacts) {
 		return false
 	}
 	slashPath := strings.ToLower(filepath.ToSlash(resolved))
@@ -1214,6 +1250,12 @@ func isSafePathUnderRoots(path string, roots []string) bool {
 	base := strings.ToLower(filepath.Base(resolved))
 	if strings.HasPrefix(base, "mcp_config.json") {
 		return false
+	}
+	if allowCodexArtifacts && strings.Contains(slashPath, "/.codex/") {
+		if base == "auth.json" || base == "config.toml" ||
+			strings.HasSuffix(base, ".sqlite") || strings.HasSuffix(base, ".sqlite-wal") || strings.HasSuffix(base, ".sqlite-shm") {
+			return false
+		}
 	}
 	sensitiveNames := []string{
 		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
@@ -1699,8 +1741,22 @@ func (p *Proxy) HandleFileRaw(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := r.URL.Query()
-	uri := strings.TrimSpace(q.Get("uri"))
-	cascadeID := strings.TrimSpace(q.Get("cascade_id"))
+	rawURI := strings.TrimSpace(q.Get("uri"))
+	rawPath := strings.TrimSpace(q.Get("path"))
+	cascadeID := strings.TrimSpace(firstNonEmpty(q.Get("cascade_id"), q.Get("cascadeId")))
+
+	if rawURI != "" && rawPath != "" {
+		p1, e1 := p.resolveFilePathForRequest(r.Context(), rawURI, cascadeID)
+		p2, e2 := p.resolveFilePathForRequest(r.Context(), rawPath, cascadeID)
+		if (e1 == nil) != (e2 == nil) || (e1 == nil && filepath.Clean(p1) != filepath.Clean(p2)) {
+			http.Error(w, "conflicting uri and path query parameters", http.StatusBadRequest)
+			return
+		}
+	}
+	uri := rawURI
+	if uri == "" {
+		uri = rawPath
+	}
 
 	if uri == "" && cascadeID == "" {
 		http.Error(w, "uri or cascade_id is required", http.StatusBadRequest)

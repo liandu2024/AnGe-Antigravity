@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DATA_DIR="${MULTIGRAVITY_DATA_DIR:-${HOME}/.multigravity}"
+DATA_DIR="${AGY_DATA_DIR:-${MULTIGRAVITY_DATA_DIR:-${HOME}/.agy}}"
 DATA_DIR="${DATA_DIR/#\~/$HOME}"
 ADMIN_TOKEN_FILE="${DATA_DIR}/admin_token"
 DEFAULT_STORE_FILE="${DATA_DIR}/auth_store.json"

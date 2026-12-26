@@ -43,17 +43,17 @@ func TestIsAllowedOrigin_Comprehensive(t *testing.T) {
 		host   string
 		expect bool
 	}{
-		{"", "127.0.0.1:58900", true},                                                     // Native app / CLI
-		{"http://localhost:58900", "127.0.0.1:58900", true},                               // Localhost matching port
-		{"http://127.0.0.1:58900", "127.0.0.1:58900", true},                               // 127.0.0.1 matching port
-		{"http://localhost:3000", "127.0.0.1:58900", false},                               // Localhost mismatched port rejected
-		{"http://127.0.0.1", "127.0.0.1:58900", false},                                    // Loopback default port 80 vs 58900 rejected
-		{"http://192.168.1.50:58900", "192.168.1.50:58900", true},                         // Private LAN
-		{"http://10.0.0.5:58900", "10.0.0.5:58900", true},                                 // Private 10.x
-		{"https://my-home.example.com:58900", "my-home.example.com:58900", true},          // DDNS host
-		{"https://sub.my-home.example.com:58900", "sub.my-home.example.com:58900", true},  // Subdomain of DDNS
-		{"http://attacker.com", "127.0.0.1:58900", false},                                 // Untrusted domain
-		{"http://my-home.example.com.evil.com", "127.0.0.1:58900", false},                 // Trailing domain spoof
+		{"", "127.0.0.1:58900", true},                                                    // Native app / CLI
+		{"http://localhost:58900", "127.0.0.1:58900", true},                              // Localhost matching port
+		{"http://127.0.0.1:58900", "127.0.0.1:58900", true},                              // 127.0.0.1 matching port
+		{"http://localhost:3000", "127.0.0.1:58900", false},                              // Localhost mismatched port rejected
+		{"http://127.0.0.1", "127.0.0.1:58900", false},                                   // Loopback default port 80 vs 58900 rejected
+		{"http://192.168.1.50:58900", "192.168.1.50:58900", true},                        // Private LAN
+		{"http://10.0.0.5:58900", "10.0.0.5:58900", true},                                // Private 10.x
+		{"https://my-home.example.com:58900", "my-home.example.com:58900", true},         // DDNS host
+		{"https://sub.my-home.example.com:58900", "sub.my-home.example.com:58900", true}, // Subdomain of DDNS
+		{"http://attacker.com", "127.0.0.1:58900", false},                                // Untrusted domain
+		{"http://my-home.example.com.evil.com", "127.0.0.1:58900", false},                // Trailing domain spoof
 	}
 
 	for _, tc := range tests {
@@ -567,8 +567,8 @@ func TestHandleWebSocket_DefersDraftTombstoneOnErrorAndMarksOnSuccess(t *testing
 	}})
 
 	// Seed drafts for errCID, okCID, and matching new:home
-	_ = doDraftPut(t, p, map[string]any{"scopeKey": "conv:" + errCID, "baseRev": 0, "deviceId": "d1", "text": "must survive error"})
-	_ = doDraftPut(t, p, map[string]any{"scopeKey": "conv:" + okCID, "baseRev": 0, "deviceId": "d1", "text": "will be sent"})
+	_ = doDraftPut(t, p, map[string]any{"scopeKey": "conv:" + errCID, "baseRev": 0, "deviceId": "d1", "writerId": "writer-ws", "text": "must survive error"})
+	_ = doDraftPut(t, p, map[string]any{"scopeKey": "conv:" + okCID, "baseRev": 0, "deviceId": "d1", "writerId": "writer-ws", "text": "will be sent"})
 	_ = doDraftPut(t, p, map[string]any{"scopeKey": "new:home", "baseRev": 0, "deviceId": "d1", "text": "fresh home prompt"})
 
 	gw := httptest.NewServer(http.HandlerFunc(p.HandleWebSocket))
@@ -580,7 +580,7 @@ func TestHandleWebSocket_DefersDraftTombstoneOnErrorAndMarksOnSuccess(t *testing
 	defer client.Close()
 
 	// 1. Send for errCID -> upstream replies with error frame -> draft MUST remain alive
-	errFrame := append([]byte("SendUserCascadeMessage "+strings.Repeat("x", 1500)+errCID), []byte(" must survive error")...)
+	errFrame := []byte(`{"procedure":"SendUserCascadeMessage","pad":"` + strings.Repeat("x", 1500) + `","headers":{"x-mgy-draft-base-rev":"1","x-mgy-draft-origin-writer":"writer-ws"},"payload":{"cascadeId":"` + errCID + `","items":[{"text":"must survive error"}]}}`)
 	if err := client.WriteMessage(websocket.BinaryMessage, errFrame); err != nil {
 		t.Fatal(err)
 	}
@@ -596,8 +596,8 @@ func TestHandleWebSocket_DefersDraftTombstoneOnErrorAndMarksOnSuccess(t *testing
 		t.Fatalf("draft must NOT be tombstoned when upstream replies with error frame, got %+v", errDraft)
 	}
 
-	// 2. Send for okCID (with UUID past 1024B and matching new:home text) -> upstream replies OK -> both tombstoned!
-	okFrame := append([]byte("SendUserCascadeMessage "+strings.Repeat("y", 2500)+okCID), []byte(" fresh home prompt")...)
+	// 2. Send for okCID (with UUID past 1024B and matching okCID draft text) -> upstream replies OK -> okCID tombstoned while unrelated new:home stays intact (F04)!
+	okFrame := []byte(`{"procedure":"SendUserCascadeMessage","pad":"` + strings.Repeat("y", 2500) + `","headers":{"x-mgy-draft-base-rev":"1","x-mgy-draft-origin-writer":"writer-ws"},"payload":{"cascadeId":"` + okCID + `","items":[{"text":"will be sent"}]}}`)
 	if err := client.WriteMessage(websocket.BinaryMessage, okFrame); err != nil {
 		t.Fatal(err)
 	}
@@ -605,20 +605,22 @@ func TestHandleWebSocket_DefersDraftTombstoneOnErrorAndMarksOnSuccess(t *testing
 		t.Fatal(err)
 	}
 
-	// Poll briefly for tombstone persistence
+	// Poll briefly for tombstone persistence on okCID while verifying unrelated new:home is preserved
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		draftsMu.Lock()
 		okDraft := cloneDraft(draftsStore["conv:"+okCID])
 		homeDraft := cloneDraft(draftsStore["new:home"])
 		draftsMu.Unlock()
-		if okDraft != nil && okDraft.Deleted && okDraft.DeletedReason == "sent" &&
-			homeDraft != nil && homeDraft.Deleted && homeDraft.DeletedReason == "sent" {
+		if okDraft != nil && okDraft.Deleted && okDraft.DeletedReason == "sent" {
+			if homeDraft == nil || homeDraft.Deleted {
+				t.Fatalf("unrelated new:home draft must not be cross-scope guess-deleted on okCID send, got %+v", homeDraft)
+			}
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	t.Fatal("expected okCID and matching new:home drafts to be tombstoned as sent after upstream OK response")
+	t.Fatal("expected okCID draft to be tombstoned as sent after upstream OK response")
 }
 
 func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing.T) {
@@ -639,7 +641,7 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 	)
 
 	// Verify helper directly never confuses streamId with cascadeId
-	jsonReq := `{"streamId":"` + streamUUID + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"headers":{"x-codeium-csrf-token":"tok"},"payload":{"cascadeId":"` + realCascadeID + `","items":[{"text":"queued screenshot msg"}],"deliveryStrategy":"MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION"}}`
+	jsonReq := `{"streamId":"` + streamUUID + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"headers":{"x-codeium-csrf-token":"tok","x-mgy-draft-base-rev":"1","x-mgy-draft-origin-writer":"writer-ws"},"payload":{"cascadeId":"` + realCascadeID + `","items":[{"text":"queued screenshot msg"}],"attachments":[{"id":"0c1845a4698d0012"}],"deliveryStrategy":"MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION"}}`
 	if got := extractCascadeIDFromBinaryBody([]byte(jsonReq)); got != realCascadeID {
 		t.Fatalf("extractCascadeIDFromBinaryBody(JSON envelope) = %q, want %q (must not return streamId)", got, realCascadeID)
 	}
@@ -690,6 +692,7 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 	// Seed drafts with image attachments for both conversations
 	_ = doDraftPut(t, p, map[string]any{
 		"scopeKey":    "conv:" + realCascadeID,
+		"writerId":    "writer-ws",
 		"baseRev":     0,
 		"deviceId":    "d1",
 		"text":        "queued screenshot msg",
@@ -697,6 +700,7 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 	})
 	_ = doDraftPut(t, p, map[string]any{
 		"scopeKey":    "conv:" + errRealCascadeID,
+		"writerId":    "writer-ws",
 		"baseRev":     0,
 		"deviceId":    "d1",
 		"text":        "must survive error",
@@ -712,7 +716,7 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 	defer client.Close()
 
 	// 1. Error stream: unrelated OK end frame must NOT prematurely clear draft; error end frame preserves draft
-	errReq := `{"streamId":"` + errStreamUUID + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"payload":{"cascadeId":"` + errRealCascadeID + `","items":[{"text":"must survive error"}]}}`
+	errReq := `{"streamId":"` + errStreamUUID + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"headers":{"x-mgy-draft-base-rev":"1","x-mgy-draft-origin-writer":"writer-ws"},"payload":{"attachments":[{"id":"f8aacba5879a0df7"}],"cascadeId":"` + errRealCascadeID + `","items":[{"text":"must survive error"}]}}`
 	if err := client.WriteMessage(websocket.TextMessage, []byte(errReq)); err != nil {
 		t.Fatal(err)
 	}
@@ -754,5 +758,3 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 	}
 	t.Fatalf("expected realCascadeID %s draft + image attachment to be tombstoned as sent", realCascadeID)
 }
-
-

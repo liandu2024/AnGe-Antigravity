@@ -1,12 +1,12 @@
 package notifier
 
 import (
-	"log/slog"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -167,34 +167,9 @@ func (f *FCMClient) Send(ctx context.Context, payload PushPayload) error {
 		return fmt.Errorf("fcm device token not configured")
 	}
 
-	if len(targets) == 1 {
-		return f.sendOne(ctx, endpoint, serverKey, iconURL, store, targets[0], payload)
-	}
-
-	var (
-		wg    sync.WaitGroup
-		errCh = make(chan error, len(targets))
-	)
-	for _, target := range targets {
-		wg.Add(1)
-		go func(t FCMAlertTarget) {
-			defer wg.Done()
-			if err := f.sendOne(ctx, endpoint, serverKey, iconURL, store, t, payload); err != nil {
-				errCh <- err
-			}
-		}(target)
-	}
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 && len(errs) == len(targets) {
-		return errs[0]
-	}
-	return nil
+	return fanOutPush(ctx, "fcm", targets, func(t FCMAlertTarget) string { return nonEmpty(t.DeviceID, t.Token) }, func(t FCMAlertTarget) error {
+		return f.sendOne(ctx, endpoint, serverKey, iconURL, store, t, payload)
+	})
 }
 
 func (f *FCMClient) sendOne(
@@ -236,6 +211,12 @@ func (f *FCMClient) sendOne(
 			"url":       payload.URL,
 			"deeplink":  payload.URL,
 			"silent":    "true",
+		}
+		if payload.SourceNodeID != "" {
+			data["nodeId"] = payload.SourceNodeID
+		}
+		if payload.EventID != "" {
+			data["eventId"] = payload.EventID
 		}
 		if gwID != "" {
 			data["gatewayId"] = gwID
@@ -298,6 +279,12 @@ func (f *FCMClient) sendOne(
 			"category":         payload.Category,
 			"cascadeId":        payload.CascadeID,
 			"icon":             icon,
+		}
+		if payload.SourceNodeID != "" {
+			data["nodeId"] = payload.SourceNodeID
+		}
+		if payload.EventID != "" {
+			data["eventId"] = payload.EventID
 		}
 		if gwID != "" {
 			data["gatewayId"] = gwID

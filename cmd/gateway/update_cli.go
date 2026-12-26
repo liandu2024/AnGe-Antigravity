@@ -83,7 +83,7 @@ func runUpdateCmd(args []string) {
 		os.Exit(1)
 	}
 
-	// Support optional positional argument: `agy update check` or `agy update v1.2.0`
+	// Support optional positional argument: `aggy update check` or `aggy update v1.2.0`
 	if fs.NArg() > 0 {
 		arg := strings.TrimSpace(fs.Arg(0))
 		switch strings.ToLower(arg) {
@@ -141,21 +141,21 @@ func runUpdateCmd(args []string) {
 
 	if !res.Updated && res.UpToDate {
 		fmt.Printf(i18n.T5(
-			"✅ 当前已是最新版本: v%s (如需强制覆盖，可执行 `agy update -force`)\n",
-			"✅ 目前已是最新版本: v%s (如需強制覆寫，可執行 `agy update -force`)\n",
-			"✅ Already up to date: v%s (run `agy update -force` to reinstall)\n",
-			"✅ すでに最新バージョンです: v%s（強制再インストールは `agy update -force`）\n",
-			"✅ Zaten en güncel sürümde: v%s (yeniden kurmak için `agy update -force` çalıştırın)\n",
+			"✅ 当前已是最新版本: v%s (如需强制覆盖，可执行 `aggy update -force`)\n",
+			"✅ 目前已是最新版本: v%s (如需強制覆寫，可執行 `aggy update -force`)\n",
+			"✅ Already up to date: v%s (run `aggy update -force` to reinstall)\n",
+			"✅ すでに最新バージョンです: v%s（強制再インストールは `aggy update -force`）\n",
+			"✅ Zaten en güncel sürümde: v%s (yeniden kurmak için `aggy update -force` çalıştırın)\n",
 		), res.CurrentVersion)
 		return
 	}
 
 	fmt.Printf(i18n.T5(
-		"\n✅ AnGe-Gravity (agy) 已成功更新: v%s -> v%s\n",
-		"\n✅ AnGe-Gravity (agy) 已成功更新: v%s -> v%s\n",
-		"\n✅ AnGe-Gravity (agy) updated: v%s -> v%s\n",
-		"\n✅ AnGe-Gravity (agy) を更新しました: v%s -> v%s\n",
-		"\n✅ AnGe-Gravity (agy) güncellendi: v%s -> v%s\n",
+		"\n✅ AnGe-Gravity (aggy) 已成功更新: v%s -> v%s\n",
+		"\n✅ AnGe-Gravity (aggy) 已成功更新: v%s -> v%s\n",
+		"\n✅ AnGe-Gravity (aggy) updated: v%s -> v%s\n",
+		"\n✅ AnGe-Gravity (aggy) を更新しました: v%s -> v%s\n",
+		"\n✅ AnGe-Gravity (aggy) güncellendi: v%s -> v%s\n",
 	), res.CurrentVersion, res.LatestVersion)
 	fmt.Printf(i18n.T5("📁 可执行文件: %s\n", "📁 執行檔: %s\n", "📁 Binary: %s\n", "📁 実行ファイル: %s\n", "📁 İkili dosya: %s\n"), res.TargetPath)
 	if res.ChecksumVerified {
@@ -179,7 +179,7 @@ func runUpdateCmd(args []string) {
 	if runningVer, ok := updater.ProbeRunningGatewayVersion(*port); ok {
 		svcRestartHint := i18n.T5("请重启网关以使新版本生效", "請重新啟動閘道以套用新版本", "please restart the gateway to apply the new version", "新しいバージョンを有効にするためゲートウェイを再起動してください", "yeni sürümü uygulamak için lütfen Gateway'i yeniden başlatın")
 		if service.IsInstalled(ctx) {
-			svcRestartHint = i18n.T5("可执行 `mgy service restart` 重启后台服务使新版本生效", "可執行 `mgy service restart` 重新啟動背景服務以套用新版本", "run `mgy service restart` to restart the background service", "`mgy service restart` でバックグラウンドサービスを再起動してください", "arka plan servisini yeniden başlatmak için `mgy service restart` çalıştırın")
+			svcRestartHint = i18n.T5("可执行 `aggy service restart` 重启后台服务使新版本生效", "可執行 `aggy service restart` 重新啟動背景服務以套用新版本", "run `aggy service restart` to restart the background service", "`aggy service restart` でバックグラウンドサービスを再起動してください", "arka plan servisini yeniden başlatmak için `aggy service restart` çalıştırın")
 		}
 		if runningVer != "" {
 			fmt.Printf(i18n.T5(
@@ -243,48 +243,48 @@ func formatUpdateCheckUpgradeHint(homebrewManaged bool) string {
 func formatUpdateCheckUpgradeHintForManager(homebrewManaged, wingetManaged bool) string {
 	if homebrewManaged {
 		return i18n.T5(
-			"🍺 检测到当前 mgy 由 Homebrew 管理，请执行 `brew upgrade agy` 升级。",
-			"🍺 偵測到目前 mgy 由 Homebrew 管理，請執行 `brew upgrade agy` 升級。",
-			"🍺 Detected Homebrew-managed mgy — run `brew upgrade agy` to upgrade.",
-			"🍺 Homebrew 管理の mgy を検出しました。`brew upgrade agy` でアップグレードしてください。",
-			"🍺 Homebrew tarafından yönetilen mgy algılandı — yükseltmek için `brew upgrade agy` çalıştırın.",
+			"🍺 检测到当前 aggy 由 Homebrew 管理，请执行 `brew upgrade aggy` 升级。",
+			"🍺 偵測到目前 aggy 由 Homebrew 管理，請執行 `brew upgrade aggy` 升級。",
+			"🍺 Detected Homebrew-managed aggy — run `brew upgrade aggy` to upgrade.",
+			"🍺 Homebrew 管理の aggy を検出しました。`brew upgrade aggy` でアップグレードしてください。",
+			"🍺 Homebrew tarafından yönetilen aggy algılandı — yükseltmek için `brew upgrade aggy` çalıştırın.",
 		)
 	}
 	if wingetManaged {
 		return i18n.T5(
-			"📦 检测到当前 mgy 由 WinGet 管理，请执行 `winget upgrade AnGe.Antigravity` 升级。",
-			"📦 偵測到目前 mgy 由 WinGet 管理，請執行 `winget upgrade AnGe.Antigravity` 升級。",
-			"📦 Detected WinGet-managed mgy — run `winget upgrade AnGe.Antigravity` to upgrade.",
-			"📦 WinGet 管理の mgy を検出しました。`winget upgrade AnGe.Antigravity` でアップグレードしてください。",
-			"📦 WinGet tarafından yönetilen mgy algılandı — yükseltmek için `winget upgrade AnGe.Antigravity` çalıştırın.",
+			"📦 检测到当前 aggy 由 WinGet 管理，请执行 `winget upgrade AnGe.Antigravity` 升级。",
+			"📦 偵測到目前 aggy 由 WinGet 管理，請執行 `winget upgrade AnGe.Antigravity` 升級。",
+			"📦 Detected WinGet-managed aggy — run `winget upgrade AnGe.Antigravity` to upgrade.",
+			"📦 WinGet 管理の aggy を検出しました。`winget upgrade AnGe.Antigravity` でアップグレードしてください。",
+			"📦 WinGet tarafından yönetilen aggy algılandı — yükseltmek için `winget upgrade AnGe.Antigravity` çalıştırın.",
 		)
 	}
 	return i18n.T5(
-		"💡 执行 `agy update` 即可一键升级。",
-		"💡 執行 `agy update` 即可一鍵升級。",
-		"💡 Run `agy update` to upgrade.",
-		"💡 `agy update` を実行してアップグレードできます。",
-		"💡 Yükseltmek için `agy update` çalıştırın.",
+		"💡 执行 `aggy update` 即可一键升级。",
+		"💡 執行 `aggy update` 即可一鍵升級。",
+		"💡 Run `aggy update` to upgrade.",
+		"💡 `aggy update` を実行してアップグレードできます。",
+		"💡 Yükseltmek için `aggy update` çalıştırın.",
 	)
 }
 
 func formatHomebrewManagedNotice(targetPath string) string {
 	return fmt.Sprintf(i18n.T5(
-		"🍺 检测到当前 mgy 由 Homebrew 管理：\n   %s\n\n请使用 Homebrew 升级以避免破坏 Cellar 状态：\n   brew upgrade agy\n\n提示：仅检查最新版本可执行 `agy update -check`；如确需强行覆盖当前二进制可执行 `agy update -force`。\n",
-		"🍺 偵測到目前 mgy 由 Homebrew 管理：\n   %s\n\n請使用 Homebrew 升級以避免破壞 Cellar 狀態：\n   brew upgrade agy\n\n提示：僅檢查最新版本可執行 `agy update -check`；如確需強行覆寫目前執行檔可執行 `agy update -force`。\n",
-		"🍺 Detected Homebrew-managed mgy installation:\n   %s\n\nPlease upgrade via Homebrew to keep your Cellar consistent:\n   brew upgrade agy\n\nTip: Run `agy update -check` to check for updates, or `agy update -force` to overwrite anyway.\n",
-		"🍺 Homebrew で管理されている mgy を検出しました：\n   %s\n\nCellar の整合性を保つため、Homebrew でアップグレードしてください：\n   brew upgrade agy\n\nヒント：更新確認のみは `agy update -check`、強制上書きは `agy update -force` を使用してください。\n",
-		"🍺 Homebrew tarafından yönetilen mgy kurulumu algılandı:\n   %s\n\nCellar tutarlılığını korumak için lütfen Homebrew ile yükseltin:\n   brew upgrade agy\n\nİpucu: Güncellemeleri denetlemek için `agy update -check`, yine de üzerine yazmak için `agy update -force` çalıştırın.\n",
+		"🍺 检测到当前 aggy 由 Homebrew 管理：\n   %s\n\n请使用 Homebrew 升级以避免破坏 Cellar 状态：\n   brew upgrade aggy\n\n提示：仅检查最新版本可执行 `aggy update -check`；如确需强行覆盖当前二进制可执行 `aggy update -force`。\n",
+		"🍺 偵測到目前 aggy 由 Homebrew 管理：\n   %s\n\n請使用 Homebrew 升級以避免破壞 Cellar 狀態：\n   brew upgrade aggy\n\n提示：僅檢查最新版本可執行 `aggy update -check`；如確需強行覆寫目前執行檔可執行 `aggy update -force`。\n",
+		"🍺 Detected Homebrew-managed aggy installation:\n   %s\n\nPlease upgrade via Homebrew to keep your Cellar consistent:\n   brew upgrade aggy\n\nTip: Run `aggy update -check` to check for updates, or `aggy update -force` to overwrite anyway.\n",
+		"🍺 Homebrew で管理されている aggy を検出しました：\n   %s\n\nCellar の整合性を保つため、Homebrew でアップグレードしてください：\n   brew upgrade aggy\n\nヒント：更新確認のみは `aggy update -check`、強制上書きは `aggy update -force` を使用してください。\n",
+		"🍺 Homebrew tarafından yönetilen aggy kurulumu algılandı:\n   %s\n\nCellar tutarlılığını korumak için lütfen Homebrew ile yükseltin:\n   brew upgrade aggy\n\nİpucu: Güncellemeleri denetlemek için `aggy update -check`, yine de üzerine yazmak için `aggy update -force` çalıştırın.\n",
 	), targetPath)
 }
 
 func formatWinGetManagedNotice(targetPath string) string {
 	return fmt.Sprintf(i18n.T5(
-		"📦 检测到当前 mgy 由 WinGet 管理：\n   %s\n\n请使用 WinGet 升级以避免破坏包管理状态：\n   winget upgrade AnGe.Antigravity\n\n提示：仅检查最新版本可执行 `agy update -check`；如确需强行覆盖当前二进制可执行 `agy update -force`。\n",
-		"📦 偵測到目前 mgy 由 WinGet 管理：\n   %s\n\n請使用 WinGet 升級以避免破壞套件管理狀態：\n   winget upgrade AnGe.Antigravity\n\n提示：僅檢查最新版本可執行 `agy update -check`；如確需強行覆寫目前執行檔可執行 `agy update -force`。\n",
-		"📦 Detected WinGet-managed mgy installation:\n   %s\n\nPlease upgrade via WinGet to keep package state consistent:\n   winget upgrade AnGe.Antigravity\n\nTip: Run `agy update -check` to check for updates, or `agy update -force` to overwrite anyway.\n",
-		"📦 WinGet で管理されている mgy を検出しました：\n   %s\n\nパッケージ管理の整合性を保つため、WinGet でアップグレードしてください：\n   winget upgrade AnGe.Antigravity\n\nヒント：更新確認のみは `agy update -check`、強制上書きは `agy update -force` を使用してください。\n",
-		"📦 WinGet tarafından yönetilen mgy kurulumu algılandı:\n   %s\n\nPaket durumunu tutarlı tutmak için lütfen WinGet ile yükseltin:\n   winget upgrade AnGe.Antigravity\n\nİpucu: Güncellemeleri denetlemek için `agy update -check`, yine de üzerine yazmak için `agy update -force` çalıştırın.\n",
+		"📦 检测到当前 aggy 由 WinGet 管理：\n   %s\n\n请使用 WinGet 升级以避免破坏包管理状态：\n   winget upgrade AnGe.Antigravity\n\n提示：仅检查最新版本可执行 `aggy update -check`；如确需强行覆盖当前二进制可执行 `aggy update -force`。\n",
+		"📦 偵測到目前 aggy 由 WinGet 管理：\n   %s\n\n請使用 WinGet 升級以避免破壞套件管理狀態：\n   winget upgrade AnGe.Antigravity\n\n提示：僅檢查最新版本可執行 `aggy update -check`；如確需強行覆寫目前執行檔可執行 `aggy update -force`。\n",
+		"📦 Detected WinGet-managed aggy installation:\n   %s\n\nPlease upgrade via WinGet to keep package state consistent:\n   winget upgrade AnGe.Antigravity\n\nTip: Run `aggy update -check` to check for updates, or `aggy update -force` to overwrite anyway.\n",
+		"📦 WinGet で管理されている aggy を検出しました：\n   %s\n\nパッケージ管理の整合性を保つため、WinGet でアップグレードしてください：\n   winget upgrade AnGe.Antigravity\n\nヒント：更新確認のみは `aggy update -check`、強制上書きは `aggy update -force` を使用してください。\n",
+		"📦 WinGet tarafından yönetilen aggy kurulumu algılandı:\n   %s\n\nPaket durumunu tutarlı tutmak için lütfen WinGet ile yükseltin:\n   winget upgrade AnGe.Antigravity\n\nİpucu: Güncellemeleri denetlemek için `aggy update -check`, yine de üzerine yazmak için `aggy update -force` çalıştırın.\n",
 	), targetPath)
 }
 
@@ -308,9 +308,9 @@ func formatUpdateNetworkHint(err error, goos string, proxyURL *url.URL) string {
 		), proxyDisplay)
 	}
 
-	envExample := "HTTPS_PROXY=http://127.0.0.1:7890 agy update"
+	envExample := "HTTPS_PROXY=http://127.0.0.1:7890 aggy update"
 	if strings.EqualFold(strings.TrimSpace(goos), "windows") {
-		envExample = `$env:HTTPS_PROXY="http://127.0.0.1:7890"; agy update`
+		envExample = `$env:HTTPS_PROXY="http://127.0.0.1:7890"; aggy update`
 	}
 	return fmt.Sprintf(i18n.T5(
 		"💡 排查建议: 请检查网络连接与代理设置（未检测到本地代理），可开启代理 / TUN 或全局模式，也可手动指定 HTTPS_PROXY（如 %s）后重试。",
@@ -475,16 +475,16 @@ func maybePrintFirstPairCommunityHint(
 }
 
 func runUpdateHelp() {
-	fmt.Printf(i18n.T5(`AnGe-Gravity (agy) %s - 检查并一键更新网关二进制
+	fmt.Printf(i18n.T5(`AnGe-Gravity (aggy) %s - 检查并一键更新网关二进制
 
 用法:
-  agy update [参数]
+  aggy update [参数]
 
 常用示例:
-  agy update                  检查并自动升级到最新正式版
-  agy update -check           仅检查是否有新版本，不执行下载替换
-  agy update -force           强制重新下载并覆盖当前版本
-  agy update -version v1.2.0  安装或回滚到指定版本
+  aggy update                  检查并自动升级到最新正式版
+  aggy update -check           仅检查是否有新版本，不执行下载替换
+  aggy update -force           强制重新下载并覆盖当前版本
+  aggy update -version v1.2.0  安装或回滚到指定版本
 
 参数说明:
   -check              仅检查更新
@@ -495,16 +495,16 @@ func runUpdateHelp() {
 环境变量:
   MULTIGRAVITY_REPO            自定义 GitHub 仓库 (默认: %s)
   MULTIGRAVITY_UPDATE_CHECK    设为 0/false 可关闭启动时的静默版本检查
-`, `AnGe-Gravity (agy) %s - 檢查並一鍵更新閘道執行檔
+`, `AnGe-Gravity (aggy) %s - 檢查並一鍵更新閘道執行檔
 
 用法:
-  agy update [參數]
+  aggy update [參數]
 
 常用範例:
-  agy update                  檢查並自動升級至最新正式版
-  agy update -check           僅檢查是否有新版本，不執行下載替換
-  agy update -force           強制重新下載並覆寫目前版本
-  agy update -version v1.2.0  安裝或回復至指定版本
+  aggy update                  檢查並自動升級至最新正式版
+  aggy update -check           僅檢查是否有新版本，不執行下載替換
+  aggy update -force           強制重新下載並覆寫目前版本
+  aggy update -version v1.2.0  安裝或回復至指定版本
 
 參數說明:
   -check              僅檢查更新
@@ -515,16 +515,16 @@ func runUpdateHelp() {
 環境變數:
   MULTIGRAVITY_REPO            自訂 GitHub 存放庫 (預設: %s)
   MULTIGRAVITY_UPDATE_CHECK    設為 0/false 可關閉啟動時的靜默版本檢查
-`, `AnGe-Gravity (agy) %s - Check and update the gateway binary
+`, `AnGe-Gravity (aggy) %s - Check and update the gateway binary
 
 Usage:
-  agy update [flags]
+  aggy update [flags]
 
 Examples:
-  agy update                  Check and upgrade to the latest release
-  agy update -check           Check for updates without installing
-  agy update -force           Force re-download and reinstall
-  agy update -version v1.2.0  Install or roll back to a specific version
+  aggy update                  Check and upgrade to the latest release
+  aggy update -check           Check for updates without installing
+  aggy update -force           Force re-download and reinstall
+  aggy update -version v1.2.0  Install or roll back to a specific version
 
 Flags:
   -check              Check for updates only
@@ -535,16 +535,16 @@ Flags:
 Environment:
   MULTIGRAVITY_REPO            Custom GitHub repository (default: %s)
   MULTIGRAVITY_UPDATE_CHECK    Set to 0/false to disable startup update checks
-`, `AnGe-Gravity (agy) %s - ゲートウェイバイナリの確認と更新
+`, `AnGe-Gravity (aggy) %s - ゲートウェイバイナリの確認と更新
 
 使い方:
-  agy update [オプション]
+  aggy update [オプション]
 
 使用例:
-  agy update                  最新リリースを確認して自動アップグレード
-  agy update -check           更新の有無のみ確認（インストールしない）
-  agy update -force           強制的に再ダウンロードして上書き
-  agy update -version v1.2.0  指定バージョンへ更新またはロールバック
+  aggy update                  最新リリースを確認して自動アップグレード
+  aggy update -check           更新の有無のみ確認（インストールしない）
+  aggy update -force           強制的に再ダウンロードして上書き
+  aggy update -version v1.2.0  指定バージョンへ更新またはロールバック
 
 オプション:
   -check              更新確認のみ
@@ -555,16 +555,16 @@ Environment:
 環境変数:
   MULTIGRAVITY_REPO            カスタム GitHub リポジトリ (既定: %s)
   MULTIGRAVITY_UPDATE_CHECK    0/false で起動時の更新チェックを無効化
-`, `AnGe-Gravity (agy) %s - Gateway ikili dosyasını denetle ve güncelle
+`, `AnGe-Gravity (aggy) %s - Gateway ikili dosyasını denetle ve güncelle
 
 Kullanım:
-  agy update [bayraklar]
+  aggy update [bayraklar]
 
 Örnekler:
-  agy update                  En son sürümü denetle ve yükselt
-  agy update -check           Kurmadan yalnızca güncellemeleri denetle
-  agy update -force           Yeniden indirmeye ve kurmaya zorla
-  agy update -version v1.2.0  Belirli bir sürümü kur veya o sürüme geri dön
+  aggy update                  En son sürümü denetle ve yükselt
+  aggy update -check           Kurmadan yalnızca güncellemeleri denetle
+  aggy update -force           Yeniden indirmeye ve kurmaya zorla
+  aggy update -version v1.2.0  Belirli bir sürümü kur veya o sürüme geri dön
 
 Bayraklar:
   -check              Yalnızca güncellemeleri denetle

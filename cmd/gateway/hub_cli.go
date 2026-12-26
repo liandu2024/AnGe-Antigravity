@@ -93,35 +93,35 @@ func runNodeCmd(args []string) {
 
 func printHubHelp() {
 	if i18n.IsZh() {
-		fmt.Printf(`AnGe-Gravity Hub 多机聚合模式 (agy hub / agy node)
+		fmt.Printf(`AnGe-Gravity Hub 多机聚合模式 (aggy hub / aggy node)
 
 用法:
-  mgy hub [参数]                            启动统一 Hub 网关（启动时自动扫描局域网 mgy 设备）
-  mgy hub scan [-port N]                    主动扫描局域网中运行中的普通 mgy 与节点设备
-  mgy hub pair <名称|IP|URL> [-code 6位码]  向局域网普通 mgy 发起二次配对码接入（首次需输入 6 位确认码）
-  mgy hub status [-port N]                  查看 Hub 集群状态、加入码与所有已接入/待配对设备
-  mgy hub nodes [-port N]                   同 status，列出已接入节点与局域网发现的待配对设备
-  mgy hub add <url> [-name 名称]            手动添加静态局域网节点
-  mgy hub remove <id|名称>                  从 Hub 移除指定节点
-  mgy hub filter <all|local|节点>           切换移动端看到的节点视图（立即同步刷新）
-  mgy hub secret                            查看集群共享密钥与免交互加入命令
+  aggy hub [参数]                           启动统一 Hub 网关（启动时自动扫描局域网 aggy 设备）
+  aggy hub scan [-port N]                   主动扫描局域网中运行中的普通 aggy 与节点设备
+  aggy hub pair <名称|IP|URL> [-code 6位码] 向局域网普通 aggy 发起二次配对码接入（首次需输入 6 位确认码）
+  aggy hub status [-port N]                 查看 Hub 集群状态、加入码与所有已接入/待配对设备
+  aggy hub nodes [-port N]                  同 status，列出已接入节点与局域网发现的待配对设备
+  aggy hub add <url> [-name 名称]           手动添加静态局域网节点
+  aggy hub remove <id|名称>                 从 Hub 移除指定节点
+  aggy hub filter <all|local|节点>          切换移动端看到的节点视图（立即同步刷新）
+  aggy hub secret                           查看集群共享密钥与免交互加入命令
 
-  被接入主机管理 (在普通 mgy 机器上执行):
-  mgy pair -hub [-port N]                   签发 6 位局域网 Hub 确认码（适合后台/tmux 运行场景）
-  mgy hub links [-port N]                   查看已授权接入本机的 Hub 列表
-  mgy hub unlink <hub_id|名称> [-port N]    吊销指定 Hub 对本机的接入授权
+  被接入主机管理 (在普通 aggy 机器上执行):
+  aggy pair -hub [-port N]                  签发 6 位局域网 Hub 确认码（适合后台/tmux 运行场景）
+  aggy hub links [-port N]                  查看已授权接入本机的 Hub 列表
+  aggy hub unlink <hub_id|名称> [-port N]   吊销指定 Hub 对本机的接入授权
 
-  agy node [参数]                           以纯子节点模式启动 agy 并接入 Hub（默认关闭自身配对二维码）
+  aggy node [参数]                          以纯子节点模式启动 aggy 并接入 Hub（默认关闭自身配对二维码）
 
-Hub 启动参数 (mgy hub):
+Hub 启动参数 (aggy hub):
   -headless                 无头模式（不要求本机运行 Antigravity，适合 NAS / 常驻主机）
   -name <名称>              Hub 显示名称（默认取本机主机名）
-  -secret <密钥>            集群共享密钥（局域网同密钥 mgy node 自动免密加入，环境变量: MGY_HUB_SECRET）
+  -secret <密钥>            集群共享密钥（局域网同密钥 aggy node 自动免密加入，环境变量: MGY_HUB_SECRET）
   -nodes <列表>             逗号分隔静态节点列表，如 M1=http://192.168.50.12:58900,M2=http://192.168.50.13:58900
   -discovery-port <端口>    局域网 UDP 发现端口（默认: 58901）
   -no-discovery             关闭局域网 UDP 广播发现（环境变量: MGY_DISABLE_DISCOVERY=1）
 
-Node 启动参数 (mgy node):
+Node 启动参数 (aggy node):
   -hub <URL>                Hub 局域网地址，如 http://192.168.50.10:58900（同密钥时可省略自动发现）
   -code <加入码>            Hub 启动看板打印的 6 位加入码
   -secret <密钥>            与 Hub 一致的集群共享密钥（环境变量: MGY_HUB_SECRET）
@@ -130,35 +130,35 @@ Node 启动参数 (mgy node):
 		return
 	}
 	if i18n.IsZhHant() {
-		fmt.Printf(`AnGe-Gravity Hub 多機聚合模式 (agy hub / agy node)
+		fmt.Printf(`AnGe-Gravity Hub 多機聚合模式 (aggy hub / aggy node)
 
 用法:
-  mgy hub [參數]                            啟動統一 Hub 閘道（啟動時自動掃描區域網路 mgy 裝置）
-  mgy hub scan [-port N]                    主動掃描區域網路中執行中的普通 mgy 與節點裝置
-  mgy hub pair <名稱|IP|URL> [-code 6位碼]  向區域網路普通 mgy 發起二次配對碼連線（首次需輸入 6 位確認碼）
-  mgy hub status [-port N]                  檢視 Hub 叢集狀態、加入碼與所有已連線/待配對裝置
-  mgy hub nodes [-port N]                   同 status，列出已連線節點與區域網路發現的待配對裝置
-  mgy hub add <url> [-name 名稱]            手動新增靜態區域網路節點
-  mgy hub remove <id|名稱>                  從 Hub 移除指定節點
-  mgy hub filter <all|local|節點>           切換行動端顯示的節點檢視（立即同步重新整理）
-  mgy hub secret                            檢視叢集共享金鑰與免互動加入指令
+  aggy hub [參數]                           啟動統一 Hub 閘道（啟動時自動掃描區域網路 aggy 裝置）
+  aggy hub scan [-port N]                   主動掃描區域網路中執行中的普通 aggy 與節點裝置
+  aggy hub pair <名稱|IP|URL> [-code 6位碼] 向區域網路普通 aggy 發起二次配對碼連線（首次需輸入 6 位確認碼）
+  aggy hub status [-port N]                 檢視 Hub 叢集狀態、加入碼與所有已連線/待配對裝置
+  aggy hub nodes [-port N]                  同 status，列出已連線節點與區域網路發現的待配對裝置
+  aggy hub add <url> [-name 名稱]           手動新增靜態區域網路節點
+  aggy hub remove <id|名稱>                 從 Hub 移除指定節點
+  aggy hub filter <all|local|節點>          切換行動端顯示的節點檢視（立即同步重新整理）
+  aggy hub secret                           檢視叢集共享金鑰與免互動加入指令
 
-  被連線主機管理 (在普通 mgy 機器上執行):
-  mgy pair -hub [-port N]                   簽發 6 位區域網路 Hub 確認碼（適合背景/tmux 執行情境）
-  mgy hub links [-port N]                   檢視已授權連線至本機的 Hub 清單
-  mgy hub unlink <hub_id|名稱> [-port N]    撤銷指定 Hub 對本機的連線授權
+  被連線主機管理 (在普通 aggy 機器上執行):
+  aggy pair -hub [-port N]                  簽發 6 位區域網路 Hub 確認碼（適合背景/tmux 執行情境）
+  aggy hub links [-port N]                  檢視已授權連線至本機的 Hub 清單
+  aggy hub unlink <hub_id|名稱> [-port N]   撤銷指定 Hub 對本機的連線授權
 
-  mgy node [參數]                           以純子節點模式啟動 mgy 並連線至 Hub（預設關閉自身公網通道與 QR Code）
+  aggy node [參數]                          以純子節點模式啟動 aggy 並連線至 Hub（預設關閉自身公網通道與 QR Code）
 
-Hub 啟動參數 (mgy hub):
+Hub 啟動參數 (aggy hub):
   -headless                 無頭模式（不要求本機執行 Antigravity，適合 NAS / 常駐主機）
   -name <名稱>              Hub 顯示名稱（預設取本機主機名稱）
-  -secret <金鑰>            叢集共享金鑰（區域網路同金鑰 mgy node 自動免密加入，環境變數: MGY_HUB_SECRET）
+  -secret <金鑰>            叢集共享金鑰（區域網路同金鑰 aggy node 自動免密加入，環境變數: MGY_HUB_SECRET）
   -nodes <清單>             逗號分隔靜態節點清單，如 M1=http://192.168.50.12:58900,M2=http://192.168.50.13:58900
   -discovery-port <連接埠>  區域網路 UDP 探索連接埠（預設: 58901）
   -no-discovery             關閉區域網路 UDP 廣播探索（環境變數: MGY_DISABLE_DISCOVERY=1）
 
-Node 啟動參數 (mgy node):
+Node 啟動參數 (aggy node):
   -hub <URL>                Hub 區域網路位址，如 http://192.168.50.10:58900（同金鑰時可省略自動探索）
   -code <加入碼>            Hub 啟動看板列印的 6 位加入碼
   -secret <金鑰>            與 Hub 一致的叢集共享金鑰（環境變數: MGY_HUB_SECRET）
@@ -167,27 +167,27 @@ Node 啟動參數 (mgy node):
 		return
 	}
 	if i18n.IsTr() {
-		fmt.Printf(`AnGe-Gravity Hub Çoklu Ana Bilgisayar Toplama Modu (agy hub / agy node)
+		fmt.Printf(`AnGe-Gravity Hub Çoklu Ana Bilgisayar Toplama Modu (aggy hub / aggy node)
 
 Kullanım:
-  mgy hub [bayraklar]                       Birleşik Hub Gateway başlat (açılışta yerel ağ mgy cihazlarını tarar)
-  mgy hub scan [-port N]                    Yerel ağda çalışan mgy ana bilgisayarlarını ve düğümleri tara
-  mgy hub pair <ad|IP|URL> [-code KOD]      Keşfedilen yerel ağ mgy cihazını 6 haneli onay koduyla eşleştir
-  mgy hub status [-port N]                  Hub durumunu, katılım kodunu, düğümleri ve keşfedilen cihazları göster
-  mgy hub nodes [-port N]                   status takma adı
-  mgy hub add <url> [-name AD]              Hub'a statik yerel ağ düğümü ekle
-  mgy hub remove <id|ad>                    Hub'dan belirtilen düğümü kaldır
-  mgy hub filter <all|local|düğüm>          Aktif düğüm filtresini değiştir (istemcileri anında yeniler)
-  mgy hub secret                            Küme gizli anahtarını ve tek satırlık düğüm katılım komutunu yazdır
+  aggy hub [bayraklar]                      Birleşik Hub Gateway başlat (açılışta yerel ağ aggy cihazlarını tarar)
+  aggy hub scan [-port N]                   Yerel ağda çalışan aggy ana bilgisayarlarını ve düğümleri tara
+  aggy hub pair <ad|IP|URL> [-code KOD]     Keşfedilen yerel ağ aggy cihazını 6 haneli onay koduyla eşleştir
+  aggy hub status [-port N]                 Hub durumunu, katılım kodunu, düğümleri ve keşfedilen cihazları göster
+  aggy hub nodes [-port N]                  status takma adı
+  aggy hub add <url> [-name AD]             Hub'a statik yerel ağ düğümü ekle
+  aggy hub remove <id|ad>                   Hub'dan belirtilen düğümü kaldır
+  aggy hub filter <all|local|düğüm>         Aktif düğüm filtresini değiştir (istemcileri anında yeniler)
+  aggy hub secret                           Küme gizli anahtarını ve tek satırlık düğüm katılım komutunu yazdır
 
-  Ana Bilgisayar Tarafı Hub Yetkilendirmesi (normal mgy makinesinde çalıştırın):
-  mgy pair -hub [-port N]                   6 haneli Hub onay kodu üret (arka plan/tmux oturumları için ideal)
-  mgy hub links [-port N]                   Bu makineye bağlanma yetkisi olan Hub'ları listele
-  mgy hub unlink <hub_id|ad> [-port N]      Bir Hub'ın bu makineye erişim yetkisini iptal et
+  Ana Bilgisayar Tarafı Hub Yetkilendirmesi (normal aggy makinesinde çalıştırın):
+  aggy pair -hub [-port N]                  6 haneli Hub onay kodu üret (arka plan/tmux oturumları için ideal)
+  aggy hub links [-port N]                  Bu makineye bağlanma yetkisi olan Hub'ları listele
+  aggy hub unlink <hub_id|ad> [-port N]     Bir Hub'ın bu makineye erişim yetkisini iptal et
 
-  mgy node [bayraklar]                      mgy'yi özel yerel ağ düğümü olarak başlat ve bir Hub'a katıl
+  aggy node [bayraklar]                     aggy'yi özel yerel ağ düğümü olarak başlat ve bir Hub'a katıl
 
-Hub Bayrakları (mgy hub):
+Hub Bayrakları (aggy hub):
   -headless                 Yerel Antigravity LS olmadan çalıştır (NAS / sürekli açık sunucu için ideal)
   -name <ad>                Hub görünen adı (varsayılan: ana bilgisayar adı)
   -secret <anahtar>         Otomatik yerel ağ katılımı için küme anahtarı (env: MGY_HUB_SECRET)
@@ -195,7 +195,7 @@ Hub Bayrakları (mgy hub):
   -discovery-port <port>    Yerel ağ UDP keşif portu (varsayılan: 58901)
   -no-discovery             UDP yerel ağ keşfini kapat (env: MGY_DISABLE_DISCOVERY=1)
 
-Node Bayrakları (mgy node):
+Node Bayrakları (aggy node):
   -hub <url>                Hub yerel ağ URL'si, örn. http://192.168.50.10:58900 (anahtar eşleşirse otomatik bulunur)
   -code <katılım-kodu>      Hub açılış panosunda gösterilen 6 haneli katılım kodu
   -secret <anahtar>         Hub ile eşleşen paylaşılan küme anahtarı (env: MGY_HUB_SECRET)
@@ -203,35 +203,35 @@ Node Bayrakları (mgy node):
 `)
 		return
 	}
-	fmt.Printf(`AnGe-Gravity Hub Multi-Host Aggregation (agy hub / agy node)
+	fmt.Printf(`AnGe-Gravity Hub Multi-Host Aggregation (aggy hub / aggy node)
 
 Usage:
-  mgy hub [flags]                           Start unified Hub gateway (auto-scans LAN mgy hosts on startup)
-  mgy hub scan [-port N]                    Actively scan LAN for running mgy hosts and nodes
-  mgy hub pair <name|IP|URL> [-code CODE]   Pair a discovered LAN mgy host using a 6-char confirmation code
-  mgy hub status [-port N]                  Show Hub status, join code, registered nodes, and LAN discoveries
-  mgy hub nodes [-port N]                   Alias for status
-  mgy hub add <url> [-name NAME]            Add a static LAN node to the Hub
-  mgy hub remove <id|name>                  Remove a node from the Hub
-  mgy hub filter <all|local|node>           Switch active node filter (instantly pushes refresh)
-  mgy hub secret                            Print cluster secret and one-line node join command
+  aggy hub [flags]                          Start unified Hub gateway (auto-scans LAN aggy hosts on startup)
+  aggy hub scan [-port N]                   Actively scan LAN for running aggy hosts and nodes
+  aggy hub pair <name|IP|URL> [-code CODE]  Pair a discovered LAN aggy host using a 6-char confirmation code
+  aggy hub status [-port N]                 Show Hub status, join code, registered nodes, and LAN discoveries
+  aggy hub nodes [-port N]                  Alias for status
+  aggy hub add <url> [-name NAME]           Add a static LAN node to the Hub
+  aggy hub remove <id|name>                 Remove a node from the Hub
+  aggy hub filter <all|local|node>          Switch active node filter (instantly pushes refresh)
+  aggy hub secret                           Print cluster secret and one-line node join command
 
-  Host-Side Hub Authorization (run on an ordinary mgy machine):
-  mgy pair -hub [-port N]                   Issue a 6-char Hub confirmation code (ideal for background/tmux hosts)
-  mgy hub links [-port N]                   List Hubs authorized to connect to this host
-  mgy hub unlink <hub_id|name> [-port N]    Revoke a Hub's authorization on this host
+  Host-Side Hub Authorization (run on an ordinary aggy machine):
+  aggy pair -hub [-port N]                  Issue a 6-char Hub confirmation code (ideal for background/tmux hosts)
+  aggy hub links [-port N]                  List Hubs authorized to connect to this host
+  aggy hub unlink <hub_id|name> [-port N]   Revoke a Hub's authorization on this host
 
-  mgy node [flags]                          Start mgy as a dedicated LAN node and join a Hub
+  aggy node [flags]                         Start aggy as a dedicated LAN node and join a Hub
 
-Hub Flags (mgy hub):
+Hub Flags (aggy hub):
   -headless                 Run without local Antigravity LS (ideal for NAS / always-on host)
   -name <name>              Hub display name (default: hostname)
-  -secret <secret>          Cluster secret for zero-touch LAN mgy node auto-join (env: MGY_HUB_SECRET)
+  -secret <secret>          Cluster secret for zero-touch LAN aggy node auto-join (env: MGY_HUB_SECRET)
   -nodes <list>             Comma-separated static nodes, e.g. M1=http://192.168.50.12:58900
   -discovery-port <port>    LAN UDP discovery port (default: 58901)
   -no-discovery             Disable UDP LAN discovery (env: MGY_DISABLE_DISCOVERY=1)
 
-Node Flags (mgy node):
+Node Flags (aggy node):
   -hub <url>                Hub LAN URL, e.g. http://192.168.50.10:58900 (auto-discovered if secret matches)
   -code <join-code>         6-char join code shown on Hub startup banner
   -secret <secret>          Shared cluster secret matching Hub (env: MGY_HUB_SECRET)
@@ -275,7 +275,7 @@ func runHubStatusCmd(args []string, forceScan bool) {
 	}
 	if *scanFlag || forceScan {
 		params.Set("scan", "1")
-		fmt.Println(i18n.T5("🔍 正在扫描局域网内的 mgy 设备...", "🔍 正在掃描區域網路內的 mgy 裝置...", "🔍 Scanning LAN for running mgy hosts...", "🔍 LAN 内の mgy ホストをスキャン中...", "🔍 Yerel ağda çalışan mgy cihazları taranıyor..."))
+		fmt.Println(i18n.T5("🔍 正在扫描局域网内的 aggy 设备...", "🔍 正在掃描區域網路內的 aggy 裝置...", "🔍 Scanning LAN for running aggy hosts...", "🔍 LAN 内の aggy ホストをスキャン中...", "🔍 Yerel ağda çalışan aggy cihazları taranıyor..."))
 	}
 	q := ""
 	if enc := params.Encode(); enc != "" {
@@ -288,7 +288,7 @@ func runHubStatusCmd(args []string, forceScan bool) {
 	}
 	resp, err := hubAdminHTTPClient().Do(req)
 	if err != nil {
-		// Offline fallback: read persisted ~/.multigravity/hub_nodes.json
+		// Offline fallback: read persisted ~/.agy/hub_nodes.json
 		store, sErr := hub.NewStore(config.GetDataDir(), "")
 		if sErr != nil {
 			fmt.Fprintf(os.Stderr, i18n.T5("❌ 无法连接到运行中的 Hub (端口 %d): %v\n", "❌ 無法連線至執行中的 Hub (連接埠 %d): %v\n", "❌ Unable to connect to running Hub (port %d): %v\n", "❌ 稼働中の Hub に接続できません (ポート %d): %v\n", "❌ Çalışan Hub'a bağlanılamadı (port %d): %v\n"), *portFlag, err)
@@ -353,21 +353,21 @@ func runHubStatusCmd(args []string, forceScan bool) {
 		for _, d := range st.Discovered {
 			modeTag := d.Mode
 			if modeTag == "" {
-				modeTag = "mgy"
+				modeTag = "aggy"
 			}
 			if d.RequiresPairCode || !d.HasSecretMatch {
-				fmt.Printf("    • %s [%s | id=%s] -> %s  [pair: mgy hub pair %s]\n", d.Name, modeTag, d.NodeID, d.BaseURL, d.Name)
+				fmt.Printf("    • %s [%s | id=%s] -> %s  [pair: aggy hub pair %s]\n", d.Name, modeTag, d.NodeID, d.BaseURL, d.Name)
 			} else {
-				fmt.Printf("    • %s [%s | id=%s] -> %s  [approve: mgy hub add %s -name %s]\n", d.Name, modeTag, d.NodeID, d.BaseURL, d.BaseURL, d.Name)
+				fmt.Printf("    • %s [%s | id=%s] -> %s  [approve: aggy hub add %s -name %s]\n", d.Name, modeTag, d.NodeID, d.BaseURL, d.BaseURL, d.Name)
 			}
 		}
 	} else if *scanFlag || forceScan {
 		fmt.Println(i18n.T5(
-			"\n  未发现新的局域网 mgy 设备（请确认其他电脑已运行 mgy 且在同一局域网未开启 AP 隔离）。",
-			"\n  未發現新的區域網路 mgy 裝置（請確認其他電腦已執行 mgy 且在同一區域網路未開啟 AP 隔離）。",
-			"\n  No new LAN mgy hosts discovered (ensure other hosts run mgy on the same LAN without AP isolation).",
-			"\n  新しい LAN mgy ホストは見つかりませんでした（同じ LAN 上で mgy が稼働し、AP アイソレーションが無効か確認してください）。",
-			"\n  Yeni yerel ağ mgy cihazı bulunamadı (diğer bilgisayarların AP yalıtımı olmadan aynı yerel ağda mgy çalıştırdığından emin olun).",
+			"\n  未发现新的局域网 aggy 设备（请确认其他电脑已运行 aggy 且在同一局域网未开启 AP 隔离）。",
+			"\n  未發現新的區域網路 aggy 裝置（請確認其他電腦已執行 aggy 且在同一區域網路未開啟 AP 隔離）。",
+			"\n  No new LAN aggy hosts discovered (ensure other hosts run aggy on the same LAN without AP isolation).",
+			"\n  新しい LAN aggy ホストは見つかりませんでした（同じ LAN 上で aggy が稼働し、AP アイソレーションが無効か確認してください）。",
+			"\n  Yeni yerel ağ aggy cihazı bulunamadı (diğer bilgisayarların AP yalıtımı olmadan aynı yerel ağda aggy çalıştırdığından emin olun).",
 		))
 	}
 	fmt.Println("==========================================================================================")
@@ -376,18 +376,18 @@ func runHubStatusCmd(args []string, forceScan bool) {
 func runHubPairCmd(args []string) {
 	fs := flag.NewFlagSet("hub pair", flag.ExitOnError)
 	portFlag := fs.Int("port", defaultPort(), i18n.T5("Hub 监听端口", "Hub 監聽連接埠", "Hub port", "Hub ポート", "Hub portu"))
-	codeFlag := fs.String("code", "", i18n.T5("直接提交 6 位确认码（适合配合目标机 `mgy pair -hub` 非交互使用）", "直接提交 6 位確認碼（適合配合目標機 `mgy pair -hub` 非互動使用）", "Submit 6-char confirmation code directly (non-interactive)", "6桁の確認コードを直接送信（非対話）", "6 haneli onay kodunu doğrudan gönder (etkileşimsiz)"))
+	codeFlag := fs.String("code", "", i18n.T5("直接提交 6 位确认码（适合配合目标机 `aggy pair -hub` 非交互使用）", "直接提交 6 位確認碼（適合配合目標機 `aggy pair -hub` 非互動使用）", "Submit 6-char confirmation code directly (non-interactive)", "6桁の確認コードを直接送信（非対話）", "6 haneli onay kodunu doğrudan gönder (etkileşimsiz)"))
 	nameFlag := fs.String("name", "", i18n.T5("自定义该节点在 Hub 中的显示名称（可选）", "自訂該節點在 Hub 中的顯示名稱（選填）", "Optional custom display name for this node", "Hub 上のノード表示名（任意）", "Bu düğüm için isteğe bağlı özel görünen ad"))
 	_ = fs.Parse(args)
 
 	target := strings.TrimSpace(fs.Arg(0))
 	if target == "" {
 		fmt.Fprintln(os.Stderr, i18n.T5(
-			"用法: mgy hub pair <名称|节点ID|局域网IP|URL> [-code 6位确认码] [-name 显示名]",
-			"用法: mgy hub pair <名稱|節點ID|區域網路IP|URL> [-code 6位確認碼] [-name 顯示名]",
-			"Usage: mgy hub pair <name|node-id|lan-ip|url> [-code 6-char-code] [-name DISPLAY-NAME]",
-			"使い方: mgy hub pair <名前|ノードID|LAN IP|URL> [-code 6桁コード] [-name 表示名]",
-			"Kullanım: mgy hub pair <ad|düğüm-id|lan-ip|url> [-code 6-haneli-kod] [-name GÖRÜNEN-AD]",
+			"用法: aggy hub pair <名称|节点ID|局域网IP|URL> [-code 6位确认码] [-name 显示名]",
+			"用法: aggy hub pair <名稱|節點ID|區域網路IP|URL> [-code 6位確認碼] [-name 顯示名]",
+			"Usage: aggy hub pair <name|node-id|lan-ip|url> [-code 6-char-code] [-name DISPLAY-NAME]",
+			"使い方: aggy hub pair <名前|ノードID|LAN IP|URL> [-code 6桁コード] [-name 表示名]",
+			"Kullanım: aggy hub pair <ad|düğüm-id|lan-ip|url> [-code 6-haneli-kod] [-name GÖRÜNEN-AD]",
 		))
 		os.Exit(1)
 	}
@@ -395,7 +395,7 @@ func runHubPairCmd(args []string) {
 	adminTok := loadAdminTokenForCLI()
 	client := hubAdminHTTPClient()
 
-	// Fast path: user already obtained a 6-char code via `mgy pair -hub` on the target host.
+	// Fast path: user already obtained a 6-char code via `aggy pair -hub` on the target host.
 	if presetCode := hub.NormalizePairCode(*codeFlag); presetCode != "" {
 		cfg, _, err := confirmHubPairViaAPI(client, *portFlag, adminTok, hub.HubPairConfirmInput{
 			Target: target,
@@ -441,11 +441,11 @@ func runHubPairCmd(args []string) {
 		displayTarget = target
 	}
 	fmt.Printf(i18n.T5(
-		"🔐 已向 %s (%s) 发送接入请求（有效期 %d 秒）\n   请查看对方 mgy 终端显示的 6 位确认码（若对方在后台运行，可在对方执行 `mgy pair -hub` 获取）。\n",
-		"🔐 已向 %s (%s) 傳送連線請求（有效期 %d 秒）\n   請檢視對方 mgy 終端機顯示的 6 位確認碼（若對方在背景執行，可在對方執行 `mgy pair -hub` 取得）。\n",
-		"🔐 Pairing request sent to %s (%s) (valid %ds)\n   Check the 6-char confirmation code shown on the target mgy terminal (or run `mgy pair -hub` there if running in background).\n",
-		"🔐 %s (%s) へペアリング要求を送信しました（有効 %d 秒）\n   接続先の mgy 端末に表示された 6 桁の確認コードを確認してください（バックグラウンド稼働時は `mgy pair -hub` で確認）。\n",
-		"🔐 %s (%s) hedefine eşleştirme isteği gönderildi (%d sn geçerli)\n   Hedef mgy terminalinde gösterilen 6 haneli onay kodunu kontrol edin (arka planda çalışıyorsa hedefte `mgy pair -hub` çalıştırın).\n",
+		"🔐 已向 %s (%s) 发送接入请求（有效期 %d 秒）\n   请查看对方 aggy 终端显示的 6 位确认码（若对方在后台运行，可在对方执行 `aggy pair -hub` 获取）。\n",
+		"🔐 已向 %s (%s) 傳送連線請求（有效期 %d 秒）\n   請檢視對方 aggy 終端機顯示的 6 位確認碼（若對方在背景執行，可在對方執行 `aggy pair -hub` 取得）。\n",
+		"🔐 Pairing request sent to %s (%s) (valid %ds)\n   Check the 6-char confirmation code shown on the target aggy terminal (or run `aggy pair -hub` there if running in background).\n",
+		"🔐 %s (%s) へペアリング要求を送信しました（有効 %d 秒）\n   接続先の aggy 端末に表示された 6 桁の確認コードを確認してください（バックグラウンド稼働時は `aggy pair -hub` で確認）。\n",
+		"🔐 %s (%s) hedefine eşleştirme isteği gönderildi (%d sn geçerli)\n   Hedef aggy terminalinde gösterilen 6 haneli onay kodunu kontrol edin (arka planda çalışıyorsa hedefte `aggy pair -hub` çalıştırın).\n",
 	), displayTarget, started.BaseURL, started.ExpiresIn)
 
 	reader := bufio.NewReader(os.Stdin)
@@ -538,7 +538,7 @@ func runHubLinksCmd(args []string) {
 	}
 	resp, err := hubAdminHTTPClient().Do(req)
 	if err != nil {
-		// Offline fallback: read ~/.multigravity/hub_links.json
+		// Offline fallback: read ~/.agy/hub_links.json
 		links, lErr := hub.LoadHubLinks(config.GetDataDir())
 		if lErr != nil {
 			fmt.Fprintf(os.Stderr, "❌ %v\n", err)
@@ -610,7 +610,7 @@ func runHubUnlinkCmd(args []string) {
 
 	target := strings.TrimSpace(fs.Arg(0))
 	if target == "" {
-		fmt.Fprintln(os.Stderr, i18n.T5("用法: mgy hub unlink <hub_id|名称>", "用法: mgy hub unlink <hub_id|名稱>", "Usage: mgy hub unlink <hub-id-or-name>", "使い方: mgy hub unlink <hub_id|名前>", "Kullanım: mgy hub unlink <hub-id-veya-ad>"))
+		fmt.Fprintln(os.Stderr, i18n.T5("用法: aggy hub unlink <hub_id|名称>", "用法: aggy hub unlink <hub_id|名稱>", "Usage: aggy hub unlink <hub-id-or-name>", "使い方: aggy hub unlink <hub_id|名前>", "Kullanım: aggy hub unlink <hub-id-veya-ad>"))
 		os.Exit(1)
 	}
 
@@ -648,7 +648,7 @@ func runHubAddCmd(args []string) {
 
 	targetURL := strings.TrimSpace(fs.Arg(0))
 	if targetURL == "" && *idFlag == "" {
-		fmt.Fprintln(os.Stderr, i18n.T5("用法: mgy hub add <节点URL> [-name 名称] [-token 令牌]", "用法: mgy hub add <節點URL> [-name 名稱] [-token 權杖]", "Usage: mgy hub add <node-url> [-name NAME] [-token TOKEN]", "使い方: mgy hub add <ノードURL> [-name 名前] [-token トークン]", "Kullanım: mgy hub add <düğüm-url> [-name AD] [-token TOKEN]"))
+		fmt.Fprintln(os.Stderr, i18n.T5("用法: aggy hub add <节点URL> [-name 名称] [-token 令牌]", "用法: aggy hub add <節點URL> [-name 名稱] [-token 權杖]", "Usage: aggy hub add <node-url> [-name NAME] [-token TOKEN]", "使い方: aggy hub add <ノードURL> [-name 名前] [-token トークン]", "Kullanım: aggy hub add <düğüm-url> [-name AD] [-token TOKEN]"))
 		os.Exit(1)
 	}
 
@@ -703,7 +703,7 @@ func runHubRemoveCmd(args []string) {
 
 	target := strings.TrimSpace(fs.Arg(0))
 	if target == "" {
-		fmt.Fprintln(os.Stderr, i18n.T5("用法: mgy hub remove <节点ID或名称>", "用法: mgy hub remove <節點ID或名稱>", "Usage: mgy hub remove <node-id-or-name>", "使い方: mgy hub remove <ノードIDまたは名前>", "Kullanım: mgy hub remove <düğüm-id-veya-ad>"))
+		fmt.Fprintln(os.Stderr, i18n.T5("用法: aggy hub remove <节点ID或名称>", "用法: aggy hub remove <節點ID或名稱>", "Usage: aggy hub remove <node-id-or-name>", "使い方: aggy hub remove <ノードIDまたは名前>", "Kullanım: aggy hub remove <düğüm-id-veya-ad>"))
 		os.Exit(1)
 	}
 
@@ -792,5 +792,5 @@ func runHubSecretCmd(args []string) {
 		lanIP = "<HUB_LAN_IP>"
 	}
 	fmt.Printf("Hub Cluster Secret: %s\n", secret)
-	fmt.Printf("Node Auto-Join Cmd: mgy node -hub http://%s:%d -secret %s\n", lanIP, defaultPort(), secret)
+	fmt.Printf("Node Auto-Join Cmd: aggy node -hub http://%s:%d -secret %s\n", lanIP, defaultPort(), secret)
 }

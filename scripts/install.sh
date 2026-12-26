@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# Multigravity (mgy) Cross-Platform One-Line Installer (zh / en / ja)
+# AnGe-Gravity (aggy) Cross-Platform One-Line Installer (zh / en / ja)
 # Supports: macOS (Apple Silicon / Intel), Linux (x86_64 / arm64), Windows (Git Bash / MSYS)
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/install.sh | bash
@@ -162,9 +162,9 @@ tr_str() {
 
 if [ "${SHOW_HELP}" = "true" ]; then
     msg \
-        "Multigravity (mgy) 全平台一键安装脚本" \
-        "Multigravity (mgy) One-Line Installer" \
-        "Multigravity (mgy) ワンラインインストーラー"
+        "AnGe-Gravity (aggy) 全平台一键安装脚本" \
+        "AnGe-Gravity (aggy) One-Line Installer" \
+        "AnGe-Gravity (aggy) ワンラインインストーラー"
     msg \
         "用法: install.sh [--lang zh|en|ja] [--help]" \
         "Usage: install.sh [--lang zh|en|ja] [--help]" \
@@ -200,19 +200,19 @@ case "${OS}" in
     Darwin)
         OS_TYPE="darwin"
         OS_DESC="macOS"
-        BIN_NAME="mgy"
+        BIN_NAME="aggy"
         PKG_EXT="tar.gz"
         ;;
     MINGW*|MSYS*|CYGWIN*|Windows_NT)
         OS_TYPE="windows"
         OS_DESC="Windows"
-        BIN_NAME="mgy.exe"
+        BIN_NAME="aggy.exe"
         PKG_EXT="zip"
         ;;
     Linux)
         OS_TYPE="linux"
         OS_DESC="Linux"
-        BIN_NAME="mgy"
+        BIN_NAME="aggy"
         PKG_EXT="tar.gz"
         ;;
     *)
@@ -226,9 +226,9 @@ esac
 
 echo "=================================================="
 msg \
-    "🚀 正在安装 Multigravity (mgy) for ${OS_DESC}..." \
-    "🚀 Installing Multigravity (mgy) for ${OS_DESC}..." \
-    "🚀 Multigravity (mgy) (${OS_DESC}) をインストールしています..."
+    "🚀 正在安装 AnGe-Gravity (aggy) for ${OS_DESC}..." \
+    "🚀 Installing AnGe-Gravity (aggy) for ${OS_DESC}..." \
+    "🚀 AnGe-Gravity (aggy) (${OS_DESC}) をインストールしています..."
 echo "=================================================="
 
 # 2. 探测芯片架构
@@ -281,12 +281,12 @@ mkdir -p "${INSTALL_DIR}"
 mkdir -p -m 700 "${CONF_DIR}" "${CONF_DIR}/logs"
 chmod 700 "${CONF_DIR}" "${CONF_DIR}/logs" 2>/dev/null || true
 
-# 4. 初始化全局默认配置文件 ~/.multigravity/.env (若不存在)
+# 4. 初始化全局默认配置文件 ~/.agy/.env (若不存在)
 if [ ! -f "${CONF_DIR}/.env" ]; then
     if [ "${UI_LANG}" = "zh" ]; then
         cat << 'ENVEOF' > "${CONF_DIR}/.env"
-# Multigravity 全局环境变量配置文件
-# 保存路径: ~/.multigravity/.env
+# AnGe-Gravity 全局环境变量配置文件
+# 保存路径: ~/.agy/.env
 
 # 网关监听端口 (默认 58900)
 MULTIGRAVITY_PORT=58900
@@ -528,16 +528,28 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
     STAGED_BIN="${INSTALL_DIR}/.${BIN_NAME}.staged.$$"
     rm -f "${STAGED_BIN}"
 
-    # HIGH-02: 仅定向流式提取单一目标二进制文件，绝不全量解压归档（防止路径穿越与软链接逃逸）
+    # HIGH-02: 仅定向流式提取单一目标二进制文件（优先 aggy[.exe]，兼容 gateway/agy/mgy），绝不全量解压归档
     if [ "${PKG_EXT}" = "zip" ]; then
         if command -v unzip >/dev/null 2>&1; then
-            ZIP_MEMBER="$(unzip -Z1 "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            ZIP_LIST="$(unzip -Z1 "${PKG_FILE}" 2>/dev/null || true)"
+            ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)aggy\.exe$' | head -n 1 || true)"
+            if [ -z "${ZIP_MEMBER}" ]; then
+                ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            fi
             [ -n "${ZIP_MEMBER}" ] && unzip -p "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         elif command -v tar.exe >/dev/null 2>&1; then
-            ZIP_MEMBER="$(tar.exe -tf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            ZIP_LIST="$(tar.exe -tf "${PKG_FILE}" 2>/dev/null || true)"
+            ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)aggy\.exe$' | head -n 1 || true)"
+            if [ -z "${ZIP_MEMBER}" ]; then
+                ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            fi
             [ -n "${ZIP_MEMBER}" ] && tar.exe -xOf "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         elif command -v tar >/dev/null 2>&1; then
-            ZIP_MEMBER="$(tar -tf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            ZIP_LIST="$(tar -tf "${PKG_FILE}" 2>/dev/null || true)"
+            ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)aggy\.exe$' | head -n 1 || true)"
+            if [ -z "${ZIP_MEMBER}" ]; then
+                ZIP_MEMBER="$(printf '%s\n' "${ZIP_LIST}" | grep -E '(^|/)(agy|mgy|gateway)\.exe$' | head -n 1 || true)"
+            fi
             [ -n "${ZIP_MEMBER}" ] && tar -xOf "${PKG_FILE}" "${ZIP_MEMBER}" > "${STAGED_BIN}"
         else
             msg \
@@ -547,12 +559,16 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
             exit 1
         fi
     else
-        TAR_MEMBER="$(tar -tzf "${PKG_FILE}" | grep -E '(^|/)(agy|mgy|gateway)$' | head -n 1 || true)"
+        TAR_LIST="$(tar -tzf "${PKG_FILE}" 2>/dev/null || true)"
+        TAR_MEMBER="$(printf '%s\n' "${TAR_LIST}" | grep -E '(^|/)aggy$' | head -n 1 || true)"
+        if [ -z "${TAR_MEMBER}" ]; then
+            TAR_MEMBER="$(printf '%s\n' "${TAR_LIST}" | grep -E '(^|/)(agy|mgy|gateway)$' | head -n 1 || true)"
+        fi
         if [ -z "${TAR_MEMBER}" ]; then
             msg \
-                "❌ 归档中未找到合法的 agy 可执行文件条目。" \
-                "❌ Valid agy binary entry not found in archive." \
-                "❌ アーカイブ内に有効な agy 実行ファイルが見つかりませんでした。"
+                "❌ 归档中未找到合法的 aggy 可执行文件条目。" \
+                "❌ Valid aggy binary entry not found in archive." \
+                "❌ アーカイブ内に有効な aggy 実行ファイルが見つかりませんでした。"
             exit 1
         fi
         tar -xOzf "${PKG_FILE}" "${TAR_MEMBER}" > "${STAGED_BIN}"
@@ -567,8 +583,9 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
         exit 1
     fi
 
-    # 停止正在运行的旧版本进程以防文件写入锁
+    # 停止正在运行的旧版本本网关进程以防文件写入锁（绝不终止官方 agy.exe）
     if [ "${OS_TYPE}" = "windows" ]; then
+        taskkill //F //IM aggy.exe >/dev/null 2>&1 || true
         taskkill //F //IM mgy.exe >/dev/null 2>&1 || true
     fi
 
@@ -593,35 +610,88 @@ chmod +x "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
 GLOBAL_LINKED=false
 
 if [ "${OS_TYPE}" = "darwin" ]; then
-    xattr -d com.apple.quarantine "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-    # Preserve an existing valid non-adhoc Apple signature unless explicitly overridden;
-    # otherwise sign with a local Apple certificate + stable identifier so macOS TCC
-    # remembers folder permissions across updates instead of re-prompting on every CDHash change.
     AGY_SIGN_IDENTIFIER="${AGY_CODESIGN_IDENTIFIER:-com.ange.gravity.agy}"
     AGY_SIGN_ID="${AGY_CODESIGN_ID:-}"
-    AGY_KEEP_SIG=false
-    if [ -z "${AGY_SIGN_ID}" ] && codesign --verify --strict "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null; then
-        AGY_SIG_INFO="$(codesign -dv "${INSTALL_DIR}/${BIN_NAME}" 2>&1 || true)"
-        if ! printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'Signature=adhoc' && \
-           printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'TeamIdentifier=' && \
-           ! printf '%s\n' "${AGY_SIG_INFO}" | grep -q 'TeamIdentifier=not set'; then
-            AGY_KEEP_SIG=true
+    xattr -d com.apple.quarantine "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+
+    # Wrap the macOS binary into ~/Applications/AnGe-Gravity.app with full Info.plist + AppIcon.icns
+    # so macOS Privacy & Security (App Management / Login Items) shows "AnGe-Gravity" and its brand icon
+    # instead of a generic terminal exec icon named "aggy".
+    APP_BUNDLE_DIR="${HOME}/Applications/AnGe-Gravity.app"
+    APP_BUNDLE_STAGE="${HOME}/Applications/.AnGe-Gravity.app.new"
+    APP_BUNDLE_BIN="${APP_BUNDLE_DIR}/Contents/MacOS/AnGe-Gravity"
+    mkdir -p "${HOME}/Applications"
+    rm -rf "${APP_BUNDLE_STAGE}"
+    codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+    if "${INSTALL_DIR}/${BIN_NAME}" bundle-macos-app -dest "${APP_BUNDLE_STAGE}" -identifier "${AGY_SIGN_IDENTIFIER}" >/dev/null 2>&1 && \
+       [ -x "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity" ]; then
+        :
+    else
+        mkdir -p "${APP_BUNDLE_STAGE}/Contents/MacOS" "${APP_BUNDLE_STAGE}/Contents/Resources"
+        cp -p "${INSTALL_DIR}/${BIN_NAME}" "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity"
+        chmod 755 "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity"
+        APP_VER="${LATEST_TAG:-${RELEASE_TAG:-1.0.0}}"
+        APP_VER="${APP_VER#v}"
+        [ -n "${APP_VER}" ] || APP_VER="1.0.0"
+        cat > "${APP_BUNDLE_STAGE}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>AnGe-Gravity</string>
+	<key>CFBundleExecutable</key>
+	<string>AnGe-Gravity</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>${AGY_SIGN_IDENTIFIER}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>AnGe-Gravity</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${APP_VER}</string>
+	<key>CFBundleVersion</key>
+	<string>${APP_VER}</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+EOF
+    fi
+
+    # Sign the whole .app bundle with a local Apple certificate + stable identifier when available
+    # so macOS TCC remembers permissions across updates instead of re-prompting on every CDHash change.
+    if [ -z "${AGY_SIGN_ID}" ] && command -v security >/dev/null 2>&1; then
+        AGY_IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+        AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Developer ID Application:/ {print $2; exit}')"
+        if [ -z "${AGY_SIGN_ID}" ]; then
+            AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Apple Development:/ {print $2; exit}')"
         fi
     fi
-    if [ "${AGY_KEEP_SIG}" = "false" ]; then
-        if [ -z "${AGY_SIGN_ID}" ] && command -v security >/dev/null 2>&1; then
-            AGY_IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-            AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Developer ID Application:/ {print $2; exit}')"
-            if [ -z "${AGY_SIGN_ID}" ]; then
-                AGY_SIGN_ID="$(printf '%s\n' "${AGY_IDENTITIES}" | awk '/"Apple Development:/ {print $2; exit}')"
-            fi
-        fi
-        if [ -n "${AGY_SIGN_ID}" ] && [ "${AGY_SIGN_ID}" != "-" ]; then
-            codesign --force --sign "${AGY_SIGN_ID}" --identifier "${AGY_SIGN_IDENTIFIER}" --timestamp=none "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || \
-                codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-        else
-            codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-        fi
+    if [ -n "${AGY_SIGN_ID}" ] && [ "${AGY_SIGN_ID}" != "-" ]; then
+        codesign --force --sign "${AGY_SIGN_ID}" --identifier "${AGY_SIGN_IDENTIFIER}" --timestamp=none "${APP_BUNDLE_STAGE}" 2>/dev/null || \
+            codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${APP_BUNDLE_STAGE}" 2>/dev/null || true
+    else
+        codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${APP_BUNDLE_STAGE}" 2>/dev/null || true
+    fi
+
+    xattr -dr com.apple.quarantine "${APP_BUNDLE_STAGE}" 2>/dev/null || true
+    rm -rf "${APP_BUNDLE_DIR}"
+    mv "${APP_BUNDLE_STAGE}" "${APP_BUNDLE_DIR}"
+    ln -sfn "${APP_BUNDLE_BIN}" "${INSTALL_DIR}/${BIN_NAME}"
+    LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [ -x "${LSREG}" ]; then
+        "${LSREG}" -f "${APP_BUNDLE_DIR}" >/dev/null 2>&1 || true
     fi
 
     # 尝试将可执行文件软链接至已在默认 PATH 中的全局目录 (当前终端即可直接运行，免 source)
@@ -844,9 +914,9 @@ if [ "${LAN_PREF_CONFIGURED}" = "false" ] || [ "${FORCE_CONFIG:-0}" = "1" ]; the
                 ;;
         esac
         msg \
-            "💡 提示: 之后可随时在 ~/.multigravity/.env 中修改 MULTIGRAVITY_TRUST_LAN 的值" \
-            "💡 Tip: You can change MULTIGRAVITY_TRUST_LAN anytime in ~/.multigravity/.env" \
-            "💡 ヒント: MULTIGRAVITY_TRUST_LAN はいつでも ~/.multigravity/.env で変更できます"
+            "💡 提示: 之后可随时在 ~/.agy/.env 中修改 MULTIGRAVITY_TRUST_LAN 的值" \
+            "💡 Tip: You can change MULTIGRAVITY_TRUST_LAN anytime in ~/.agy/.env" \
+            "💡 ヒント: MULTIGRAVITY_TRUST_LAN はいつでも ~/.agy/.env で変更できます"
     else
         # 非交互环境保持默认安全策略
         if ! grep -q "^MULTIGRAVITY_TRUST_LAN=" "${CONF_DIR}/.env" 2>/dev/null; then
@@ -855,8 +925,53 @@ if [ "${LAN_PREF_CONFIGURED}" = "false" ] || [ "${FORCE_CONFIG:-0}" = "1" ]; the
     fi
 fi
 
+# 8.8 若已注册本项目后台自启服务，通过新二进制安全迁移旧启动路径（如 agy/mgy/gateway）并重启生效
+HAS_MANAGED_BG_SERVICE=false
+if [ "${OS_TYPE}" = "darwin" ]; then
+    for plist_cand in "${HOME}/Library/LaunchAgents/com.agy.gateway.plist" "${HOME}/Library/LaunchAgents/com.multigravity.gateway.plist"; do
+        if [ -f "${plist_cand}" ] && grep -Eq '<string>com\.(agy|multigravity)\.gateway</string>' "${plist_cand}" 2>/dev/null && \
+           grep -Eq '(-qr=false|/\.agy|/\.multigravity|com\.multigravity\.gateway)' "${plist_cand}" 2>/dev/null; then
+            HAS_MANAGED_BG_SERVICE=true
+            break
+        fi
+    done
+elif [ "${OS_TYPE}" = "linux" ]; then
+    for unit_cand in "${HOME}/.config/systemd/user/agy.service" "${HOME}/.config/systemd/user/multigravity.service" "${HOME}/.config/systemd/user/mgy.service"; do
+        if [ -f "${unit_cand}" ] && grep -Eiq '(AnGe-Gravity|Multigravity|-qr=false|/\.agy|/\.multigravity)' "${unit_cand}" 2>/dev/null; then
+            HAS_MANAGED_BG_SERVICE=true
+            break
+        fi
+    done
+elif [ "${OS_TYPE}" = "windows" ]; then
+    if [ -f "${CONF_DIR}/windows-user-service.json" ]; then
+        HAS_MANAGED_BG_SERVICE=true
+    elif command -v schtasks.exe >/dev/null 2>&1; then
+        for task_cand in "AgyGateway" "MultigravityGateway"; do
+            TASK_XML="$(schtasks.exe //Query //TN "${task_cand}" //XML 2>/dev/null || true)"
+            if [ -n "${TASK_XML}" ] && printf '%s' "${TASK_XML}" | grep -Eiq '(AnGe-Gravity|Multigravity|-qr=false|\.agy|\.multigravity)'; then
+                HAS_MANAGED_BG_SERVICE=true
+                break
+            fi
+        done
+    fi
+fi
+
+if [ "${HAS_MANAGED_BG_SERVICE}" = "true" ]; then
+    if "${INSTALL_DIR}/${BIN_NAME}" service restart >/dev/null 2>&1; then
+        msg \
+            "🔄 已自动刷新后台服务配置并重启切换至新版 ${BIN_NAME}" \
+            "🔄 Migrated and restarted background service with new ${BIN_NAME}" \
+            "🔄 バックグラウンドサービス設定を更新し新しい ${BIN_NAME} で再起動しました"
+    else
+        msg \
+            "⚠️  检测到已有后台服务但自动重启未完成，请手动执行: aggy service restart" \
+            "⚠️  Existing background service detected; run 'aggy service restart' to apply the update." \
+            "⚠️  既存のバックグラウンドサービスを検出しました。'aggy service restart' を実行して反映してください。"
+    fi
+fi
+
 # 9. 验证安装
-INSTALLED_VER="$("${INSTALL_DIR}/${BIN_NAME}" version 2>/dev/null || echo "Multigravity (mgy)")"
+INSTALLED_VER="$("${INSTALL_DIR}/${BIN_NAME}" version 2>/dev/null || echo "AnGe-Gravity (aggy)")"
 
 echo ""
 echo "=================================================="
@@ -883,43 +998,43 @@ msg \
     "🚀 Common commands:" \
     "🚀 主なコマンド:"
 msg \
-    "   • 启动网关主服务:   mgy" \
-    "   • Start gateway server:     mgy" \
-    "   • ゲートウェイを起動:       mgy"
+    "   • 启动网关主服务:   aggy" \
+    "   • Start gateway server:     aggy" \
+    "   • ゲートウェイを起動:       aggy"
 msg \
-    "   • 开机后台自动接管: mgy service install" \
-    "   • Auto-start on boot:       mgy service install" \
-    "   • 自動起動サービス登録:     mgy service install"
+    "   • 开机后台自动接管: aggy service install" \
+    "   • Auto-start on boot:       aggy service install" \
+    "   • 自動起動サービス登録:     aggy service install"
 msg \
-    "   • 终端打印配对码:   mgy pair" \
-    "   • Show pairing QR code:     mgy pair" \
-    "   • ペアリング QR を表示:     mgy pair"
+    "   • 终端打印配对码:   aggy pair" \
+    "   • Show pairing QR code:     aggy pair" \
+    "   • ペアリング QR を表示:     aggy pair"
 msg \
-    "   • 配置座舱报表:     mgy cockpit" \
-    "   • Configure Cockpit sync:   mgy cockpit" \
-    "   • Cockpit レポート設定:     mgy cockpit"
+    "   • 配置座舱报表:     aggy cockpit" \
+    "   • Configure Cockpit sync:   aggy cockpit" \
+    "   • Cockpit レポート設定:     aggy cockpit"
 msg \
-    "   • 配置私网策略:     agy lan" \
-    "   • Configure private LAN:    agy lan" \
-    "   • プライベートLAN設定:      agy lan"
+    "   • 配置私网策略:     aggy lan" \
+    "   • Configure private LAN:    aggy lan" \
+    "   • プライベートLAN設定:      aggy lan"
 msg \
-    "   • 查看已连接设备:   mgy list" \
-    "   • List paired devices:      mgy list" \
-    "   • ペアリング済み端末一覧:   mgy list"
+    "   • 查看已连接设备:   aggy list" \
+    "   • List paired devices:      aggy list" \
+    "   • ペアリング済み端末一覧:   aggy list"
 msg \
-    "   • 清空已配对设备:   mgy clear all" \
-    "   • Revoke all devices:       mgy clear all" \
-    "   • 全ペアリング端末を解除:   mgy clear all"
+    "   • 清空已配对设备:   aggy clear all" \
+    "   • Revoke all devices:       aggy clear all" \
+    "   • 全ペアリング端末を解除:   aggy clear all"
 msg \
-    "   • 查看命令帮助:     mgy help" \
-    "   • Show CLI help:            mgy help" \
-    "   • コマンドヘルプを表示:     mgy help"
+    "   • 查看命令帮助:     aggy help" \
+    "   • Show CLI help:            aggy help" \
+    "   • コマンドヘルプを表示:     aggy help"
 echo ""
 if [ "${GLOBAL_LINKED}" = "true" ]; then
     msg \
-        "💡 提示: 已配置全局快捷方式，您可以在当前终端及新终端直接运行: mgy" \
-        "💡 Tip: Globally linked — run 'mgy' directly in this or any new terminal." \
-        "💡 ヒント: グローバルリンクを設定済みです。このターミナルまたは新しいターミナルでそのまま 'mgy' を実行できます。"
+        "💡 提示: 已配置全局快捷方式，您可以在当前终端及新终端直接运行: aggy" \
+        "💡 Tip: Globally linked — run 'aggy' directly in this or any new terminal." \
+        "💡 ヒント: グローバルリンクを設定済みです。このターミナルまたは新しいターミナルでそのまま 'aggy' を実行できます。"
 elif [ "${PATH_CONFIGURED}" = "false" ] && [ "${OS_TYPE}" != "windows" ]; then
     msg \
         "💡 提示: 请先在新打开的终端运行，或执行生效环境: source ${SHELL_RC_HINT}" \

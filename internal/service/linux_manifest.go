@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// LinuxUnitPath returns ~/.config/systemd/user/mgy.service.
+// LinuxUnitPath returns ~/.config/systemd/user/agy.service.
 func LinuxUnitPath(homeDir string) string {
 	return filepath.Join(homeDir, ".config", "systemd", "user", DefaultLinuxUnit)
 }
@@ -25,14 +25,16 @@ func escapeSystemdValue(s string) string {
 	return strings.ReplaceAll(s, "%", "%%")
 }
 
-// RenderLinuxUnit generates a systemd --user service unit for mgy.
+// RenderLinuxUnit generates a systemd --user service unit for aggy.
 func RenderLinuxUnit(cfg InstallConfig, homeDir string) (string, error) {
 	norm, err := NormalizeInstallConfig(cfg)
 	if err != nil {
 		return "", err
 	}
-	// systemd natively appends stdout and stderr to LogPath.
-	args, err := BuildServiceArgs(norm, false)
+	// Pass -log-file so in-process RotatingFileWriter enforces bounded rotation (40 MiB cap),
+	// while keeping systemd StandardOutput=null and StandardError=append:service.boot.err
+	// to eliminate unbounded append and duplicate writes.
+	args, err := BuildServiceArgs(norm, true)
 	if err != nil {
 		return "", err
 	}
@@ -49,7 +51,7 @@ func RenderLinuxUnit(cfg InstallConfig, homeDir string) (string, error) {
 	}
 
 	unit := fmt.Sprintf(`[Unit]
-Description=AnGe-Gravity (agy) Gateway Service
+Description=AnGe-Gravity (aggy) Gateway Service
 After=network-online.target
 Wants=network-online.target
 
@@ -60,7 +62,8 @@ ExecStart=%s
 Restart=always
 RestartSec=5
 Environment=%s
-StandardOutput=append:%s
+Environment="AGY_SERVICE_MANAGED=1"
+StandardOutput=null
 StandardError=append:%s
 
 [Install]
@@ -69,9 +72,42 @@ WantedBy=default.target
 		escapeSystemdValue(norm.DataDir),
 		strings.Join(tokens, " "),
 		quoteSystemdArg("PATH="+strings.Join(pathParts, ":")),
-		escapeSystemdValue(norm.LogPath),
-		escapeSystemdValue(norm.LogPath),
+		escapeSystemdValue(BootErrLogPath(norm.LogPath)),
 	)
 
 	return unit, nil
+}
+
+func extractSystemdExecBinary(unit string) string {
+	for _, rawLine := range strings.Split(unit, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, "ExecStart=") {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, "ExecStart="))
+		if strings.HasPrefix(val, `"`) {
+			var sb strings.Builder
+			escaped := false
+			for i := 1; i < len(val); i++ {
+				c := val[i]
+				if escaped {
+					sb.WriteByte(c)
+					escaped = false
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					continue
+				}
+				if c == '"' {
+					return sb.String()
+				}
+				sb.WriteByte(c)
+			}
+		}
+		if fields := strings.Fields(val); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	return ""
 }

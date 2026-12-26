@@ -175,6 +175,11 @@ func loadHostI18nPack(lang string) *cachedHostI18nPack {
 						if k == "" || v == "" {
 							continue
 						}
+						if norm == i18n.LangZh {
+							if repl, ok := normalizeZhLocalHostCopy(v); ok {
+								v = repl
+							}
+						}
 						exact[k] = v
 						if isSafeBundleHostI18nEntry(k, v) {
 							if esc := escapeJSStringContent(v); esc != "" {
@@ -196,6 +201,13 @@ func loadHostI18nPack(lang string) *cachedHostI18nPack {
 				}
 				if mode, ok := pf.Modes["deep"]; ok {
 					patterns = append(patterns, mode.Patterns...)
+				}
+				if norm == i18n.LangZh {
+					for i := range patterns {
+						if repl, ok := normalizeZhLocalHostCopy(patterns[i].Replace); ok {
+							patterns[i].Replace = repl
+						}
+					}
 				}
 			}
 		}
@@ -246,7 +258,30 @@ func builtinDesktopExtraExact(lang string) map[string]string {
 	switch i18n.NormalizeLang(lang) {
 	case i18n.LangZh:
 		return map[string]string{
-			"Projects":             "项目",
+			"Projects":                 "项目",
+			"This Computer":            "本机",
+			"This computer":            "本机",
+			"This Machine":             "本机",
+			"This machine":             "本机",
+			"Local Computer":           "本机",
+			"Local computer":           "本机",
+			"Local Machine":            "本机",
+			"Local machine":            "本机",
+			"此计算机":                     "本机",
+			"本机电脑":                     "本机",
+			"Switch to This Computer":  "切换到本机",
+			"Switch to this computer":  "切换到本机",
+			"切换到此计算机":                  "切换到本机",
+			"切换到本机电脑":                  "切换到本机",
+			"Clone from This Computer": "从本机克隆",
+			"Clone from this computer": "从本机克隆",
+			"从此计算机克隆":                  "从本机克隆",
+			"从本机电脑克隆":                  "从本机克隆",
+			"Runs on this computer":    "在本机运行",
+			"在此计算机上运行":                 "在本机运行",
+			"在此计算机运行":                  "在本机运行",
+			"在本机电脑上运行":                 "在本机运行",
+			"在本机电脑运行":                  "在本机运行",
 			"Waiting for subagent": "正在等待子智能体",
 			"Open the Swarm UI":    "Open the Swarm UI",
 			"Search settings":      "搜索设置",
@@ -1010,6 +1045,7 @@ const desktopHostI18nSyncTemplate = `      // Desktop Workbench Dynamic Host-i18
             if (SKIP_TAGS[cur.tagName]) return true;
             if (cur.isContentEditable) return true;
             if (cur.getAttribute && (cur.getAttribute("data-no-i18n") === "1" || cur.getAttribute("contenteditable") === "true")) return true;
+            if (cur.hasAttribute && (cur.hasAttribute("data-markdown-root") || cur.hasAttribute("data-markdown-scope"))) return true;
             var id = cur.id || "";
             if (id === "mgy-desktop-tasks-host" || id === "mgy-convo-context-bar" || id === "mgy-convo-context-popover" || id === "mgy-move-project-submenu" || id === "mgy-ange-settings-panel") return true;
             var cls = typeof cur.className === "string" ? cur.className : "";
@@ -1022,6 +1058,15 @@ const desktopHostI18nSyncTemplate = `      // Desktop Workbench Dynamic Host-i18
           if (!el || el.nodeType !== 1 || typeof el.closest !== "function") return false;
           if (el.closest('[data-testid="settings-sidebar"]') || el.closest('[role="dialog"]')) return true;
           return false;
+        }
+        function normalizeZhHostCompound(s) {
+          return s
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)(?:上运行|运行)/g, "在本机运行")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上或/g, "在本机或")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上的/g, "在本机的")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上登录/g, "在本机登录")
+            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上检测/g, "在本机检测")
+            .replace(/(?:此计算机|本机电脑|本地计算机|本地电脑)/g, "本机");
         }
         function translateText(raw, inSettings) {
           if (!raw || raw.length > 260) return raw;
@@ -1038,8 +1083,17 @@ const desktopHostI18nSyncTemplate = `      // Desktop Workbench Dynamic Host-i18
           for (var i = 0; i < PATS.length; i++) {
             if (PATS[i].re.test(trimmed)) {
               var next = trimmed.replace(PATS[i].re, PATS[i].rep);
-              if (next !== trimmed) return lead + next + trail;
+              if (next !== trimmed) {
+                if (IS_ZH && /(?:此计算机|本机电脑|本地计算机|本地电脑)/.test(next)) {
+                  next = normalizeZhHostCompound(next);
+                }
+                return lead + next + trail;
+              }
             }
+          }
+          if (IS_ZH && /(?:此计算机|本机电脑|本地计算机|本地电脑)/.test(trimmed)) {
+            var hostNorm = normalizeZhHostCompound(trimmed);
+            if (hostNorm !== trimmed) return lead + hostNorm + trail;
           }
           if (IS_ZH && (trimmed.indexOf("Explored ") === 0 || trimmed.indexOf("edited files") !== -1 || trimmed.indexOf("ran ") !== -1)) {
             var seg = trimmed

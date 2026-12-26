@@ -1128,11 +1128,18 @@ The current local time is: 2026-09-13T09:50:21+08:00.
 }
 
 func TestAnnotationTitleCache_TTL(t *testing.T) {
+	tmpHome := t.TempDir()
+	agDataDir := filepath.Join(tmpHome, ".gemini", "antigravity")
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("MGY_ANTIGRAVITY_DATA_DIR", agDataDir)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	setActiveAntigravityDataDir("")
+
 	testID := "perf-test-annotation-cache"
+	ClearTrajectoryCache(testID)
 	defer func() {
 		ClearTrajectoryCache(testID)
-		home, _ := os.UserHomeDir()
-		_ = os.Remove(filepath.Join(home, ".gemini", "antigravity", "annotations", testID+".pbtxt"))
+		setActiveAntigravityDataDir("")
 	}()
 
 	writeAnnotationTitle(testID, "Initial Cached Title")
@@ -1142,9 +1149,10 @@ func TestAnnotationTitleCache_TTL(t *testing.T) {
 	}
 
 	// Overwrite disk directly behind the cache's back
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".gemini", "antigravity", "annotations", testID+".pbtxt")
-	_ = os.WriteFile(p, []byte("title: \"Direct Disk Title\"\n"), 0600)
+	p := filepath.Join(agDataDir, "annotations", testID+".pbtxt")
+	if err := os.WriteFile(p, []byte("title: \"Direct Disk Title\"\n"), 0600); err != nil {
+		t.Fatalf("overwrite annotation file: %v", err)
+	}
 
 	// Within TTL, readAnnotationTitle should return cached title
 	title2 := readAnnotationTitle(testID)

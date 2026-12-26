@@ -55,6 +55,7 @@ func buildNodeWSURL(baseURL, reqPath, rawQuery string) (string, error) {
 			q.Del("ticket")
 			q.Del("auth_token")
 			q.Del("token")
+			q.Del("node")
 			q.Del("mgy_node")
 			u.RawQuery = q.Encode()
 		} else {
@@ -92,6 +93,7 @@ func (h *Hub) bridgeWSToNode(w http.ResponseWriter, r *http.Request, node NodeCo
 
 	dialer := websocket.Dialer{
 		Proxy:             nil, // Direct LAN dial
+		NetDialContext:    h.wsDialContext,
 		HandshakeTimeout:  5 * time.Second,
 		ReadBufferSize:    65536,
 		WriteBufferSize:   65536,

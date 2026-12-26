@@ -206,11 +206,11 @@ func applyLanPolicy(trust bool) {
 		path,
 	))
 	fmt.Println(i18n.T5(
-		"💡 提示: 下次启动 `mgy` 将默认使用此策略；若网关已在运行，重启后立即生效。",
-		"💡 提示: 下次啟動 `mgy` 將預設使用此策略；若閘道已在執行，重新啟動後立即生效。",
-		"💡 Tip: Next launch of `mgy` will use this policy; if gateway is running, restart to apply.",
-		"💡 ヒント: 次回の `mgy` 起動時から適用されます。稼働中の場合は再起動してください。",
-		"💡 İpucu: Bir sonraki `mgy` başlatılışında bu politika kullanılır; Gateway çalışıyorsa uygulamak için yeniden başlatın.",
+		"💡 提示: 下次启动 `aggy` 将默认使用此策略；若网关已在运行，重启后立即生效。",
+		"💡 提示: 下次啟動 `aggy` 將預設使用此策略；若閘道已在執行，重新啟動後立即生效。",
+		"💡 Tip: Next launch of `aggy` will use this policy; if gateway is running, restart to apply.",
+		"💡 ヒント: 次回の `aggy` 起動時から適用されます。稼働中の場合は再起動してください。",
+		"💡 İpucu: Bir sonraki `aggy` başlatılışında bu politika kullanılır; Gateway çalışıyorsa uygulamak için yeniden başlatın.",
 	))
 }
 
@@ -263,74 +263,74 @@ func runLanStatus() {
 			"  Eşleştirme Modu: Standart Güvenli Eşleştirme (MULTIGRAVITY_TRUST_LAN=0)",
 		))
 		fmt.Println(i18n.T5(
-			"  说明:           局域网设备首次访问必须在终端执行 `mgy pair` 扫码或输入配对码。",
-			"  說明:           區域網路裝置首次存取必須在終端機執行 `mgy pair` 掃碼或輸入配對碼。",
-			"  Description:    LAN devices must run `mgy pair` on the terminal to pair on first access.",
-			"  説明:           LAN 端末の初回アクセス時は `mgy pair` でペアリングが必要です。",
-			"  Açıklama:       Yerel ağ cihazları ilk erişimde terminalde `mgy pair` çalıştırıp eşleşmelidir.",
+			"  说明:           局域网设备首次访问必须在终端执行 `aggy pair` 扫码或输入配对码。",
+			"  說明:           區域網路裝置首次存取必須在終端機執行 `aggy pair` 掃碼或輸入配對碼。",
+			"  Description:    LAN devices must run `aggy pair` on the terminal to pair on first access.",
+			"  説明:           LAN 端末の初回アクセス時は `aggy pair` でペアリングが必要です。",
+			"  Açıklama:       Yerel ağ cihazları ilk erişimde terminalde `aggy pair` çalıştırıp eşleşmelidir.",
 		))
 	}
 	fmt.Println("--------------------------------------------------")
 	fmt.Println(i18n.T5(
-		"  💡 切换策略: 执行 `mgy lan` 可进入交互式切换。",
-		"  💡 切換策略: 執行 `mgy lan` 可進入互動式切換。",
-		"  💡 Switch Policy: Run `mgy lan` to switch interactively.",
-		"  💡 ポリシー切替: `mgy lan` で対話的に切り替えられます。",
-		"  💡 Politika Değiştir: Etkileşimli olarak değiştirmek için `mgy lan` çalıştırın.",
+		"  💡 切换策略: 执行 `aggy lan` 可进入交互式切换。",
+		"  💡 切換策略: 執行 `aggy lan` 可進入互動式切換。",
+		"  💡 Switch Policy: Run `aggy lan` to switch interactively.",
+		"  💡 ポリシー切替: `aggy lan` で対話的に切り替えられます。",
+		"  💡 Politika Değiştir: Etkileşimli olarak değiştirmek için `aggy lan` çalıştırın.",
 	))
 	fmt.Println()
 }
 
 func runLanHelp() {
 	if i18n.IsZh() {
-		fmt.Print(`🌐 AnGe-Gravity (agy) - 局域网访问与配对安全策略配置
+		fmt.Print(`🌐 AnGe-Gravity (aggy) - 局域网访问与配对安全策略配置
 
 用法:
-  mgy lan               交互式选择并切换局域网安全策略 (Trust LAN / Standard Pair)
-  mgy lan status        查看当前局域网 IP 与配对策略状态
-  mgy lan trust (或 on) 切换为局域网免配对信任放行
-  mgy lan pair (或 off) 切换为局域网标准安全配对 (需配对码)
-  mgy lan help          显示此帮助信息
+  aggy lan               交互式选择并切换局域网安全策略 (Trust LAN / Standard Pair)
+  aggy lan status        查看当前局域网 IP 与配对策略状态
+  aggy lan trust (或 on) 切换为局域网免配对信任放行
+  aggy lan pair (或 off) 切换为局域网标准安全配对 (需配对码)
+  aggy lan help          显示此帮助信息
 `)
 	} else if i18n.IsZhHant() {
-		fmt.Print(`🌐 AnGe-Gravity (agy) - 區域網路存取與配對安全策略設定
+		fmt.Print(`🌐 AnGe-Gravity (aggy) - 區域網路存取與配對安全策略設定
 
 用法:
-  mgy lan               互動式選擇並切換區域網路安全策略 (Trust LAN / Standard Pair)
-  mgy lan status        檢視目前區域網路 IP 與配對策略狀態
-  mgy lan trust (或 on) 切換為區域網路免配對信任放行
-  mgy lan pair (或 off) 切換為區域網路標準安全配對 (需配對碼)
-  mgy lan help          顯示此說明資訊
+  aggy lan               互動式選擇並切換區域網路安全策略 (Trust LAN / Standard Pair)
+  aggy lan status        檢視目前區域網路 IP 與配對策略狀態
+  aggy lan trust (或 on) 切換為區域網路免配對信任放行
+  aggy lan pair (或 off) 切換為區域網路標準安全配對 (需配對碼)
+  aggy lan help          顯示此說明資訊
 `)
 	} else if i18n.IsJa() {
-		fmt.Print(`🌐 AnGe-Gravity (agy) - LAN アクセス＆ペアリングセキュリティ設定
+		fmt.Print(`🌐 AnGe-Gravity (aggy) - LAN アクセス＆ペアリングセキュリティ設定
 
 使い方:
-  mgy lan               対話形式で LAN セキュリティポリシーを切り替え (Trust LAN / Standard Pair)
-  mgy lan status        現在の LAN IP とペアリングポリシー状態を表示
-  mgy lan trust (or on) LAN 内のペアリング不要アクセスを許可
-  mgy lan pair (or off) 標準の安全なペアリング必須モードに切り替え
-  mgy lan help          このヘルプを表示
+  aggy lan               対話形式で LAN セキュリティポリシーを切り替え (Trust LAN / Standard Pair)
+  aggy lan status        現在の LAN IP とペアリングポリシー状態を表示
+  aggy lan trust (or on) LAN 内のペアリング不要アクセスを許可
+  aggy lan pair (or off) 標準の安全なペアリング必須モードに切り替え
+  aggy lan help          このヘルプを表示
 `)
 	} else if i18n.IsTr() {
-		fmt.Print(`🌐 AnGe-Gravity (agy) - Yerel Ağ Erişim ve Eşleştirme Güvenlik Politikası
+		fmt.Print(`🌐 AnGe-Gravity (aggy) - Yerel Ağ Erişim ve Eşleştirme Güvenlik Politikası
 
 Kullanım:
-  mgy lan               Yerel ağ güvenlik politikasını etkileşimli seçin (Trust LAN / Standard Pair)
-  mgy lan status        Mevcut yerel ağ IP adresini ve eşleştirme politikasını görüntüleyin
-  mgy lan trust (veya on)  Eşleştirmesiz yerel ağ güvenini etkinleştirin
-  mgy lan pair (veya off)  Standart güvenli eşleştirmeyi etkinleştirin (eşleştirme kodu gerekir)
-  mgy lan help          Bu yardım mesajını gösterin
+  aggy lan               Yerel ağ güvenlik politikasını etkileşimli seçin (Trust LAN / Standard Pair)
+  aggy lan status        Mevcut yerel ağ IP adresini ve eşleştirme politikasını görüntüleyin
+  aggy lan trust (veya on)  Eşleştirmesiz yerel ağ güvenini etkinleştirin
+  aggy lan pair (veya off)  Standart güvenli eşleştirmeyi etkinleştirin (eşleştirme kodu gerekir)
+  aggy lan help          Bu yardım mesajını gösterin
 `)
 	} else {
-		fmt.Print(`🌐 AnGe-Gravity (agy) - LAN Access & Pairing Security Policy
+		fmt.Print(`🌐 AnGe-Gravity (aggy) - LAN Access & Pairing Security Policy
 
 Usage:
-  mgy lan               Interactively choose and switch LAN security policy (Trust LAN / Standard Pair)
-  mgy lan status        View current LAN IP and pairing policy status
-  mgy lan trust (or on) Enable LAN trust without pairing
-  mgy lan pair (or off) Enable standard secure pairing (pairing code required)
-  mgy lan help          Show this help message
+  aggy lan               Interactively choose and switch LAN security policy (Trust LAN / Standard Pair)
+  aggy lan status        View current LAN IP and pairing policy status
+  aggy lan trust (or on) Enable LAN trust without pairing
+  aggy lan pair (or off) Enable standard secure pairing (pairing code required)
+  aggy lan help          Show this help message
 `)
 	}
 }

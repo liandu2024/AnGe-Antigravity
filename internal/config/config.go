@@ -98,6 +98,24 @@ func LoadDotEnv(paths ...string) {
 	}
 }
 
+// parseEnvSetting is shared by startup and the concurrent-save rollback path.
+func parseEnvSetting(raw string) (key, value string, active bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	key, value, ok := strings.Cut(line, "=")
+	key = strings.TrimSpace(key)
+	if !ok || key == "" {
+		return "", "", false
+	}
+	value = strings.TrimSpace(value)
+	if n := len(value); n >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[n-1] {
+		value = value[1 : n-1]
+	}
+	return key, value, true
+}
+
 func parseEnvFile(filename string) {
 	file, err := os.Open(filename)
 	if err != nil {
@@ -112,31 +130,20 @@ func parseEnvFile(filename string) {
 		}
 	}
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
-
-		// Strip surrounding quotes
-		if (strings.HasPrefix(val, "\"") && strings.HasSuffix(val, "\"")) ||
-			(strings.HasPrefix(val, "'") && strings.HasSuffix(val, "'")) {
-			if len(val) >= 2 {
-				val = val[1 : len(val)-1]
+	reader := bufio.NewReader(file)
+	for {
+		rawLine, readErr := reader.ReadString('\n')
+		if len(rawLine) > 0 {
+			// Skip binary files containing NUL bytes so corrupted files do not pollute env.
+			if strings.IndexByte(rawLine, 0) >= 0 {
+				return
+			}
+			if key, val, ok := parseEnvSetting(rawLine); ok && os.Getenv(key) == "" {
+				_ = os.Setenv(key, val)
 			}
 		}
-
-		if os.Getenv(key) == "" {
-			os.Setenv(key, val)
+		if readErr != nil {
+			break
 		}
 	}
 }
@@ -487,5 +494,3 @@ func GetDesktopAppPath() string {
 	}
 	return strings.TrimSpace(os.Getenv("MULTIGRAVITY_DESKTOP_APP_PATH"))
 }
-
-

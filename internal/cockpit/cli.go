@@ -12,7 +12,7 @@ import (
 )
 
 
-// RunCockpitCmd handles the "mgy cockpit" CLI command and subcommands.
+// RunCockpitCmd handles the "aggy cockpit" CLI command and subcommands.
 func RunCockpitCmd(args []string) {
 	if len(args) == 0 {
 		runCockpitInteractiveWizard()
@@ -37,28 +37,28 @@ func RunCockpitCmd(args []string) {
 	case "help", "-h", "--help":
 		runCockpitHelpCmd()
 	default:
-		fmt.Fprintf(os.Stderr, "❌ 未知子命令: mgy cockpit %s\n\n", args[0])
+		fmt.Fprintf(os.Stderr, "❌ 未知子命令: aggy cockpit %s\n\n", args[0])
 		runCockpitHelpCmd()
 		os.Exit(1)
 	}
 }
 
 func runCockpitHelpCmd() {
-	fmt.Print(`🛸 Multigravity (mgy) - Cockpit Tools 联动配置工具
+	fmt.Print(`🛸 AnGe-Gravity (aggy) - Cockpit Tools 联动配置工具
 
 用法:
-  mgy cockpit [子命令] [参数]
+  aggy cockpit [子命令] [参数]
 
 常用命令:
-  mgy cockpit                      进入交互式向导（默认引导关闭 Cockpit 后台自动刷新 = -1，并配置联动）
-  mgy cockpit status               检查 Cockpit Tools 运行状态、自动刷新策略、WS 与报表端口健康度
-  mgy cockpit auto-refresh <值>    设置 Cockpit 的 auto_refresh_minutes（如 off / -1 关闭，或 30 表示 30 分钟）
-  mgy cockpit token <新Token>      快速设置访问 Token 并自动开启 HTTP 报表服务（旧版 Cockpit 兼容）
-  mgy cockpit token -g             自动生成 32 位高强度安全 Token 并配置生效
-  mgy cockpit enable               一键开启 HTTP 报表服务 (report_enabled: true)
-  mgy cockpit restart              重启 Cockpit Tools 桌面进程以加载最新配置
-  mgy cockpit test                 测试本地 Cockpit 联动连通性
-  mgy cockpit help                 显示此帮助信息
+  aggy cockpit                      进入交互式向导（默认引导关闭 Cockpit 后台自动刷新 = -1，并配置联动）
+  aggy cockpit status               检查 Cockpit Tools 运行状态、自动刷新策略、WS 与报表端口健康度
+  aggy cockpit auto-refresh <值>    设置 Cockpit 的 auto_refresh_minutes（如 off / -1 关闭，或 30 表示 30 分钟）
+  aggy cockpit token <新Token>      快速设置访问 Token 并自动开启 HTTP 报表服务（旧版 Cockpit 兼容）
+  aggy cockpit token -g             自动生成 32 位高强度安全 Token 并配置生效
+  aggy cockpit enable               一键开启 HTTP 报表服务 (report_enabled: true)
+  aggy cockpit restart              重启 Cockpit Tools 桌面进程以加载最新配置
+  aggy cockpit test                 测试本地 Cockpit 联动连通性
+  aggy cockpit help                 显示此帮助信息
 `)
 }
 
@@ -105,7 +105,7 @@ func runCockpitStatusCmd() {
 		}
 		fmt.Fprintf(w, "Cockpit 进程\t已安装\t✅ %s\n", pidDesc)
 	} else {
-		fmt.Fprintf(w, "Cockpit 进程\t未检测到运行\t⚠️ 进程未启动 (可通过 `mgy cockpit restart` 启动)\n")
+		fmt.Fprintf(w, "Cockpit 进程\t未检测到运行\t⚠️ 进程未启动 (可通过 `aggy cockpit restart` 启动)\n")
 	}
 
 	// WebSocket row
@@ -126,11 +126,11 @@ func runCockpitStatusCmd() {
 	// Auto-refresh policy row
 	autoRefreshVal, hasAutoRefresh := GetCockpitAutoRefreshMinutes()
 	if hasAutoRefresh && autoRefreshVal <= 0 {
-		fmt.Fprintf(w, "Antigravity 自动刷新\t已关闭 (%d)\t✅ 推荐：主号走本地 LS，备用号由 mgy 按需懒加载/手动刷新\n", autoRefreshVal)
+		fmt.Fprintf(w, "Antigravity 自动刷新\t已关闭 (%d)\t✅ 推荐：主号走本地 LS，备用号由 aggy 按需懒加载/手动刷新\n", autoRefreshVal)
 	} else if hasAutoRefresh {
-		fmt.Fprintf(w, "Antigravity 自动刷新\t每 %d 分钟\t⚠️ 后台定时轮询开启中（建议执行 `mgy cockpit` 设为 -1 关闭）\n", autoRefreshVal)
+		fmt.Fprintf(w, "Antigravity 自动刷新\t每 %d 分钟\t⚠️ 后台定时轮询开启中（建议执行 `aggy cockpit` 设为 -1 关闭）\n", autoRefreshVal)
 	} else {
-		fmt.Fprintf(w, "Antigravity 自动刷新\t未显式配置\t💡 建议执行 `mgy cockpit` 设为 -1 关闭后台轮询\n")
+		fmt.Fprintf(w, "Antigravity 自动刷新\t未显式配置\t💡 建议执行 `aggy cockpit` 设为 -1 关闭后台轮询\n")
 	}
 
 	// HTTP Report service row
@@ -174,7 +174,7 @@ func runCockpitStatusCmd() {
 	// Summary and actionable advice
 	if hasAutoRefresh && autoRefreshVal > 0 {
 		fmt.Printf("💡 降风控建议: Cockpit Tools 当前每 %d 分钟自动轮询 Antigravity 上游（含每分钟刷新当前号）。\n", autoRefreshVal)
-		fmt.Println("   • 运行 `mgy cockpit auto-refresh off` 或 `mgy cockpit` 可一键设为 -1 关闭自动更新。")
+		fmt.Println("   • 运行 `aggy cockpit auto-refresh off` 或 `aggy cockpit` 可一键设为 -1 关闭自动更新。")
 	}
 	if wsAutoReady {
 		fmt.Println("🎉 WebSocket 自动化联动已就绪！主号直读本地 LS，备用号将在打开配额页(10分钟冷却)或手动点刷新时按需更新。")
@@ -182,17 +182,17 @@ func runCockpitStatusCmd() {
 		fmt.Println("💡 诊断建议:")
 		if !reportEnabled {
 			fmt.Println("   • HTTP 报表服务当前处于关闭状态（旧版 Cockpit Tools 需开启后方可按需刷新备用号）。")
-			fmt.Println("     -> 运行 `mgy cockpit enable` 可快速开启。")
+			fmt.Println("     -> 运行 `aggy cockpit enable` 可快速开启。")
 		}
 		if reportToken == "" || reportToken == "change-this-token" {
 			fmt.Println("   • 访问 Token 尚未配置或仍为默认值 'change-this-token'。")
-			fmt.Println("     -> 运行 `mgy cockpit token -g` 可一键自动生成并配置安全 Token。")
+			fmt.Println("     -> 运行 `aggy cockpit token -g` 可一键自动生成并配置安全 Token。")
 		}
 		if reportEnabled && !reportListening {
 			fmt.Println("   • HTTP 报表服务已开启但端口未监听，这是因为 Cockpit Tools 需要重启后才能载入新配置。")
-			fmt.Println("     -> 运行 `mgy cockpit restart` 可一键重启应用生效。")
+			fmt.Println("     -> 运行 `aggy cockpit restart` 可一键重启应用生效。")
 		}
-		fmt.Println("   • 或者直接运行 `mgy cockpit` 进入全流程交互式向导完成一键配置！")
+		fmt.Println("   • 或者直接运行 `aggy cockpit` 进入全流程交互式向导完成一键配置！")
 	} else {
 		// Try verifying endpoint
 		if err := QueryReport(reportPort, reportToken); err == nil {
@@ -281,7 +281,7 @@ func runCockpitTokenCmd(args []string) {
 			}
 		}
 	} else {
-		fmt.Println("💡 提示: Cockpit Tools 修改配置后需重启应用方可生效。可执行 `mgy cockpit restart` 完成重启。")
+		fmt.Println("💡 提示: Cockpit Tools 修改配置后需重启应用方可生效。可执行 `aggy cockpit restart` 完成重启。")
 	}
 }
 
@@ -313,7 +313,7 @@ func runCockpitEnableCmd() {
 		if err := RestartCockpitApp(); err == nil && waitForPortListening(port, 6*time.Second) {
 			fmt.Printf("✅ Cockpit Tools 重启成功，HTTP 报表端口 %d 已上线！\n", port)
 		} else {
-			fmt.Println("💡 提示: 请执行 `mgy cockpit restart` 或手动重启 Cockpit Tools 桌面应用。")
+			fmt.Println("💡 提示: 请执行 `aggy cockpit restart` 或手动重启 Cockpit Tools 桌面应用。")
 		}
 	}
 }
@@ -357,7 +357,7 @@ func runCockpitTestCmd() {
 	}
 	token := cfg.ReportToken
 	if token == "" {
-		fmt.Fprintf(os.Stderr, "❌ Token 未配置，请先运行 `mgy cockpit token <token>` 或 `mgy cockpit` 进行配置。\n")
+		fmt.Fprintf(os.Stderr, "❌ Token 未配置，请先运行 `aggy cockpit token <token>` 或 `aggy cockpit` 进行配置。\n")
 		os.Exit(1)
 	}
 
@@ -367,7 +367,7 @@ func runCockpitTestCmd() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "❌ 测试失败: %v\n", err)
 		if strings.Contains(err.Error(), "connection refused") || !IsCockpitListening(port, time.Second) {
-			fmt.Println("   • 原因: 端口未在监听。若已修改设置，请执行 `mgy cockpit restart` 重启应用。")
+			fmt.Println("   • 原因: 端口未在监听。若已修改设置，请执行 `aggy cockpit restart` 重启应用。")
 		} else if strings.Contains(err.Error(), "401") {
 			fmt.Println("   • 原因: Token 鉴权失败。请检查 Token 是否与 Cockpit Tools 界面上的设置一致。")
 		}
@@ -426,7 +426,7 @@ func runCockpitAutoRefreshCmd(args []string) {
 	}
 	if target <= 0 {
 		fmt.Println("✅ 已关闭 Cockpit Tools 后台自动刷新 (auto_refresh_minutes: -1)。")
-		fmt.Println("   • 主号配额由 mgy 直读本地 Antigravity LS（零上游请求）；")
+		fmt.Println("   • 主号配额由 aggy 直读本地 Antigravity LS（零上游请求）；")
 		fmt.Println("   • 备用号仅在打开配额界面懒加载（10 分钟冷却）或手动点击刷新时按需更新。")
 	} else {
 		fmt.Printf("✅ 已设置 Cockpit Tools 自动刷新间隔为每 %d 分钟 (auto_refresh_minutes: %d)。\n", target, target)
@@ -446,10 +446,10 @@ func runCockpitInteractiveWizard() {
 	reader := bufio.NewReader(os.Stdin)
 
 	fmt.Println("================================================================================")
-	fmt.Println("🛸 Multigravity - Cockpit Tools 交互式配置向导")
+	fmt.Println("🛸 AnGe-Gravity (aggy) - Cockpit Tools 交互式配置向导")
 	fmt.Println("================================================================================")
-	fmt.Println("设计原则：主号额度由 mgy 直读本地 Antigravity LS，零额外上游请求；")
-	fmt.Println("备用号由 mgy 在打开配额页懒加载（10 分钟冷却）或手动点击刷新时按需调用 Cockpit Tools。")
+	fmt.Println("设计原则：主号额度由 aggy 直读本地 Antigravity LS，零额外上游请求；")
+	fmt.Println("备用号由 aggy 在打开配额页懒加载（10 分钟冷却）或手动点击刷新时按需调用 Cockpit Tools。")
 	fmt.Println("================================================================================")
 
 	// Step 0: inspect current environment
@@ -517,7 +517,7 @@ func runCockpitInteractiveWizard() {
 	// Step 1: Guide user to disable Cockpit Tools background auto-refresh (-1) by default
 	fmt.Println("\n[1/4] 配置 Cockpit Tools 的 Antigravity 后台自动刷新 (auto_refresh_minutes):")
 	fmt.Println("   💡 推荐关闭 (-1)：避免 Cockpit Tools 后台高频轮询 Google 上游；")
-	fmt.Println("      关闭后主号由 mgy 直读本地 LS，备用号在打开配额界面(10分钟冷却)或手动点刷新时按需更新。")
+	fmt.Println("      关闭后主号由 aggy 直读本地 LS，备用号在打开配额界面(10分钟冷却)或手动点刷新时按需更新。")
 	fmt.Println("   • 直接回车 / 输入 Y 或 -1: 关闭自动刷新 (auto_refresh_minutes = -1) [推荐]")
 	fmt.Println("   • 输入 N: 保留当前设置不变")
 	fmt.Println("   • 输入正整数(如 30): 自定义 Cockpit Tools 自动刷新分钟数")
@@ -653,9 +653,9 @@ func runCockpitInteractiveWizard() {
 
 	fmt.Println("================================================================================")
 	fmt.Println("🚀 配置完成！后续使用建议:")
-	fmt.Println("   • 启动网关主服务:   mgy (或 mgy run)")
-	fmt.Println("   • 查看 Cockpit 状态: mgy cockpit status")
-	fmt.Println("   • 移动端配对二维码: mgy pair")
+	fmt.Println("   • 启动网关主服务:   aggy (或 aggy run)")
+	fmt.Println("   • 查看 Cockpit 状态: aggy cockpit status")
+	fmt.Println("   • 移动端配对二维码: aggy pair")
 	fmt.Println("================================================================================")
 }
 

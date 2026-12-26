@@ -390,6 +390,10 @@ func lookupStreamStepsOffset(rev uint64) (int, bool) {
 	return off, ok
 }
 
+func (g trajectoryGeneration) streamResumeKey(cascadeID string) string {
+	return fmt.Sprintf("%d:%d:%s", g.account, g.upstream, cascadeID)
+}
+
 // HandleCascadeStream serves a WebSocket connection for continuous real-time trajectory updates.
 func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	cascadeID := r.URL.Query().Get("cascadeId")
@@ -427,7 +431,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	omitMessages := !isMessagesOnly && r.URL.Query().Get("messages") == "0"
 	streamUILang := resolveRequestUILang(r)
 	streamLangHint := extractRequestLangHint(r)
-	var deltaState streamDeltaState
+	var deltaState *streamDeltaState
 
 	streamDeviceID := p.resolveDeviceID(r)
 	sanitizeWebSocketHeaders(r)
@@ -449,6 +453,9 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 		slog.Info("[Stream] WS client connected", "cascadeId", cascadeID, "remote", r.RemoteAddr, "client", clientType, "format", format)
 		defer slog.Info("[Stream] WS client disconnected", "cascadeId", cascadeID, "remote", r.RemoteAddr)
 	}
+
+	generation := p.trajectoryGeneration()
+	resumeKey := generation.streamResumeKey(cascadeID)
 
 	var curPort int
 	var curToken string
@@ -472,6 +479,9 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	writeJSON := func(v interface{}) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if generation != p.trajectoryGeneration() {
+			return nil // next tick resets the old baseline and sends a full snapshot
+		}
 		clientConn.SetWriteDeadline(time.Now().Add(15 * time.Second))
 		return clientConn.WriteJSON(v)
 	}
@@ -507,17 +517,29 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	lastFingerprint := ""
 	lastRawSig := ""
 	firstPush := true
+	needFullInit := false
 	lastJSONWriteAt := time.Now()
 	var connStreamRev uint64
 	resumedFromRev := false
 	stepsBaseOffset := 0
 	stepsBaseOffsetSet := false
+	resetStreamBaseline := func() {
+		deltaState = nil
+		lastFingerprint = ""
+		lastRawSig = ""
+		resumedFromRev = false
+		stepsBaseOffset = 0
+		stepsBaseOffsetSet = false
+		connStreamRev = 0
+		needFullInit = true
+	}
 	if wantDelta && sinceRev > 0 {
-		if savedDelta, savedFP, ok := p.streamResume.lookup(sinceRev, cascadeID, isMessagesOnly, omitMessages); ok {
+		if savedDelta, savedFP, ok := p.streamResume.lookup(sinceRev, resumeKey, isMessagesOnly, omitMessages); ok {
 			savedOff, hasOff := lookupStreamStepsOffset(sinceRev)
 			// Only resume when pagination mode is compatible with the saved window offset.
 			if wantPagedSteps || !hasOff || savedOff == 0 {
-				deltaState = savedDelta
+				cpDelta := savedDelta
+				deltaState = &cpDelta
 				lastFingerprint = savedFP
 				connStreamRev = sinceRev
 				resumedFromRev = true
@@ -545,6 +567,20 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	// fetchAndSend does one poll + send cycle. Returns false if the connection should close.
 	fetchAndSend := func() bool {
 		lastFetchAt = time.Now()
+		// A stable trajectory signature says nothing about account-specific
+		// usage. Even an idle stream needs a fresh init after switching.
+		if current := p.trajectoryGeneration(); current != generation {
+			generation = current
+			resumeKey = current.streamResumeKey(cascadeID)
+			resetStreamBaseline()
+			firstPush = true
+			forceFreshNext = true
+			haveSummarySig = false
+			lastDetails = TrajectoryDetails{}
+			cachedStreamTitle = ""
+			lastTitleLookupTime = time.Time{}
+			streamTitle = ""
+		}
 		p.mu.RLock()
 		port := p.activePort
 		token := p.activeToken
@@ -583,10 +619,16 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 		if time.Since(t1) > 100*time.Millisecond {
 			slog.Debug("stream perf: slow fetchUpstream", "cascade_id", cascadeID, "took", time.Since(t1))
 		}
+		if generation != p.trajectoryGeneration() {
+			ticker.Reset(10 * time.Millisecond)
+			return true
+		}
 		desktopModel, desktopModelName := readDesktopSelectedModelCached(time.Second)
 		if err != nil {
-			if firstPush {
-				// Send empty init payload immediately so client never hangs spinning on load
+			if firstPush && !resumedFromRev {
+				// Cold start without a resumed client baseline: send empty init payload immediately so
+				// client never hangs spinning on load, and synchronously reset all delta/fingerprint state
+				// so the next successful fetch pushes a complete full init snapshot.
 				_ = emitJSON(StreamUpdatePayload{
 					Type:                   "init",
 					CascadeID:              cascadeID,
@@ -599,6 +641,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 					DesktopActiveModelName: desktopModelName,
 				})
 				firstPush = false
+				resetStreamBaseline()
 			}
 			ticker.Reset(1000 * time.Millisecond)
 			return true
@@ -714,6 +757,10 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 		}
 
 		auxWG.Wait()
+		if generation != p.trajectoryGeneration() {
+			ticker.Reset(10 * time.Millisecond)
+			return true
+		}
 		if wantSideQuestions {
 			details.SideQuestions = sideQuestions
 		}
@@ -736,7 +783,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 			details.AllMessages,
 			streamUILang,
 		)
-		if sink := p.NotificationSink(); sink != nil {
+		if sink := p.NotificationSink(); sink != nil && generation == p.trajectoryGeneration() {
 			// Deliver clean untranslated details so LiveActivityDispatcher translates per-device using each device's locale.
 			sink.OnTrajectoryUpdate(&details)
 		}
@@ -845,12 +892,18 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 			payload.TurnOutline = nil
 		}
 
-		if (firstPush && !resumedFromRev) || stepsOffsetShifted {
+		if (firstPush && !resumedFromRev) || needFullInit || stepsOffsetShifted {
 			payload.Type = "init"
 		}
 
+		// Callbacks and translation may have outlived their account. Do not
+		// publish a resume revision for a frame the client will never receive.
+		if generation != p.trajectoryGeneration() {
+			ticker.Reset(10 * time.Millisecond)
+			return true
+		}
 		fp := payload.Fingerprint()
-		if firstPush && resumedFromRev && fp == lastFingerprint {
+		if firstPush && resumedFromRev && !needFullInit && fp == lastFingerprint {
 			firstPush = false
 			resumedFromRev = false
 			if errWrite := emitJSON(StreamUpdatePayload{
@@ -861,16 +914,27 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 			}); errWrite != nil {
 				return false
 			}
-		} else if firstPush || fp != lastFingerprint {
+		} else if firstPush || needFullInit || fp != lastFingerprint {
+			if payload.Type == "init" && payload.TotalSteps == 0 && len(payload.Steps) == 0 && len(payload.Messages) == 0 {
+				deltaState = nil
+				lastFingerprint = ""
+				resumedFromRev = false
+				stepsBaseOffset = 0
+				stepsBaseOffsetSet = false
+			}
 			lastFingerprint = fp
 			if wantDelta {
+				if deltaState == nil {
+					deltaState = &streamDeltaState{}
+				}
 				deltaState.apply(&payload)
-				connStreamRev = p.streamResume.save(connStreamRev, cascadeID, isMessagesOnly, omitMessages, fp, &deltaState)
+				connStreamRev = p.streamResume.save(connStreamRev, resumeKey, isMessagesOnly, omitMessages, fp, deltaState)
 				saveStreamStepsOffset(connStreamRev, stepsBaseOffset)
 				payload.Rev = connStreamRev
 			}
 			firstPush = false
 			resumedFromRev = false
+			needFullInit = false
 			t3 := time.Now()
 			errWrite := emitJSON(payload)
 			if time.Since(t3) > 100*time.Millisecond {

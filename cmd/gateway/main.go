@@ -19,13 +19,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/cockpit"
+	"antigravity-mobile/internal/codex"
 	"antigravity-mobile/internal/config"
 	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/hub"
@@ -42,7 +42,7 @@ import (
 )
 
 // Version represents the AnGe-Antigravity Gateway release version.
-var Version = "1.7.0"
+var Version = "1.8.0"
 
 // envDisabled reports whether an opt-out switch is explicitly turned off ("0", "false", "off", "no").
 func envDisabled(name string) bool {
@@ -106,12 +106,22 @@ func main() {
 	// 0.1. Load .env configuration
 	config.LoadDotEnv()
 
-	args := os.Args[1:]
+	// Strip macOS LaunchServices process serial number flag (e.g. -psn_0_12345) when launched via .app bundle.
+	args := make([]string, 0, len(os.Args)-1)
+	for _, a := range os.Args[1:] {
+		if strings.HasPrefix(a, "-psn_") {
+			continue
+		}
+		args = append(args, a)
+	}
 	langOverride := extractLangFlag(&args)
 	i18n.Init(langOverride)
 
 	if len(args) > 0 {
 		switch normalizeTopLevelCommand(args[0]) {
+		case "bundle-macos-app":
+			runBundleMacOSAppCmd(args[1:])
+			return
 		case "pair":
 			runPairCmd(args[1:])
 			return
@@ -237,11 +247,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	// 2. port: 网关服务 HTTP/WebSocket 监听端口，默认 58900 (可通过 MULTIGRAVITY_PORT 环境变量覆盖)
 	defaultPort := defaultPort()
 
-	fsName := "mgy"
+	fsName := "aggy"
 	if mode == modeHub {
-		fsName = "mgy hub"
+		fsName = "aggy hub"
 	} else if mode == modeNode {
-		fsName = "mgy node"
+		fsName = "aggy node"
 	}
 	fs := flag.NewFlagSet(fsName, flag.ExitOnError)
 	host := fs.String("host", defaultHost, i18n.T5(
@@ -441,16 +451,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		i18n.SetLang(*langFlag)
 	}
 
-	if logFilePath := strings.TrimSpace(*logFileFlag); logFilePath != "" {
-		rotLog, logErr := logx.NewRotatingFileWriter(logFilePath, logx.DefaultLogMaxBytes)
-		if logErr != nil {
-			fmt.Fprintf(os.Stderr, "⚠️  Failed to open log file %s: %v\n", logFilePath, logErr)
-		} else {
-			defer rotLog.Close()
-			logx.Init(io.MultiWriter(os.Stderr, rotLog))
-		}
-	}
-
 	qrExplicitlySet := false
 	cliExplicitlySet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -471,6 +471,17 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		} else if envQR == "0" || strings.ToLower(envQR) == "false" || strings.ToLower(envQR) == "no" {
 			*printQR = false
 			qrExplicitlySet = true
+		}
+	}
+
+	backgroundService := qrExplicitlySet && !*printQR
+	if logFilePath := strings.TrimSpace(*logFileFlag); logFilePath != "" {
+		rotLog, logErr := logx.NewRotatingFileWriter(logFilePath, logx.DefaultLogMaxBytes)
+		if logErr != nil {
+			fmt.Fprintf(os.Stderr, "⚠️  Failed to open log file %s: %v\n", logFilePath, logErr)
+		} else {
+			defer rotLog.Close()
+			logx.Init(logx.ResolveLogOutput(os.Stderr, rotLog, backgroundService))
 		}
 	}
 
@@ -521,31 +532,15 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		log.Fatalf("❌ Failed to initialize MULTIGRAVITY_ADMIN_TOKEN: %v", err)
 	}
 
-	// 1. Initialize Inspector (skipped polling in headless Hub mode where no local LS runs)
+	// 1. Initialize Inspector (actual background polling is started on-demand per active engine config)
 	insp := inspector.NewInspector(time.Duration(*pollSec) * time.Second)
-	var cliSup *inspector.CLISupervisor
-	if !hubCfg.Headless {
-		insp.Start()
-		defer insp.Stop()
-		if *cliFlag {
-			preferCLI := strings.EqualFold(firstNonEmptyEnv("MGY_PREFER_TARGET", "MULTIGRAVITY_PREFER_TARGET"), "cli")
-			cliSup = inspector.NewCLISupervisor(inspector.CLISupervisorConfig{
-				BinaryPath: config.GetCLIBinaryPath(),
-				PreferCLI:  preferCLI,
-				Inspector:  insp,
-			})
-			insp.SetManagedCandidateProvider(cliSup.ManagedCandidate)
-			cliSup.Start(context.Background())
-			defer cliSup.Stop()
-		}
-	}
+	preferCLI := strings.EqualFold(firstNonEmptyEnv("MGY_PREFER_TARGET", "MULTIGRAVITY_PREFER_TARGET"), "cli")
 
 	// 2. Initialize Reverse Proxy & WebSocket handler
 	p := proxy.NewProxy(insp)
 	p.SetGatewayVersion(Version)
 	p.SetUpstreamLaunchConfig(proxy.UpstreamLaunchConfig{
 		Headless:           hubCfg.Headless,
-		CLISupervisor:      cliSup,
 		DesktopProxyLoader: cockpit.LoadDesktopLaunchOptions,
 	})
 	restartCh := make(chan string, 1)
@@ -664,18 +659,13 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	strictReplay := config.GetStrictE2EEReplay()
 	authHandler.SetForceE2EE(forceE2EE)
 
-
-
 	// 4. Initialize Push Notification & Background Watcher
 	notifCfg := config.GetNotificationConfig()
 	watcherCtx, cancelWatcher := context.WithCancel(context.Background())
 	proxy.StartInboxJanitor(watcherCtx.Done())
 	defer cancelWatcher()
 
-	// Start desktop focus watcher (annotations filesystem poller)
-	if !hubCfg.Headless {
-		go p.StartDesktopFocusWatcher(watcherCtx)
-	}
+	// Desktop focus watcher, Inspector, CLISupervisor, Watcher & QuotaAlerter are started on-demand by engineCtrl.
 
 	// Periodically cleanup expired pairing sessions
 	go func() {
@@ -693,6 +683,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 
 	notif := notifier.NewNotifier(notifCfg)
 	notif.SetGatewayIdentity(gatewayID, gatewayName)
+	p.SetNotificationSink(notif)
 	alertPrefsStore := notifier.NewAlertPreferencesStore(filepath.Join(config.GetDataDir(), "notification_prefs.json"))
 	notif.SetAlertPreferencesStore(alertPrefsStore)
 	if cacheMode := notifier.CacheMissAlertMode(); cacheMode != notifier.CacheMissModeOff {
@@ -779,25 +770,33 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 	}
 
-	// 4.5. Initialize Hub Manager (mgy hub) or Node Agent (mgy node / passive standalone mgy) before Watcher & Router setup
-	var watcherMu sync.Mutex
-	var watcher *notifier.Watcher
+	// 4.5. Initialize Multi-Engine Runtime Controller, Hub Manager, or Node Agent
+	initialEnginesCfg, _, _, _ := auth.NormalizeEngineConfig(auth.AdminConsoleConfig{}, true)
+	if adminConsole != nil {
+		initialEnginesCfg = adminConsole.EngineConfig()
+	}
+	engineCtrl := newEngineRuntimeController(engineRuntimeDeps{
+		RootCtx:         watcherCtx,
+		Headless:        hubCfg.Headless,
+		CLIFlag:         *cliFlag,
+		PreferCLI:       preferCLI,
+		CLIBinPath:      config.GetCLIBinaryPath(),
+		DataDir:         config.GetDataDir(),
+		LocalBridgeHost: rawListener.Addr().(*net.TCPAddr).IP.String(),
+		LocalBridgePort: rawListener.Addr().(*net.TCPAddr).Port,
+		Inspector:       insp,
+		Proxy:           p,
+		Notifier:        notif,
+		PowerGuard:      powerGuard,
+		Version:         Version,
+		QuotaEnabled:    !envDisabled("QUOTA_ALERT_ENABLED"),
+	}, initialEnginesCfg)
+	defer engineCtrl.Shutdown()
+	if adminConsole != nil {
+		adminConsole.SetEngineHooks(engineCtrl.Preflight, engineCtrl.TakeoverChatGPT, engineCtrl.ApplyConfig)
+	}
 	ensureWatcherStarted := func() {
-		if hubCfg.Headless {
-			return
-		}
-		watcherMu.Lock()
-		defer watcherMu.Unlock()
-		if watcher != nil {
-			return
-		}
-		p.SetNotificationSink(notif)
-		w := notifier.NewWatcher(p, notif)
-		if powerGuard != nil {
-			w.SetOnActivityChange(powerGuard.SetActive)
-		}
-		w.Start(watcherCtx)
-		watcher = w
+		engineCtrl.RequestAntigravityWatcher()
 	}
 
 	lanAdvertiseURL := ""
@@ -850,9 +849,10 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			ListenLoopback:    listenLoopback,
 			PassiveStandalone: passiveStandalone,
 			IsLSHealthy: func() bool {
-				cur := insp.Current()
-				return cur != nil && cur.IsHealthy && cur.Port > 0
+				es := engineCtrl.BuildEnginesStatus()
+				return (es.Antigravity.Enabled && es.Antigravity.Healthy) || (es.ChatGPT.Enabled && es.ChatGPT.Healthy)
 			},
+			EnabledEngines:   engineCtrl.EnabledEngines,
 			Notifier:         notif,
 			OnRelayActivated: ensureWatcherStarted,
 		})
@@ -864,13 +864,23 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 
 	var pushSummary string
 	if !hubCfg.Headless {
-		notif.SetWebAlertSink(func(kind, cascadeID, title, body string) {
-			enriched := p.EnrichAlert(kind, cascadeID, title, body)
+		notif.SetWebAlertEventSink(func(ev notifier.WebAlertEvent) {
+			if ev.Forwarded {
+				return
+			}
+			enriched := p.EnrichAlert(ev.Kind, ev.CascadeID, ev.Title, ev.Body)
+			enriched.EventID = strings.TrimSpace(ev.EventID)
 			p.BroadcastAlertEventWithMeta(enriched)
 			if hubMgr != nil {
-				hubMgr.BroadcastAlertEventWithMeta(
+				srcNode := strings.TrimSpace(ev.SourceNodeID)
+				if srcNode == "" {
+					srcNode = hub.LocalNodeID
+				}
+				hubMgr.EmitAlertWithID(
+					srcNode,
 					enriched.Kind,
 					enriched.CascadeID,
+					ev.EventID,
 					enriched.Title,
 					enriched.Body,
 					enriched.ConversationTitle,
@@ -879,6 +889,13 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 					enriched.StepCount,
 				)
 			}
+		})
+	} else if hubMgr != nil {
+		notif.SetWebAlertEventSink(func(ev notifier.WebAlertEvent) {
+			if ev.Forwarded {
+				return
+			}
+			hubMgr.EmitAlertWithID(ev.SourceNodeID, ev.Kind, ev.CascadeID, ev.EventID, ev.Title, ev.Body, "", "", "", 0)
 		})
 	}
 	if !hubCfg.Headless && (notif.IsEnabled() || notif.CanActivateDynamically()) {
@@ -915,10 +932,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		// Notifications disabled, still run lightweight watcher to drive sleep guard and/or shadow cache-miss audit.
 		ensureWatcherStarted()
 	}
-	if hubCfg.Headless {
-		// Headless Hub still uses notif to dispatch pushes relayed from LAN nodes.
-		p.SetNotificationSink(notif)
-	}
 	if pushSummary == "" {
 		if hubCfg.Mode == modeNode {
 			pushSummary = i18n.T5(
@@ -951,71 +964,15 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	// 5. Web frontend handler
 	webHandler := web.Handler()
 
-	// Align Cockpit configuration to prevent switch failures (APP_PATH_NOT_FOUND).
-	// Backup account quotas are intentionally NOT polled in the background by mgy:
-	// - Active account always reads directly from the local Antigravity Language Server.
-	// - Backup accounts refresh only on-demand via Cockpit Tools (lazy on quota-sheet open
-	//   with 10-minute cooldown, or explicit manual refresh), while Cockpit Tools' own
-	//   auto_refresh_minutes remains completely under user control (recommended: -1).
-	if !hubCfg.Headless {
-		if err := cockpit.EnsureCockpitAntigravityConfig(); err != nil {
-			slog.Info("[Cockpit] Note: EnsureCockpitAntigravityConfig", "err", err)
-		}
-	}
-
-	var quotaAlerter *cockpit.QuotaAlerterHandle
-	// Multi-bucket quota guardian: 5 buckets low-quota, Gemini Weekly official early bonus-reset, and rapid-drop anomaly alerts.
-	// Uses the exact same live quota-panel pipeline (FetchLiveQuota + BuildQuotaResponse) every 30s,
-	// skipping non-live Cockpit fallback snapshots so stale disk cache never overwrites live baselines.
-	if !hubCfg.Headless && notif != nil && !envDisabled("QUOTA_ALERT_ENABLED") {
-		alertCfg := cockpit.QuotaAlertConfigFromEnv()
-		alertCfg.StatePath = filepath.Join(config.GetDataDir(), "quota_alert_state.json")
-		alertCfg.LiveEmail = func() string {
-			email, _, _ := p.GetActiveUserStatus()
-			return email
-		}
-		alertCfg.FetchQuota = func() (*cockpit.CockpitQuotaResponse, string, error) {
-			resp, liveEmail, hasLive, err := fetchQuotaPanelSnapshot(p, false)
-			if err != nil || !hasLive {
-				return nil, "", err
-			}
-			return resp, liveEmail, nil
-		}
-		alertCfg.Notify = func(a cockpit.QuotaAlert) {
-			if err := notif.NotifyQuotaAlertLocalized(a.Level, a.StateKey, a.Title, a.Body, a.Localize); err != nil {
-				slog.Warn("[QuotaAlert] push failed", "err", err)
-			}
-		}
-		alertCfg.OnSnapshot = func(q *cockpit.CockpitQuotaResponse, liveEmail string) {
-			p.ObserveLiveAccountEmail(liveEmail)
-			cockpit.EvaluateAutoSwitch(q, liveEmail, cockpit.AutoSwitchRuntime{
-				IsBusy: func() bool {
-					if watcher == nil {
-						return false
-					}
-					_, idle := watcher.IdleSince()
-					return !idle
-				},
-				SwitchAccount: func(accountID string) error {
-					if err := cockpit.SwitchAccount(accountID); err != nil {
-						return err
-					}
-					if insp != nil {
-						insp.ResetBackoff()
-						insp.ForceScan()
-					}
-					p.FinalizeAccountSwitch(watcherCtx, accountID, "auto_switch")
-					return nil
-				},
-				Notify: alertCfg.Notify,
-			})
-		}
-		quotaAlerter = cockpit.StartQuotaAlerter(watcherCtx, alertCfg)
-	}
+	// Start only the background components corresponding to the active engine configuration.
+	engineCtrl.ApplyConfig(initialEnginesCfg)
 
 	authPolicy := auth.AuthPolicy{
 		ListenLoopback: listenLoopback,
 		TrustLAN:       *trustLAN,
+	}
+	if adminConsole != nil {
+		authPolicy.AdminSessionValidator = adminConsole.HasValidSession
 	}
 	if hubMgr != nil {
 		authPolicy.HubTokenValidator = hubMgr.ValidateHubAuthToken
@@ -1053,12 +1010,15 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 
 	router := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), webHandler, authPolicy, routerOptions{
-		LocalWSAddr:  func() string { return localWSAddr },
-		HubMgr:       hubMgr,
-		NodeAgent:    nodeAgent,
-		StrictReplay: strictReplay,
-		QuotaAlerter: quotaAlerter,
-		AdminConsole: adminConsole,
+		LocalWSAddr:    func() string { return localWSAddr },
+		HubMgr:         hubMgr,
+		NodeAgent:      nodeAgent,
+		StrictReplay:   strictReplay,
+		QuotaAlerterFn: engineCtrl.ActiveQuotaAlerter,
+		AdminConsole:   adminConsole,
+		CodexService:   engineCtrl.CodexService(),
+		EngineConfigFn: engineCtrl.Config,
+		Notifier:       notif,
 	})
 
 	mainHandler := router
@@ -1146,13 +1106,13 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 
 	// Brief pause to allow initial upstream detection (give newly launched managed CLI a short warmup window)
-	if cliSup != nil && !hubCfg.Headless {
+	if curCliSup := engineCtrl.CLISupervisor(); curCliSup != nil && !hubCfg.Headless {
 		deadline := time.Now().Add(1500 * time.Millisecond)
 		for time.Now().Before(deadline) {
 			if cur := insp.Current(); cur != nil && cur.IsHealthy {
 				break
 			}
-			st := cliSup.Status().State
+			st := curCliSup.Status().State
 			if st == inspector.CLISupervisorBinaryMissing || st == inspector.CLISupervisorStandby {
 				break
 			}
@@ -1177,8 +1137,8 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 
 	var cliStatus *inspector.CLISupervisorStatus
-	if cliSup != nil {
-		st := cliSup.Status()
+	if curCliSup := engineCtrl.CLISupervisor(); curCliSup != nil {
+		st := curCliSup.Status()
 		cliStatus = &st
 	}
 	externalCLIConflictPIDs := insp.ExternalCLIMissingCSRFPIDs()
@@ -1202,7 +1162,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 
 	// 打印清爽紧凑的启动看板
 	fmt.Println()
-	fmt.Printf("  AnGe-Gravity (agy) v%s\n", Version)
+	fmt.Printf("  AnGe-Gravity (aggy) v%s\n", Version)
 	fmt.Println("  --------------------------------------------------")
 	fmt.Print(i18n.Sprintf5(
 		"  ➜  本地访问:   http://127.0.0.1:%d (免配对)\n",
@@ -1316,20 +1276,20 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 	if authPolicy.TrustLAN {
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  安全策略:   局域网已信任免密放行 (可通过 agy lan 切换策略)%s\n",
-			"  ➜  安全原則:   區域網路已信任免密放行 (可透過 agy lan 切換原則)%s\n",
-			"  ➜  Security:     LAN trusted without pairing (Switch policy via agy lan)%s\n",
-			"  ➜  セキュリティ: LAN ペアリング不要で信頼中 (agy lan で切替可能)%s\n",
-			"  ➜  Güvenlik:     Yerel ağ eşleştirmesiz güvenilir (agy lan ile değiştirin)%s\n",
+			"  ➜  安全策略:   局域网已信任免密放行 (可通过 aggy lan 切换策略)%s\n",
+			"  ➜  安全原則:   區域網路已信任免密放行 (可透過 aggy lan 切換原則)%s\n",
+			"  ➜  Security:     LAN trusted without pairing (Switch policy via aggy lan)%s\n",
+			"  ➜  セキュリティ: LAN ペアリング不要で信頼中 (aggy lan で切替可能)%s\n",
+			"  ➜  Güvenlik:     Yerel ağ eşleştirmesiz güvenilir (aggy lan ile değiştirin)%s\n",
 			secSuffix,
 		))
 	} else {
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  安全策略:   局域网标准安全配对 (可通过 agy lan 切换策略)%s\n",
-			"  ➜  安全原則:   區域網路標準安全配對 (可透過 agy lan 切換原則)%s\n",
-			"  ➜  Security:     LAN standard pairing (Switch policy via agy lan)%s\n",
-			"  ➜  セキュリティ: LAN 標準ペアリング認証 (agy lan で切替可能)%s\n",
-			"  ➜  Güvenlik:     Yerel ağ standart eşleştirme (agy lan ile değiştirin)%s\n",
+			"  ➜  安全策略:   局域网标准安全配对 (可通过 aggy lan 切换策略)%s\n",
+			"  ➜  安全原則:   區域網路標準安全配對 (可透過 aggy lan 切換原則)%s\n",
+			"  ➜  Security:     LAN standard pairing (Switch policy via aggy lan)%s\n",
+			"  ➜  セキュリティ: LAN 標準ペアリング認証 (aggy lan で切替可能)%s\n",
+			"  ➜  Güvenlik:     Yerel ağ standart eşleştirme (aggy lan ile değiştirin)%s\n",
 			secSuffix,
 		))
 	}
@@ -1375,32 +1335,32 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			joinTarget = fmt.Sprintf("http://127.0.0.1:%d", *port)
 		}
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  节点接入:   mgy node -hub %s -code %s\n",
-			"  ➜  節點接入:   mgy node -hub %s -code %s\n",
-			"  ➜  Join Node:    mgy node -hub %s -code %s\n",
-			"  ➜  ノード参加:   mgy node -hub %s -code %s\n",
-			"  ➜  Düğüm Katıl:  mgy node -hub %s -code %s\n",
+			"  ➜  节点接入:   aggy node -hub %s -code %s\n",
+			"  ➜  節點接入:   aggy node -hub %s -code %s\n",
+			"  ➜  Join Node:    aggy node -hub %s -code %s\n",
+			"  ➜  ノード参加:   aggy node -hub %s -code %s\n",
+			"  ➜  Düğüm Katıl:  aggy node -hub %s -code %s\n",
 			joinTarget, hubMgr.JoinCode(),
 		))
 		if len(startupDiscovered) > 0 {
 			fmt.Print(i18n.Sprintf5(
-				"  ➜  局域网发现: 扫到 %d 台待配对 mgy 设备（需 6 位确认码）:\n",
-				"  ➜  區域網路探索: 找到 %d 台待配對 mgy 裝置（需 6 位確認碼）:\n",
-				"  ➜  LAN Scan:     Found %d mgy host(s) awaiting pairing code:\n",
-				"  ➜  LAN 検出:     ペアリング待ちの mgy ホスト %d 台を検出:\n",
-				"  ➜  Yerel Ağ Tarama: Eşleştirme kodu bekleyen %d mgy ana bilgisayarı bulundu:\n",
+				"  ➜  局域网发现: 扫到 %d 台待配对 aggy 设备（需 6 位确认码）:\n",
+				"  ➜  區域網路探索: 找到 %d 台待配對 aggy 裝置（需 6 位確認碼）:\n",
+				"  ➜  LAN Scan:     Found %d aggy host(s) awaiting pairing code:\n",
+				"  ➜  LAN 検出:     ペアリング待ちの aggy ホスト %d 台を検出:\n",
+				"  ➜  Yerel Ağ Tarama: Eşleştirme kodu bekleyen %d aggy ana bilgisayarı bulundu:\n",
 				len(startupDiscovered),
 			))
 			for _, d := range startupDiscovered {
-				fmt.Printf("       • %s (%s)  [mgy hub pair %s]\n", d.Name, d.BaseURL, d.Name)
+				fmt.Printf("       • %s (%s)  [aggy hub pair %s]\n", d.Name, d.BaseURL, d.Name)
 			}
 		} else if !disableDiscovery {
 			fmt.Print(i18n.T5(
-				"  ➜  局域网发现: 暂未发现新的局域网 mgy（其他电脑运行 mgy 后可执行 mgy hub scan 或 mgy hub pair <名称/IP>）\n",
-				"  ➜  區域網路探索: 暫未發現新的區域網路 mgy（其他電腦執行 mgy 後可執行 mgy hub scan 或 mgy hub pair <名稱/IP>）\n",
-				"  ➜  LAN Scan:     No new LAN mgy hosts yet (run `mgy hub scan` or `mgy hub pair <name|IP>` anytime)\n",
-				"  ➜  LAN 検出:     新しい LAN mgy ホストは未検出（いつでも `mgy hub scan` / `mgy hub pair <名前|IP>` を実行可能）\n",
-				"  ➜  Yerel Ağ Tarama: Henüz yeni LAN mgy ana bilgisayarı bulunamadı (istediğiniz zaman `mgy hub scan` veya `mgy hub pair <ad|IP>` çalıştırın)\n",
+				"  ➜  局域网发现: 暂未发现新的局域网 aggy（其他电脑运行 aggy 后可执行 aggy hub scan 或 aggy hub pair <名称/IP>）\n",
+				"  ➜  區域網路探索: 暫未發現新的區域網路 aggy（其他電腦執行 aggy 後可執行 aggy hub scan 或 aggy hub pair <名稱/IP>）\n",
+				"  ➜  LAN Scan:     No new LAN aggy hosts yet (run `aggy hub scan` or `aggy hub pair <name|IP>` anytime)\n",
+				"  ➜  LAN 検出:     新しい LAN aggy ホストは未検出（いつでも `aggy hub scan` / `aggy hub pair <名前|IP>` を実行可能）\n",
+				"  ➜  Yerel Ağ Tarama: Henüz yeni LAN aggy ana bilgisayarı bulunamadı (istediğiniz zaman `aggy hub scan` veya `aggy hub pair <ad|IP>` çalıştırın)\n",
 			))
 		}
 	} else if hubCfg.Mode == modeNode && nodeAgent != nil {
@@ -1423,11 +1383,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			names = append(names, lk.HubName)
 		}
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  已连 Hub:   %d 个 (%s | 可用 mgy hub links 管理)\n",
-			"  ➜  已連 Hub:   %d 個 (%s | 可用 mgy hub links 管理)\n",
-			"  ➜  Linked Hubs:  %d (%s | manage via mgy hub links)\n",
-			"  ➜  接続済 Hub:   %d 件 (%s | mgy hub links で管理)\n",
-			"  ➜  Bağlı Hub:    %d (%s | mgy hub links ile yönetin)\n",
+			"  ➜  已连 Hub:   %d 个 (%s | 可用 aggy hub links 管理)\n",
+			"  ➜  已連 Hub:   %d 個 (%s | 可用 aggy hub links 管理)\n",
+			"  ➜  Linked Hubs:  %d (%s | manage via aggy hub links)\n",
+			"  ➜  接続済 Hub:   %d 件 (%s | aggy hub links で管理)\n",
+			"  ➜  Bağlı Hub:    %d (%s | aggy hub links ile yönetin)\n",
 			len(links), strings.Join(names, ", "),
 		))
 	}
@@ -1461,11 +1421,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 	} else if deviceCount > 0 {
 		fmt.Println(i18n.T5(
-			"  💡 提示: 执行 `agy pair` 可随时申请新设备配对二维码。",
-			"  💡 提示: 執行 `agy pair` 可隨時申請新裝置配對 QR Code。",
-			"  💡 Tip: Run `agy pair` anytime to request a new device pairing QR code.",
-			"  💡 ヒント: いつでも `agy pair` で新しいデバイスのペアリング QR コードを発行できます。",
-			"  💡 İpucu: Yeni bir cihaz eşleştirme QR kodu oluşturmak için istediğiniz zaman `agy pair` çalıştırabilirsiniz.",
+			"  💡 提示: 执行 `aggy pair` 可随时申请新设备配对二维码。",
+			"  💡 提示: 執行 `aggy pair` 可隨時申請新裝置配對 QR Code。",
+			"  💡 Tip: Run `aggy pair` anytime to request a new device pairing QR code.",
+			"  💡 ヒント: いつでも `aggy pair` で新しいデバイスのペアリング QR コードを発行できます。",
+			"  💡 İpucu: Yeni bir cihaz eşleştirme QR kodu oluşturmak için istediğiniz zaman `aggy pair` çalıştırabilirsiniz.",
 		))
 		fmt.Println()
 	}
@@ -1485,11 +1445,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		))
 	case restartBinaryPath = <-restartCh:
 		slog.Info(i18n.T5(
-			"🔄 mgy 网关更新完成，正在优雅重启以加载新版本...",
-			"🔄 mgy 閘道更新完成，正在優雅重啟以載入新版本...",
-			"🔄 mgy gateway updated, gracefully restarting to load the new version...",
-			"🔄 mgy ゲートウェイを更新しました。新バージョンを読み込むため再起動しています...",
-			"🔄 mgy Gateway güncellendi, yeni sürümü yüklemek için yeniden başlatılıyor...",
+			"🔄 aggy 网关更新完成，正在优雅重启以加载新版本...",
+			"🔄 aggy 閘道更新完成，正在優雅重啟以載入新版本...",
+			"🔄 aggy gateway updated, gracefully restarting to load the new version...",
+			"🔄 aggy ゲートウェイを更新しました。新バージョンを読み込むため再起動しています...",
+			"🔄 aggy Gateway güncellendi, yeni sürümü yüklemek için yeniden başlatılıyor...",
 		), "binary", restartBinaryPath)
 	}
 
@@ -1498,10 +1458,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	if hubMgr != nil {
 		hubMgr.Stop()
 	}
-	insp.Stop()
-	if cliSup != nil {
-		cliSup.Stop()
-	}
+	engineCtrl.Shutdown()
 
 	// 2. Gracefully close all tracked WebSocket connections so server.Shutdown can drain
 	p.Shutdown()
@@ -1649,19 +1606,19 @@ func formatUpstreamBannerDesc(headless bool, cur *inspector.InstanceInfo, reason
 	switch reason {
 	case inspector.ReasonCLIMissingCSRF:
 		return i18n.T5(
-			"检测到外部 agy 未生成 daemon 文件且缺少 --csrf_token（请二选一避免双开：先停旧 agy 再用 mgy -cli / MGY_AUTO_START_CLI=1，或外部带随机 --csrf_token 启动）",
-			"偵測到外部 agy 未產生 daemon 檔案且缺少 --csrf_token（請二選一避免雙開：先停舊 agy 再用 mgy -cli / MGY_AUTO_START_CLI=1，或外部帶隨機 --csrf_token 啟動）",
-			"External agy running without daemon files or --csrf_token (pick one: stop old agy before `mgy -cli` / MGY_AUTO_START_CLI=1, or start external agy with a random --csrf_token)",
-			"外部 agy が daemon ファイルや --csrf_token なしで実行中です（旧 agy を停止後に `mgy -cli` / MGY_AUTO_START_CLI=1、または外部 agy をランダム --csrf_token 付きで起動）",
-			"Harici agy daemon dosyaları veya --csrf_token olmadan çalışıyor (eski agy'yi durdurup `mgy -cli` / MGY_AUTO_START_CLI=1 kullanın veya rastgele --csrf_token ile başlatın)",
+			"检测到外部 agy 未生成 daemon 文件且缺少 --csrf_token（请二选一避免双开：先停旧 agy 再用 aggy -cli / MGY_AUTO_START_CLI=1，或外部带随机 --csrf_token 启动）",
+			"偵測到外部 agy 未產生 daemon 檔案且缺少 --csrf_token（請二選一避免雙開：先停舊 agy 再用 aggy -cli / MGY_AUTO_START_CLI=1，或外部帶隨機 --csrf_token 啟動）",
+			"External agy running without daemon files or --csrf_token (pick one: stop old agy before `aggy -cli` / MGY_AUTO_START_CLI=1, or start external agy with a random --csrf_token)",
+			"外部 agy が daemon ファイルや --csrf_token なしで実行中です（旧 agy を停止後に `aggy -cli` / MGY_AUTO_START_CLI=1、または外部 agy をランダム --csrf_token 付きで起動）",
+			"Harici agy daemon dosyaları veya --csrf_token olmadan çalışıyor (eski agy'yi durdurup `aggy -cli` / MGY_AUTO_START_CLI=1 kullanın veya rastgele --csrf_token ile başlatın)",
 		)
 	case inspector.ReasonLSAccessDenied:
 		return i18n.T5(
-			"权限隔离：Antigravity 与 mgy 权限不一致（请统一使用普通权限运行）",
-			"權限隔離：Antigravity 與 mgy 權限不一致（請統一使用一般權限執行）",
-			"Privilege mismatch: Antigravity and mgy are running at different elevation levels",
-			"権限の不一致: Antigravity と mgy が異なる権限レベルで実行されています",
-			"Yetki uyuşmazlığı: Antigravity ve mgy farklı yetki düzeylerinde çalışıyor",
+			"权限隔离：Antigravity 与 aggy 权限不一致（请统一使用普通权限运行）",
+			"權限隔離：Antigravity 與 aggy 權限不一致（請統一使用一般權限執行）",
+			"Privilege mismatch: Antigravity and aggy are running at different elevation levels",
+			"権限の不一致: Antigravity と aggy が異なる権限レベルで実行されています",
+			"Yetki uyuşmazlığı: Antigravity ve aggy farklı yetki düzeylerinde çalışıyor",
 		)
 	}
 	return i18n.T5(
@@ -1687,35 +1644,35 @@ func formatCLIConflictBanner(headless bool, cur *inspector.InstanceInfo, reason 
 			managedPIDStr = "starting"
 		}
 		return i18n.Sprintf5(
-			"  ⚠️  [双进程分脑警告] 检测到外部无 --csrf_token 的 agy (PID %s) 与 mgy 托管 agy (PID %s) 同时运行！\n"+
+			"  ⚠️  [双进程分脑警告] 检测到外部无 --csrf_token 的 agy (PID %s) 与 aggy 托管 agy (PID %s) 同时运行！\n"+
 				"      两个进程共用 ~/.gemini/antigravity-cli/ 但内存状态隔离，可能导致手机端与官方 Remote Control 网页端会话不同步，并额外占用内存。\n"+
 				"      请按需二选一（详见 docs/agy_cli_guide.md）：\n"+
-				"        • 方案 A（mgy 唯一托管，最省事）：停掉外部旧 agy 服务（如 systemctl --user disable --now <service> 或 agy remote-control stop），仅保留 mgy 托管进程\n"+
-				"        • 方案 B（外部独立托管，升级/重启 mgy 不断连）：由 systemd 等外部服务传入随机 --csrf_token 运行唯一 agy，并在 ~/.multigravity/.env 设为 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0\n"+
+				"        • 方案 A（aggy 唯一托管，最省事）：停掉外部旧 agy 服务（如 systemctl --user disable --now <service> 或 agy remote-control stop），仅保留 aggy 托管进程\n"+
+				"        • 方案 B（外部独立托管，升级/重启 aggy 不断连）：由 systemd 等外部服务传入随机 --csrf_token 运行唯一 agy，并在 ~/.agy/.env 设为 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [雙行程分腦警告] 偵測到外部無 --csrf_token 的 agy (PID %s) 與 mgy 託管 agy (PID %s) 同時執行！\n"+
+			"  ⚠️  [雙行程分腦警告] 偵測到外部無 --csrf_token 的 agy (PID %s) 與 aggy 託管 agy (PID %s) 同時執行！\n"+
 				"      兩個行程共用 ~/.gemini/antigravity-cli/ 但記憶體狀態隔離，可能導致手機端與官方 Remote Control 網頁端對話不同步，並額外佔用記憶體。\n"+
 				"      請按需二選一（詳見 docs/agy_cli_guide_zh_hant.md）：\n"+
-				"        • 方案 A（mgy 唯一託管，最省事）：停掉外部舊 agy 服務（如 systemctl --user disable --now <service> 或 agy remote-control stop），僅保留 mgy 託管行程\n"+
-				"        • 方案 B（外部獨立託管，升級/重啟 mgy 不斷線）：由 systemd 等外部服務傳入隨機 --csrf_token 執行唯一 agy，並在 ~/.multigravity/.env 設為 MGY_PREFER_TARGET=cli 與 MGY_AUTO_START_CLI=0\n"+
+				"        • 方案 A（aggy 唯一託管，最省事）：停掉外部舊 agy 服務（如 systemctl --user disable --now <service> 或 agy remote-control stop），僅保留 aggy 託管行程\n"+
+				"        • 方案 B（外部獨立託管，升級/重啟 aggy 不斷線）：由 systemd 等外部服務傳入隨機 --csrf_token 執行唯一 agy，並在 ~/.agy/.env 設為 MGY_PREFER_TARGET=cli 與 MGY_AUTO_START_CLI=0\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Split-Brain Warning] External agy without --csrf_token (PID %s) and mgy-managed agy (PID %s) are both running!\n"+
+			"  ⚠️  [Split-Brain Warning] External agy without --csrf_token (PID %s) and aggy-managed agy (PID %s) are both running!\n"+
 				"      Both processes share ~/.gemini/antigravity-cli/ on disk with separate in-memory state, causing mobile vs. official Remote Control web desync and extra RAM usage.\n"+
 				"      Choose one ownership model (see docs/agy_cli_guide_en.md):\n"+
-				"        • Option A (mgy-managed, simplest): stop the old external agy service (e.g. systemctl --user disable --now <service> or agy remote-control stop) and keep only mgy's managed process\n"+
-				"        • Option B (externally managed, survives mgy upgrades/restarts): run a single agy with a random --csrf_token via systemd/service, and set MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0 in ~/.multigravity/.env\n"+
+				"        • Option A (aggy-managed, simplest): stop the old external agy service (e.g. systemctl --user disable --now <service> or agy remote-control stop) and keep only aggy's managed process\n"+
+				"        • Option B (externally managed, survives aggy upgrades/restarts): run a single agy with a random --csrf_token via systemd/service, and set MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0 in ~/.agy/.env\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [二重起動・状態競合の警告] --csrf_token なしの外部 agy (PID %s) と mgy 管理の agy (PID %s) が同時に稼働しています！\n"+
+			"  ⚠️  [二重起動・状態競合の警告] --csrf_token なしの外部 agy (PID %s) と aggy 管理の agy (PID %s) が同時に稼働しています！\n"+
 				"      2 つのプロセスが ~/.gemini/antigravity-cli/ を共有しつつメモリ状態が分離するため、モバイルと公式 Remote Control Web 間で同期ズレや余分なメモリ消費が発生します。\n"+
 				"      運用方式をどちらか 1 つに統一してください（詳細: docs/agy_cli_guide_ja.md）：\n"+
-				"        • 方式 A（mgy 単独管理・最も手軽）: 外部の旧 agy サービスを停止（例: systemctl --user disable --now <service> / agy remote-control stop）し、mgy 管理プロセスのみを残す\n"+
-				"        • 方式 B（外部サービス単独管理・mgy 更新/再起動でも切断されない）: systemd 等からランダムな --csrf_token 付きで単一の agy を起動し、~/.multigravity/.env に MGY_PREFER_TARGET=cli と MGY_AUTO_START_CLI=0 を設定\n"+
+				"        • 方式 A（aggy 単独管理・最も手軽）: 外部の旧 agy サービスを停止（例: systemctl --user disable --now <service> / agy remote-control stop）し、aggy 管理プロセスのみを残す\n"+
+				"        • 方式 B（外部サービス単独管理・aggy 更新/再起動でも切断されない）: systemd 等からランダムな --csrf_token 付きで単一の agy を起動し、~/.agy/.env に MGY_PREFER_TARGET=cli と MGY_AUTO_START_CLI=0 を設定\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Çift Süreç Ayrışma Uyarısı] --csrf_token içermeyen harici agy (PID %s) ile mgy yönetimli agy (PID %s) aynı anda çalışıyor!\n"+
+			"  ⚠️  [Çift Süreç Ayrışma Uyarısı] --csrf_token içermeyen harici agy (PID %s) ile aggy yönetimli agy (PID %s) aynı anda çalışıyor!\n"+
 				"      İki süreç diskte ~/.gemini/antigravity-cli/ dizinini paylaşıp bellekte ayrı durum tutar; mobil ve resmi Remote Control web arasında senkronizasyon bozulabilir ve ek RAM tüketilir.\n"+
 				"      Lütfen tek bir yönetim stratejisi seçin (bkz. docs/agy_cli_guide_tr.md):\n"+
-				"        • Seçenek A (yalnızca mgy yönetimi, en kolay): eski harici agy servisini durdurun (örn. systemctl --user disable --now <service> veya agy remote-control stop) ve sadece mgy yönetimli süreci bırakın\n"+
-				"        • Seçenek B (harici servis yönetimi, mgy güncelleme/yeniden başlatmada oturum kesilmez): systemd vb. ile rastgele --csrf_token vererek tek bir agy çalıştırın ve ~/.multigravity/.env içine MGY_PREFER_TARGET=cli ile MGY_AUTO_START_CLI=0 yazın\n"+
+				"        • Seçenek A (yalnızca aggy yönetimi, en kolay): eski harici agy servisini durdurun (örn. systemctl --user disable --now <service> veya agy remote-control stop) ve sadece aggy yönetimli süreci bırakın\n"+
+				"        • Seçenek B (harici servis yönetimi, aggy güncelleme/yeniden başlatmada oturum kesilmez): systemd vb. ile rastgele --csrf_token vererek tek bir agy çalıştırın ve ~/.agy/.env içine MGY_PREFER_TARGET=cli ile MGY_AUTO_START_CLI=0 yazın\n"+
 				"  --------------------------------------------------\n",
 			extStr, managedPIDStr,
 		)
@@ -1727,35 +1684,35 @@ func formatCLIConflictBanner(headless bool, cur *inspector.InstanceInfo, reason 
 			pidTag = " (PID " + formatPIDList(conflictPIDs) + ")"
 		}
 		return i18n.Sprintf5(
-			"  ⚠️  [Antigravity CLI 防双进程分脑引导] 检测到外部 agy%s 未传入 --csrf_token，mgy 无法直接复用。\n"+
-				"      注意：若未停掉旧进程就直接开启 MGY_AUTO_START_CLI=1，mgy 会再拉起第 2 个 agy，导致手机端与官方网页端会话不同步。\n"+
+			"  ⚠️  [Antigravity CLI 防双进程分脑引导] 检测到外部 agy%s 未传入 --csrf_token，aggy 无法直接复用。\n"+
+				"      注意：若未停掉旧进程就直接开启 MGY_AUTO_START_CLI=1，aggy 会再拉起第 2 个 agy，导致手机端与官方网页端会话不同步。\n"+
 				"      请按需二选一（详见 docs/agy_cli_guide.md）：\n"+
-				"        • 方案 A（mgy 唯一托管，最省事）：先停掉外部旧 agy 服务，再配置 MGY_AUTO_START_CLI=1（或运行 mgy -cli）\n"+
-				"        • 方案 B（外部独立托管，重启/升级 mgy 不断连）：由 systemd 等传入随机 --csrf_token 启动唯一 agy，并配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0\n"+
+				"        • 方案 A（aggy 唯一托管，最省事）：先停掉外部旧 agy 服务，再配置 MGY_AUTO_START_CLI=1（或运行 aggy -cli）\n"+
+				"        • 方案 B（外部独立托管，重启/升级 aggy 不断连）：由 systemd 等传入随机 --csrf_token 启动唯一 agy，并配置 MGY_PREFER_TARGET=cli 与 MGY_AUTO_START_CLI=0\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Antigravity CLI 防雙行程分腦引導] 偵測到外部 agy%s 未傳入 --csrf_token，mgy 無法直接複用。\n"+
-				"      注意：若未停掉舊行程就直接開啟 MGY_AUTO_START_CLI=1，mgy 會再拉起第 2 個 agy，導致手機端與官方網頁端對話不同步。\n"+
+			"  ⚠️  [Antigravity CLI 防雙行程分腦引導] 偵測到外部 agy%s 未傳入 --csrf_token，aggy 無法直接複用。\n"+
+				"      注意：若未停掉舊行程就直接開啟 MGY_AUTO_START_CLI=1，aggy 會再拉起第 2 個 agy，導致手機端與官方網頁端對話不同步。\n"+
 				"      請按需二選一（詳見 docs/agy_cli_guide_zh_hant.md）：\n"+
-				"        • 方案 A（mgy 唯一託管，最省事）：先停掉外部舊 agy 服務，再設定 MGY_AUTO_START_CLI=1（或執行 mgy -cli）\n"+
-				"        • 方案 B（外部獨立託管，重啟/升級 mgy 不斷線）：由 systemd 等傳入隨機 --csrf_token 啟動唯一 agy，並設定 MGY_PREFER_TARGET=cli 與 MGY_AUTO_START_CLI=0\n"+
+				"        • 方案 A（aggy 唯一託管，最省事）：先停掉外部舊 agy 服務，再設定 MGY_AUTO_START_CLI=1（或執行 aggy -cli）\n"+
+				"        • 方案 B（外部獨立託管，重啟/升級 aggy 不斷線）：由 systemd 等傳入隨機 --csrf_token 啟動唯一 agy，並設定 MGY_PREFER_TARGET=cli 與 MGY_AUTO_START_CLI=0\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Antigravity CLI Split-Brain Prevention] External agy%s is running without --csrf_token, so mgy cannot reuse it.\n"+
+			"  ⚠️  [Antigravity CLI Split-Brain Prevention] External agy%s is running without --csrf_token, so aggy cannot reuse it.\n"+
 				"      Note: enabling MGY_AUTO_START_CLI=1 without stopping the old process will launch a 2nd agy and desync mobile vs. official web sessions.\n"+
 				"      Choose one ownership model (see docs/agy_cli_guide_en.md):\n"+
-				"        • Option A (mgy-managed, simplest): stop the old external agy service first, then enable MGY_AUTO_START_CLI=1 (or run `mgy -cli`)\n"+
-				"        • Option B (externally managed, survives mgy upgrades/restarts): start a single external agy with a random --csrf_token (e.g. systemd) and set MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0\n"+
+				"        • Option A (aggy-managed, simplest): stop the old external agy service first, then enable MGY_AUTO_START_CLI=1 (or run `aggy -cli`)\n"+
+				"        • Option B (externally managed, survives aggy upgrades/restarts): start a single external agy with a random --csrf_token (e.g. systemd) and set MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Antigravity CLI 二重起動防止ガイド] 外部 agy%s が --csrf_token なしで稼働しており、mgy から直接再利用できません。\n"+
+			"  ⚠️  [Antigravity CLI 二重起動防止ガイド] 外部 agy%s が --csrf_token なしで稼働しており、aggy から直接再利用できません。\n"+
 				"      注意: 旧プロセスを止めずに MGY_AUTO_START_CLI=1 を有効にすると 2 つ目の agy が起動し、モバイルと公式 Web 間で同期ズレが発生します。\n"+
 				"      運用方式をどちらか 1 つ選択してください（詳細: docs/agy_cli_guide_ja.md）：\n"+
-				"        • 方式 A（mgy 単独管理・最も手軽）: まず外部の旧 agy サービスを停止してから MGY_AUTO_START_CLI=1（または `mgy -cli`）を使用\n"+
-				"        • 方式 B（外部サービス単独管理・mgy 更新/再起動でも切断されない）: systemd 等でランダムな --csrf_token 付き単一 agy を起動し、MGY_PREFER_TARGET=cli と MGY_AUTO_START_CLI=0 を設定\n"+
+				"        • 方式 A（aggy 単独管理・最も手軽）: まず外部の旧 agy サービスを停止してから MGY_AUTO_START_CLI=1（または `aggy -cli`）を使用\n"+
+				"        • 方式 B（外部サービス単独管理・aggy 更新/再起動でも切断されない）: systemd 等でランダムな --csrf_token 付き単一 agy を起動し、MGY_PREFER_TARGET=cli と MGY_AUTO_START_CLI=0 を設定\n"+
 				"  --------------------------------------------------\n",
-			"  ⚠️  [Antigravity CLI Çift Süreç Önleme Rehberi] Harici agy%s --csrf_token olmadan çalışıyor; mgy bunu doğrudan yeniden kullanamaz.\n"+
+			"  ⚠️  [Antigravity CLI Çift Süreç Önleme Rehberi] Harici agy%s --csrf_token olmadan çalışıyor; aggy bunu doğrudan yeniden kullanamaz.\n"+
 				"      Dikkat: eski süreci durdurmadan MGY_AUTO_START_CLI=1 açarsanız 2. bir agy başlatılır ve mobil ile resmi web oturumları senkronize olmaz.\n"+
 				"      Lütfen bir yönetim modeli seçin (bkz. docs/agy_cli_guide_tr.md):\n"+
-				"        • Seçenek A (yalnızca mgy yönetimi, en kolay): önce eski harici agy servisini durdurun, ardından MGY_AUTO_START_CLI=1 ayarlayın (veya `mgy -cli` çalıştırın)\n"+
-				"        • Seçenek B (harici servis yönetimi, mgy güncelleme/yeniden başlatmada kesinti olmaz): systemd vb. ile rastgele --csrf_token vererek tek bir agy çalıştırın ve MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0 ayarlayın\n"+
+				"        • Seçenek A (yalnızca aggy yönetimi, en kolay): önce eski harici agy servisini durdurun, ardından MGY_AUTO_START_CLI=1 ayarlayın (veya `aggy -cli` çalıştırın)\n"+
+				"        • Seçenek B (harici servis yönetimi, aggy güncelleme/yeniden başlatmada kesinti olmaz): systemd vb. ile rastgele --csrf_token vererek tek bir agy çalıştırın ve MGY_PREFER_TARGET=cli + MGY_AUTO_START_CLI=0 ayarlayın\n"+
 				"  --------------------------------------------------\n",
 			pidTag,
 		)
@@ -1764,31 +1721,31 @@ func formatCLIConflictBanner(headless bool, cur *inspector.InstanceInfo, reason 
 }
 
 func runVersionCmd() {
-	fmt.Printf("AnGe-Gravity (agy) %s\n", Version)
+	fmt.Printf("AnGe-Gravity (aggy) %s\n", Version)
 }
 
 func runHelpCmd() {
 	if i18n.IsZh() {
-		fmt.Printf(`AnGe-Gravity (agy) %s - Antigravity 私网与反向代理远程网关
+		fmt.Printf(`AnGe-Gravity (aggy) %s - Antigravity 私网与反向代理远程网关
 
 用法:
-  agy [子命令] [参数]
+  aggy [子命令] [参数]
 
 常用子命令:
   run (默认)        启动网关服务 (支持私网直连 / Tailscale / 反向代理 / 原生 HTTPS)
   hub               以统一 Hub 模式启动或管理多机集群 (支持 scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
-  node              以局域网节点模式启动 agy 并接入 Hub (支持 -hub/-code/-secret/-name)
+  node              以局域网节点模式启动 aggy 并接入 Hub (支持 -hub/-code/-secret/-name)
   pair              向正在运行的网关申请配对二维码/链接 (支持 -open / -png / -copy / -uri / -hub 6位Hub接入码)
   cockpit           交互式配置 Cockpit 报表服务与安全 Token (支持 status/token/restart)
   lan               交互式配置局域网安全配对策略 (支持 status/trust/pair)
   list              查看所有已配对授权的移动设备 (支持在线与离线查看)
-  clear [all|id]    清除已配对的设备授权 (支持: agy clear all 或 agy clear <device-id>)
+  clear [all|id]    清除已配对的设备授权 (支持: aggy clear all 或 aggy clear <device-id>)
   service           安装与管理开机自动接管后台服务 (install/uninstall/start/stop/restart/status/logs)
-  update            检查并一键更新 agy 网关 (支持 -check/-force/-version)
+  update            检查并一键更新 aggy 网关 (支持 -check/-force/-version)
   version           查看当前版本信息
   help              显示帮助信息
 
-网关运行参数 (用于 agy 或 agy run):
+网关运行参数 (用于 aggy 或 aggy run):
   -port <端口号>          HTTP/WebSocket 监听端口 (默认: 58900, 环境变量: MULTIGRAVITY_PORT)
   -host <主机/IP>         监听地址 (默认: "" 全网卡 IPv4 监听, 配合 -ipv6 启用双栈; 设为 127.0.0.1 仅限本机)
   -ipv6                   启用 IPv4/IPv6 双栈监听，供 IPv6 反代/Tailscale 直连 (默认: false, 环境变量: MULTIGRAVITY_ENABLE_IPV6=1)
@@ -1806,26 +1763,26 @@ func runHelpCmd() {
   -cli                    自动托管启动 Antigravity CLI (agy --csrf_token=<随机UUID> remote-control serve, 环境变量: MGY_AUTO_START_CLI=1)
 `, Version)
 	} else if i18n.IsZhHant() {
-		fmt.Printf(`AnGe-Gravity (agy) %s - Antigravity 私網與反向代理遠端閘道
+		fmt.Printf(`AnGe-Gravity (aggy) %s - Antigravity 私網與反向代理遠端閘道
 
 用法:
-  agy [子指令] [參數]
+  aggy [子指令] [參數]
 
 常用子指令:
   run (預設)        啟動閘道服務 (支援私網直連 / Tailscale / 反向代理 / 原生 HTTPS)
   hub               以統一 Hub 模式啟動或管理多機叢集 (支援 scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
-  node              以區域網路節點模式啟動 agy 並接入 Hub (支援 -hub/-code/-secret/-name)
+  node              以區域網路節點模式啟動 aggy 並接入 Hub (支援 -hub/-code/-secret/-name)
   pair              向執行中的閘道申請配對 QR Code / 連結 (支援 -open / -png / -copy / -uri / -hub 6 位 Hub 接入碼)
   cockpit           互動式設定 Cockpit 報表服務與安全 Token (支援 status/token/restart)
   lan               互動式設定區域網路安全配對原則 (支援 status/trust/pair)
   list              檢視所有已配對授權的行動裝置 (支援線上與離線檢視)
-  clear [all|id]    清除已配對的裝置授權 (支援: agy clear all 或 agy clear <device-id>)
+  clear [all|id]    清除已配對的裝置授權 (支援: aggy clear all 或 aggy clear <device-id>)
   service           安裝與管理開機自動接管背景服務 (install/uninstall/start/stop/restart/status/logs)
-  update            檢查並一鍵更新 agy 閘道 (支援 -check/-force/-version)
+  update            檢查並一鍵更新 aggy 閘道 (支援 -check/-force/-version)
   version           檢視目前版本資訊
   help              顯示說明資訊
 
-閘道執行參數 (用於 agy 或 agy run):
+閘道執行參數 (用於 aggy 或 aggy run):
   -port <連接埠>              HTTP/WebSocket 監聽連接埠 (預設: 58900, 環境變數: MULTIGRAVITY_PORT)
   -host <主機/IP>             監聽位址 (預設: "" 全網卡 IPv4 監聽，配合 -ipv6 啟用雙堆疊；設為 127.0.0.1 僅限本機)
   -ipv6                       啟用 IPv4/IPv6 雙堆疊監聽，供 IPv6 反代/Tailscale 直連 (預設: false, 環境變數: MULTIGRAVITY_ENABLE_IPV6=1)
@@ -1843,10 +1800,10 @@ func runHelpCmd() {
   -cli                        自動託管啟動 Antigravity CLI (agy --csrf_token=<隨機UUID> remote-control serve, 環境變數: MGY_AUTO_START_CLI=1)
 `, Version)
 	} else if i18n.IsJa() {
-		fmt.Printf(`AnGe-Gravity (agy) %s - Antigravity プライベートネットワーク＆リバースプロキシ対応ゲートウェイ
+		fmt.Printf(`AnGe-Gravity (aggy) %s - Antigravity プライベートネットワーク＆リバースプロキシ対応ゲートウェイ
 
 使い方:
-  agy [サブコマンド] [オプション]
+  aggy [サブコマンド] [オプション]
 
 主なサブコマンド:
   run (既定)        ゲートウェイを起動 (LAN / Tailscale / リバースプロキシ / ネイティブ HTTPS 対応)
@@ -1856,13 +1813,13 @@ func runHelpCmd() {
   cockpit           Cockpit レポートサービスとトークンを設定 (status/token/restart)
   lan               LAN ペアリングセキュリティポリシーを設定 (status/trust/pair)
   list              ペアリング済みモバイル端末一覧を表示 (オンライン・オフライン対応)
-  clear [all|id]    ペアリング済み端末の認可を取り消し (agy clear all / agy clear <device-id>)
+  clear [all|id]    ペアリング済み端末の認可を取り消し (aggy clear all / aggy clear <device-id>)
   service           自動起動バックグラウンドサービスを管理 (install/uninstall/start/stop/restart/status/logs)
-  update            agy ゲートウェイを更新確認・更新 (-check/-force/-version)
+  update            aggy ゲートウェイを更新確認・更新 (-check/-force/-version)
   version           現在のバージョンを表示
   help              このヘルプを表示
 
-起動オプション (agy / agy run):
+起動オプション (aggy / aggy run):
   -port <番号>                HTTP/WebSocket 待受ポート (既定: 58900, 環境変数: MULTIGRAVITY_PORT)
   -host <ホスト/IP>           待受アドレス (既定: "" 全 IPv4 インターフェース、-ipv6 でデュアルスタック; 127.0.0.1 でローカル限定)
   -ipv6                       IPv4/IPv6 デュアルスタック待受を有効化 (既定: false, 環境変数: MULTIGRAVITY_ENABLE_IPV6=1)
@@ -1880,26 +1837,26 @@ func runHelpCmd() {
   -cli                        Antigravity CLI (agy --csrf_token=<ランダムUUID> remote-control serve) を自動起動・管理 (環境変数: MGY_AUTO_START_CLI=1)
 `, Version)
 	} else if i18n.IsTr() {
-		fmt.Printf(`AnGe-Gravity (agy) %s - Antigravity Özel Ağ ve Ters Proxy Ağ Geçidi
+		fmt.Printf(`AnGe-Gravity (aggy) %s - Antigravity Özel Ağ ve Ters Proxy Ağ Geçidi
 
 Kullanım:
-  agy [alt komut] [bayraklar]
+  aggy [alt komut] [bayraklar]
 
 Temel Alt Komutlar:
   run (varsayılan)  Gateway servisini başlat (Doğrudan LAN / Tailscale / Ters Proxy / Yerel HTTPS)
   hub               Birleşik Hub çoklu ana bilgisayar kümesini başlat veya yönet (scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
-  node              agy'yi yerel ağ düğümü olarak başlat ve bir Hub'a katıl (-hub/-code/-secret/-name)
+  node              aggy'yi yerel ağ düğümü olarak başlat ve bir Hub'a katıl (-hub/-code/-secret/-name)
   pair              Yeni eşleştirme QR/bağlantısı veya 6 karakterli Hub onay kodu al (-open / -png / -copy / -uri / -hub)
   cockpit           Cockpit rapor servisini ve Token ayarını etkileşimli yapılandır (status/token/restart)
   lan               Yerel ağ eşleştirme güvenlik politikasını etkileşimli yapılandır (status/trust/pair)
   list              Eşleştirilmiş ve yetkilendirilmiş tüm mobil cihazları listele (çevrimiçi ve çevrimdışı)
-  clear [all|id]    Eşleştirilmiş cihaz yetkilerini iptal et (agy clear all veya agy clear <device-id>)
+  clear [all|id]    Eşleştirilmiş cihaz yetkilerini iptal et (aggy clear all veya aggy clear <device-id>)
   service           Otomatik başlayan arka plan servisini kur ve yönet (install/uninstall/start/stop/restart/status/logs)
-  update            agy Gateway sürümünü denetle ve güncelle (-check/-force/-version)
+  update            aggy Gateway sürümünü denetle ve güncelle (-check/-force/-version)
   version           Mevcut sürüm bilgisini göster
   help              Bu yardım mesajını göster
 
-Gateway Başlatma Bayrakları (agy veya agy run için):
+Gateway Başlatma Bayrakları (aggy veya aggy run için):
   -port <numara>              HTTP/WebSocket dinleme portu (varsayılan: 58900, ortam: MULTIGRAVITY_PORT)
   -host <ana bilgisayar/IP>   Dinleme adresi (varsayılan: "" tüm IPv4 arayüzleri, -ipv6 ile çift yığın; yalnızca yerel için 127.0.0.1)
   -ipv6                       IPv4/IPv6 çift yığın dinlemeyi etkinleştir (varsayılan: false, ortam: MULTIGRAVITY_ENABLE_IPV6=1)
@@ -1917,26 +1874,26 @@ Gateway Başlatma Bayrakları (agy veya agy run için):
   -cli                        Antigravity CLI'yi otomatik başlat ve yönet (agy --csrf_token=<rastgele-uuid> remote-control serve, ortam: MGY_AUTO_START_CLI=1)
 `, Version)
 	} else {
-		fmt.Printf(`AnGe-Gravity (agy) %s - Private Network & Reverse Proxy Gateway for Antigravity
+		fmt.Printf(`AnGe-Gravity (aggy) %s - Private Network & Reverse Proxy Gateway for Antigravity
 
 Usage:
-  agy [subcommand] [flags]
+  aggy [subcommand] [flags]
 
 Common Subcommands:
   run (default)     Start gateway service (Direct LAN / Tailscale / Reverse Proxy / Native HTTPS)
   hub               Start or manage unified Hub multi-host cluster (scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
-  node              Start agy as a LAN node and join a Hub (-hub/-code/-secret/-name)
+  node              Start aggy as a LAN node and join a Hub (-hub/-code/-secret/-name)
   pair              Request a new pairing QR/link or 6-char Hub confirmation code (-open / -png / -copy / -uri / -hub)
   cockpit           Interactively configure Cockpit report service & token (supports status/token/restart)
   lan               Interactively configure LAN pairing security policy (supports status/trust/pair)
   list              List all paired and authorized mobile devices (online & offline)
-  clear [all|id]    Revoke paired device credentials (supports: agy clear all or agy clear <device-id>)
+  clear [all|id]    Revoke paired device credentials (supports: aggy clear all or aggy clear <device-id>)
   service           Install & manage native auto-start background service (install/uninstall/start/stop/restart/status/logs)
-  update            Check and update agy gateway (supports -check/-force/-version)
+  update            Check and update aggy gateway (supports -check/-force/-version)
   version           Show current version information
   help              Show this help message
 
-Gateway Startup Flags (for agy or agy run):
+Gateway Startup Flags (for aggy or aggy run):
   -port <number>              HTTP/WebSocket listening port (default: 58900, env: MULTIGRAVITY_PORT)
   -host <host/IP>             Listening address (default: "" binds all IPv4 interfaces, or dual-stack with -ipv6; 127.0.0.1 for local only)
   -ipv6                       Enable IPv4/IPv6 dual-stack listening for IPv6 proxy/Tailscale direct access (default: false, env: MULTIGRAVITY_ENABLE_IPV6=1)
@@ -1983,18 +1940,18 @@ func runPairCmd(args []string) {
 		"Yerel çevrimdışı vektör QR kartı oluştur ve varsayılan tarayıcıda aç",
 	))
 	pngFlag := fs.String("png", "", i18n.T5(
-		"将高清配对二维码保存为本地 PNG 图片文件（如 ~/.multigravity/pair-qr.png）",
-		"將高畫質配對 QR Code 儲存為本機 PNG 圖片檔案（如 ~/.multigravity/pair-qr.png）",
+		"将高清配对二维码保存为本地 PNG 图片文件（如 ~/.agy/pair-qr.png）",
+		"將高畫質配對 QR Code 儲存為本機 PNG 圖片檔案（如 ~/.agy/pair-qr.png）",
 		"Save a crisp pairing QR code PNG image to the specified local path",
 		"高精細なペアリング QR コード PNG 画像を指定パスに保存",
 		"Net bir eşleştirme QR kodu PNG görselini belirtilen yerel yola kaydet",
 	))
 	hubFlag := fs.Bool("hub", false, i18n.T5(
-		"签发 6 位局域网 Hub 二次确认码（用于将本机接入 mgy hub）",
-		"簽發 6 位區域網路 Hub 二次確認碼（用於將本機接入 mgy hub）",
-		"Issue a 6-char LAN Hub confirmation code to pair this host with mgy hub",
-		"このホストを mgy hub に接続するための 6 文字 LAN Hub 確認コードを発行",
-		"Bu ana bilgisayarı mgy hub ile eşleştirmek için 6 karakterli LAN Hub onay kodu üret",
+		"签发 6 位局域网 Hub 二次确认码（用于将本机接入 aggy hub）",
+		"簽發 6 位區域網路 Hub 二次確認碼（用於將本機接入 aggy hub）",
+		"Issue a 6-char LAN Hub confirmation code to pair this host with aggy hub",
+		"このホストを aggy hub に接続するための 6 文字 LAN Hub 確認コードを発行",
+		"Bu ana bilgisayarı aggy hub ile eşleştirmek için 6 karakterli LAN Hub onay kodu üret",
 	))
 	_ = fs.Parse(args)
 
@@ -2032,11 +1989,11 @@ func runPairCmd(args []string) {
 		if err != nil {
 			fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 无法连接到网关 (端口 %d): %v\n", "❌ 無法連線到閘道 (連接埠 %d): %v\n", "❌ Unable to connect to gateway (port %d): %v\n", "❌ ゲートウェイ (ポート %d) に接続できません: %v\n", "❌ Gateway'e bağlanılamadı (port %d): %v\n", targetPort, err))
 			fmt.Fprint(os.Stderr, i18n.T5(
-				"   请确认网关是否已在运行 (启动命令: mgy 或 mgy run)\n",
-				"   請確認閘道是否已在執行 (啟動指令: mgy 或 mgy run)\n",
-				"   Please make sure the gateway is running (start with: mgy or mgy run)\n",
-				"   ゲートウェイが起動しているか確認してください (起動コマンド: mgy または mgy run)\n",
-				"   Lütfen Gateway'in çalıştığından emin olun (başlatma komutu: mgy veya mgy run)\n",
+				"   请确认网关是否已在运行 (启动命令: aggy 或 aggy run)\n",
+				"   請確認閘道是否已在執行 (啟動指令: aggy 或 aggy run)\n",
+				"   Please make sure the gateway is running (start with: aggy or aggy run)\n",
+				"   ゲートウェイが起動しているか確認してください (起動コマンド: aggy または aggy run)\n",
+				"   Lütfen Gateway'in çalıştığından emin olun (başlatma komutu: aggy veya aggy run)\n",
 			))
 			os.Exit(1)
 		}
@@ -2061,11 +2018,11 @@ func runPairCmd(args []string) {
 			fmt.Println()
 			fmt.Println("  ==================================================================")
 			fmt.Print(i18n.Sprintf5(
-				"    🔐 Hub 局域网接入确认码 (%s)\n    确认码:  %s   (%d 秒内有效，限试 3 次)\n    在 Hub 端运行:  mgy hub pair %s -code %s\n",
-				"    🔐 Hub 區域網路連線確認碼 (%s)\n    確認碼:  %s   (%d 秒內有效，限試 3 次)\n    在 Hub 端執行:  mgy hub pair %s -code %s\n",
-				"    🔐 LAN Hub Confirmation Code (%s)\n    Code:  %s   (Valid %ds, max 3 tries)\n    Run on Hub:  mgy hub pair %s -code %s\n",
-				"    🔐 LAN Hub 確認コード (%s)\n    コード:  %s   (%d 秒間有効・最大 3 回)\n    Hub 側で実行:  mgy hub pair %s -code %s\n",
-				"    🔐 Yerel Ağ Hub Onay Kodu (%s)\n    Kod:  %s   (%d sn geçerli, en fazla 3 deneme)\n    Hub üzerinde çalıştırın:  mgy hub pair %s -code %s\n",
+				"    🔐 Hub 局域网接入确认码 (%s)\n    确认码:  %s   (%d 秒内有效，限试 3 次)\n    在 Hub 端运行:  aggy hub pair %s -code %s\n",
+				"    🔐 Hub 區域網路連線確認碼 (%s)\n    確認碼:  %s   (%d 秒內有效，限試 3 次)\n    在 Hub 端執行:  aggy hub pair %s -code %s\n",
+				"    🔐 LAN Hub Confirmation Code (%s)\n    Code:  %s   (Valid %ds, max 3 tries)\n    Run on Hub:  aggy hub pair %s -code %s\n",
+				"    🔐 LAN Hub 確認コード (%s)\n    コード:  %s   (%d 秒間有効・最大 3 回)\n    Hub 側で実行:  aggy hub pair %s -code %s\n",
+				"    🔐 Yerel Ağ Hub Onay Kodu (%s)\n    Kod:  %s   (%d sn geçerli, en fazla 3 deneme)\n    Hub üzerinde çalıştırın:  aggy hub pair %s -code %s\n",
 				codeResp.NodeName, codeResp.FormattedCode, codeResp.ExpiresIn, target, codeResp.Code,
 			))
 			fmt.Println("  ==================================================================")
@@ -2106,11 +2063,11 @@ func runPairCmd(args []string) {
 	if err != nil {
 		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 无法连接到网关 (端口 %d): %v\n", "❌ 無法連線到閘道 (連接埠 %d): %v\n", "❌ Unable to connect to gateway (port %d): %v\n", "❌ ゲートウェイ (ポート %d) に接続できません: %v\n", "❌ Gateway'e bağlanılamadı (port %d): %v\n", targetPort, err))
 		fmt.Fprint(os.Stderr, i18n.T5(
-			"   请确认网关是否已在运行 (启动命令: mgy 或 mgy run)\n",
-			"   請確認閘道是否已在執行 (啟動指令: mgy 或 mgy run)\n",
-			"   Please make sure the gateway is running (start with: mgy or mgy run)\n",
-			"   ゲートウェイが起動しているか確認してください (起動コマンド: mgy または mgy run)\n",
-			"   Lütfen Gateway'in çalıştığından emin olun (başlatma komutu: mgy veya mgy run)\n",
+			"   请确认网关是否已在运行 (启动命令: aggy 或 aggy run)\n",
+			"   請確認閘道是否已在執行 (啟動指令: aggy 或 aggy run)\n",
+			"   Please make sure the gateway is running (start with: aggy or aggy run)\n",
+			"   ゲートウェイが起動しているか確認してください (起動コマンド: aggy または aggy run)\n",
+			"   Lütfen Gateway'in çalıştığından emin olun (başlatma komutu: aggy veya aggy run)\n",
 		))
 		os.Exit(1)
 	}
@@ -2121,11 +2078,11 @@ func runPairCmd(args []string) {
 		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 网关拒绝签发配对码 (HTTP %d): %s\n", "❌ 閘道拒絕簽發配對碼 (HTTP %d): %s\n", "❌ Gateway refused to issue pairing code (HTTP %d): %s\n", "❌ ゲートウェイがペアリングコードの発行を拒否しました (HTTP %d): %s\n", "❌ Gateway eşleştirme kodu üretmeyi reddetti (HTTP %d): %s\n", resp.StatusCode, strings.TrimSpace(string(body))))
 		if resp.StatusCode == http.StatusUnauthorized {
 			fmt.Fprint(os.Stderr, i18n.T5(
-				"   提示: 请确认管理员令牌已配置在环境变量 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.multigravity/admin_token。\n",
-				"   提示: 請確認管理員權杖已設定在環境變數 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.multigravity/admin_token。\n",
-				"   Tip: Please ensure admin token is configured in MULTIGRAVITY_ADMIN_TOKEN or ~/.multigravity/admin_token.\n",
-				"   ヒント: MULTIGRAVITY_ADMIN_TOKEN または ~/.multigravity/admin_token に管理者トークンが設定されているか確認してください。\n",
-				"   İpucu: Yönetici Token'ının MULTIGRAVITY_ADMIN_TOKEN ortam değişkeninde veya ~/.multigravity/admin_token dosyasında tanımlı olduğundan emin olun.\n",
+				"   提示: 请确认管理员令牌已配置在环境变量 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.agy/admin_token。\n",
+				"   提示: 請確認管理員權杖已設定在環境變數 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.agy/admin_token。\n",
+				"   Tip: Please ensure admin token is configured in MULTIGRAVITY_ADMIN_TOKEN or ~/.agy/admin_token.\n",
+				"   ヒント: MULTIGRAVITY_ADMIN_TOKEN または ~/.agy/admin_token に管理者トークンが設定されているか確認してください。\n",
+				"   İpucu: Yönetici Token'ının MULTIGRAVITY_ADMIN_TOKEN ortam değişkeninde veya ~/.agy/admin_token dosyasında tanımlı olduğundan emin olun.\n",
 			))
 		}
 		os.Exit(1)
@@ -2250,11 +2207,11 @@ func printDeviceTable(devices []auth.PairedDevice, mode string) {
 			mode,
 		))
 		fmt.Println(i18n.T5(
-			"💡 提示: 执行 mgy pair 可生成配对二维码与扫码链接。",
-			"💡 提示: 執行 mgy pair 可產生配對 QR Code 與掃碼連結。",
-			"💡 Tip: Run 'mgy pair' to generate a pairing QR code and link.",
-			"💡 ヒント: 'mgy pair' でペアリング QR コードとリンクを生成できます。",
-			"💡 İpucu: Eşleştirme QR kodu ve bağlantısı oluşturmak için 'mgy pair' çalıştırın.",
+			"💡 提示: 执行 aggy pair 可生成配对二维码与扫码链接。",
+			"💡 提示: 執行 aggy pair 可產生配對 QR Code 與掃碼連結。",
+			"💡 Tip: Run 'aggy pair' to generate a pairing QR code and link.",
+			"💡 ヒント: 'aggy pair' でペアリング QR コードとリンクを生成できます。",
+			"💡 İpucu: Eşleştirme QR kodu ve bağlantısı oluşturmak için 'aggy pair' çalıştırın.",
 		))
 		fmt.Println("========================================================================================================")
 		return
@@ -2301,11 +2258,11 @@ func printDeviceTable(devices []auth.PairedDevice, mode string) {
 	w.Flush()
 	fmt.Println("========================================================================================================")
 	fmt.Println(i18n.T5(
-		"💡 提示: 执行 mgy clear all 可清空所有设备授权；执行 mgy pair 可生成新配对二维码。",
-		"💡 提示: 執行 mgy clear all 可清空所有裝置授權；執行 mgy pair 可產生新配對 QR Code。",
-		"💡 Tip: Run 'mgy clear all' to revoke all device credentials; run 'mgy pair' to generate a new QR code.",
-		"💡 ヒント: 'mgy clear all' で全端末の認可を取り消し、'mgy pair' で新しい QR コードを発行できます。",
-		"💡 İpucu: Tüm cihaz yetkilerini iptal etmek için 'mgy clear all', yeni QR kod oluşturmak için 'mgy pair' çalıştırın.",
+		"💡 提示: 执行 aggy clear all 可清空所有设备授权；执行 aggy pair 可生成新配对二维码。",
+		"💡 提示: 執行 aggy clear all 可清空所有裝置授權；執行 aggy pair 可產生新配對 QR Code。",
+		"💡 Tip: Run 'aggy clear all' to revoke all device credentials; run 'aggy pair' to generate a new QR code.",
+		"💡 ヒント: 'aggy clear all' で全端末の認可を取り消し、'aggy pair' で新しい QR コードを発行できます。",
+		"💡 İpucu: Tüm cihaz yetkilerini iptal etmek için 'aggy clear all', yeni QR kod oluşturmak için 'aggy pair' çalıştırın.",
 	))
 }
 
@@ -2448,7 +2405,11 @@ type routerOptions struct {
 	RelayDisableWeb bool
 	StrictReplay    bool
 	QuotaAlerter    *cockpit.QuotaAlerterHandle
+	QuotaAlerterFn  func() *cockpit.QuotaAlerterHandle
 	AdminConsole    *auth.AdminConsole
+	CodexService    *codex.Service
+	EngineConfigFn  func() auth.EngineRuntimeConfig
+	Notifier        *notifier.Notifier
 }
 
 // fetchLiveQuota reads the active account and its quota buckets directly from the local
@@ -2524,10 +2485,48 @@ func buildRouterWithOptions(
 	authPolicy auth.AuthPolicy,
 	opts routerOptions,
 ) http.Handler {
+	if authPolicy.AdminSessionValidator == nil && opts.AdminConsole != nil {
+		authPolicy.AdminSessionValidator = opts.AdminConsole.HasValidSession
+	}
 	localWSAddr := opts.LocalWSAddr
 	hubMgr := opts.HubMgr
 	relayDisableWeb := opts.RelayDisableWeb
-	quotaAlerter := opts.QuotaAlerter
+	resolveQuotaAlerter := func() *cockpit.QuotaAlerterHandle {
+		if opts.QuotaAlerterFn != nil {
+			return opts.QuotaAlerterFn()
+		}
+		return opts.QuotaAlerter
+	}
+	resolveEngineCfg := func() auth.EngineRuntimeConfig {
+		if opts.EngineConfigFn != nil {
+			return opts.EngineConfigFn()
+		}
+		if opts.AdminConsole != nil {
+			return opts.AdminConsole.EngineConfig()
+		}
+		rt, _, _, _ := auth.NormalizeEngineConfig(auth.AdminConsoleConfig{}, true)
+		return rt
+	}
+	codexHandler := codex.NewHandler(opts.CodexService)
+	if opts.Notifier != nil && p != nil {
+		p.SetNotificationSink(opts.Notifier)
+	}
+	resolveNotifier := func() *notifier.Notifier {
+		if opts.Notifier != nil {
+			if p != nil {
+				if cur, _ := p.NotificationSink().(*notifier.Notifier); cur != opts.Notifier {
+					p.SetNotificationSink(opts.Notifier)
+				}
+			}
+			return opts.Notifier
+		}
+		if p != nil {
+			if sink, _ := p.NotificationSink().(*notifier.Notifier); sink != nil {
+				return sink
+			}
+		}
+		return nil
+	}
 
 	rootMux := http.NewServeMux()
 
@@ -2639,7 +2638,7 @@ func buildRouterWithOptions(
 				deviceID = "ios-default"
 			}
 
-			sink, _ := p.NotificationSink().(*notifier.Notifier)
+			sink := resolveNotifier()
 			if sink == nil || sink.APNsClient() == nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "apns relay is disabled on gateway"})
 				return
@@ -2700,19 +2699,10 @@ func buildRouterWithOptions(
 			deviceID = "android-default"
 		}
 
-		sink, ok := p.NotificationSink().(*notifier.Notifier)
-		if !ok || sink == nil {
-			cfg := config.GetNotificationConfig()
-			if tokenType != "preferences" {
-				cfg.FCMDeviceToken = pushToken
-				cfg.FCMEnabled = true
-				cfg.Enabled = true
-			}
-			newNotif := notifier.NewNotifier(cfg)
-			gwID, gwName := p.GatewayIdentity()
-			newNotif.SetGatewayIdentity(gwID, gwName)
-			p.SetNotificationSink(newNotif)
-			sink = newNotif
+		sink := resolveNotifier()
+		if sink == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifier unavailable"})
+			return
 		}
 		fcmToken := pushToken
 		if tokenType == "preferences" {
@@ -2765,7 +2755,7 @@ func buildRouterWithOptions(
 
 	// Standard Web Push (RFC 8030 + VAPID) subscription endpoints for iOS Home Screen PWA & browsers
 	rootMux.HandleFunc("GET /api/v1/push/vapid-key", func(w http.ResponseWriter, r *http.Request) {
-		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		sink := resolveNotifier()
 		wp := (*notifier.WebPushClient)(nil)
 		if sink != nil {
 			wp = sink.WebPushClient()
@@ -2782,7 +2772,7 @@ func buildRouterWithOptions(
 
 	rootMux.HandleFunc("POST /api/v1/push/web-subscribe", func(w http.ResponseWriter, r *http.Request) {
 		setJSONDeadline(w)
-		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		sink := resolveNotifier()
 		if sink == nil || sink.WebPushClient() == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "web push unavailable"})
 			return
@@ -2831,7 +2821,7 @@ func buildRouterWithOptions(
 
 	rootMux.HandleFunc("POST /api/v1/push/web-unsubscribe", func(w http.ResponseWriter, r *http.Request) {
 		setJSONDeadline(w)
-		sink, _ := p.NotificationSink().(*notifier.Notifier)
+		sink := resolveNotifier()
 		if sink == nil || sink.WebPushClient() == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 			return
@@ -2849,7 +2839,7 @@ func buildRouterWithOptions(
 
 	// Smart notification alert preferences (task completion, stall, cache miss, quota alerts)
 	rootMux.HandleFunc("GET /api/v1/push/preferences", func(w http.ResponseWriter, r *http.Request) {
-		if sink, ok := p.NotificationSink().(*notifier.Notifier); ok && sink != nil {
+		if sink := resolveNotifier(); sink != nil {
 			writeJSON(w, http.StatusOK, sink.AlertPreferences())
 			return
 		}
@@ -2868,8 +2858,8 @@ func buildRouterWithOptions(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 			return
 		}
-		sink, ok := p.NotificationSink().(*notifier.Notifier)
-		if !ok || sink == nil {
+		sink := resolveNotifier()
+		if sink == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifier unavailable"})
 			return
 		}
@@ -2892,7 +2882,7 @@ func buildRouterWithOptions(
 
 	// Read-only background shadow audit summary for prompt cache miss monitoring
 	rootMux.HandleFunc("GET /api/v1/audit/cache-miss", func(w http.ResponseWriter, r *http.Request) {
-		if sink, ok := p.NotificationSink().(*notifier.Notifier); ok && sink != nil {
+		if sink := resolveNotifier(); sink != nil {
 			if aud := sink.CacheMissAuditor(); aud != nil {
 				writeJSON(w, http.StatusOK, aud.Summary())
 				return
@@ -2929,7 +2919,7 @@ func buildRouterWithOptions(
 		tokenType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("token_type")))
 		cascadeID := strings.TrimSpace(r.URL.Query().Get("cascade_id"))
 
-		if sink, ok := p.NotificationSink().(*notifier.Notifier); ok && sink != nil {
+		if sink := resolveNotifier(); sink != nil {
 			if store := sink.PushStore(); store != nil {
 				switch tokenType {
 				case "live_activity_update":
@@ -2956,18 +2946,36 @@ func buildRouterWithOptions(
 
 	// Cockpit endpoints (using the same live quota snapshot helpers as the quota guardian)
 	rootMux.Handle("GET /api/v1/cockpit/quotas", web.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		quotas, liveEmail, hasLive, err := fetchQuotaPanelSnapshot(p, true)
-		if err != nil {
-			slog.Warn("[Cockpit] GetQuotas failed", "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load quotas"})
-			return
+		engCfg := resolveEngineCfg()
+		wantOnlyChatGPT := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("engine")), auth.EngineChatGPT)
+		var quotas *cockpit.CockpitQuotaResponse
+		var liveEmail string
+		var hasLive bool
+		if engCfg.AntigravityEnabled && !wantOnlyChatGPT {
+			var err error
+			quotas, liveEmail, hasLive, err = fetchQuotaPanelSnapshot(p, true)
+			if err != nil {
+				slog.Warn("[Cockpit] GetQuotas failed", "err", err)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load quotas"})
+				return
+			}
+		} else {
+			quotas, _ = cockpit.BuildQuotaResponse(nil, "")
+			if quotas == nil {
+				quotas = &cockpit.CockpitQuotaResponse{UpdatedAt: time.Now().UnixMilli()}
+			}
+		}
+		if opts.CodexService != nil && (engCfg.ChatGPTEnabled || wantOnlyChatGPT) {
+			quotas.ChatGPTQuota = opts.CodexService.QuotaSummary(r.Context())
 		}
 		if liveEmail != "" {
 			p.ObserveLiveAccountEmail(liveEmail)
 		}
 		writeJSON(w, http.StatusOK, quotas)
-		if hasLive && quotaAlerter != nil {
-			go quotaAlerter.ObserveSnapshot(quotas, liveEmail)
+		if hasLive {
+			if qa := resolveQuotaAlerter(); qa != nil {
+				go qa.ObserveSnapshot(quotas, liveEmail)
+			}
 		}
 	})))
 	rootMux.Handle("GET /api/v1/cockpit/tokens/history", web.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3013,9 +3021,14 @@ func buildRouterWithOptions(
 		if outcome.Status == cockpit.RefreshStatusRefreshed {
 			p.BroadcastQuotaChanged(liveEmail, cockpit.CurrentAccountEpoch(), "manual_refresh")
 		}
+		if opts.CodexService != nil && resolveEngineCfg().ChatGPTEnabled {
+			quotas.ChatGPTQuota = opts.CodexService.QuotaSummary(r.Context())
+		}
 		writeJSON(w, http.StatusOK, quotas)
-		if live != nil && quotaAlerter != nil {
-			go quotaAlerter.ObserveSnapshot(quotas, liveEmail)
+		if live != nil {
+			if qa := resolveQuotaAlerter(); qa != nil {
+				go qa.ObserveSnapshot(quotas, liveEmail)
+			}
 		}
 	})))
 	rootMux.HandleFunc("POST /api/v1/cockpit/switch", func(w http.ResponseWriter, r *http.Request) {
@@ -3096,6 +3109,7 @@ func buildRouterWithOptions(
 	// Proxy routes: APIs, WebSocket, Artifacts, Gateway status
 	rootMux.Handle("/api/", web.GzipHandler(p))
 	rootMux.Handle("GET /gateway/cascade/steps", web.GzipHandler(http.HandlerFunc(p.HandleCascadeSteps)))
+	rootMux.Handle("/gateway/git/diff", web.GzipHandler(http.HandlerFunc(p.HandleGitDiff)))
 	rootMux.Handle("/gateway/desktop-bundle.js", web.GzipHandler(http.HandlerFunc(p.HandleDesktopBundle)))
 	// Standalone fallback for /gateway/hub/status (Hub mode intercepts this in hubMgr.WrapHandler before rootMux).
 	rootMux.HandleFunc("GET /gateway/hub/status", func(w http.ResponseWriter, r *http.Request) {
@@ -3105,6 +3119,10 @@ func buildRouterWithOptions(
 			"nodes":   []any{},
 		})
 	})
+	// ChatGPT · Codex engine routes (WebSocket MUST NOT wrap with GzipHandler)
+	rootMux.HandleFunc("/gateway/codex/ws", codexHandler.HandleWS)
+	rootMux.Handle("/gateway/codex/", web.GzipHandler(codexHandler))
+
 	rootMux.Handle("/gateway/", web.GzipHandler(p))
 	rootMux.Handle("/static/artifacts/", web.GzipHandler(p))
 	rootMux.Handle("/connect-websocket", p)       // WebSocket: must NOT wrap with GzipHandler
@@ -3153,8 +3171,14 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, resp)
 	})
 	rootMux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		cur := insp.Current()
-		isReady := cur != nil && cur.IsHealthy && cur.Port > 0
+		engCfg := resolveEngineCfg()
+		var cur *inspector.InstanceInfo
+		if insp != nil {
+			cur = insp.Current()
+		}
+		agyReady := engCfg.AntigravityEnabled && cur != nil && cur.IsHealthy && cur.Port > 0
+		chatgptReady := engCfg.ChatGPTEnabled && opts.CodexService != nil && opts.CodexService.IsHealthy()
+		isReady := agyReady || chatgptReady
 		status := "ready"
 		httpCode := http.StatusOK
 		if !isReady {
@@ -3162,15 +3186,16 @@ func buildRouterWithOptions(
 			httpCode = http.StatusServiceUnavailable
 		}
 		writeJSON(w, httpCode, map[string]any{
-			"status":         status,
-			"version":        Version,
-			"os":             runtime.GOOS,
-			"platform":       runtime.GOOS,
-			"uptime_seconds": int(time.Since(startTime).Seconds()),
+			"status":          status,
+			"version":         Version,
+			"os":              runtime.GOOS,
+			"platform":        runtime.GOOS,
+			"uptime_seconds":  int(time.Since(startTime).Seconds()),
+			"enabled_engines": engCfg.EnabledEngines(),
 		})
 	})
 
-	// Desktop static assets (direct endpoints)
+	// Desktop & ChatGPT static assets
 	rootMux.HandleFunc("GET /main.js", p.HandleDesktopStatic)
 	rootMux.HandleFunc("GET /jetbox.css", p.HandleDesktopStatic)
 	rootMux.HandleFunc("GET /compiled_tailwind.css", p.HandleDesktopStatic)
@@ -3180,15 +3205,22 @@ func buildRouterWithOptions(
 	rootMux.HandleFunc("GET /icon.png", p.HandleDesktopStatic)
 	rootMux.Handle("/symbols-icons/", http.HandlerFunc(p.HandleDesktopStatic))
 	rootMux.Handle("/i18n/", http.HandlerFunc(p.HandleDesktopStatic))
+	rootMux.Handle("/_chatgpt/", http.HandlerFunc(web.ServeChatGPTAsset))
 
-	// Unified AnGe-Gravity workbench endpoint (used by both PC and mobile/tablet browsers)
+	// Unified AnGe-Gravity workbench endpoint (Antigravity /desktop)
 	desktopIndexGzipHandler := web.GzipHandler(http.HandlerFunc(p.HandleDesktopIndex))
+	withQuery := func(basePath string, r *http.Request) string {
+		if r != nil && r.URL != nil && r.URL.RawQuery != "" {
+			return basePath + "?" + r.URL.RawQuery
+		}
+		return basePath
+	}
 	serveUnifiedWorkbench := func(w http.ResponseWriter, r *http.Request) {
 		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
 			serveDesktopRelayShellPage(w, r)
 			return
 		}
-		if !authHandler.RequestAuthorized(r) {
+		if (!e2ee.IsE2EEDecrypted(r.Context()) && hasExplicitPairingCode(r)) || !authHandler.RequestAuthorized(r) {
 			if e2ee.IsE2EEDecrypted(r.Context()) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
@@ -3196,10 +3228,117 @@ func buildRouterWithOptions(
 			serveDesktopPairingPage(w, r)
 			return
 		}
+		engCfg := resolveEngineCfg()
+		agAvail := engCfg.AntigravityEnabled || (hubMgr != nil && hubMgr.HasRemoteAntigravitySupport())
+		cxAvail := engCfg.ChatGPTEnabled || (hubMgr != nil && hubMgr.HasRemoteChatGPTSupport(""))
+		if !agAvail && cxAvail {
+			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+			return
+		}
 		desktopIndexGzipHandler.ServeHTTP(w, r)
 	}
-	rootMux.HandleFunc("GET /desktop", serveUnifiedWorkbench)
-	rootMux.HandleFunc("GET /desktop/", serveUnifiedWorkbench)
+
+	explicitQueryNode := func(r *http.Request) (string, bool) {
+		if r == nil || r.URL == nil {
+			return "", false
+		}
+		return resolveExplicitWorkbenchQueryNode(r.URL)
+	}
+	isChatGPTWorkbenchAllowed := func(r *http.Request, engCfg auth.EngineRuntimeConfig) bool {
+		qNode, conflict := explicitQueryNode(r)
+		if conflict {
+			return false
+		}
+		if engCfg.ChatGPTEnabled {
+			return true
+		}
+		return hubMgr != nil && hubMgr.HasRemoteChatGPTSupport(qNode)
+	}
+	isAntigravityWorkbenchAllowed := func(engCfg auth.EngineRuntimeConfig) bool {
+		if engCfg.AntigravityEnabled {
+			return true
+		}
+		return hubMgr != nil && hubMgr.HasRemoteAntigravitySupport()
+	}
+
+	// Embedded ChatGPT · Codex workbench endpoint (/chatgpt)
+	serveChatGPTWorkbench := func(w http.ResponseWriter, r *http.Request) {
+		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
+			serveDesktopRelayShellPage(w, r)
+			return
+		}
+		if _, conflict := explicitQueryNode(r); conflict {
+			http.Error(w, "conflicting node query parameters", http.StatusBadRequest)
+			return
+		}
+		engCfg := resolveEngineCfg()
+		if !isChatGPTWorkbenchAllowed(r, engCfg) {
+			http.Redirect(w, r, withQuery("/desktop", r), http.StatusFound)
+			return
+		}
+		if (!e2ee.IsE2EEDecrypted(r.Context()) && hasExplicitPairingCode(r)) || !authHandler.RequestAuthorized(r) {
+			if e2ee.IsE2EEDecrypted(r.Context()) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			serveDesktopPairingPage(w, r)
+			return
+		}
+		web.ServeChatGPTPage(w, r)
+	}
+
+	rootMux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
+		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
+			serveDesktopRelayShellPage(w, r)
+			return
+		}
+		engCfg := resolveEngineCfg()
+		if !isAntigravityWorkbenchAllowed(engCfg) && isChatGPTWorkbenchAllowed(r, engCfg) {
+			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+			return
+		}
+		serveUnifiedWorkbench(w, r)
+	})
+	rootMux.HandleFunc("GET /desktop/", func(w http.ResponseWriter, r *http.Request) {
+		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
+			serveDesktopRelayShellPage(w, r)
+			return
+		}
+		engCfg := resolveEngineCfg()
+		if !isAntigravityWorkbenchAllowed(engCfg) && isChatGPTWorkbenchAllowed(r, engCfg) {
+			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+			return
+		}
+		serveUnifiedWorkbench(w, r)
+	})
+	rootMux.HandleFunc("GET /chatgpt", serveChatGPTWorkbench)
+	rootMux.HandleFunc("GET /chatgpt/", serveChatGPTWorkbench)
+
+	// Cross-engine notification deep links: /c/cx_<threadId> -> 302 /chatgpt?thread=<threadId>
+	rootMux.HandleFunc("GET /c/", func(w http.ResponseWriter, r *http.Request) {
+		rawSeg := strings.Trim(strings.TrimPrefix(r.URL.Path, "/c/"), "/")
+		if idx := strings.IndexByte(rawSeg, '/'); idx >= 0 {
+			rawSeg = rawSeg[:idx]
+		}
+		if codex.IsCodexCascadeID(rawSeg) {
+			nodeParam, conflict := explicitQueryNode(r)
+			if conflict {
+				http.Error(w, "conflicting node query parameters", http.StatusBadRequest)
+				return
+			}
+			target := "/chatgpt?thread=" + url.QueryEscape(codex.RawThreadID(rawSeg))
+			if nodeParam != "" {
+				target += "&node=" + url.QueryEscape(nodeParam)
+			}
+			if gw := strings.TrimSpace(r.URL.Query().Get("gw")); gw != "" {
+				target += "&gw=" + url.QueryEscape(gw)
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
+		serveUnifiedWorkbench(w, r)
+	})
+
 	// Legacy /pwa bookmarks & Home Screen shortcuts redirect cleanly to the unified root workbench
 	redirectLegacyPWA := func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
@@ -3224,10 +3363,14 @@ func buildRouterWithOptions(
 		}
 
 		// Embedded shared web assets (E2EE shim, unified manifests, service worker, icons, favicon)
-		if strings.HasPrefix(path, "/js/") ||
+		if strings.HasPrefix(path, "/js/") || strings.HasPrefix(path, "/_chatgpt/") ||
 			path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
 			path == "/manifest-desktop.json" || path == "/manifest-desktop-en.json" || path == "/manifest-desktop-ja.json" || path == "/manifest-desktop-zh-hant.json" || path == "/manifest-desktop-tr.json" ||
 			path == "/sw.js" || path == "/favicon.ico" || strings.HasPrefix(path, "/icons/") {
+			if strings.HasPrefix(path, "/_chatgpt/") {
+				web.ServeChatGPTAsset(w, r)
+				return
+			}
 			webHandler.ServeHTTP(w, r)
 			return
 		}
@@ -3236,6 +3379,43 @@ func buildRouterWithOptions(
 		if proxy.IsDesktopStaticPath(path) {
 			web.GzipHandler(http.HandlerFunc(p.HandleDesktopStatic)).ServeHTTP(w, r)
 			return
+		}
+
+		if path == "/" {
+			engCfg := resolveEngineCfg()
+			wantEngine := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("engine")))
+			deviceEnginePref := ""
+			if wantEngine == "" {
+				if ck, cErr := r.Cookie("mgy_active_engine"); cErr == nil && ck != nil {
+					v := strings.ToLower(strings.TrimSpace(ck.Value))
+					if v == auth.EngineAntigravity || v == auth.EngineChatGPT {
+						deviceEnginePref = v
+					}
+				}
+			}
+			if !hasExplicitPairingCode(r) && authHandler.RequestAuthorized(r) &&
+				!(e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context())) {
+				agAvail := isAntigravityWorkbenchAllowed(engCfg)
+				cxAvail := isChatGPTWorkbenchAllowed(r, engCfg)
+				shouldGoChatGPT := false
+				if !agAvail && cxAvail {
+					shouldGoChatGPT = true
+				} else if cxAvail {
+					if wantEngine == auth.EngineChatGPT {
+						shouldGoChatGPT = true
+					} else if wantEngine == "" {
+						if deviceEnginePref == auth.EngineChatGPT {
+							shouldGoChatGPT = true
+						} else if deviceEnginePref == "" && engCfg.EffectiveDefaultEngine == auth.EngineChatGPT {
+							shouldGoChatGPT = true
+						}
+					}
+				}
+				if shouldGoChatGPT {
+					http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+					return
+				}
+			}
 		}
 
 		serveUnifiedWorkbench(w, r)
@@ -3270,7 +3450,22 @@ func buildRouterWithOptions(
 		return 64 * 1024 * 1024
 	}
 	bodyLimitedHandler := auth.MaxBytesMiddlewareFunc(routeBodyLimit, endpointHeadersMiddleware)
-	finalRouter := auth.SecurityHeadersMiddleware(auth.AuthMiddlewareWithPolicy(authStore, bodyLimitedHandler, authPolicy))
+	authedRouter := auth.AuthMiddlewareWithPolicy(authStore, bodyLimitedHandler, authPolicy)
+	var preAuthRouter http.Handler = authedRouter
+	if opts.CodexService != nil {
+		preAuthRouter = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, codex.LocalBridgePathPrefix) {
+				if e2ee.IsRelayTransport(r.Context()) || e2ee.IsE2EEDecrypted(r.Context()) {
+					http.Error(w, "Upgrade Required", http.StatusUpgradeRequired)
+					return
+				}
+				opts.CodexService.HandleLocalDaemonWSBridge(w, r)
+				return
+			}
+			authedRouter.ServeHTTP(w, r)
+		})
+	}
+	finalRouter := auth.SecurityHeadersMiddleware(preAuthRouter)
 	e2eeHandler.InnerHandler = finalRouter
 	return finalRouter
 }
@@ -3332,4 +3527,32 @@ func resolvePairedStreamDeviceID(r *http.Request, store *auth.AuthStore) string 
 		}
 	}
 	return ctxID
+}
+
+func resolveExplicitWorkbenchQueryNode(u *url.URL) (nodeID string, conflict bool) {
+	if u == nil {
+		return "", false
+	}
+	q := u.Query()
+	var unique []string
+	seen := make(map[string]struct{})
+	for _, key := range []string{"node", "mgy_node"} {
+		for _, raw := range q[key] {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				continue
+			}
+			if _, dup := seen[v]; !dup {
+				seen[v] = struct{}{}
+				unique = append(unique, v)
+			}
+		}
+	}
+	if len(unique) > 1 {
+		return "", true
+	}
+	if len(unique) == 1 {
+		return unique[0], false
+	}
+	return "", false
 }

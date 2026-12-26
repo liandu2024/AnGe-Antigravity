@@ -2223,5 +2223,799 @@ function makeRouteEnv(initialRelPath, customFetch) {
 	}
 }
 
+func TestDesktopDraftsSync_Antigravity242NewChatSubmitUnmountAndRaceDefense(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available in PATH")
+	}
 
+	js := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
+const e2eeSrc = fs.readFileSync("../../web/js/e2ee.js", "utf8");
 
+assert.ok(
+  e2eeSrc.includes("window.__MGY_ON_WS_SEND__"),
+  "web/js/e2ee.js E2EEWebSocket.prototype.send must invoke window.__MGY_ON_WS_SEND__ before AES-GCM encryption"
+);
+
+function createSelectorMatcher() {
+  return function matchesSingle(node, singleSel) {
+    if (!node || node.nodeType !== 1) return false;
+    const s = singleSel.trim();
+    if (!s) return false;
+    if (s.includes(" ")) {
+      const parts = s.split(/\s+/);
+      const leaf = parts[parts.length - 1];
+      if (!matchesSingle(node, leaf)) return false;
+      let cur = node.parentElement;
+      for (let i = parts.length - 2; i >= 0; i--) {
+        while (cur && !matchesSingle(cur, parts[i])) {
+          cur = cur.parentElement;
+        }
+        if (!cur) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+    const attrRe = /\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g;
+    let m;
+    while ((m = attrRe.exec(s)) !== null) {
+      const attrName = m[1];
+      const wantVal = m[2];
+      const gotVal = node.getAttribute ? node.getAttribute(attrName) : null;
+      if (wantVal === undefined) {
+        if (gotVal === null) return false;
+      } else if (gotVal !== wantVal) {
+        return false;
+      }
+    }
+    const stripped = s.replace(/\[[^\]]+\]/g, "");
+    if (!stripped) return true;
+    const classParts = stripped.split(".");
+    const tagPart = classParts[0];
+    if (tagPart && tagPart !== "*" && String(node.tagName || "").toUpperCase() !== tagPart.toUpperCase()) {
+      return false;
+    }
+    for (let i = 1; i < classParts.length; i++) {
+      const cls = classParts[i];
+      if (cls && (!node.classList || !node.classList.contains(cls))) {
+        return false;
+      }
+    }
+    return true;
+  };
+}
+
+function makeAntigravity242Env(opts = {}) {
+  const storageMap = opts.sharedStorageMap || new Map();
+  const sessionMap = new Map();
+  const docListeners = [];
+  const winListeners = new Map();
+  const putCalls = [];
+  const deleteCalls = [];
+  const elementsById = new Map();
+  let homeComposerMounted = true;
+  let autocompleteOpen = false;
+  let editorText = "";
+
+  class MockStorage {
+    constructor(backing) { this._m = backing; }
+    getItem(k) { return this._m.has(k) ? this._m.get(k) : null; }
+    setItem(k, v) { this._m.set(k, String(v)); }
+    removeItem(k) { this._m.delete(k); }
+  }
+  const ls = new MockStorage(storageMap);
+  const ss = new MockStorage(sessionMap);
+
+  function makeDomEl(tag, attrs = {}, classes = [], parent = null) {
+    const attrMap = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+    const classSet = new Set(classes);
+    const children = [];
+    const el = {
+      nodeType: 1,
+      tagName: String(tag || "DIV").toUpperCase(),
+      id: attrs.id ? String(attrs.id) : "",
+      disabled: false,
+      isConnected: true,
+      parentElement: parent,
+      style: {},
+      dataset: {},
+      classList: {
+        add(c) { classSet.add(c); },
+        remove(c) { classSet.delete(c); },
+        toggle(c, v) { if (v) classSet.add(c); else classSet.delete(c); },
+        contains(c) { return classSet.has(c); },
+      },
+      setAttribute(k, v) {
+        attrMap.set(k, String(v));
+        if (k === "id") { this.id = String(v); elementsById.set(this.id, this); }
+      },
+      getAttribute(k) { return attrMap.has(k) ? attrMap.get(k) : null; },
+      hasAttribute(k) { return attrMap.has(k); },
+      removeAttribute(k) { attrMap.delete(k); },
+      appendChild(c) {
+        if (!c) return c;
+        c.parentElement = el;
+        children.push(c);
+        if (c.id) elementsById.set(c.id, c);
+        return c;
+      },
+      insertBefore(c) {
+        if (!c) return c;
+        c.parentElement = el;
+        children.unshift(c);
+        if (c.id) elementsById.set(c.id, c);
+        return c;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === el) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      matches(selectorGroup) {
+        const matchOne = createSelectorMatcher();
+        return String(selectorGroup || "").split(",").some((part) => matchOne(el, part));
+      },
+      closest(selectorGroup) {
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          if (cur.matches(selectorGroup)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      getBoundingClientRect: () => ({ left: 100, top: 20, right: 220, bottom: 48, width: 120, height: 28 }),
+    };
+    if (parent) parent.appendChild(el);
+    if (el.id) elementsById.set(el.id, el);
+    return el;
+  }
+
+  const fakeBody = makeDomEl("body");
+  const titlebar = makeDomEl("div", { "data-testid": "pane-titlebar-toolbar" }, [], fakeBody);
+  const homeComposer = makeDomEl("div", { id: "antigravity.agentSidePanelInputBox", "data-testid": "chat-composer" }, ["surface-composer"], fakeBody);
+  const editorEl = makeDomEl("div", { contenteditable: "true", "data-lexical-editor": "true" }, [], homeComposer);
+  editorEl.isContentEditable = true;
+  Object.defineProperty(editorEl, "innerText", { get: () => editorText });
+  Object.defineProperty(editorEl, "textContent", { get: () => editorText });
+
+  const mockLexical = {
+    getEditorState() {
+      return {
+        toJSON() {
+          const lines = editorText ? editorText.split("\n") : [""];
+          return {
+            root: {
+              type: "root",
+              version: 1,
+              children: lines.map((line) => ({
+                type: "paragraph",
+                version: 1,
+                children: line ? [{ type: "text", text: line, version: 1 }] : [],
+              })),
+            },
+          };
+        },
+      };
+    },
+    registerUpdateListener() { return () => {}; },
+  };
+  editorEl.__lexicalEditor = mockLexical;
+
+  // Antigravity 2.42+ send button DOM: [data-testid="chat-composer-send-wrapper"] > button.agy-send-button > svg > path
+  // (button data-testid is dynamic, NOT hardcoded to "send-button")
+  const sendWrapper = makeDomEl("div", { "data-testid": "chat-composer-send-wrapper" }, [], homeComposer);
+  const agySendBtn = makeDomEl("button", { type: "button", "data-testid": "custom-dynamic-send-id" }, ["agy-send-button"], sendWrapper);
+  const agySendSvg = makeDomEl("svg", {}, [], agySendBtn);
+  const agySendSvgPath = makeDomEl("path", {}, [], agySendSvg);
+
+  // Stop-and-send button variant: [data-testid="chat-composer-stop-and-send"].agy-stop-and-send-button
+  const stopAndSendBtn = makeDomEl("button", { type: "button", "data-testid": "chat-composer-stop-and-send" }, ["agy-stop-and-send-button"], homeComposer);
+
+  const autocompleteMenu = makeDomEl("div", { role: "listbox" }, [], fakeBody);
+
+  homeComposer.querySelector = (sel) => {
+    if (!homeComposerMounted) return null;
+    if (sel.includes("contenteditable") || sel.includes("data-lexical-editor")) return editorEl;
+    return null;
+  };
+
+  class FakeWS {
+    constructor(url) { this.url = url; this.readyState = 1; }
+    send() {}
+    close() {}
+  }
+
+  const loc = {
+    pathname: opts.initialPath || "/",
+    search: opts.initialSearch || "",
+    protocol: "https:",
+    host: "local-gateway",
+  };
+
+  const doc = {
+    readyState: "complete",
+    hidden: false,
+    visibilityState: "visible",
+    cookie: "",
+    documentElement: fakeBody,
+    head: fakeBody,
+    body: fakeBody,
+    activeElement: editorEl,
+    getElementById(id) {
+      if (id === "antigravity.agentSidePanelInputBox") {
+        return homeComposerMounted ? homeComposer : null;
+      }
+      return elementsById.get(id) || null;
+    },
+    createElement: (tag) => makeDomEl(tag),
+    querySelector(sel) {
+      if (sel.includes("pane-titlebar-toolbar")) return titlebar;
+      if (sel.includes("agent-input-box") || sel.includes("chat-composer") || sel.includes("surface-composer")) {
+        return homeComposerMounted ? homeComposer : null;
+      }
+      if (sel.includes("data-lexical-editor")) {
+        return homeComposerMounted ? editorEl : null;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes('role="listbox"')) {
+        return autocompleteOpen ? [autocompleteMenu] : [];
+      }
+      return [];
+    },
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+      docListeners.push({ type, fn, capture });
+    },
+    removeEventListener() {},
+  };
+
+  const sandbox = {
+    console,
+    AbortController,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    Headers,
+    Uint8Array,
+    Uint32Array,
+    DataView,
+    ArrayBuffer,
+    Promise,
+    Map,
+    Set,
+    WeakSet,
+    Date,
+    Math,
+    JSON,
+    Storage: MockStorage,
+    StorageEvent: class { constructor(t, init) { Object.assign(this, { type: t }, init || {}); } },
+    CustomEvent: function(type, init) { return { type, detail: init && init.detail }; },
+    Event: function(type) { return { type }; },
+    MutationObserver: class { observe() {} disconnect() {} },
+    WebSocket: FakeWS,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    queueMicrotask,
+    localStorage: ls,
+    sessionStorage: ss,
+    navigator: { userAgent: "Mozilla/5.0" },
+    location: loc,
+    history: {
+      pushState(_s, _t, relUrl) {
+        if (relUrl !== undefined) {
+          const q = String(relUrl).indexOf("?");
+          loc.pathname = q >= 0 ? String(relUrl).slice(0, q) : String(relUrl);
+          loc.search = q >= 0 ? String(relUrl).slice(q) : "";
+        }
+      },
+      replaceState(_s, _t, relUrl) {
+        if (relUrl !== undefined) {
+          const q = String(relUrl).indexOf("?");
+          loc.pathname = q >= 0 ? String(relUrl).slice(0, q) : String(relUrl);
+          loc.search = q >= 0 ? String(relUrl).slice(q) : "";
+        }
+      },
+    },
+    fetch: async (input, init) => {
+      const url = typeof input === "string" ? input : String((input && input.url) || "");
+      const method = String((init && init.method) || "GET").toUpperCase();
+      if (method === "POST" && url.includes("SendUserCascadeMessage")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({ messageId: "accepted" }),
+        };
+      }
+      if (method === "DELETE" && url.includes("/gateway/drafts")) {
+        deleteCalls.push({ url, init });
+        if (opts.onDelete) {
+          const custom = await opts.onDelete(url, init);
+          if (custom) return custom;
+        }
+        const qs = new URLSearchParams(url.split("?")[1] || "");
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({
+            status: "ok",
+            globalRev: 500 + deleteCalls.length,
+            draft: {
+              scopeKey: qs.get("scopeKey") || "new:home",
+              rev: 10 + deleteCalls.length,
+              globalRev: 500 + deleteCalls.length,
+              text: "",
+              deleted: true,
+              deletedReason: qs.get("reason") || "sent",
+              updatedAtMs: Date.now(),
+            },
+          }),
+        };
+      }
+      if (method === "PUT" && url.includes("/gateway/drafts")) {
+        const parsed = JSON.parse(String((init && init.body) || "{}"));
+        const rec = { body: parsed, signal: init && init.signal };
+        putCalls.push(rec);
+        if (opts.onPut) {
+          const custom = await opts.onPut(parsed, init, putCalls.length);
+          if (custom) return custom;
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({
+            status: "ok",
+            globalRev: 200 + putCalls.length,
+            draft: {
+              scopeKey: parsed.scopeKey,
+              rev: (parsed.baseRev || 0) + 1,
+              globalRev: 200 + putCalls.length,
+              text: parsed.text || "",
+              attachments: parsed.attachments || [],
+              deleted: Boolean(parsed.clear),
+              deletedReason: parsed.reason || "",
+              updatedByDeviceId: parsed.deviceId,
+              updatedByDeviceLabel: parsed.deviceLabel,
+              updatedAtMs: Date.now(),
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ globalRev: 10, drafts: {} }),
+      };
+    },
+    document: doc,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener() {},
+    dispatchEvent() {},
+    innerWidth: 1280,
+    innerHeight: 800,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox);
+
+  function dispatchDocEvent(type, props = {}, targetOverride = null, targetStopsBubble = false) {
+    let propagationStopped = false;
+    let defaultPrevented = Boolean(props.defaultPrevented);
+    const ev = Object.assign({
+      type,
+      target: targetOverride || editorEl,
+      isTrusted: true,
+      get defaultPrevented() { return defaultPrevented; },
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { propagationStopped = true; },
+      stopImmediatePropagation() { propagationStopped = true; },
+    }, props);
+    for (const l of docListeners) {
+      if (l.type === type && l.capture) {
+        l.fn(ev);
+      }
+    }
+    if (targetStopsBubble) {
+      ev.stopPropagation();
+    }
+    if (!propagationStopped) {
+      for (const l of docListeners) {
+        if (l.type === type && !l.capture) {
+          l.fn(ev);
+        }
+      }
+    }
+    return ev;
+  }
+
+  function dispatchWinEvent(type, ev = {}) {
+    for (const fn of (winListeners.get(type) || [])) {
+      fn(ev);
+    }
+  }
+
+  return {
+    sandbox,
+    api: sandbox.__MGY_DESKTOP_DRAFTS__,
+    storageMap,
+    putCalls,
+    deleteCalls,
+    elementsById,
+    editorEl,
+    agySendBtn,
+    agySendSvgPath,
+    stopAndSendBtn,
+    setEditorText(txt) { editorText = txt; },
+    setHomeComposerMounted(v) {
+      homeComposerMounted = v;
+      homeComposer.isConnected = v;
+      editorEl.isConnected = v;
+      if (!v) doc.activeElement = fakeBody;
+    },
+    setAutocompleteOpen(v) { autocompleteOpen = v; },
+    dispatchDocEvent,
+    dispatchWinEvent,
+  };
+}
+
+(async () => {
+  // ---- Scenario 1: / input -> click chat-composer-send-wrapper > button.agy-send-button -> pushState /c/new-id + immediate unmount + blur ----
+  {
+    const env = makeAntigravity242Env({ initialPath: "/" });
+    await new Promise((r) => setTimeout(r, 40));
+    const prompt = "36分钟前提交开启对话的首页任务提示词（绝不能在跨端草稿箱残留或复活）";
+    env.setEditorText(prompt);
+    env.dispatchDocEvent("input", {}, env.editorEl);
+    env.storageMap.set("conversation-input-drafts", JSON.stringify({
+      "__home__": { editorStateJson: env.api.buildLexicalEditorStateFromText(prompt), media: [] }
+    }));
+
+    // Let initial PUT save rev=1 on server (matching real user typing >800ms before clicking send)
+    await env.api.flush();
+    assert.strictEqual(env.putCalls.length, 1, "Scenario 1: initial draft PUT should succeed before send");
+    assert.strictEqual(env.api.getScopeState("new:home").deleted, false);
+
+    // User types one more punctuation character (arming debounce timer) and immediately clicks inner SVG path of button.agy-send-button:
+    // Browser event sequence: pointerdown(svgPath) -> focusout(editorEl, relatedTarget: null) -> click(svgPath)
+    env.setEditorText(prompt + "！");
+    env.dispatchDocEvent("input", {}, env.editorEl);
+    const putCountBeforeClick = env.putCalls.length;
+
+    env.dispatchDocEvent("pointerdown", { button: 0 }, env.agySendSvgPath);
+    env.dispatchDocEvent("focusout", { relatedTarget: null }, env.editorEl);
+    env.dispatchDocEvent("click", { button: 0 }, env.agySendSvgPath);
+
+    // Upstream immediately pushes /c/new-id and unmounts home Composer WITHOUT firing an empty input event!
+    const newCid = "88888888-9999-4aaa-8bbb-cccccccccccc";
+    env.sandbox.history.pushState({}, "", "/c/" + newCid);
+    env.setHomeComposerMounted(false);
+    env.dispatchWinEvent("blur");
+    env.sandbox.document.visibilityState = "hidden";
+    env.dispatchDocEvent("visibilitychange", {});
+
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Phase 1 (before upstream SendUserCascadeMessage confirmation): 0 extra PUTs, 0 pre-send DELETEs, inbox badge hidden at 0 without flicker
+    assert.strictEqual(
+      env.putCalls.length,
+      putCountBeforeClick,
+      "Scenario 1 (pre-confirm): focusout / pushState / unmount / blur / visibilitychange must issue ZERO PUTs after send click"
+    );
+    assert.strictEqual(
+      env.deleteCalls.length,
+      0,
+      "Scenario 1 (pre-confirm): must issue ZERO pre-send DELETEs before upstream SendUserCascadeMessage confirms"
+    );
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 1 (pre-confirm): inbox badge on /c/new-id must stay hidden at 0 during submit transition");
+    const preConfirmBadgeBtn = env.elementsById.get("mgy-drafts-inbox-btn");
+    assert.ok(!preConfirmBadgeBtn || preConfirmBadgeBtn.style.display === "none", "Scenario 1 (pre-confirm): #mgy-drafts-inbox-btn must not flicker");
+
+    // Phase 2: Host SendUserCascadeMessage completes with 200 OK -> conditional DELETE & sent tombstone cleanup
+    const sendRes1 = await env.sandbox.fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cascadeId: newCid, items: [{ text: prompt + "！" }] }),
+    });
+    assert.strictEqual(sendRes1.ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.ok(
+      env.deleteCalls.some((d) => d.url.includes("scopeKey=new%3Ahome") && d.url.includes("reason=sent") && d.url.includes("baseRev=1") && !d.url.includes("force=1")),
+      "Scenario 1 (post-confirm): must issue conditional DELETE /gateway/drafts?scopeKey=new:home&reason=sent&baseRev=1; got: " + JSON.stringify(env.deleteCalls.map((d) => d.url))
+    );
+    const homeSt = env.api.getScopeState("new:home");
+    assert.strictEqual(homeSt.deleted, true, "Scenario 1: new:home state must be deleted after send confirmation");
+    assert.strictEqual(homeSt.deletedReason, "sent", "Scenario 1: new:home deletedReason must be sent");
+    const lsDrafts = JSON.parse(env.storageMap.get("conversation-input-drafts") || "{}");
+    assert.strictEqual(lsDrafts["__home__"], undefined, "Scenario 1: localStorage __home__ must be removed");
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 1: inbox list on /c/new-id must have 0 items");
+    const badgeBtn = env.elementsById.get("mgy-drafts-inbox-btn");
+    assert.ok(!badgeBtn || badgeBtn.style.display === "none", "Scenario 1: #mgy-drafts-inbox-btn badge must be hidden (0)");
+  }
+
+  // ---- Scenario 2: Capture-phase Enter submit when Lexical calls stopPropagation() + Shift+Enter / listbox guards + stop-and-send ----
+  {
+    const env = makeAntigravity242Env({ initialPath: "/" });
+    await new Promise((r) => setTimeout(r, 40));
+    const prompt = "按 Enter 提交且 Lexical 内部 stopPropagation 的首页提示词";
+    env.setEditorText(prompt);
+    env.dispatchDocEvent("input", {}, env.editorEl);
+    env.storageMap.set("conversation-input-drafts", JSON.stringify({
+      "__home__": { editorStateJson: env.api.buildLexicalEditorStateFromText(prompt), media: [] }
+    }));
+
+    // Guard 2a: Shift+Enter must NOT trigger submit delete
+    env.dispatchDocEvent("keydown", { key: "Enter", shiftKey: true, isComposing: false }, env.editorEl, true);
+    assert.strictEqual(env.deleteCalls.length, 0, "Scenario 2a: Shift+Enter must NOT clear draft");
+    assert.strictEqual(env.api.getScopeState("new:home").deleted, false);
+
+    // Guard 2b: Enter while autocomplete [role="listbox"] is open must NOT trigger submit delete
+    env.setAutocompleteOpen(true);
+    env.dispatchDocEvent("keydown", { key: "Enter", shiftKey: false, isComposing: false }, env.editorEl, true);
+    assert.strictEqual(env.deleteCalls.length, 0, "Scenario 2b: Enter with open autocomplete listbox must NOT clear draft");
+    env.setAutocompleteOpen(false);
+
+    // Real Enter submit where Lexical calls stopPropagation() before bubble phase:
+    env.dispatchDocEvent("keydown", { key: "Enter", shiftKey: false, isComposing: false }, env.editorEl, true);
+    const enterCid = "77777777-6666-4555-8444-333333333333";
+    env.sandbox.history.pushState({}, "", "/c/" + enterCid);
+    env.setHomeComposerMounted(false);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Before SendUserCascadeMessage confirmation: 0 route-leave PUTs, 0 pre-send DELETEs, 0 inbox badge flicker
+    assert.strictEqual(env.putCalls.length, 0, "Scenario 2c (pre-confirm): route jump after Enter must NOT flush new:home via PUT");
+    assert.strictEqual(env.deleteCalls.length, 0, "Scenario 2c (pre-confirm): Enter must NOT pre-delete new:home before send confirms");
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 2c (pre-confirm): inbox badge count on /c/enterCid must stay 0 without flicker");
+
+    // Gateway broadcasts conv:<enterCid> sent tombstone confirming the new chat's first message
+    env.api.applyRemoteDraft({
+      scopeKey: "conv:" + enterCid,
+      rev: 1,
+      deleted: true,
+      deletedReason: "sent",
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.strictEqual(env.api.getScopeState("new:home").deleted, true, "Scenario 2c (post-confirm): capture-phase Enter + confirmation must clear new:home despite stopPropagation()");
+    assert.strictEqual(env.api.getScopeState("new:home").deletedReason, "sent");
+    assert.ok(
+      env.deleteCalls.some((d) => d.url.includes("scopeKey=new%3Ahome") && d.url.includes("reason=sent") && !d.url.includes("force=1")),
+      "Scenario 2c (post-confirm): must issue conditional DELETE ?scopeKey=new:home&reason=sent; got: " + JSON.stringify(env.deleteCalls.map((d) => d.url))
+    );
+    assert.strictEqual(JSON.parse(env.storageMap.get("conversation-input-drafts") || "{}")["__home__"], undefined, "Scenario 2c: localStorage __home__ must be cleared");
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 2c: inbox badge count on /c/enterCid must remain 0");
+
+    // Also verify [data-testid="chat-composer-stop-and-send"] (agy-stop-and-send-button) on /c/enterCid
+    const delCountBefore2d = env.deleteCalls.length;
+    env.setHomeComposerMounted(true);
+    const followUpPrompt = "运行中点击停止并发送的追问内容";
+    env.setEditorText(followUpPrompt);
+    env.dispatchDocEvent("input", {}, env.editorEl);
+    env.dispatchDocEvent("click", { button: 0 }, env.stopAndSendBtn);
+    assert.strictEqual(env.deleteCalls.length, delCountBefore2d, "Scenario 2d (pre-confirm): stop-and-send click must wait for upstream confirmation before DELETE");
+
+    const sendRes2d = await env.sandbox.fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cascadeId: enterCid, items: [{ text: followUpPrompt }] }),
+    });
+    assert.strictEqual(sendRes2d.ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.strictEqual(env.api.getScopeState("conv:" + enterCid).deleted, true, "Scenario 2d (post-confirm): chat-composer-stop-and-send must clear active conv draft upon confirmation");
+    assert.strictEqual(env.api.getScopeState("conv:" + enterCid).deletedReason, "sent");
+    assert.ok(
+      env.deleteCalls.some((d) => d.url.includes("scopeKey=conv%3A" + enterCid) && d.url.includes("reason=sent") && !d.url.includes("force=1")),
+      "Scenario 2d (post-confirm): must issue conditional DELETE for conv:<enterCid>; got: " + JSON.stringify(env.deleteCalls.map((d) => d.url))
+    );
+  }
+
+  // ---- Scenario 3: In-flight PUT resolving AFTER DELETE must be aborted & rejected (never resurrecting draft) ----
+  {
+    let resolveInFlightPut = null;
+    let capturedPutSignal = null;
+    const env = makeAntigravity242Env({
+      initialPath: "/",
+      onPut: async (parsed, init) => {
+        capturedPutSignal = init && init.signal;
+        return await new Promise((resolve) => {
+          resolveInFlightPut = () => resolve({
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              status: "ok",
+              globalRev: 300,
+              draft: {
+                scopeKey: parsed.scopeKey,
+                rev: 1,
+                globalRev: 300,
+                text: parsed.text,
+                deleted: false,
+                updatedByDeviceId: parsed.deviceId,
+                updatedByDeviceLabel: "Desktop Web",
+                updatedAtMs: Date.now() - 200,
+              },
+            }),
+          });
+        });
+      },
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    const racePrompt = "提交前 200ms 刚刚发出的在途 PUT 草稿";
+    env.setEditorText(racePrompt);
+    env.dispatchDocEvent("input", {}, env.editorEl);
+    env.storageMap.set("conversation-input-drafts", JSON.stringify({
+      "__home__": { editorStateJson: env.api.buildLexicalEditorStateFromText(racePrompt), media: [] }
+    }));
+
+    // Kick off in-flight PUT (stays pending on network)
+    const pendingFlushPromise = env.api.flush();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(env.putCalls.length, 1, "Scenario 3: in-flight PUT started");
+    assert.ok(capturedPutSignal, "Scenario 3: PUT must carry AbortController signal");
+    assert.strictEqual(capturedPutSignal.aborted, false);
+
+    // User clicks Send and jumps to /c/race-cid while PUT is still in flight
+    const raceCid = "99999999-aaaa-4bbb-8ccc-dddddddddddd";
+    env.dispatchDocEvent("pointerdown", { button: 0 }, env.agySendBtn);
+    env.dispatchDocEvent("click", { button: 0 }, env.agySendBtn);
+    env.sandbox.history.pushState({}, "", "/c/" + raceCid);
+    env.setHomeComposerMounted(false);
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Before SendUserCascadeMessage confirmation: in-flight PUT is immediately aborted, 0 extra PUTs, 0 pre-send DELETEs, 0 badge flicker
+    assert.strictEqual(capturedPutSignal.aborted, true, "Scenario 3: submit must immediately abort in-flight PUT via AbortController");
+    assert.strictEqual(env.putCalls.length, 1, "Scenario 3 (pre-confirm): route jump after send click must issue ZERO extra PUTs");
+    assert.strictEqual(env.deleteCalls.length, 0, "Scenario 3 (pre-confirm): must issue ZERO pre-send DELETEs before confirmation");
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 3 (pre-confirm): inbox count must stay hidden at 0 during transition");
+
+    // Host SendUserCascadeMessage confirms 200 OK -> conditional DELETE & tombstone
+    const sendRes3 = await env.sandbox.fetch("/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cascadeId: raceCid, items: [{ text: racePrompt }] }),
+    });
+    assert.strictEqual(sendRes3.ok, true);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(
+      env.deleteCalls.some((d) => d.url.includes("scopeKey=new%3Ahome") && d.url.includes("reason=sent") && !d.url.includes("force=1")),
+      "Scenario 3 (post-confirm): must issue conditional DELETE ?scopeKey=new:home&reason=sent; got: " + JSON.stringify(env.deleteCalls.map((d) => d.url))
+    );
+
+    // Even if a proxy/polyfill still resolves the stale PUT promise AFTER DELETE finished, it MUST be ignored!
+    resolveInFlightPut();
+    await pendingFlushPromise;
+    await new Promise((r) => setTimeout(r, 40));
+
+    const homeSt = env.api.getScopeState("new:home");
+    assert.strictEqual(homeSt.deleted, true, "Scenario 3: late-resolving PUT must NEVER resurrect deleted new:home");
+    assert.strictEqual(homeSt.deletedReason, "sent", "Scenario 3: new:home deletedReason must remain sent");
+    assert.strictEqual(homeSt.text, "", "Scenario 3: resurrected text must stay empty");
+    assert.strictEqual(JSON.parse(env.storageMap.get("conversation-input-drafts") || "{}")["__home__"], undefined, "Scenario 3: localStorage __home__ must be removed");
+    assert.strictEqual(env.api.getInboxDrafts().length, 0, "Scenario 3: inbox count must remain 0");
+  }
+
+  // ---- Scenario 4: E2EE __MGY_ON_WS_SEND__ hook & Cross-Tab storage event tombstone sync ----
+  {
+    const sharedMap = new Map();
+    const tabA = makeAntigravity242Env({ initialPath: "/", sharedStorageMap: sharedMap });
+    const tabB = makeAntigravity242Env({ initialPath: "/c/12345678-1234-4321-8123-123456789abc", sharedStorageMap: sharedMap });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const sharedPrompt = "E2EE 与跨标签页同步的新建对话草稿";
+    tabB.api.applyRemoteDraft({
+      scopeKey: "new:home",
+      rev: 3,
+      globalRev: 50,
+      text: sharedPrompt,
+      updatedByDeviceId: tabA.api.deviceId,
+      updatedByDeviceLabel: "Desktop Web",
+      updatedAtMs: Date.now() - 60000,
+      deleted: false,
+    });
+    assert.strictEqual(tabB.api.getInboxDrafts().length, 1, "Scenario 4: Tab B initially sees 1 inbox draft for new:home");
+
+    tabA.setEditorText(sharedPrompt);
+    tabA.dispatchDocEvent("input", {}, tabA.editorEl);
+    assert.strictEqual(typeof tabA.sandbox.__MGY_ON_WS_SEND__, "function", "Scenario 4: __MGY_ON_WS_SEND__ hook must be registered for E2EEWebSocket");
+
+    // Simulate E2EEWebSocket sending StartCascade + SendUserCascadeMessage frames from / before route jump
+    const e2eeCid = "fedcba98-7654-4321-8fed-cba987654321";
+    tabA.sandbox.__MGY_ON_WS_SEND__(
+      "/connect-websocket",
+      JSON.stringify({ streamId: "11111111-2222-4333-8444-555555555555", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/StartCascade" })
+    );
+    tabA.sandbox.history.pushState({}, "", "/c/" + e2eeCid);
+    tabA.setHomeComposerMounted(false);
+    tabA.sandbox.__MGY_ON_WS_SEND__(
+      "/connect-websocket",
+      JSON.stringify({
+        streamId: "22222222-3333-4444-8555-666666666666",
+        type: "start",
+        procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+        payload: { cascadeId: e2eeCid, items: [{ text: sharedPrompt }] }
+      })
+    );
+    assert.strictEqual(tabA.putCalls.length, 0, "Scenario 4: E2EE StartCascade -> pushState must suppress route-leave PUT on new:home");
+
+    // Server confirms conv:<e2eeCid> sent tombstone -> Tab A clears linked new:home and writes mgy_draft_revs tombstone
+    tabA.api.applyRemoteDraft({
+      scopeKey: "conv:" + e2eeCid,
+      rev: 1,
+      deleted: true,
+      deletedReason: "sent",
+    });
+    await new Promise((r) => setTimeout(r, 180));
+    assert.strictEqual(tabA.api.getScopeState("new:home").deleted, true, "Scenario 4: Tab A linked new:home must be marked deleted");
+
+    // Browser delivers cross-tab localStorage "storage" event for mgy_draft_revs to Tab B
+    tabB.dispatchWinEvent("storage", {
+      key: "mgy_draft_revs",
+      newValue: sharedMap.get("mgy_draft_revs") || "{}",
+    });
+    assert.strictEqual(tabB.api.getScopeState("new:home").deleted, true, "Scenario 4: Tab B must immediately sync new:home tombstone via storage event");
+    assert.strictEqual(tabB.api.getInboxDrafts().length, 0, "Scenario 4: Tab B inbox badge must drop to 0");
+  }
+
+  // ---- Scenario 5 (Core Regression Guard): Normal unsubmitted navigation / -> /c/old-id MUST preserve draft! ----
+  {
+    const env = makeAntigravity242Env({ initialPath: "/" });
+    await new Promise((r) => setTimeout(r, 40));
+    const unsubmittedDraft = "写了一半还没提交、切去别的会话查资料的首页草稿";
+    env.setEditorText(unsubmittedDraft);
+    env.dispatchDocEvent("input", {}, env.editorEl);
+
+    // User clicks an existing conversation in sidebar WITHOUT clicking send or pressing Enter
+    env.sandbox.history.pushState({}, "", "/c/11112222-3333-4444-8555-666677778888");
+    env.setHomeComposerMounted(false);
+    await new Promise((r) => setTimeout(r, 50));
+
+    assert.strictEqual(env.deleteCalls.length, 0, "Scenario 5: unsubmitted route switch must NEVER send DELETE");
+    assert.ok(
+      env.putCalls.some((p) => p.body.scopeKey === "new:home" && p.body.text === unsubmittedDraft && p.body.clear === false),
+      "Scenario 5: unsubmitted route switch must flush PUT for new:home; got: " + JSON.stringify(env.putCalls.map((p) => p.body))
+    );
+    const homeSt = env.api.getScopeState("new:home");
+    assert.strictEqual(homeSt.deleted, false, "Scenario 5: unsubmitted new:home draft must remain active");
+    assert.strictEqual(homeSt.text, unsubmittedDraft);
+    assert.strictEqual(env.api.getInboxDrafts().length, 1, "Scenario 5: on /c/old-id, unsubmitted new:home draft must show 1 item in Cross-Device Drafts");
+    const badgeBtn = env.elementsById.get("mgy-drafts-inbox-btn");
+    assert.ok(badgeBtn && badgeBtn.style.display === "inline-flex" && badgeBtn.innerHTML.includes(">1<"), "Scenario 5: inbox badge must display 1");
+  }
+
+  process.stdout.write("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+	cmd := exec.Command(nodeBin, "-e", js)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Antigravity 2.42+ new-chat submit & race defense test failed: %v\nOutput:\n%s", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}

@@ -13,18 +13,30 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 	ai := desktopAIAssistScriptRaw
 	tasks := desktopTasksTabJS(i18n.LangZh)
 
-	// 1. Sidebar quota header button uses gear/settings icon & custom global-radius tooltip (no native title)
-	if !strings.Contains(pt, "ckBtn.innerHTML = ICONS.settings;") {
-		t.Fatalf("expected #mgy-desktop-cockpit-btn to render ICONS.settings gear icon")
+	// 1. All settings entries converge to bottom-left Settings button; redundant #mgy-desktop-cockpit-btn is removed
+	if strings.Contains(pt, `ckBtn.id = "mgy-desktop-cockpit-btn"`) {
+		t.Fatalf("desktop_power_tools.js must not mount redundant #mgy-desktop-cockpit-btn on quota card")
 	}
-	if strings.Contains(pt, "ckBtn.innerHTML = ICONS.chart") {
-		t.Fatalf("unexpected legacy chart icon on #mgy-desktop-cockpit-btn")
+	if !strings.Contains(pt, `const staleBtn = document.getElementById("mgy-desktop-cockpit-btn");`) {
+		t.Fatalf("mountSidebarButtons must clean up any stale #mgy-desktop-cockpit-btn")
 	}
-	if strings.Contains(pt, "ckBtn.title =") {
-		t.Fatalf("expected #mgy-desktop-cockpit-btn to avoid native browser title tooltip")
-	}
-	if !strings.Contains(pt, `ckBtn.setAttribute("data-mgy-tip", T.cockpitTitle)`) {
-		t.Fatalf("expected #mgy-desktop-cockpit-btn to use data-mgy-tip custom tooltip")
+	for _, needle := range []string{
+		`data-sc-top-tab="gateway"`,
+		`data-sc-top-tab="antigravity"`,
+		`data-sc-top-tab="chatgpt"`,
+		`data-ag-sub-mode="native"`,
+		`data-ag-sub-mode="projects"`,
+		`data-ag-sub-mode="enhanced"`,
+		`data-native-float-mode="projects"`,
+		`function syncNativeSidebarModeView(mode, opts)`,
+		`--mgy-seg-bg: #1b2538;`,
+		`--mgy-seg-active: #334563;`,
+		`data-ag-acct-footer`,
+		`function isNativeSettingsButton(el)`,
+	} {
+		if !strings.Contains(pt, needle) {
+			t.Fatalf("desktop_power_tools.js missing unified settings requirement: %q", needle)
+		}
 	}
 
 	// 2. Custom global-radius tooltip style & runtime
@@ -44,7 +56,7 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 	for _, needle := range []string{
 		"--mgy-fs-sm: var(--text-sm,",
 		"--mgy-fs-base: var(--text-base,",
-		"width: min(calc(920px * var(--app-font-scale, 1)), 94vw);",
+		"width: min(calc(980px * var(--app-font-scale, 1)), 94vw);",
 		"border-radius: var(--agy-radius-panel, 21px);",
 		"#mgy-sc-select-popover {",
 		"function enhanceCustomSelects(root)",
@@ -141,7 +153,7 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 
 	// 9. User-facing brand text & logo use AnGe-Gravity across desktop control center & AI assist
 	for _, needle := range []string{
-		`<div class="mgy-sc-brand-title">AnGe-Gravity</div>`,
+		`<span class="mgy-sc-brand-title">`,
 		`<img class="mgy-sc-brand-logo" src="/icons/icon.svg?v=6" alt="AnGe-Gravity" />`,
 		`cockpitTitle: "AnGe-Gravity 统一设置中心"`,
 		`function renderFileLimitsCardHtml()`,
@@ -405,16 +417,28 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		t.Fatalf("desktop_power_tools.js must insert suggested reply into composer without auto-sending")
 	}
 
-	// AnGe-Gravity settings (task retention + global corner radius) live inside Unified Control Center
+	// Appearance & Tasks moved out of Antigravity cockpit nav into unified AI Gateway Settings (/admin#appearance),
+	// while openCockpitModal("appearance") forwards backward-compatibly to window.__mgyOpenGatewaySettings({ section: "appearance" }).
+	navStart := strings.Index(pt, "function getCockpitNavMeta()")
+	navEnd := strings.Index(pt, "function ensureCockpitShell(")
+	if navStart < 0 || navEnd <= navStart {
+		t.Fatalf("desktop_power_tools.js missing getCockpitNavMeta()")
+	}
+	navBlock := pt[navStart:navEnd]
+	for _, removed := range []string{`id: "appearance"`, `id: "system"`, `id: "about"`} {
+		if strings.Contains(navBlock, removed) {
+			t.Fatalf("desktop_power_tools.js getCockpitNavMeta() must remove duplicate %s entry (migrated to unified Gateway Settings tab)", removed)
+		}
+	}
 	for _, required := range []string{
-		`id: "appearance"`,
-		`label: pick("外观与任务"`,
-		`id="mgy-sc-ange-mount"`,
-		`window.__mgyMountAngeSettingsTab`,
-		`window.__mgyUnmountAngeSettingsTab`,
+		`function parseOpenCockpitRequest(arg)`,
+		`appearance: "appearance"`,
+		`system: "system"`,
+		`about: "about"`,
+		`topTab: "gateway"`,
 	} {
 		if !strings.Contains(pt, required) {
-			t.Fatalf("desktop_power_tools.js missing Unified Control Center AnGe-Gravity settings tab requirement: %q", required)
+			t.Fatalf("desktop_power_tools.js missing unified gateway subTab routing: %q", required)
 		}
 	}
 
@@ -900,7 +924,7 @@ func TestAboutTab_EcosystemOrderAndAutoUpdateControls(t *testing.T) {
 	pt := desktopPowerToolsScriptRaw
 
 	for _, needle := range []string{
-		`id: "about"`,
+		`about: "about"`,
 		`function renderAboutTabHtml()`,
 		`function bindAboutTabEvents(bodyEl, modal)`,
 		`function triggerGatewaySelfUpdate()`,
@@ -1054,8 +1078,11 @@ class FakeEl {
   hasAttribute(k) { return this.attrs.has(k); }
   closest(sel) {
     if (sel === '[data-testid="media-modal"]' && this.attrs.get("data-testid") === "media-modal") return this;
+    if (typeof sel === "string" && sel.includes("[data-closed]") && this.attrs.has("data-closed")) return this;
+    if (typeof sel === "string" && sel.includes("[data-ending-style]") && this.attrs.has("data-ending-style")) return this;
     return null;
   }
+  focus() { this._focused = (this._focused || 0) + 1; }
   querySelector(sel) {
     if (sel.includes("media-modal-stage") || sel.includes("media-modal-image") || sel === "img") return this._img || null;
     return null;
@@ -1130,8 +1157,43 @@ assert.strictEqual(activeTouchMoveNonPassive, 0, "normal chat scroll touch must 
 // Touching visible media-modal attaches 1 non-passive touchmove, and touchend detaches it (capture-strict)
 tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: mediaModal }));
 assert.strictEqual(activeTouchMoveNonPassive, 1, "media-modal gesture must bind 1 non-passive touchmove");
-(winListeners.get("touchend") || []).forEach((h) => h.fn({}));
-assert.strictEqual(activeTouchMoveNonPassive, 0, "touchend must unbind non-passive touchmove");
+  (winListeners.get("touchend") || []).forEach((h) => h.fn({}));
+  assert.strictEqual(activeTouchMoveNonPassive, 0, "touchend must unbind non-passive touchmove");
+
+  // Horizontal swipe pager must invoke programmatic nextBtn.click() without being swallowed by capture-phase ghost-click suppress
+  let nextClicks = 0;
+  let prevClicks = 0;
+  const fakeNextBtn = {
+    disabled: false,
+    click() {
+      const clickEvent = { type: "click", isTrusted: false, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {} };
+      (winListeners.get("click") || []).slice().forEach((h) => h.fn(clickEvent));
+      if (!clickEvent.stopped) nextClicks++;
+    }
+  };
+  const fakePrevBtn = {
+    disabled: false,
+    click() {
+      const clickEvent = { type: "click", isTrusted: false, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {} };
+      (winListeners.get("click") || []).slice().forEach((h) => h.fn(clickEvent));
+      if (!clickEvent.stopped) prevClicks++;
+    }
+  };
+  const origQS = mediaModal.querySelector.bind(mediaModal);
+  mediaModal.querySelector = (sel) => {
+    if (sel === '[data-testid="media-modal-next"]') return fakeNextBtn;
+    if (sel === '[data-testid="media-modal-previous"]') return fakePrevBtn;
+    return origQS(sel);
+  };
+  tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 280, clientY: 300 }], target: mediaModal }));
+  (winListeners.get("touchmove") || []).forEach((h) => h.fn({ touches: [{ clientX: 180, clientY: 305 }], preventDefault() {} }));
+  (winListeners.get("touchend") || []).forEach((h) => h.fn({ stopPropagation() {} }));
+  assert.strictEqual(nextClicks, 1, "left swipe on media-modal must trigger nextBtn.click() without being swallowed by suppress");
+  tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 120, clientY: 300 }], target: mediaModal }));
+  (winListeners.get("touchmove") || []).forEach((h) => h.fn({ touches: [{ clientX: 230, clientY: 304 }], preventDefault() {} }));
+  (winListeners.get("touchend") || []).forEach((h) => h.fn({ stopPropagation() {} }));
+  assert.strictEqual(prevClicks, 1, "right swipe on media-modal must trigger prevBtn.click() without being swallowed by suppress");
+  mediaModal.querySelector = origQS;
 
 // blur/pagehide also detaches an active gesture cleanly
 tsHandlers.forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: mediaModal }));
@@ -1183,9 +1245,132 @@ rootObs.cb([{ type: "childList", target: document.body }]);
 assert.strictEqual(rafQueue.length, 1, "Overlay B sync queued in rAF");
 
 // Async popstate for Overlay A arrives (consumes pendingSelfPops) -> MUST NOT cancel Overlay B's rAF
-(winListeners.get("popstate") || []).forEach((h) => h.fn({}));
+let selfPopStopped = false;
+(winListeners.get("popstate") || []).forEach((h) => h.fn({
+  stopImmediatePropagation() { selfPopStopped = true; },
+  stopPropagation() {}
+}));
+assert.strictEqual(selfPopStopped, true, "consumed pendingSelfPops popstate must stopImmediatePropagation before SPA router");
 flushRafs();
 assert.ok(pushStateCalls.some((s) => s.__mgyOverlay === "mgy-outline-popover"), "Overlay B sentinel must survive pendingSelfPops popstate");
+
+// Clean up Overlay B and test preview-close scroll guard + unchanged __TSR_index
+byId.delete("mgy-outline-popover");
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+(winListeners.get("popstate") || []).forEach((h) => h.fn({ stopImmediatePropagation() {}, stopPropagation() {} }));
+
+// Preview overlay sentinel must NOT increment __TSR_index, and popstate close must guard main autoscroll-viewport scrollTop
+const chatViewport = new FakeEl({ "data-testid": "autoscroll-viewport" });
+chatViewport.scrollHeight = 2400;
+chatViewport.clientHeight = 700;
+chatViewport.scrollTop = 640;
+let mediaModalVisible = false;
+const origDocQS = document.querySelector;
+const origDocQSA = document.querySelectorAll;
+document.querySelector = (sel) => {
+  if (sel === '[data-testid="media-modal"]' && mediaModalVisible) return mediaModal;
+  return origDocQS(sel);
+};
+document.querySelectorAll = (sel) => {
+  if (typeof sel === "string" && sel.includes("autoscroll-viewport")) return [chatViewport];
+  return origDocQSA(sel);
+};
+history.state = { __TSR_index: 4 };
+pushStateCalls = [];
+mediaModalVisible = true;
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+assert.strictEqual(pushStateCalls.length, 1, "opening media-modal must push 1 overlay sentinel");
+assert.strictEqual(pushStateCalls[0].__TSR_index, 4, "overlay sentinel must preserve __TSR_index unchanged");
+
+// Simulate swipe-back popstate back to pre-sentinel state while SPA/WebKit tries to reset scrollTop to 0
+history.state = { __TSR_index: 4 };
+let closePopStopped = false;
+let mediaClosed = false;
+mediaModal.querySelector = (sel) => {
+  if (sel === '[data-testid="media-modal-close"]') return { click() { mediaClosed = true; mediaModalVisible = false; chatViewport.scrollTop = 0; } };
+  return origQS(sel);
+};
+(winListeners.get("popstate") || []).forEach((h) => h.fn({
+  stopImmediatePropagation() { closePopStopped = true; },
+  stopPropagation() {}
+}));
+assert.strictEqual(closePopStopped, true, "closing media-modal via popstate must stopImmediatePropagation before SPA router");
+assert.strictEqual(mediaClosed, true, "popstate must close active media-modal");
+assert.strictEqual(chatViewport.scrollTop, 640, "scroll guard must immediately restore autoscroll-viewport scrollTop after close");
+// Simulate late finalFocus jump on next animation frame
+chatViewport.scrollTop = 0;
+flushRafs();
+assert.strictEqual(chatViewport.scrollTop, 640, "scroll guard rAF tick must defend against delayed scroll reset");
+// Bare tap (touchstart without >10px drag) must NOT prematurely cancel post-close scroll guard
+(winListeners.get("touchstart") || []).forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 200 }], target: chatEl }));
+chatViewport.scrollTop = 0;
+flushRafs();
+assert.strictEqual(chatViewport.scrollTop, 640, "bare tap without drag must keep post-close scroll guard active");
+
+// Programmatic focus on exiting [data-closed] sheet or background button during close window must be blocked on mobile touch
+const exitingSheet = new FakeEl({ "data-bottom-sheet-popup": "1", "data-closed": "" });
+exitingSheet.focus();
+assert.strictEqual(exitingSheet._focused || 0, 0, "focus() on exiting [data-closed] bottom-sheet must be suppressed on mobile touch");
+const bgTriggerBtn = new FakeEl({ "data-testid": "trigger-btn" });
+bgTriggerBtn.focus();
+assert.strictEqual(bgTriggerBtn._focused || 0, 0, "finalFocus() on background non-input button during close window must be suppressed on mobile touch");
+
+// Real user drag (touchmove > 10px) yields scroll guard immediately so manual scrolling works freely
+(winListeners.get("touchmove") || []).forEach((h) => h.fn({ touches: [{ clientX: 100, clientY: 160 }], target: chatEl }));
+chatViewport.scrollTop = 320;
+flushRafs();
+assert.strictEqual(chatViewport.scrollTop, 320, "real user touch drag (>10px) must yield scroll guard so manual scrolling works freely");
+
+// AntiGravity mobile image-preview bottom sheet toggles ?tab=file__... via replaceState:
+// syncOverlayHistory must treat ?tab= changes as same-route overlay transitions, guard scroll, and scrub stale ?tab= on self-pop!
+let replaceStateCalls = [];
+history.replaceState = (s, t, u) => {
+  history.state = s;
+  location.href = String(u);
+  replaceStateCalls.push(String(u));
+};
+const fakeSheet = new FakeEl({ "data-bottom-sheet-popup": "1", "data-sheet-depth": "0" });
+let sheetOpen = false;
+document.querySelectorAll = (sel) => {
+  if (typeof sel === "string" && sel.includes("autoscroll-viewport")) return [chatViewport];
+  if (typeof sel === "string" && sel.includes("data-bottom-sheet-popup")) return sheetOpen ? [fakeSheet] : [];
+  return origDocQSA(sel);
+};
+chatViewport.scrollTop = 780;
+location.href = "http://127.0.0.1/c/1?tab=file__preview.png";
+sheetOpen = true;
+pushStateCalls = [];
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+assert.strictEqual(pushStateCalls.length, 1, "opening ?tab= bottom-sheet must still push overlay sentinel");
+
+// Closing bottom sheet via backdrop: AntiGravity strips ?tab= first, then MutationObserver fires
+const backBeforeTabClose = backCalls;
+location.href = "http://127.0.0.1/c/1";
+sheetOpen = false;
+chatViewport.scrollTop = 0; // simulate WebKit jump on sheet unmount
+rootObs.cb([{ type: "childList", target: document.body }]);
+flushRafs();
+assert.strictEqual(backCalls, backBeforeTabClose + 1, "closing ?tab= bottom-sheet must unwind sentinel rather than treating ?tab= removal as route navigation");
+assert.strictEqual(chatViewport.scrollTop, 780, "closing ?tab= bottom-sheet must restore autoscroll-viewport scrollTop");
+
+// When history.back() returns to underlying entry that still had ?tab=file__preview.png, onPopState scrubs it back to clean URL
+location.href = "http://127.0.0.1/c/1?tab=file__preview.png";
+replaceStateCalls = [];
+(winListeners.get("popstate") || []).forEach((h) => h.fn({ stopImmediatePropagation() {}, stopPropagation() {} }));
+assert.strictEqual(replaceStateCalls[replaceStateCalls.length - 1], "http://127.0.0.1/c/1", "self-pop must scrub stale ?tab= from underlying history entry");
+
+// History prepend safety: if scrollHeight grows (e.g. upstream loads older messages and shifts scrollTop 780 -> 4204),
+// post-close guard must NOT yank scrollTop back to stale 780!
+chatViewport.scrollHeight = 5824;
+chatViewport.scrollTop = 4204;
+flushRafs();
+assert.strictEqual(chatViewport.scrollTop, 4204, "scroll guard must never fight upstream history-prepend scrollHeight growth");
+
+document.querySelector = origDocQS;
+document.querySelectorAll = origDocQSA;
 
 process.stdout.write("OK");
 process.exit(0);
@@ -2005,5 +2190,988 @@ process.stdout.write("OK");
 	cmd.Stdin = strings.NewReader(harness)
 	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
 		t.Fatalf("image viewer preview button DOM behavioral test failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestDesktopPowerToolsImageViewerPreviewV242ZoomableViewportAndBuiltinLightbox(t *testing.T) {
+	js := desktopPowerToolsScriptRaw
+
+	// Static contract checks for built-in fullscreen lightbox & breadcrumb filename support.
+	for _, want := range []string{
+		`#mgy-media-lightbox-root {`,
+		`openBuiltinImagePreviewModal`,
+		`closeBuiltinImagePreviewModal`,
+		`openUnifiedImagePreview`,
+		`[data-testid="breadcrumb-segment"]`,
+		`media-viewport-toolbar`,
+		`previewClose:`,
+		`previewDownload:`,
+		`previewZoomIn:`,
+		`previewZoomOut:`,
+		`previewZoomReset:`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("desktop_power_tools.js missing Antigravity 2.42+ preview lightbox contract %q", want)
+		}
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping Antigravity 2.42+ DOM behavioral checks")
+	}
+
+	startMarker := `// ---- Image Viewer Top-Bar Preview Button (Unified MediaModal Lightbox) ----`
+	endMarker := `// ---- Boot & Lifecycle ----`
+	startIdx := strings.Index(js, startMarker)
+	endIdx := strings.Index(js, endMarker)
+	if startIdx < 0 || endIdx <= startIdx {
+		t.Fatalf("could not slice image viewer preview button section from desktop_power_tools.js")
+	}
+	snippet := js[startIdx:endIdx]
+
+	harness := `
+const assert = require("assert");
+
+class MockClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  add(...cs) { for (const c of cs) if (c) this.set.add(c); this.el.attrs.set("class", [...this.set].join(" ")); }
+  remove(...cs) { for (const c of cs) this.set.delete(c); this.el.attrs.set("class", [...this.set].join(" ")); }
+  toggle(c, force) {
+    const next = typeof force === "boolean" ? force : !this.set.has(c);
+    if (next) this.set.add(c); else this.set.delete(c);
+    this.el.attrs.set("class", [...this.set].join(" "));
+    return next;
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class MockElement {
+  constructor(tag, doc) {
+    this.nodeType = 1;
+    this.tagName = String(tag || "div").toUpperCase();
+    this.ownerDocument = doc;
+    this.parentElement = null;
+    this.children = [];
+    this.attrs = new Map();
+    this.style = {};
+    this.dataset = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.listeners = new Map();
+    this.classList = new MockClassList(this);
+    this._text = "";
+    this._innerHTML = "";
+    this.naturalWidth = 0;
+    this.naturalHeight = 0;
+    this.currentSrc = "";
+    this.focusCount = 0;
+    this._rect = null;
+  }
+  get parentNode() { return this.parentElement; }
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === this.ownerDocument.body || cur === this.ownerDocument.documentElement) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children.length ? this.children[this.children.length - 1] : null; }
+  get previousElementSibling() {
+    if (!this.parentElement) return null;
+    const idx = this.parentElement.children.indexOf(this);
+    return idx > 0 ? this.parentElement.children[idx - 1] : null;
+  }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const idx = this.parentElement.children.indexOf(this);
+    return idx >= 0 && idx + 1 < this.parentElement.children.length ? this.parentElement.children[idx + 1] : null;
+  }
+  get className() { return this.attrs.get("class") || ""; }
+  set className(v) {
+    this.attrs.set("class", String(v || ""));
+    this.classList.set = new Set(String(v || "").split(/\s+/).filter(Boolean));
+  }
+  get src() { return this.attrs.get("src") || ""; }
+  set src(v) { this.attrs.set("src", String(v || "")); }
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }
+  set textContent(v) {
+    this.children = [];
+    this._text = String(v || "");
+  }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(v) { this._innerHTML = String(v || ""); }
+  get outerHTML() {
+    const tag = this.tagName.toLowerCase();
+    const attrStr = [...this.attrs.entries()].map(([k, v]) => k + '="' + v + '"').join(" ");
+    const open = attrStr ? "<" + tag + " " + attrStr + ">" : "<" + tag + ">";
+    const body = this._innerHTML || this.children.map((c) => c.outerHTML).join("") || this._text;
+    return open + body + "</" + tag + ">";
+  }
+  focus() { this.focusCount++; }
+  getBoundingClientRect() {
+    return this._rect || { left: 0, top: 0, width: 1200, height: 800 };
+  }
+  setAttribute(k, v) {
+    if (k === "class") { this.className = v; return; }
+    this.attrs.set(k, String(v));
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  appendChild(child) {
+    if (child.parentElement) child.remove();
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+  insertBefore(node, ref) {
+    if (node.parentElement) node.remove();
+    node.parentElement = this;
+    if (!ref) { this.children.push(node); return node; }
+    const idx = this.children.indexOf(ref);
+    if (idx < 0) this.children.push(node);
+    else this.children.splice(idx, 0, node);
+    return node;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+    this.parentElement = null;
+  }
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const arr = this.listeners.get(type);
+    if (!arr) return;
+    const idx = arr.indexOf(fn);
+    if (idx >= 0) arr.splice(idx, 1);
+  }
+  dispatchEvent(ev) {
+    if (!ev.target) ev.target = this;
+    const fns = [...(this.listeners.get(ev.type) || [])];
+    for (const fn of fns) fn(ev);
+  }
+  click() {
+    let prevented = false, stopped = false;
+    this.dispatchEvent({
+      type: "click",
+      target: this,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+    return { prevented, stopped };
+  }
+  matches(selector) {
+    const parts = selector.split(",").map((s) => s.trim()).filter(Boolean);
+    return parts.some((sel) => matchSingle(this, sel));
+  }
+  closest(selector) {
+    let cur = this;
+    while (cur && cur.nodeType === 1) {
+      if (cur.matches(selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const res = [];
+    const walk = (node) => {
+      for (const ch of node.children) {
+        if (ch.matches(selector)) res.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return res;
+  }
+  querySelector(selector) {
+    const all = this.querySelectorAll(selector);
+    return all.length ? all[0] : null;
+  }
+}
+
+function matchSingle(el, sel) {
+  if (sel.includes(":not(")) {
+    const [base, rest] = sel.split(":not(");
+    const neg = rest.replace(/\)$/, "");
+    return (!base || matchSingle(el, base)) && !matchSingle(el, neg);
+  }
+  if (sel.startsWith("#")) return el.getAttribute("id") === sel.slice(1);
+  if (sel.startsWith(".")) return el.classList.contains(sel.slice(1));
+  if (sel.startsWith("[")) {
+    const mEq = sel.match(/^\[([^=\]*~]+)="([^"]*)"\]$/);
+    if (mEq) return el.getAttribute(mEq[1]) === mEq[2];
+    const mSub = sel.match(/^\[([^=\]*~]+)\*="([^"]*)"\]$/);
+    if (mSub) return String(el.getAttribute(mSub[1]) || "").includes(mSub[2]);
+    const mPres = sel.match(/^\[([^\]]+)\]$/);
+    if (mPres) return el.hasAttribute(mPres[1]);
+    return false;
+  }
+  return el.tagName.toLowerCase() === sel.toLowerCase();
+}
+
+const docListeners = new Map();
+const document = {
+  documentElement: null,
+  body: null,
+  createElement(tag) { return new MockElement(tag, document); },
+  querySelectorAll(sel) { return document.body.querySelectorAll(sel); },
+  querySelector(sel) { return document.body.querySelector(sel); },
+  addEventListener(type, fn) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  },
+  removeEventListener(type, fn) {
+    const arr = docListeners.get(type);
+    if (!arr) return;
+    const idx = arr.indexOf(fn);
+    if (idx >= 0) arr.splice(idx, 1);
+  },
+  dispatchEvent(ev) {
+    const fns = [...(docListeners.get(ev.type) || [])];
+    for (const fn of fns) fn(ev);
+  },
+};
+document.documentElement = new MockElement("html", document);
+document.body = new MockElement("body", document);
+document.documentElement.appendChild(document.body);
+
+// Simulate Antigravity 2.42+ where upstream main.js did NOT inject window.__mgyOpenMediaModal!
+let pendingRaf = [];
+let pendingTimers = [];
+const window = {
+  innerWidth: 1440,
+  innerHeight: 900,
+  requestAnimationFrame(fn) { pendingRaf.push(fn); return pendingRaf.length; },
+};
+function setTimeout(fn) { pendingTimers.push(fn); return pendingTimers.length; }
+const animImgStates = new WeakMap();
+const ICONS = { previewImage: '<svg width="18" height="18"></svg>' };
+const T = {
+  previewImage: "预览图片",
+  previewClose: "关闭",
+  previewDownload: "下载",
+  previewZoomIn: "放大",
+  previewZoomOut: "缩小",
+  previewZoomReset: "重置缩放",
+};
+let hideTipCount = 0;
+function hideGlobalTooltip() { hideTipCount++; }
+function resolveImgTargetSrc(img) {
+  if (!img) return "";
+  const attrSrc = img.getAttribute("src") || "";
+  if (!img.hasAttribute("srcset") && attrSrc) return img.src || attrSrc;
+  return img.currentSrc || attrSrc || "";
+}
+
+` + snippet + `
+
+function el(tag, attrs, children) {
+  const n = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "text") n.textContent = v;
+      else n.setAttribute(k, v);
+    }
+  }
+  if (children) {
+    for (const c of children) n.appendChild(c);
+  }
+  return n;
+}
+
+// Verify fallback bridge was auto-installed when upstream main.js did not define __mgyOpenMediaModal
+assert.strictEqual(typeof window.__mgyOpenMediaModal, "function", "fallback __mgyOpenMediaModal must be auto-registered");
+assert.strictEqual(window.__mgyOpenMediaModal.__isMgyBuiltinFallback, true);
+
+// Build exact Antigravity 2.42+ File Panel DOM:
+// Breadcrumb header: AnGe-Chrome > docs > screenshots > settings-dark.png + action buttons (⋮, ↻)
+const crumb1 = el("button", { "data-testid": "breadcrumb-segment", text: "AnGe-Chrome" });
+const crumb2 = el("button", { "data-testid": "breadcrumb-segment", text: "docs" });
+const crumb3 = el("button", { "data-testid": "breadcrumb-segment", text: "screenshots" });
+const crumbIcon = el("span", { class: "google-symbols", "aria-hidden": "true", text: "image" });
+const crumb4Label = el("span", { class: "truncate", text: "settings-dark.png" });
+const crumb4 = el("button", { "data-testid": "breadcrumb-segment" }, [crumbIcon, crumb4Label]);
+const breadcrumbs = el("div", { class: "flex items-center" }, [crumb1, crumb2, crumb3, crumb4]);
+
+const overflowBtn = el("button", { "data-testid": "more-actions-overflow" });
+const refreshBtn = el("button", { "data-testid": "artifact-refresh" });
+const headerActions = el("div", { class: "flex items-center" }, [overflowBtn, refreshBtn]);
+const panelHeader = el("div", { class: "flex items-center justify-between" }, [breadcrumbs, headerActions]);
+
+// zoomable-media-viewport -> media-viewport-toolbar + media-viewport-stage -> media-transform-layer -> image-file-viewer
+const blobSrc = "blob:null/9f8e7d6c-settings-dark";
+const targetImg = el("img", {
+  src: blobSrc,
+  alt: "",
+  class: "max-w-full h-auto object-contain block",
+});
+targetImg.naturalWidth = 1920;
+targetImg.naturalHeight = 1080;
+
+const imgCrosshairWrap = el("div", { class: "relative select-none inline-block cursor-crosshair" }, [targetImg]);
+const commentHint = el("p", { "data-testid": "image-comment-hint", text: "拖动即可选择要评论的区域" });
+const innerCol = el("div", { class: "flex w-full flex-col items-center gap-2.5 py-3" }, [commentHint, imgCrosshairWrap]);
+const imageFileViewer = el("div", { "data-testid": "image-file-viewer" }, [innerCol]);
+const transformLayer = el("div", { "data-testid": "media-transform-layer" }, [imageFileViewer]);
+
+let stageCaptureClicks = 0;
+const viewportStage = el("div", { "data-testid": "media-viewport-stage" }, [transformLayer]);
+viewportStage.addEventListener("click", () => { stageCaptureClicks++; });
+const viewportToolbar = el("div", { "data-testid": "media-viewport-toolbar" }, [el("button", { text: "100%" })]);
+const zoomableViewport = el("div", { "data-testid": "zoomable-media-viewport" }, [viewportToolbar, viewportStage]);
+const sideBody = el("div", { "data-side-panel-body": "1" }, [zoomableViewport]);
+const filePanel = el("div", {}, [panelHeader, sideBody]);
+document.body.appendChild(filePanel);
+
+syncImageViewerPreviewButtons();
+
+// 1. Button must mount in panelHeader before more-actions-overflow, NOT inside media-viewport-toolbar
+assert.strictEqual(viewportToolbar.querySelector('[data-testid="mgy-image-preview-btn"]'), null, "must not mount inside media-viewport-toolbar");
+const previewBtn = headerActions.querySelector('[data-testid="mgy-image-preview-btn"]');
+assert(previewBtn, "preview button must mount in Antigravity 2.42+ breadcrumb header");
+assert.strictEqual(previewBtn.nextElementSibling, overflowBtn, "preview button must sit directly to the left of ⋮");
+assert.strictEqual(previewBtn.getAttribute("data-mgy-tip"), "预览图片");
+
+// Verify upstream image region-comment click on viewportStage remains untouched
+viewportStage.click();
+assert.strictEqual(stageCaptureClicks, 1, "upstream media-viewport-stage region comment handler must remain intact");
+
+// 2. Click "预览图片" -> built-in fullscreen lightbox MUST open with target blob: src & "settings-dark.png" filename
+previewBtn.click();
+assert.strictEqual(hideTipCount, 1);
+
+let lightboxRoot = document.querySelector("#mgy-media-lightbox-root");
+assert(lightboxRoot, "clicking 预览图片 must mount #mgy-media-lightbox-root when upstream __mgyOpenMediaModal is missing");
+let modal = lightboxRoot.querySelector('[data-testid="media-modal"]');
+assert(modal, "lightbox must expose [data-testid=media-modal]");
+let modalImg = modal.querySelector('[data-testid="media-modal-image"]');
+assert(modalImg, "lightbox must render [data-testid=media-modal-image]");
+assert.strictEqual(modalImg.getAttribute("src"), blobSrc, "lightbox image must render exact blob: src");
+const filenamePill = modal.querySelector('[data-testid="media-modal-filename"]');
+assert(filenamePill, "lightbox must render filename pill");
+assert.strictEqual(filenamePill.textContent, "settings-dark.png", "must extract last breadcrumb segment settings-dark.png, not AnGe-Chrome");
+
+// 3. Test zoom-in button, wheel zoom, and zoom-reset button
+const stage = modal.querySelector('[data-testid="media-modal-stage"]');
+const zoomInBtn = modal.querySelector('[data-testid="media-modal-zoom-in"]');
+const zoomResetBtn = modal.querySelector('[data-testid="media-modal-zoom-reset"]');
+assert.strictEqual(stage.getAttribute("data-mgy-zoom"), "1");
+assert.strictEqual(zoomResetBtn.textContent, "100%");
+
+zoomInBtn.click();
+assert.strictEqual(stage.getAttribute("data-mgy-zoom"), "1.25");
+assert.strictEqual(zoomResetBtn.textContent, "125%");
+assert(modalImg.style.transform.includes("scale(1.25)"), "transform must reflect 1.25x zoom");
+
+stage.dispatchEvent({
+  type: "wheel",
+  deltaMode: 0,
+  deltaY: -120,
+  clientX: 600,
+  clientY: 400,
+  preventDefault() {},
+  stopPropagation() {},
+});
+assert(parseFloat(stage.getAttribute("data-mgy-zoom")) > 1.25, "wheel scroll up must zoom in further");
+
+zoomResetBtn.click();
+assert.strictEqual(stage.getAttribute("data-mgy-zoom"), "1");
+assert.strictEqual(zoomResetBtn.textContent, "100%");
+assert.strictEqual(modalImg.style.transform, "scale(1) translate(0px, 0px)");
+
+// 4. Close via backdrop click and verify focus returns to previewBtn
+const backdrop = lightboxRoot.querySelector('[data-testid="modal-backdrop"]');
+const prevFocusCount = previewBtn.focusCount;
+backdrop.click();
+assert.strictEqual(document.querySelector("#mgy-media-lightbox-root"), null, "clicking backdrop must close lightbox");
+assert.strictEqual(previewBtn.focusCount, prevFocusCount + 1, "closing lightbox must restore focus to trigger button");
+
+// 5. Re-open and close via Escape key
+previewBtn.click();
+assert(document.querySelector("#mgy-media-lightbox-root"), "second click must re-open lightbox");
+document.dispatchEvent({
+  type: "keydown",
+  key: "Escape",
+  preventDefault() {},
+  stopPropagation() {},
+  stopImmediatePropagation() {},
+});
+assert.strictEqual(document.querySelector("#mgy-media-lightbox-root"), null, "pressing Escape must close lightbox");
+
+// 6. React re-mount of image-file-viewer inside persistent header BEFORE next rAF sync, plus inline <svg> preview
+zoomableViewport.remove();
+crumb4Label.textContent = "brand-icon.svg";
+const inlineSvg = el("svg", { viewBox: "0 0 240 120", width: "240", height: "120" }, [
+  el("circle", { cx: "60", cy: "60", r: "48" }),
+]);
+const newViewer = el("div", { "data-testid": "image-file-viewer" }, [inlineSvg]);
+const newViewport = el("div", { "data-testid": "zoomable-media-viewport" }, [
+  el("div", { "data-testid": "media-viewport-stage" }, [
+    el("div", { "data-testid": "media-transform-layer" }, [newViewer]),
+  ]),
+]);
+sideBody.appendChild(newViewport);
+
+// Click previewBtn IMMEDIATELY without calling syncImageViewerPreviewButtons() first
+previewBtn.click();
+lightboxRoot = document.querySelector("#mgy-media-lightbox-root");
+assert(lightboxRoot, "clicking preview button after React re-mount & inline SVG must dynamically re-bind and open lightbox");
+modalImg = lightboxRoot.querySelector('[data-testid="media-modal-image"]');
+assert(modalImg.getAttribute("src").startsWith("data:image/svg+xml;charset=utf-8,"), "inline <svg> must serialize to data:image/svg+xml URL");
+assert(decodeURIComponent(modalImg.getAttribute("src")).includes("xmlns="), "serialized SVG must include xmlns");
+assert.strictEqual(lightboxRoot.querySelector('[data-testid="media-modal-filename"]').textContent, "brand-icon.svg");
+lightboxRoot.querySelector('[data-testid="media-modal-close"]').click();
+assert.strictEqual(document.querySelector("#mgy-media-lightbox-root"), null, "close button must close lightbox");
+
+// 7. Fallback when upstream __MGY_MEDIA_MODAL_HOST_COMP__ exists but upstream 2.42+ MediaModal silently renders nothing
+window.__MGY_MEDIA_MODAL_HOST_COMP__ = function () {};
+let brokenUpstreamCalls = 0;
+window.__mgyOpenMediaModal = function () { brokenUpstreamCalls++; /* renders no [data-testid="media-modal"] */ };
+previewBtn.click();
+assert.strictEqual(brokenUpstreamCalls, 1);
+while (pendingRaf.length) pendingRaf.shift()();
+while (pendingTimers.length) pendingTimers.shift()();
+assert(document.querySelector("#mgy-media-lightbox-root"), "must fall back to built-in lightbox when upstream MediaModal fails to mount visible modal");
+closeBuiltinImagePreviewModal();
+
+process.stdout.write("OK");
+`
+
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("Antigravity 2.42+ zoomable-media-viewport preview button regression test failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestDesktopQuotaResetTimeAtRounded100Percent(t *testing.T) {
+	ai := desktopAIAssistScriptRaw
+	pt := desktopPowerToolsScriptRaw
+
+	// 1. Regression guard: renderQuotaCard must NOT gate formatShortCountdown(bk.resetTime) behind pct < 100.
+	if strings.Contains(ai, "pct < 100 ? formatShortCountdown") {
+		t.Fatalf("desktop_ai_assist.js must not hide valid future resetTime when Math.round(frac * 100) === 100")
+	}
+	if !strings.Contains(ai, "const cd = formatShortCountdown(bk.resetTime);") {
+		t.Fatalf("desktop_ai_assist.js renderQuotaCard must compute cd directly from formatShortCountdown(bk.resetTime)")
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS syntax and quota DOM behavioral checks")
+	}
+
+	// 2. Full-file syntax checks via Node for both modified desktop scripts.
+	for name, src := range map[string]string{
+		"desktop_ai_assist.js":   ai,
+		"desktop_power_tools.js": pt,
+	} {
+		syntaxCmd := exec.Command(nodeBin, "--check", "-")
+		syntaxCmd.Stdin = strings.NewReader(src)
+		if out, err := syntaxCmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s syntax check failed: %v\n%s", name, err, string(out))
+		}
+	}
+
+	// 3. Slice real sidebar quota helpers + renderQuotaCard from desktop_ai_assist.js,
+	//    and real fmtCountdown + renderAccountBucketRow from desktop_power_tools.js.
+	aiHelperStart := strings.Index(ai, "function shortGroupName(rawName)")
+	aiHelperEnd := strings.Index(ai, "function ensureDockStyles()")
+	if aiHelperStart < 0 || aiHelperEnd <= aiHelperStart {
+		t.Fatalf("could not slice quota helper functions from desktop_ai_assist.js")
+	}
+	aiRenderStart := strings.Index(ai, "function renderQuotaCard()")
+	aiRenderEnd := strings.Index(ai, "async function fetchQuotaSummary(forceRefresh)")
+	if aiRenderStart < 0 || aiRenderEnd <= aiRenderStart {
+		t.Fatalf("could not slice renderQuotaCard from desktop_ai_assist.js")
+	}
+
+	ptUtilStart := strings.Index(pt, "function esc(s)")
+	ptUtilEnd := strings.Index(pt, "function getActiveCascadeId()")
+	if ptUtilStart < 0 || ptUtilEnd <= ptUtilStart {
+		t.Fatalf("could not slice fmtCountdown utilities from desktop_power_tools.js")
+	}
+	ptRowStart := strings.Index(pt, "function renderAccountBucketRow(")
+	ptRowEnd := strings.Index(pt, "function getCockpitNavMeta()")
+	if ptRowStart < 0 || ptRowEnd <= ptRowStart {
+		t.Fatalf("could not slice renderAccountBucketRow from desktop_power_tools.js")
+	}
+
+	harness := `
+const assert = require("assert");
+
+class MockClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  add(...cs) { for (const c of cs) if (c) this.set.add(c); this.el.attrs.set("class", [...this.set].join(" ")); }
+  remove(...cs) { for (const c of cs) this.set.delete(c); this.el.attrs.set("class", [...this.set].join(" ")); }
+  toggle(c, force) {
+    const on = force === undefined ? !this.set.has(c) : !!force;
+    if (on) this.set.add(c); else this.set.delete(c);
+    this.el.attrs.set("class", [...this.set].join(" "));
+    return on;
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class MockEl {
+  constructor(tag) {
+    this.nodeType = 1;
+    this.tagName = String(tag || "div").toUpperCase();
+    this.id = "";
+    this.attrs = new Map();
+    this.style = {};
+    this.disabled = false;
+    this.children = [];
+    this.parentElement = null;
+    this.classList = new MockClassList(this);
+    this._text = "";
+  }
+  get className() { return this.attrs.get("class") || ""; }
+  set className(v) {
+    this.attrs.set("class", String(v || ""));
+    this.classList.set = new Set(String(v || "").split(/\s+/).filter(Boolean));
+  }
+  get textContent() {
+    if (!this.children.length) return this._text;
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }
+  set textContent(v) {
+    this._text = String(v == null ? "" : v);
+    this.children = [];
+  }
+  setAttribute(k, v) {
+    if (k === "id") this.id = String(v);
+    if (k === "class") { this.className = v; return; }
+    this.attrs.set(k, String(v));
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  removeAttribute(k) { this.attrs.delete(k); }
+  appendChild(ch) {
+    ch.parentElement = this;
+    this.children.push(ch);
+    return ch;
+  }
+  querySelectorAll(cls) {
+    const target = cls.startsWith(".") ? cls.slice(1) : "";
+    const out = [];
+    const walk = (n) => {
+      for (const ch of n.children) {
+        if (target && ch.classList.contains(target)) out.push(ch);
+        walk(ch);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(cls) { return this.querySelectorAll(cls)[0] || null; }
+}
+
+const byId = new Map();
+function makeIdEl(tag, id) {
+  const e = new MockEl(tag);
+  e.id = id;
+  byId.set(id, e);
+  return e;
+}
+const cardEl = makeIdEl("div", "mgy-desktop-quota-card");
+const bodyEl = makeIdEl("div", "mgy-desktop-quota-body");
+const summaryEl = makeIdEl("span", "mgy-desktop-quota-summary");
+const compactEl = makeIdEl("button", "mgy-desktop-quota-compact");
+const titleEl = makeIdEl("span", "mgy-desktop-quota-title");
+const refreshEl = makeIdEl("button", "mgy-desktop-quota-refresh");
+
+const FIXED_NOW = Date.parse("2026-12-20T01:39:00Z");
+const window = { __mgyServerNow: () => FIXED_NOW };
+const document = {
+  createElement: (tag) => new MockEl(tag),
+  getElementById: (id) => byId.get(id) || null
+};
+
+let IS_EN = false, IS_TR = false, IS_JA = false, IS_ZH_HANT = false;
+const QL = {
+  title: "模型剩余额度",
+  w5h: "5小时",
+  wWeek: "每周",
+  loading: "读取中...",
+  unavailable: "暂不可用"
+};
+const quotaState = {
+  collapsed: false,
+  loading: false,
+  error: "",
+  groups: []
+};
+
+` + ai[aiHelperStart:aiHelperEnd] + "\n" + ai[aiRenderStart:aiRenderEnd] + "\n" + pt[ptUtilStart:ptUtilEnd] + "\n" + pt[ptRowStart:ptRowEnd] + `
+
+// Scenario A (live telemetry from user report):
+// - gemini-5h: remainingFraction 0.99641347 (99.6% -> rounds to 100%) with valid future resetTime
+// - gemini-weekly: remainingFraction 0.99910337 (99.9% -> rounds to 100%) with valid future resetTime
+// - 3p-weekly: remainingFraction 0.08446912 (8.4% -> 8%) with valid future resetTime
+// - 3p-5h: remainingFraction 1 with omitted/empty resetTime
+quotaState.groups = [
+  {
+    displayName: "Gemini 模型群",
+    buckets: [
+      { bucketId: "gemini-weekly", remainingFraction: 0.99910337, resetTime: "2026-12-27T00:19:49Z" },
+      { bucketId: "gemini-5h", remainingFraction: 0.99641347, resetTime: "2026-12-20T06:06:45Z" }
+    ]
+  },
+  {
+    displayName: "Claude 与 GPT 模型群",
+    buckets: [
+      { bucketId: "3p-weekly", remainingFraction: 0.08446912, resetTime: "2026-12-26T07:06:14Z" },
+      { bucketId: "3p-5h", remainingFraction: 1 }
+    ]
+  }
+];
+
+renderQuotaCard();
+
+const groups = bodyEl.querySelectorAll(".mgy-dock-qgroup");
+assert.strictEqual(groups.length, 2, "must render Gemini and Claude/GPT quota groups");
+
+const geminiRows = groups[0].querySelectorAll(".mgy-dock-qrow");
+assert.strictEqual(geminiRows.length, 2);
+// 5h sorted before weekly
+assert.strictEqual(geminiRows[0].querySelector(".mgy-dock-qwin").textContent, "5小时");
+assert.strictEqual(geminiRows[0].querySelector(".mgy-dock-qval").textContent, "100%");
+assert.strictEqual(geminiRows[0].querySelector(".mgy-dock-qcd").textContent, "4时27分", "99.6% rounded to 100% MUST still display future reset countdown");
+
+assert.strictEqual(geminiRows[1].querySelector(".mgy-dock-qwin").textContent, "每周");
+assert.strictEqual(geminiRows[1].querySelector(".mgy-dock-qval").textContent, "100%");
+assert.strictEqual(geminiRows[1].querySelector(".mgy-dock-qcd").textContent, "6天22时", "99.9% rounded to 100% MUST still display future reset countdown");
+
+const claudeRows = groups[1].querySelectorAll(".mgy-dock-qrow");
+assert.strictEqual(claudeRows.length, 2);
+assert.strictEqual(claudeRows[0].querySelector(".mgy-dock-qwin").textContent, "5小时");
+assert.strictEqual(claudeRows[0].querySelector(".mgy-dock-qval").textContent, "100%");
+assert.strictEqual(claudeRows[0].querySelector(".mgy-dock-qcd").textContent, "", "100% without resetTime MUST NOT render bogus reset time");
+
+assert.strictEqual(claudeRows[1].querySelector(".mgy-dock-qwin").textContent, "每周");
+assert.strictEqual(claudeRows[1].querySelector(".mgy-dock-qval").textContent, "8%");
+assert.strictEqual(claudeRows[1].querySelector(".mgy-dock-qcd").textContent, "6天5时");
+
+// Collapsed compact summary cells for Scenario A
+const compactRows = compactEl.querySelectorAll(".mgy-dock-qcompact-row");
+assert.strictEqual(compactRows.length, 2);
+const gemCompactUnits = compactRows[0].querySelectorAll(".mgy-dock-qcompact-unit").map((n) => n.textContent);
+assert.deepStrictEqual(gemCompactUnits, ["4/5h", "6/7d"]);
+const claudeCompactUnits = compactRows[1].querySelectorAll(".mgy-dock-qcompact-unit").map((n) => n.textContent);
+assert.deepStrictEqual(claudeCompactUnits, ["5/5h", "6/7d"]);
+
+// Verify 99.6% WITHOUT resetTime is NOT misclassified as full unconsumed 5/5h by formatCompactWindowRatio
+assert.strictEqual(
+  formatCompactWindowRatio({ bucketId: "gemini-5h", remainingFraction: 0.99641347, resetTime: "" }, true, false),
+  "5h",
+  "partially used 99.6% without resetTime must not be misjudged as unconsumed 5/5h via Math.round"
+);
+
+// Scenario B: remainingFraction === 1 WITH an explicit valid future resetTime, plus <60s future resetTime and empty/past resetTime
+quotaState.groups = [
+  {
+    displayName: "Gemini Models",
+    buckets: [
+      { bucketId: "gemini-5h", remainingFraction: 1, resetTime: "2026-12-20T06:14:30Z" },
+      { bucketId: "gemini-weekly", remainingFraction: 1, resetTime: "2026-12-20T01:39:30Z" }
+    ]
+  },
+  {
+    displayName: "Claude & GPT",
+    buckets: [
+      { bucketId: "3p-5h", remainingFraction: 1, resetTime: "" },
+      { bucketId: "3p-weekly", remainingFraction: 1, resetTime: "2026-12-20T01:30:00Z" }
+    ]
+  }
+];
+renderQuotaCard();
+const groupsB = bodyEl.querySelectorAll(".mgy-dock-qgroup");
+const gemRowsB = groupsB[0].querySelectorAll(".mgy-dock-qrow");
+assert.strictEqual(gemRowsB[0].querySelector(".mgy-dock-qval").textContent, "100%");
+assert.strictEqual(gemRowsB[0].querySelector(".mgy-dock-qcd").textContent, "4时35分", "remainingFraction===1 with valid future resetTime MUST display countdown");
+assert.strictEqual(gemRowsB[1].querySelector(".mgy-dock-qval").textContent, "100%");
+assert.strictEqual(gemRowsB[1].querySelector(".mgy-dock-qcd").textContent, "<1分", "remainingFraction===1 with <60s future resetTime MUST display <1分");
+
+const claudeRowsB = groupsB[1].querySelectorAll(".mgy-dock-qrow");
+assert.strictEqual(claudeRowsB[0].querySelector(".mgy-dock-qcd").textContent, "", "empty resetTime must stay empty");
+assert.strictEqual(claudeRowsB[1].querySelector(".mgy-dock-qcd").textContent, "", "expired past resetTime must stay empty");
+
+// Scenario C: Unified Settings Center renderAccountBucketRow (/api/v1/cockpit/quotas payload)
+const htmlGem5h = renderAccountBucketRow("5 小时", {
+  remaining_fraction: 0.99641347,
+  remaining_percent: 99.6,
+  reset_time: "2026-12-20T06:06:45Z",
+  reset_friendly: "4h 27m"
+}, false);
+assert.ok(htmlGem5h.includes(">100%<"), "99.6% rounds to 100% in badge");
+assert.ok(htmlGem5h.includes('<span class="mgy-acct-qcd">4时27分</span>'), "99.6% in Settings Center must render reset countdown");
+
+const htmlGemWeek = renderAccountBucketRow("每周", {
+  remaining_fraction: 0.99910337,
+  remaining_percent: 99.9,
+  reset_time: "2026-12-27T00:19:49Z",
+  reset_friendly: "6d 22h 40m"
+}, false);
+assert.ok(htmlGemWeek.includes(">100%<"));
+assert.ok(htmlGemWeek.includes('<span class="mgy-acct-qcd">6天22时</span>'), "99.9% in Settings Center must render reset countdown");
+
+const htmlFullWithReset = renderAccountBucketRow("5 小时", {
+  remaining_fraction: 1,
+  remaining_percent: 100,
+  reset_time: "2026-12-20T06:14:30Z",
+  reset_friendly: "4h 35m"
+}, false);
+assert.ok(htmlFullWithReset.includes(">100%<"));
+assert.ok(htmlFullWithReset.includes('<span class="mgy-acct-qcd">4时35分</span>'), "100% (fraction=1) with future reset_time in Settings Center must render reset countdown");
+
+const htmlClaude5hEmpty = renderAccountBucketRow("5 小时", {
+  remaining_fraction: 1,
+  remaining_percent: 100,
+  reset_time: "",
+  reset_friendly: "已就绪"
+}, false);
+assert.ok(htmlClaude5hEmpty.includes(">100%<"));
+assert.ok(htmlClaude5hEmpty.includes('<span class="mgy-acct-qcd">已就绪</span>'), "100% with empty reset_time must keep default ready text without bogus countdown");
+
+const htmlExpiredReset = renderAccountBucketRow("5 小时", {
+  remaining_fraction: 0.95,
+  remaining_percent: 95,
+  reset_time: "2026-12-20T01:30:00Z",
+  reset_friendly: "3m"
+}, false);
+assert.ok(htmlExpiredReset.includes('<span class="mgy-acct-qcd"></span>'), "expired reset_time must not fall back to stale snapshot reset_friendly");
+
+process.stdout.write("QUOTA_RESET_100_OK");
+`
+
+	runCmd := exec.Command(nodeBin, "-")
+	runCmd.Stdin = strings.NewReader(harness)
+	if out, err := runCmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "QUOTA_RESET_100_OK" {
+		t.Fatalf("quota reset time at 100%% behavioral test failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestMobileSettingsInterceptAndBottomSheetParity(t *testing.T) {
+	pt := desktopPowerToolsScriptRaw
+	sw := desktopEngineSwitcherScriptRaw
+
+	for _, want := range []string{
+		`testid === "mobile-open-settings"`,
+		`[data-testid="mobile-open-settings"]`,
+		`function findHostedNativeSettingsContainer()`,
+		`data-mgy-native-mobile-sheet`,
+		`data-testid="bottom-sheet-grabber"`,
+		`align-items: flex-end;`,
+		`border-radius: var(--agy-radius-panel, 21px) var(--agy-radius-panel, 21px) 0 0 !important;`,
+		`function syncMobileTitlebarIcons()`,
+		`data-mgy-icon="search"`,
+		`data-mgy-icon="settings"`,
+		`function syncMobileFastpickSheet()`,
+		`function dismissFastpickDialog(fp)`,
+		`data-mgy-fastpick-grip`,
+		`data-mgy-fastpick-close`,
+		`[data-testid="fast-pick-viewport"]`,
+	} {
+		if !strings.Contains(pt, want) {
+			t.Fatalf("desktop_power_tools.js missing mobile unified settings bottom-sheet fragment %q", want)
+		}
+	}
+
+	for _, want := range []string{
+		`function syncHostLiveThemeToStorage()`,
+		`mgy_ag_live_theme_v1`,
+		`mgy_ui_theme_explicit_v1`,
+	} {
+		if !strings.Contains(sw, want) {
+			t.Fatalf("desktop_engine_switcher.js missing live theme sync fragment %q", want)
+		}
+	}
+
+	// Verify AntiGravity slash (/) & mention (@) palette aligns 1:1 with ChatGPT .cx-composer-palette
+	raw := desktopUnifiedThemeCSS
+	for _, want := range []string{
+		`.surface-composer [role="listbox"][data-mention-menu]`,
+		`max-height: min(360px, 48vh) !important;`,
+		`mask-image: none !important;`,
+		`min-height: 36px !important;`,
+		`padding: 7px 10px !important;`,
+		`font-size: 13.5px !important;`,
+		`font-size: 12.5px !important;`,
+		`max-height: min(260px, 38dvh) !important;`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("desktop static bundle missing slash/mention palette parity fragment %q", want)
+		}
+	}
+}
+
+func TestMediaModalConversationGalleryAndWheelZoom(t *testing.T) {
+	pt := desktopPowerToolsScriptRaw
+	for _, want := range []string{
+		`function resolveMessageImageScope(triggerOrImg)`,
+		`function collectConversationImageTriggers()`,
+		`function navigateNativeMediaModal(delta)`,
+		`function bindNativeMediaModalWheelZoom(modal)`,
+		`function bindNativeMediaModalBlankClose(modal)`,
+		`function syncNativeMediaModalResetButton(modal)`,
+		`function syncNativeMediaModalEnhancements()`,
+		`data-mgy-native-gallery-ui`,
+		`mgy-media-modal-reset-default`,
+		`__mgySyntheticZoom`,
+		`previewResetDefault:`,
+		`previewPrev:`,
+		`previewNext:`,
+		`[data-testid="media-modal-previous"][data-mgy-ai-ui="1"]`,
+		`[data-testid="media-modal-next"][data-mgy-ai-ui="1"]`,
+		`top: 50% !important;`,
+	} {
+		if !strings.Contains(pt, want) {
+			t.Fatalf("desktop_power_tools.js missing native media-modal gallery/wheel fragment %q", want)
+		}
+	}
+	if strings.Contains(desktopUnifiedThemeCSS, "top: auto !important;\n    transform: none !important;\n    bottom: calc(env(safe-area-inset-bottom, 0px) + 16px) !important;") {
+		t.Fatalf("proxy_desktop_static.go must keep mobile media-modal prev/next buttons vertically centered instead of bottom-pinned")
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping built-in gallery & wheel behavioral checks")
+	}
+
+	// Verify openBuiltinImagePreviewModal supports multi-image gallery switching and modal-level wheel zoom
+	startMarker := "// ---- Image Viewer Top-Bar Preview Button (Unified MediaModal Lightbox) ----"
+	endMarker := "// ---- Boot & Lifecycle ----"
+	sIdx := strings.Index(pt, startMarker)
+	eIdx := strings.Index(pt, endMarker)
+	if sIdx < 0 || eIdx <= sIdx {
+		t.Fatalf("could not locate Image Viewer slice markers in desktop_power_tools.js")
+	}
+	slice := pt[sIdx:eIdx]
+
+	harness := `
+const assert = require("assert");
+class FakeEl {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.attrs = new Map();
+    this.children = [];
+    this.parentElement = null;
+    this.style = {};
+    this.dataset = {};
+    this.listeners = new Map();
+    this.className = "";
+    this.textContent = "";
+    this.disabled = false;
+    this.classList = { toggle() {}, add() {}, remove() {} };
+  }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(x => x !== this); this.parentElement = null; }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  dispatchEvent(ev) { (this.listeners.get(ev.type) || []).forEach(fn => fn(ev)); }
+  click() { this.dispatchEvent({ type: "click", target: this, preventDefault(){}, stopPropagation(){} }); }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 1200, height: 800 }; }
+  querySelector(sel) {
+    const m = sel.match(/^\[([a-z0-9-]+)="([^"]+)"\]$/i);
+    const idm = sel.match(/^#([a-z0-9-]+)$/i);
+    const walk = (n) => {
+      for (const c of n.children) {
+        if (m && c.getAttribute(m[1]) === m[2]) return c;
+        if (idm && c.getAttribute("id") === idm[1]) return c;
+        const found = walk(c);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(this);
+  }
+}
+const body = new FakeEl("body");
+const docListeners = new Map();
+global.window = { innerWidth: 1280, innerHeight: 800 };
+global.document = {
+  body,
+  createElement: (tag) => new FakeEl(tag),
+  querySelector: (sel) => body.querySelector(sel),
+  querySelectorAll: () => [],
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: (t, fn) => { if (docListeners.has(t)) docListeners.set(t, docListeners.get(t).filter(x => x !== fn)); },
+};
+const T = { previewClose: "关闭", previewDownload: "下载", previewZoomIn: "放大", previewZoomOut: "缩小", previewZoomReset: "重置", previewResetDefault: "恢复默认", previewPrev: "上一张", previewNext: "下一张" };
+const ICONS = { previewImage: "" };
+function hideGlobalTooltip() {}
+` + slice + `
+openBuiltinImagePreviewModal({
+  items: [
+    { src: "/img1.png", title: "img1.png" },
+    { src: "/img2.png", title: "img2.png" },
+    { src: "/img3.png", title: "img3.png" }
+  ],
+  index: 0
+});
+const root = document.querySelector("#mgy-media-lightbox-root");
+assert(root, "builtin gallery root must mount");
+const modal = root.querySelector('[data-testid="media-modal"]');
+const prevBtn = root.querySelector('[data-testid="media-modal-previous"]');
+const nextBtn = root.querySelector('[data-testid="media-modal-next"]');
+const counter = root.querySelector('[data-testid="media-modal-counter"]');
+const img = root.querySelector('[data-testid="media-modal-image"]');
+const zoomReset = root.querySelector('[data-testid="media-modal-zoom-reset"]');
+const resetDefaultBtn = root.querySelector('[data-testid="mgy-media-modal-reset-default"]');
+assert(prevBtn && nextBtn && counter, "multi-image builtin modal must render prev, next and counter");
+assert(resetDefaultBtn && resetDefaultBtn.disabled === true, "reset-default button must start disabled at 100%");
+assert.strictEqual(resetDefaultBtn.textContent, "恢复默认");
+assert.strictEqual(counter.textContent, "1 / 3");
+assert.strictEqual(img.getAttribute("src"), "/img1.png");
+
+nextBtn.click();
+assert.strictEqual(counter.textContent, "2 / 3");
+assert.strictEqual(img.getAttribute("src"), "/img2.png");
+
+prevBtn.click();
+assert.strictEqual(counter.textContent, "1 / 3");
+prevBtn.click();
+assert.strictEqual(counter.textContent, "3 / 3");
+assert.strictEqual(img.getAttribute("src"), "/img3.png");
+
+// Wheel zoom on modal container scales smoothly and activates reset-default button
+let prevented = false;
+modal.dispatchEvent({ type: "wheel", deltaY: -120, deltaMode: 0, clientX: 600, clientY: 400, preventDefault(){ prevented = true; }, stopPropagation(){} });
+assert.strictEqual(prevented, true);
+assert(parseInt(zoomReset.textContent, 10) > 120, "wheel up must zoom in builtin modal");
+assert.strictEqual(resetDefaultBtn.disabled, false, "reset-default button must activate when zoom != 100%");
+
+// Clicking reset-default restores 100% and disables button again
+resetDefaultBtn.click();
+assert.strictEqual(zoomReset.textContent, "100%");
+assert.strictEqual(resetDefaultBtn.disabled, true, "reset-default button must re-disable at 100%");
+
+// Clicking blank modal area closes preview
+const stage = root.querySelector('[data-testid="media-modal-stage"]');
+stage.dispatchEvent({ type: "click", target: stage, preventDefault(){}, stopPropagation(){} });
+assert.strictEqual(document.querySelector("#mgy-media-lightbox-root"), null, "clicking blank stage area must close builtin modal");
+process.stdout.write("GALLERY_WHEEL_OK");
+`
+	cmd := exec.Command(nodeBin, "-")
+	cmd.Stdin = strings.NewReader(harness)
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "GALLERY_WHEEL_OK" {
+		t.Fatalf("builtin media-modal gallery & wheel test failed: err=%v out=%s", err, string(out))
 	}
 }

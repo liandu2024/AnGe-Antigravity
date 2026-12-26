@@ -8,8 +8,7 @@ import (
 )
 
 func TestUpdateEnvVariables(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv("MULTIGRAVITY_DATA_DIR", tmpDir)
+	tmpDir, _ := isolateConfigTestEnv(t)
 
 	initialContent := `# Multigravity Config
 MULTIGRAVITY_PORT=58900

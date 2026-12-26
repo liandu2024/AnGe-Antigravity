@@ -185,6 +185,49 @@ func TestGuardAcquireErrorRetriesOnNextActive(t *testing.T) {
 	}
 }
 
+func TestGuardMultiSourceBooleanOrAggregation(t *testing.T) {
+	fb := &fakeBackend{available: true}
+	g := NewGuard(fb, 60*time.Millisecond)
+	defer g.Close()
+
+	// 1. Activate antigravity -> acquires once.
+	g.SetSourceActive("antigravity", true)
+	acq, rel, held := fb.stats()
+	if acq != 1 || rel != 0 || !held || !g.IsHeld() {
+		t.Fatalf("expected acquire on antigravity=true, got acq=%d rel=%d held=%v", acq, rel, held)
+	}
+
+	// 2. Also activate chatgpt -> remains held without duplicate acquire.
+	g.SetSourceActive("chatgpt", true)
+	acq, rel, held = fb.stats()
+	if acq != 1 || rel != 0 || !held {
+		t.Fatalf("expected single acquire when second source active, got acq=%d rel=%d held=%v", acq, rel, held)
+	}
+
+	// 3. Deactivate antigravity while chatgpt is still active -> MUST stay held past grace window!
+	g.SetSourceActive("antigravity", false)
+	time.Sleep(90 * time.Millisecond)
+	acq, rel, held = fb.stats()
+	if acq != 1 || rel != 0 || !held || !g.IsHeld() {
+		t.Fatalf("guard must remain held while chatgpt source is still active, got acq=%d rel=%d held=%v", acq, rel, held)
+	}
+
+	// 4. Deactivate chatgpt -> now all sources are false, releases after grace window.
+	g.SetSourceActive("chatgpt", false)
+	time.Sleep(20 * time.Millisecond)
+	if !g.IsHeld() {
+		t.Fatal("expected guard to stay held during grace window after all sources become idle")
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for g.IsHeld() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	acq, rel, held = fb.stats()
+	if acq != 1 || rel != 1 || held || g.IsHeld() {
+		t.Fatalf("expected release once all sources idle and grace elapsed, got acq=%d rel=%d held=%v", acq, rel, held)
+	}
+}
+
 func TestPlatformBackendSmokeDarwin(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin-only caffeinate smoke test")

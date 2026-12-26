@@ -1,14 +1,54 @@
 package inspector
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+// ensurePSReadableOrInstallHermeticStub uses real `/bin/ps` whenever the OS allows reading
+// process metadata, and falls back to an exact ps-format stub only inside Seatbelt sandboxes
+// that block `sysctl kern.proc` so the full parsing/caching assertions still run offline.
+func ensurePSReadableOrInstallHermeticStub(t *testing.T, pid int, exePath, cmdline string) {
+	t.Helper()
+	if out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return
+	}
+	pidStr := strconv.Itoa(pid)
+	prev := testPSOutputHook
+	testPSOutputHook = func(args []string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "comm="):
+			if strings.Contains(joined, pidStr) {
+				return []byte(exePath + "\n"), nil
+			}
+		case strings.Contains(joined, "pid=,command="):
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-p" {
+					for _, p := range strings.Split(args[i+1], ",") {
+						if strings.TrimSpace(p) == pidStr {
+							return []byte(fmt.Sprintf(" %d %s\n", pid, cmdline)), nil
+						}
+					}
+				}
+			}
+			return nil, nil
+		case strings.Contains(joined, "command="):
+			if strings.Contains(joined, pidStr) {
+				return []byte(cmdline + "\n"), nil
+			}
+		}
+		return nil, fmt.Errorf("pid not found")
+	}
+	t.Cleanup(func() { testPSOutputHook = prev })
+}
 
 func TestVersionFromCommandLine(t *testing.T) {
 	cases := map[string]string{
@@ -47,6 +87,10 @@ func TestLookupProcessDetailsSelf(t *testing.T) {
 		t.Skip(err)
 	}
 	selfReal, _ := filepath.EvalSymlinks(self)
+	procDetailsCacheMu.Lock()
+	delete(procDetailsCache, os.Getpid())
+	procDetailsCacheMu.Unlock()
+	ensurePSReadableOrInstallHermeticStub(t, os.Getpid(), selfReal, strings.Join(os.Args, " "))
 	d := LookupProcessDetails(os.Getpid())
 	if d.ExecutablePath == "" {
 		t.Fatal("own executable path should be resolvable")
@@ -68,6 +112,7 @@ func TestLookupProcessDetailsReadsVersionFromCommandLine(t *testing.T) {
 	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
 	time.Sleep(200 * time.Millisecond)
 
+	ensurePSReadableOrInstallHermeticStub(t, cmd.Process.Pid, "/bin/sh", "sh -c sleep 20; true --override_ide_version 9.9.9")
 	d := LookupProcessDetails(cmd.Process.Pid)
 	if d.Version != "9.9.9" {
 		t.Errorf("version = %q, want 9.9.9 (details %+v)", d.Version, d)
@@ -89,6 +134,7 @@ func TestLookupProcessCmdlinesBatchDoesNotPoisonDetailsCache(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	pid := cmd.Process.Pid
+	ensurePSReadableOrInstallHermeticStub(t, pid, "/bin/sh", "/bin/sh -c sleep 20; true --override_ide_version 8.8.8")
 	// Clear caches for this pid so batch lookup runs cold first.
 	procDetailsCacheMu.Lock()
 	delete(procDetailsCache, pid)

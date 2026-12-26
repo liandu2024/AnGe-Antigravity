@@ -933,7 +933,8 @@ func TestMcpAppHostWrapper_HtmlEscapedURI_Step430Enrich_AndFrameRoute(t *testing
 }
 
 func TestMcpAppHostWrapper_SlowToolCallAndHydrationExceedingMediumClientTimeout(t *testing.T) {
-	p := newFakeLSProxy(t, func(w http.ResponseWriter, r *http.Request) {
+	// Configure mediumClient's 40ms timeout BEFORE SetTestUpstream spawns warmSlashCommands / refreshLiveModels.
+	p := newFakeLSProxyWithMediumTimeout(t, 40*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
 		// Sleep longer than mediumClient.Timeout (40ms), but well within handler ctx timeout.
 		time.Sleep(120 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
@@ -948,11 +949,6 @@ func TestMcpAppHostWrapper_SlowToolCallAndHydrationExceedingMediumClientTimeout(
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	// Simulate production's distinct mediumClient (10s cap) vs longClient/streamClient (long/no cap)
-	// without mutating shared srv.Client() pointer used by longClient.
-	mc := *p.mediumClient
-	mc.Timeout = 40 * time.Millisecond
-	p.mediumClient = &mc
 
 	// 1. Slow /gateway/mcp/app/call (e.g. download_file) must NOT be aborted by mediumClient.Timeout.
 	reqCall := httptest.NewRequest(

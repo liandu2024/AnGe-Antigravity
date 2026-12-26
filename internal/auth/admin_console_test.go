@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,9 +12,35 @@ import (
 	"time"
 )
 
+func isolateAdminTestEnv(t *testing.T) (dataDir string, workDir string) {
+	t.Helper()
+	root := t.TempDir()
+	homeDir := filepath.Join(root, "home")
+	dataDir = filepath.Join(root, "data")
+	workDir = filepath.Join(root, "work")
+	for _, d := range []string{homeDir, dataDir, workDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("AGY_DATA_DIR", dataDir)
+	t.Setenv("MULTIGRAVITY_DATA_DIR", dataDir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg-config"))
+	t.Setenv("XDG_DATA_DIR", filepath.Join(root, "xdg-data-dir"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "xdg-data-home"))
+	for _, k := range []string{"AGY_ENV", "MULTIGRAVITY_ENV"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	t.Chdir(workDir)
+	return dataDir, workDir
+}
+
 func setupTestAdminConsole(t *testing.T) (*AdminConsole, *AuthStore, *AuthHandler, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir, _ := isolateAdminTestEnv(t)
 	store, err := NewAuthStore(filepath.Join(dir, "devices.json"))
 	if err != nil {
 		t.Fatalf("NewAuthStore: %v", err)
@@ -31,12 +58,12 @@ func setupTestAdminConsole(t *testing.T) (*AdminConsole, *AuthStore, *AuthHandle
 	}
 	t.Cleanup(ac.Close)
 
-	// Isolate tests from touching user's real ~/.multigravity/.env
+	envPath := filepath.Join(dir, ".env")
 	ac.envUpdater = func(updates map[string]string) (string, error) {
 		for k, v := range updates {
 			t.Setenv(k, v)
 		}
-		return filepath.Join(dir, ".env"), nil
+		return envPath, nil
 	}
 	return ac, store, handler, dir
 }
@@ -301,10 +328,10 @@ func TestAdminConsole_ConfigHotReloadQRAndDevices(t *testing.T) {
 	if !strings.Contains(compatResp.URI, "host=gw.example.com") ||
 		!strings.Contains(compatResp.URI, "port=4433") ||
 		!strings.Contains(compatResp.URI, "ssl=1") ||
-		!strings.Contains(compatResp.URI, "lan=192.168.10.20") ||
+		!strings.Contains(compatResp.URI, "lan="+url.QueryEscape(compatResp.LANURL)) ||
 		strings.Contains(compatResp.URI, "pk=") ||
 		strings.Contains(compatResp.URI, "platform=") {
-		t.Fatalf("unexpected compat URI: %s", compatResp.URI)
+		t.Fatalf("unexpected compat URI: %s (lan_url=%s)", compatResp.URI, compatResp.LANURL)
 	}
 	if !strings.Contains(compatResp.SVG, `shape-rendering="crispEdges"`) ||
 		!strings.Contains(compatResp.SVG, `fill="#000000"`) ||

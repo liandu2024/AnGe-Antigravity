@@ -1,4 +1,4 @@
-# AnGe-Antigravity (`agy` / `mgy`) Installation, Testing & Operations Guide
+# AnGe-Antigravity (`aggy`) Installation, Testing & Operations Guide
 
 > 🌐 [简体中文](installation_and_testing_guide.md) | **English**
 
@@ -43,9 +43,9 @@ irm https://ghfast.top/https://raw.githubusercontent.com/liandu2024/AnGe-Antigra
 
 #### 🔄 Self-Update Existing Installations
 ```bash
-mgy update                  # Fetch latest stable release with SHA-256 verification
-mgy update v1.3.0           # Install a specific version (add -force to re-download the same tag)
-mgy service restart         # Restart the background daemon after updating
+aggy update                  # Fetch latest stable release with SHA-256 verification
+aggy update v1.3.0           # Install a specific version (add -force to re-download the same tag)
+aggy service restart         # Restart the background daemon after updating
 ```
 > You can also trigger remote desktop gateway updates directly from the mobile app under **Settings → About → Host Updates**.
 
@@ -56,11 +56,11 @@ make install-local
 
 # Or build manually:
 # macOS / Linux
-go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o ~/.local/bin/mgy ./cmd/gateway
-codesign -s - -f ~/.local/bin/mgy 2>/dev/null || true
+go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o ~/.local/bin/aggy ./cmd/gateway
+codesign -s - -f ~/.local/bin/aggy 2>/dev/null || true
 
 # Windows (PowerShell)
-go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o "$HOME\.local\bin\mgy.exe" ./cmd/gateway
+go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o "$HOME\.local\bin\aggy.exe" ./cmd/gateway
 ```
 
 ---
@@ -78,13 +78,13 @@ flowchart TD
     DetectProxy --> Download[Download Single-Arch Binary & Verify]
     Download -- Timeout / Error --> FallbackMirror[Auto-Fallback to Mirror / Universal Binary]
 
-    Download & FallbackMirror --> Extract["Install to ~/.local/bin/mgy"]
+    Download & FallbackMirror --> Extract["Install to ~/.local/bin/aggy"]
     Extract --> Security{Platform Security Setup}
     Security -- macOS --> Codesign["Strip xattr quarantine + Ad-hoc codesign"]
     Security -- Windows --> WinApps["Register User PATH"]
     Security -- Linux --> Chmod["chmod +x"]
 
-    Codesign & WinApps & Chmod --> CheckEnv["Initialize ~/.multigravity/.env"]
+    Codesign & WinApps & Chmod --> CheckEnv["Initialize ~/.agy/.env"]
     CheckEnv --> Done([Install Complete])
 ```
 
@@ -92,19 +92,19 @@ flowchart TD
 
 ## 2. Configuration & Data Directory Layout
 
-All gateway configuration, credentials, and logs reside in `~/.multigravity/` (`%USERPROFILE%\.multigravity\` on Windows; automatically migrates legacy `~/.antigravity-mobile/`):
+All gateway configuration, credentials, and logs reside in `~/.agy/` (`%USERPROFILE%\.agy\` on Windows; automatically migrates legacy `~/.antigravity-mobile/`):
 
 | Path | Purpose | Permissions |
 | :--- | :--- | :--- |
-| `~/.local/bin/mgy` | Unified gateway binary (with embedded Web/PWA assets) | `0755` |
-| `~/.multigravity/.env` | Global environment configuration | `0600` |
-| `~/.multigravity/admin_token` | Admin secret token (auto-generated on first launch) | `0600` |
-| `~/.multigravity/auth_salt` | Salted hash secret for paired device tokens | `0600` |
-| `~/.multigravity/auth_store.json` | Authorized device registry (name, E2EE key, locale, activity) | `0600` |
-| `~/.multigravity/hub_*.json` | Multi-host `mgy hub` / `mgy node` state and authorizations | `0600` |
-| `~/.multigravity/logs/` | Rotating daemon logs (`service.log`) | `0755` |
+| `~/.local/bin/aggy` | Unified gateway binary (with embedded Web/PWA assets) | `0755` |
+| `~/.agy/.env` | Global environment configuration | `0600` |
+| `~/.agy/admin_token` | Admin secret token (auto-generated on first launch) | `0600` |
+| `~/.agy/auth_salt` | Salted hash secret for paired device tokens | `0600` |
+| `~/.agy/auth_store.json` | Authorized device registry (name, E2EE key, locale, activity) | `0600` |
+| `~/.agy/hub_*.json` | Multi-host `aggy hub` / `aggy node` state and authorizations | `0600` |
+| `~/.agy/logs/` | Rotating daemon logs (`service.log`) | `0755` |
 
-### Core Environment Variables (`~/.multigravity/.env`)
+### Core Environment Variables (`~/.agy/.env`)
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -127,16 +127,16 @@ All gateway configuration, credentials, and logs reside in `~/.multigravity/` (`
 
 ### Scenario 1: Fresh Online Install & Version Check
 ```bash
-rm -f ~/.local/bin/mgy
+rm -f ~/.local/bin/aggy
 curl -fsSL https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/install.sh | bash
-which mgy
-mgy version
+which aggy
+aggy version
 ```
 
 ### Scenario 2: Clean-Slate First Run
 ```bash
-rm -rf ~/.multigravity
-mgy
+rm -rf ~/.agy
+aggy
 ```
 Expected behavior:
 - Automatically generates `.env` and `admin_token`;
@@ -150,18 +150,18 @@ Expected behavior:
 
 ### Scenario 4: Core CLI & Auto-Start Background Service
 ```bash
-mgy pair                   # Generate a new 5-minute QR & 6-char code (-hub for Hub code)
-mgy list                   # List paired mobile/web devices
-mgy clear all              # Revoke all paired devices (or: mgy clear <dev_id>)
-mgy cockpit                # Configure Cockpit quota reporting & low-risk refresh policy
-mgy hub scan               # Discover LAN mgy hosts for multi-host Hub aggregation
+aggy pair                   # Generate a new 5-minute QR & 6-char code (-hub for Hub code)
+aggy list                   # List paired mobile/web devices
+aggy clear all              # Revoke all paired devices (or: aggy clear <dev_id>)
+aggy cockpit                # Configure Cockpit quota reporting & low-risk refresh policy
+aggy hub scan               # Discover LAN aggy hosts for multi-host Hub aggregation
 
 # Native OS auto-start daemon (macOS launchd / Linux systemd / Windows Task Scheduler with zero-admin fallback)
-mgy service install        # Register and start the background service
-mgy service status         # Check service state and local health probe
-mgy service logs -f        # Tail ~/.multigravity/logs/service.log
-mgy service restart        # Restart after upgrading or editing .env
-mgy service uninstall      # Stop and remove the background service
+aggy service install        # Register and start the background service
+aggy service status         # Check service state and local health probe
+aggy service logs -f        # Tail ~/.agy/logs/service.log
+aggy service restart        # Restart after upgrading or editing .env
+aggy service uninstall      # Stop and remove the background service
 ```
 
 ---
@@ -192,10 +192,10 @@ irm https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/u
 
 ### Option C: Manual Cleanup
 ```bash
-mgy service uninstall 2>/dev/null || true
-pkill -f mgy || true
-rm -f ~/.local/bin/mgy /usr/local/bin/mgy /opt/homebrew/bin/mgy 2>/dev/null || true
-rm -rf ~/.multigravity
+aggy service uninstall 2>/dev/null || true
+pkill -f aggy || true
+rm -f ~/.local/bin/aggy /usr/local/bin/aggy /opt/homebrew/bin/aggy 2>/dev/null || true
+rm -rf ~/.agy
 ```
 
 ### Clean Up Shell PATH (Optional)
@@ -216,26 +216,26 @@ Every official release built by [`.github/workflows/release.yml`](../.github/wor
 | `multigravity-darwin-universal.tar.gz` | macOS Universal | Combined arm64 + amd64 fat binary |
 | `multigravity-linux-amd64.tar.gz` | Linux x86_64 | Desktop, NAS & headless server support |
 | `multigravity-linux-arm64.tar.gz` | Linux ARM64 | Raspberry Pi, Oracle ARM, AWS Graviton |
-| `multigravity-windows-amd64.zip` | Windows x86_64 | Contains `mgy.exe` (untested Windows ARM64 is intentionally excluded) |
+| `multigravity-windows-amd64.zip` | Windows x86_64 | Contains `aggy.exe` (untested Windows ARM64 is intentionally excluded) |
 
 ---
 
 ## 6. FAQ & Troubleshooting
 
-### Q1: `mgy: command not found` right after installation?
+### Q1: `aggy: command not found` right after installation?
 Open a new terminal tab or reload your shell profile (`source ~/.zshrc` or `source ~/.bashrc`).
 
 ### Q2: `bind: address already in use` on port `58900`?
-Another `mgy` instance (often `mgy service`) is already running. Inspect with `mgy service status` or `lsof -i :58900`, and run `mgy service stop` before launching in the foreground.
+Another `aggy` instance (often `aggy service`) is already running. Inspect with `aggy service status` or `lsof -i :58900`, and run `aggy service stop` before launching in the foreground.
 
 ### Q3: macOS Gatekeeper warning or Linux permission denied after manual copy?
 ```bash
 # macOS
-xattr -d com.apple.quarantine ~/.local/bin/mgy
-codesign -s - -f ~/.local/bin/mgy
+xattr -d com.apple.quarantine ~/.local/bin/aggy
+codesign -s - -f ~/.local/bin/aggy
 
 # Linux
-chmod +x ~/.local/bin/mgy
+chmod +x ~/.local/bin/aggy
 ```
 
 ### Q4: Pairing times out or reverse proxy returns 403 / WebSocket errors?

@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -207,8 +209,17 @@ func TestLocalizeRPCResponseForLang(t *testing.T) {
 
 func TestDesktopStaticTurkishHelpers(t *testing.T) {
 	splash := string(desktopConnectingSplashHTML(i18n.LangTr))
-	if !strings.Contains(splash, `<html lang="tr">`) || !strings.Contains(splash, "AnGe-Gravity Başlatılıyor...") {
-		t.Fatalf("TR splash mismatch: %s", splash)
+	for _, want := range []string{
+		`<html lang="tr">`,
+		`<title>AnGe-Gravity · Bağlanılıyor…</title>`,
+		`class="splash-logo-svg"`,
+		`<h1 class="splash-brand" data-row="brand">AnGe-Gravity</h1>`,
+		`<span class="splash-status-text">Bağlanılıyor…</span>`,
+		`Ajan hizmeti (language_server) başlatılıyor, hazır olduğunda otomatik açılacak`,
+	} {
+		if !strings.Contains(splash, want) {
+			t.Fatalf("TR splash missing %q: %s", want, splash)
+		}
 	}
 	inter := desktopTextInterceptorJS(i18n.LangTr)
 	if !strings.Contains(inter, `"Yeni Sohbet"`) || !strings.Contains(inter, `"Düşünüyor..."`) {
@@ -978,7 +989,7 @@ func TestDesktopI18nCatalogStaticPathAndProxy(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/i18n/zh-CN.json" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"707767197206337651":{"message":"新建对话"},"2096247590136943930":{"message":"设置"}}`))
+			_, _ = w.Write([]byte(`{"707767197206337651":{"message":"新建对话"},"2096247590136943930":{"message":"设置"},"331001":{"message":"此计算机"},"331002":{"message":"切换到此计算机"}}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -1001,8 +1012,15 @@ func TestDesktopI18nCatalogStaticPathAndProxy(t *testing.T) {
 	if !strings.Contains(strings.ToLower(rec.Header().Get("Content-Type")), "application/json") {
 		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) Content-Type = %q, want application/json", rec.Header().Get("Content-Type"))
 	}
-	if !strings.Contains(rec.Body.String(), `"新建对话"`) {
-		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) unexpected body: %s", rec.Body.String())
+	if gotCC := rec.Header().Get("Cache-Control"); gotCC != "no-cache" {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) Cache-Control = %q, want no-cache", gotCC)
+	}
+	bodyStr := rec.Body.String()
+	if !strings.Contains(bodyStr, `"新建对话"`) || !strings.Contains(bodyStr, `"本机"`) || !strings.Contains(bodyStr, `"切换到本机"`) {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) expected normalized host copy in body: %s", bodyStr)
+	}
+	if strings.Contains(bodyStr, "此计算机") || strings.Contains(bodyStr, "本机电脑") {
+		t.Fatalf("HandleDesktopStatic(/i18n/zh-CN.json) still contains legacy host label: %s", bodyStr)
 	}
 
 	// Invalid /i18n/ paths must never reach upstream and must return 404.
@@ -1084,5 +1102,710 @@ func TestHandleDesktopIndex_VersionedAssetsLocaleAndOfficialLabels(t *testing.T)
 		if !strings.Contains(tasksJS, wantTok) {
 			t.Fatalf("desktopTasksTabJS missing official 2.41.1 label token %q", wantTok)
 		}
+	}
+}
+
+func TestUnifiedLocalHostLabelZh(t *testing.T) {
+	src := `const a = "This Computer"; const b = t?"This computer":"Local Computer"; const c = "Switch to This Computer"; const d = t?"Clone from This Computer":"Runs on this computer"; const e = "A label for this computer when you connect from another device. Changing it reconnects.";`
+	out := string(LocalizeMainJSForLang([]byte(src), i18n.LangZh))
+	for _, forbidden := range []string{"此计算机", "本机电脑", "这台电脑"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("LocalizeMainJSForLang(zh) must not emit %q: %s", forbidden, out)
+		}
+	}
+	for _, want := range []string{`"本机"`, `"切换到本机"`, `"从本机克隆"`, `"在本机运行"`, `用于标识本机的名称`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("LocalizeMainJSForLang(zh) missing %s in: %s", want, out)
+		}
+	}
+
+	interceptor := desktopTextInterceptorJS(i18n.LangZh)
+	if !strings.Contains(interceptor, `"此计算机": "本机"`) || !strings.Contains(interceptor, `"本机电脑": "本机"`) || !strings.Contains(interceptor, `normalizeZhHostCompound`) {
+		t.Fatalf("desktopTextInterceptorJS(zh) missing unified host label overrides")
+	}
+
+	tasksJS := desktopTasksTabJS(i18n.LangZh)
+	if strings.Contains(tasksJS, "本机电脑") || !strings.Contains(tasksJS, `"本机"`) {
+		t.Fatalf("desktopTasksTabJS(zh) CtxThisComputer must be unified to '本机'")
+	}
+}
+
+func TestNormalizeZhLocalHostCompoundPhrasesAndRuntime(t *testing.T) {
+	cases := []struct {
+		in          string
+		want        string
+		wantChanged bool
+	}{
+		{"此计算机", "本机", true},
+		{"本机电脑", "本机", true},
+		{"本地计算机", "本机", true},
+		{"本地电脑", "本机", true},
+		{"$MODEL$ · 此计算机", "$MODEL$ · 本机", true},
+		{"$MODEL$ · 此计算机 · 同一对话", "$MODEL$ · 本机 · 同一对话", true},
+		{"$MODEL$ · 本机电脑 · 同一对话", "$MODEL$ · 本机 · 同一对话", true},
+		{"在此计算机上运行", "在本机运行", true},
+		{"$SCHEDULE$ 在此计算机上运行。", "$SCHEDULE$ 在本机运行。", true},
+		{"$SCHEDULE$ 在此计算机上的 $PROJECT_NAME$ 中运行。", "$SCHEDULE$ 在本机的 $PROJECT_NAME$ 中运行。", true},
+		{"在此计算机上或远程创建项目。", "在本机或远程创建项目。", true},
+		{"创建在此计算机上运行的本地自动化任务", "创建在本机运行的本地自动化任务", true},
+		{"已在此计算机上登录", "已在本机登录", true},
+		{"在此计算机上检测到 $APPS$。", "在本机检测到 $APPS$。", true},
+		{"有一台远程设备已连接到此计算机。", "有一台远程设备已连接到本机。", true},
+		{"$DEVICE_LABEL$ 已连接到此计算机。", "$DEVICE_LABEL$ 已连接到本机。", true},
+		{"此计算机上已存在使用此名称的自动化任务…", "本机上已存在使用此名称的自动化任务…", true},
+		{"本机电脑上已存在使用此名称的自动化任务…", "本机上已存在使用此名称的自动化任务…", true},
+		{"您从其他设备连接时用于标识此计算机的标签…", "您从其他设备连接时用于标识本机的标签…", true},
+		{"切换到此计算机", "切换到本机", true},
+		{"从此计算机克隆", "从本机克隆", true},
+		{"在本机运行", "在本机运行", false},
+		{"新建会话", "新建会话", false},
+	}
+
+	for _, tc := range cases {
+		got, changed := normalizeZhLocalHostCopy(tc.in)
+		if got != tc.want || changed != tc.wantChanged {
+			t.Errorf("normalizeZhLocalHostCopy(%q) = (%q, %v), want (%q, %v)", tc.in, got, changed, tc.want, tc.wantChanged)
+		}
+		for _, residue := range []string{"此计算机", "本机电脑", "本地计算机", "本地电脑", "本机本机"} {
+			if strings.Contains(got, residue) {
+				t.Errorf("normalizeZhLocalHostCopy(%q) left residue %q in %q", tc.in, residue, got)
+			}
+		}
+	}
+
+	// Verify /i18n/zh-CN.json catalog patching across flat strings, {message} objects, and nested maps
+	rawCatalog := []byte(`{
+		"1001": "$MODEL$ · 此计算机",
+		"1002": {"message": "$MODEL$ · 此计算机 · 同一对话"},
+		"1003": {"message": "$SCHEDULE$ 在此计算机上的 $PROJECT_NAME$ 中运行。"},
+		"1004": {"message": "在此计算机上或远程创建项目。"},
+		"1005": {"message": "创建在此计算机上运行的本地自动化任务"},
+		"1006": {"message": "已在此计算机上登录"},
+		"1007": {"message": "在此计算机上检测到 $APPS$。"},
+		"1008": {"message": "有一台远程设备已连接到此计算机。"},
+		"1009": {"message": "此计算机上已存在使用此名称的自动化任务…"},
+		"1010": {"nested": {"label": "您从其他设备连接时用于标识本机电脑的标签…"}},
+		"1011": {"message": "保留原文"}
+	}`)
+	patchedBytes, patched := patchDesktopI18nCatalog("/i18n/zh-CN.json", rawCatalog)
+	if !patched {
+		t.Fatal("expected /i18n/zh-CN.json compound entries to be patched")
+	}
+	patchedStr := string(patchedBytes)
+	for _, residue := range []string{"此计算机", "本机电脑"} {
+		if strings.Contains(patchedStr, residue) {
+			t.Fatalf("patchDesktopI18nCatalog left %q in: %s", residue, patchedStr)
+		}
+	}
+	for _, want := range []string{
+		`"$MODEL$ · 本机"`,
+		`"$MODEL$ · 本机 · 同一对话"`,
+		`"$SCHEDULE$ 在本机的 $PROJECT_NAME$ 中运行。"`,
+		`"在本机或远程创建项目。"`,
+		`"创建在本机运行的本地自动化任务"`,
+		`"已在本机登录"`,
+		`"在本机检测到 $APPS$。"`,
+		`"有一台远程设备已连接到本机。"`,
+		`"本机上已存在使用此名称的自动化任务…"`,
+		`"您从其他设备连接时用于标识本机的标签…"`,
+		`"保留原文"`,
+	} {
+		if !strings.Contains(patchedStr, want) {
+			t.Fatalf("patchDesktopI18nCatalog missing %s in: %s", want, patchedStr)
+		}
+	}
+
+	// Verify powertools source normalizer handles compound zh-CN strings and skips zh-TW
+	ptZh := normalizePowertoolsZhHostSource(`{"m1":"$MODEL$ · 此计算机","m2":"在此计算机上运行","m3":"连接到本机电脑"}`, "zh-CN")
+	if strings.Contains(ptZh, "此计算机") || strings.Contains(ptZh, "本机电脑") || !strings.Contains(ptZh, `"$MODEL$ · 本机"`) || !strings.Contains(ptZh, `"在本机运行"`) {
+		t.Fatalf("normalizePowertoolsZhHostSource(zh-CN) failed: %s", ptZh)
+	}
+	ptTwIn := `{"m1":"此電腦"}`
+	if got := normalizePowertoolsZhHostSource(ptTwIn, "zh-TW"); got != ptTwIn {
+		t.Fatalf("normalizePowertoolsZhHostSource(zh-TW) should be untouched, got %s", got)
+	}
+
+	// Execute runtime desktopTextInterceptorJS(zh) in Node to verify DOM text & attribute normalization + markdown/code protection
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	interceptorJS := desktopTextInterceptorJS(i18n.LangZh)
+	script := `
+const assert = require("assert");
+class FakeNode {
+  constructor(nodeType, tag, parent) {
+    this.nodeType = nodeType;
+    this.tagName = tag || "";
+    this.parentElement = parent || null;
+    this.isContentEditable = false;
+    this.attrs = {};
+    this._nv = "";
+    this._tc = "";
+  }
+  closest(sel) {
+    let cur = this;
+    while (cur && cur.nodeType === 1) {
+      if (cur._unsafe && sel.includes(cur._unsafe)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+}
+global.Node = FakeNode;
+global.Element = FakeNode;
+Object.defineProperty(FakeNode.prototype, "nodeValue", {
+  configurable: true,
+  get() { return this._nv; },
+  set(v) { this._nv = v; }
+});
+Object.defineProperty(FakeNode.prototype, "textContent", {
+  configurable: true,
+  get() { return this._tc; },
+  set(v) { this._tc = v; }
+});
+` + interceptorJS + `
+
+// 1. Safe UI element & text node normalize compound "此计算机" / "本机电脑" -> "本机"
+const uiSpan = new FakeNode(1, "SPAN", null);
+uiSpan.textContent = "Gemini 2.5 Pro · 此计算机 · 同一对话";
+assert.strictEqual(uiSpan.textContent, "Gemini 2.5 Pro · 本机 · 同一对话");
+
+const uiText = new FakeNode(3, "", uiSpan);
+uiText.nodeValue = "每天 09:00 在此计算机上的 AnGe-Gravity 中运行。";
+assert.strictEqual(uiText.nodeValue, "每天 09:00 在本机的 AnGe-Gravity 中运行。");
+
+uiSpan.setAttribute("title", "有一台远程设备已连接到本机电脑。");
+assert.strictEqual(uiSpan.attrs.title, "有一台远程设备已连接到本机。");
+
+// 2. Chat markdown & code blocks must NEVER be mutated
+const mdRoot = new FakeNode(1, "DIV", null);
+mdRoot._unsafe = "[data-markdown-root]";
+const mdP = new FakeNode(1, "P", mdRoot);
+mdP.textContent = "上游原词为“此计算机”与“本机电脑”";
+assert.strictEqual(mdP.textContent, "上游原词为“此计算机”与“本机电脑”");
+
+const codeEl = new FakeNode(1, "CODE", null);
+codeEl._unsafe = "code";
+codeEl.textContent = "$MODEL$ · 此计算机";
+assert.strictEqual(codeEl.textContent, "$MODEL$ · 此计算机");
+
+process.stdout.write("OK");
+`
+	outBytes, err := exec.Command(nodeBin, "-e", script).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(outBytes)) != "OK" {
+		t.Fatalf("desktopTextInterceptorJS(zh) Node verification failed: err=%v out=%s", err, string(outBytes))
+	}
+}
+
+func TestDesktopConnectingSplashFourRowLayout(t *testing.T) {
+	for _, tc := range []struct {
+		lang       string
+		htmlLang   string
+		wantStatus string
+		wantReason string
+	}{
+		{i18n.LangZh, "zh-CN", "正在连接…", "智能体服务（language_server）启动中，就绪后自动进入"},
+		{i18n.LangZhHant, "zh-Hant", "正在連線…", "智能體服務（language_server）啟動中，就緒後自動進入"},
+		{i18n.LangEn, "en", "Connecting…", "Starting agent service (language_server), entering automatically when ready"},
+		{i18n.LangJa, "ja", "接続中…", "エージェントサービス（language_server）を起動中、準備完了後に自動で開きます"},
+		{i18n.LangTr, "tr", "Bağlanılıyor…", "Ajan hizmeti (language_server) başlatılıyor, hazır olduğunda otomatik açılacak"},
+	} {
+		raw := string(desktopConnectingSplashHTML(tc.lang))
+		if strings.Contains(raw, "%!(") {
+			t.Fatalf("splash[%s] contains formatting error: %s", tc.lang, raw)
+		}
+		if !strings.Contains(raw, `<html lang="`+tc.htmlLang+`">`) {
+			t.Fatalf("splash[%s] missing html lang %q", tc.lang, tc.htmlLang)
+		}
+		// Verify strict 4-row vertical DOM order: logo -> AnGe-Gravity -> status -> reason
+		idxLogo := strings.Index(raw, `class="splash-logo" data-row="logo"`)
+		idxBrand := strings.Index(raw, `<h1 class="splash-brand" data-row="brand">AnGe-Gravity</h1>`)
+		idxStatus := strings.Index(raw, `class="splash-status" data-row="status"`)
+		idxReason := strings.Index(raw, `class="splash-reason" data-row="reason"`)
+		if !(idxLogo > 0 && idxLogo < idxBrand && idxBrand < idxStatus && idxStatus < idxReason) {
+			t.Fatalf("splash[%s] 4-row order invalid (logo=%d brand=%d status=%d reason=%d):\n%s", tc.lang, idxLogo, idxBrand, idxStatus, idxReason, raw)
+		}
+		// Row 1 must render official vector SVG mark, not a legacy top spinner
+		if !strings.Contains(raw, `<svg class="splash-logo-svg"`) || !strings.Contains(raw, `id="mg-clip-outer"`) {
+			t.Fatalf("splash[%s] missing official AnGe-Gravity vector logo SVG", tc.lang)
+		}
+		if strings.Contains(raw, `<div class="spinner"></div>`) || strings.Contains(raw, "正在连接 AnGe-Gravity 智能体服务") {
+			t.Fatalf("splash[%s] still contains legacy 3-row spinner/heading layout", tc.lang)
+		}
+		if !strings.Contains(raw, `<span class="splash-ring" aria-hidden="true"></span>`) ||
+			!strings.Contains(raw, `<span class="splash-status-text">`+tc.wantStatus+`</span>`) {
+			t.Fatalf("splash[%s] missing inline status ring or status text %q", tc.lang, tc.wantStatus)
+		}
+		if !strings.Contains(raw, `<p class="splash-reason" data-row="reason">`+tc.wantReason+`</p>`) {
+			t.Fatalf("splash[%s] missing reason text %q", tc.lang, tc.wantReason)
+		}
+	}
+
+	// Dynamic custom reason must be preserved and HTML-escaped cleanly
+	custom := string(desktopConnectingSplashHTMLWithReason(i18n.LangZh, "正在重连远程工作区 <100.64.0.8:58900> & 同步会话"))
+	if !strings.Contains(custom, `正在重连远程工作区 &lt;100.64.0.8:58900&gt; &amp; 同步会话`) {
+		t.Fatalf("custom reason not properly escaped/rendered: %s", custom)
+	}
+
+	// Verify web/admin.html #view-loading shares the unified 4-row centered layout
+	adminHTMLBytes, err := os.ReadFile(filepath.Join("..", "..", "web", "admin.html"))
+	if err != nil {
+		t.Fatalf("read web/admin.html: %v", err)
+	}
+	adminHTML := string(adminHTMLBytes)
+	i1 := strings.Index(adminHTML, `class="loading-logo-row" data-row="logo"`)
+	i2 := strings.Index(adminHTML, `<h1 class="loading-brand-name" data-row="brand">AnGe-Gravity</h1>`)
+	i3 := strings.Index(adminHTML, `class="loading-status-row" data-row="status"`)
+	i4 := strings.Index(adminHTML, `class="loading-reason-text" data-row="reason"`)
+	if !(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4) {
+		t.Fatalf("web/admin.html #view-loading missing 4-row order (i1=%d i2=%d i3=%d i4=%d)", i1, i2, i3, i4)
+	}
+	if !strings.Contains(adminHTML, `href="/admin.css?v=13"`) || strings.Contains(adminHTML, `href="/admin.css?v=4"`) || strings.Contains(adminHTML, `href="/admin.css?v=5"`) || strings.Contains(adminHTML, `href="/admin.css?v=6"`) || strings.Contains(adminHTML, `href="/admin.css?v=7"`) || strings.Contains(adminHTML, `href="/admin.css?v=8"`) || strings.Contains(adminHTML, `href="/admin.css?v=9"`) || strings.Contains(adminHTML, `href="/admin.css?v=10"`) || strings.Contains(adminHTML, `href="/admin.css?v=11"`) || strings.Contains(adminHTML, `href="/admin.css?v=12"`) {
+		t.Fatalf("web/admin.html must reference cache-busted /admin.css?v=13 for SW Cache-First invalidation")
+	}
+	if !strings.Contains(adminHTML, `src="/icons/icon.svg?v=6"`) || !strings.Contains(adminHTML, `正在连接…`) {
+		t.Fatalf("web/admin.html #view-loading missing official icon.svg or status text")
+	}
+
+	// Verify HandleDesktopIndex(activePort==0) serves the 4-row connecting splash over HTTP
+	offlineProxy := &Proxy{activePort: 0}
+	reqOffline := httptest.NewRequest(http.MethodGet, "/?lang=zh", nil)
+	recOffline := httptest.NewRecorder()
+	offlineProxy.HandleDesktopIndex(recOffline, reqOffline)
+	if recOffline.Code != http.StatusOK || !strings.Contains(recOffline.Body.String(), `<h1 class="splash-brand" data-row="brand">AnGe-Gravity</h1>`) {
+		t.Fatalf("HandleDesktopIndex(activePort==0) unexpected response: code=%d body=%s", recOffline.Code, recOffline.Body.String())
+	}
+}
+
+type desktopStaticRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f desktopStaticRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestMobileHideEnvironmentSelector(t *testing.T) {
+	ClearDesktopStaticCache()
+	t.Cleanup(ClearDesktopStaticCache)
+
+	const upstreamHTML = `<!doctype html><html lang="en"><head><title>Antigravity</title><script>window.__APP_CONFIG__={"productName":"antigravity","csrfToken":"old"};</script><script src="/main.js"></script></head><body><div id="root"></div></body></html>`
+
+	p := &Proxy{
+		activePort:  58900,
+		activeToken: "tok-mobile-env",
+		shortClient: &http.Client{
+			Transport: desktopStaticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+					Body:       io.NopCloser(strings.NewReader(upstreamHTML)),
+					Request:    req,
+				}, nil
+			}),
+		},
+	}
+
+	for _, lang := range []string{i18n.LangZh, i18n.LangEn, i18n.LangZhHant, i18n.LangJa, i18n.LangTr} {
+		req := httptest.NewRequest(http.MethodGet, "/?lang="+lang, nil)
+		rec := httptest.NewRecorder()
+		p.HandleDesktopIndex(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HandleDesktopIndex(%s) status = %d", lang, rec.Code)
+		}
+		html := rec.Body.String()
+		if !strings.Contains(html, desktopUnifiedThemeCSS) {
+			t.Fatalf("HandleDesktopIndex(%s) did not inject desktopUnifiedThemeCSS", lang)
+		}
+	}
+
+	css := desktopUnifiedThemeCSS
+
+	// 1. Verify all 3 mobile contexts + wrapper collapse + protective exclusions + existing portrait rules
+	for _, want := range []string{
+		`[data-testid="mobile-layout"] [data-testid="environment-selector-trigger"]`,
+		`[data-testid="mobile-layout"] div:has(`,
+		`@media (hover: none) and (pointer: coarse)`,
+		`@media (max-width: 560px)`,
+		`> [data-testid="environment-selector-trigger"]`,
+		`> div > [data-testid="environment-selector-trigger"]`,
+		`> div > div > [data-testid="environment-selector-trigger"]`,
+		`:not([data-testid="input-box-bottom-toolbar"])`,
+		`:not(#mgy-convo-context-bar)`,
+		`:not(.surface-composer)`,
+		`:not(.surface-composer-card)`,
+		`:not(.agy-composer-footer)`,
+		`:not(:has([data-testid="location-selector-trigger"]))`,
+		`:not(:has([data-testid="project-selector-trigger"]))`,
+		`:not(:has([data-testid="workspace-selector-trigger"]))`,
+		`:not(:has([data-lexical-editor="true"]))`,
+		`:not(:has([data-testid="send-button"]))`,
+		`:not(:has(button:not([data-testid="environment-selector-trigger"])))`,
+		// Existing portrait branch/worktree declutter rules must stay intact
+		`[data-testid="mobile-layout"] #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"]`,
+		`[data-testid="mobile-layout"] .surface-composer [data-testid="branch-pill-trigger"]`,
+		`[data-testid="mobile-layout"] .surface-composer [data-testid="jj-worktree-selector-trigger"]`,
+		`.surface-composer #mgy-convo-context-bar [data-testid="mgy-convo-branch-trigger"]`,
+		`.surface-composer [data-testid="branch-pill-trigger"]`,
+		`.surface-composer [data-testid="jj-worktree-selector-trigger"]`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("desktopUnifiedThemeCSS missing required mobile selector/guard %q", want)
+		}
+	}
+
+	// 2. Structural CSS block check: verify NO top-level rule (outside @media) hides environment-selector-trigger
+	// without [data-testid="mobile-layout"] scoping (so desktop stays 100% visible).
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		return
+	}
+	script := `
+const assert = require("assert");
+const rawTag = ` + strconv.Quote(css) + `;
+const css = rawTag.replace(/^<style[^>]*>/, "").replace(/<\/style>$/, "").replace(/\/\*[\s\S]*?\*\//g, "");
+
+function parseBlocks(src) {
+  const out = [];
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf("{", i);
+    if (open === -1) break;
+    const header = src.slice(i, open).trim();
+    let depth = 1;
+    let j = open + 1;
+    while (j < src.length && depth > 0) {
+      if (src[j] === "{") depth++;
+      else if (src[j] === "}") depth--;
+      j++;
+    }
+    const body = src.slice(open + 1, j - 1);
+    out.push({ header, body });
+    i = j;
+  }
+  return out;
+}
+
+function splitTopLevelCommas(sel) {
+  const res = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    else if (ch === "," && depth === 0) {
+      res.push(sel.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = sel.slice(start).trim();
+  if (tail) res.push(tail);
+  return res;
+}
+
+const topBlocks = parseBlocks(css);
+let foundMobileLayout = false;
+let foundCoarseMedia = false;
+let foundNarrowMedia = false;
+
+for (const blk of topBlocks) {
+  if (blk.header.startsWith("@")) {
+    if (!blk.body.includes("environment-selector-trigger")) continue;
+    if (blk.header === "@media (hover: none) and (pointer: coarse)") {
+      foundCoarseMedia = true;
+    } else if (blk.header === "@media (max-width: 560px)") {
+      foundNarrowMedia = true;
+    } else {
+      assert.fail("Unexpected @-rule targeting environment-selector-trigger: " + blk.header);
+    }
+  } else if (blk.header.includes("environment-selector-trigger")) {
+    foundMobileLayout = true;
+    const selectors = splitTopLevelCommas(blk.header);
+    for (const s of selectors) {
+      if (s.includes("environment-selector-trigger")) {
+        assert.ok(
+          s.startsWith('[data-testid="mobile-layout"] '),
+          "Top-level selector targeting environment-selector-trigger must be scoped under [data-testid=\"mobile-layout\"], got: " + s
+        );
+      }
+    }
+  }
+}
+
+assert.ok(foundMobileLayout, "must have [data-testid=\"mobile-layout\"] rule");
+assert.ok(foundCoarseMedia, "must have @media (hover: none) and (pointer: coarse) rule");
+assert.ok(foundNarrowMedia, "must have @media (max-width: 560px) rule");
+
+// Behavioral DOM simulator verifying exact upstream vge -> Xae -> environment-selector-trigger collapse & safety guards
+class El {
+  constructor(tag, attrs = {}, children = []) {
+    this.tag = tag.toLowerCase();
+    this.attrs = Object.assign({}, attrs);
+    this.classList = new Set(String(attrs.class || "").split(/\s+/).filter(Boolean));
+    this.children = [];
+    this.parent = null;
+    for (const ch of children) this.append(ch);
+  }
+  append(ch) {
+    ch.parent = this;
+    this.children.push(ch);
+    return ch;
+  }
+  descendants() {
+    const res = [];
+    for (const c of this.children) {
+      res.push(c);
+      res.push(...c.descendants());
+    }
+    return res;
+  }
+  ancestors() {
+    const res = [];
+    let p = this.parent;
+    while (p) { res.push(p); p = p.parent; }
+    return res;
+  }
+}
+
+function matchesSimple(el, token) {
+  token = token.trim();
+  if (!token) return true;
+  if (token === "div" || token === "button" || token === "input" || token === "textarea" || token === "select" || token === "a") {
+    return el.tag === token;
+  }
+  if (token.startsWith("#")) return el.attrs.id === token.slice(1);
+  if (token.startsWith(".")) return el.classList.has(token.slice(1));
+  const mAttr = /^\[([^=\]]+)="([^"]*)"\]$/.exec(token);
+  if (mAttr) return el.attrs[mAttr[1]] === mAttr[2];
+  const mTagAttr = /^([a-z]+)\[([^=\]]+)="([^"]*)"\]$/.exec(token);
+  if (mTagAttr) return el.tag === mTagAttr[1] && el.attrs[mTagAttr[2]] === mTagAttr[3];
+  throw new Error("Unsupported simple token in test evaluator: " + token);
+}
+
+function matchesRelativeFrom(anchor, relSel) {
+  relSel = relSel.trim();
+  if (relSel.startsWith(">")) {
+    const parts = relSel.slice(1).trim().split(/\s*>\s*/);
+    let pool = anchor.children;
+    for (let i = 0; i < parts.length; i++) {
+      const nextPool = [];
+      for (const cand of pool) {
+        if (matchesCompound(cand, parts[i])) {
+          if (i === parts.length - 1) return true;
+          nextPool.push(...cand.children);
+        }
+      }
+      pool = nextPool;
+    }
+    return false;
+  }
+  const list = splitTopLevelCommas(relSel);
+  if (list.length > 1) {
+    return list.some((sub) => matchesRelativeFrom(anchor, sub));
+  }
+  return anchor.descendants().some((d) => matchesCompound(d, relSel));
+}
+
+function matchesCompound(el, sel) {
+  sel = sel.trim();
+  let i = 0;
+  let base = "";
+  while (i < sel.length && sel[i] !== ":" && sel[i] !== "[") {
+    base += sel[i++];
+  }
+  if (base && !matchesSimple(el, base)) return false;
+  while (i < sel.length) {
+    if (sel[i] === "[") {
+      const end = sel.indexOf("]", i);
+      if (!matchesSimple(el, sel.slice(i, end + 1))) return false;
+      i = end + 1;
+    } else if (sel.startsWith(":has(", i)) {
+      let depth = 1, j = i + 5;
+      while (j < sel.length && depth > 0) {
+        if (sel[j] === "(") depth++;
+        else if (sel[j] === ")") depth--;
+        j++;
+      }
+      const inner = sel.slice(i + 5, j - 1);
+      const branches = splitTopLevelCommas(inner);
+      if (!branches.some((b) => matchesRelativeFrom(el, b))) return false;
+      i = j;
+    } else if (sel.startsWith(":not(", i)) {
+      let depth = 1, j = i + 5;
+      while (j < sel.length && depth > 0) {
+        if (sel[j] === "(") depth++;
+        else if (sel[j] === ")") depth--;
+        j++;
+      }
+      const inner = sel.slice(i + 5, j - 1);
+      const branches = splitTopLevelCommas(inner);
+      if (branches.some((b) => matchesCompound(el, b))) return false;
+      i = j;
+    } else {
+      throw new Error("Unsupported pseudo in test evaluator: " + sel.slice(i));
+    }
+  }
+  return true;
+}
+
+function matchesFullSelector(el, fullSel) {
+  fullSel = fullSel.replace(/\s+/g, " ").trim();
+  const mobilePrefix = '[data-testid="mobile-layout"] ';
+  const surfacePrefix = '.surface-composer ';
+  if (fullSel.startsWith(mobilePrefix)) {
+    if (!el.ancestors().some((a) => matchesSimple(a, '[data-testid="mobile-layout"]'))) return false;
+    return matchesFullSelector(el, fullSel.slice(mobilePrefix.length));
+  }
+  if (fullSel.startsWith(surfacePrefix)) {
+    if (!el.ancestors().some((a) => matchesSimple(a, '.surface-composer'))) return false;
+    return matchesFullSelector(el, fullSel.slice(surfacePrefix.length));
+  }
+  const convoPrefix = '#mgy-convo-context-bar ';
+  if (fullSel.startsWith(convoPrefix)) {
+    if (!el.ancestors().some((a) => matchesSimple(a, '#mgy-convo-context-bar'))) return false;
+    return matchesFullSelector(el, fullSel.slice(convoPrefix.length));
+  }
+  return matchesCompound(el, fullSel);
+}
+
+function buildWorkbenchTree({ isMobileLayout, withSiblingBranchInVge }) {
+  const envBtn = new El("button", { "data-testid": "environment-selector-trigger", "aria-label": "选择环境" });
+  const xae = new El("div", { class: "flex items-center gap-0.5 min-w-0" }, [envBtn]);
+  const vgeChildren = [xae];
+  let branchBtn = null;
+  if (withSiblingBranchInVge) {
+    branchBtn = new El("button", { "data-testid": "branch-pill-trigger" });
+    vgeChildren.push(branchBtn);
+  }
+  const vge = new El("div", { class: "flex items-center gap-1 min-w-0" }, vgeChildren);
+  const locBtn = new El("button", { "data-testid": "location-selector-trigger" });
+  const projBtn = new El("button", { "data-testid": "project-selector-trigger" });
+  const leadingGroup = new El("div", { class: "flex items-center gap-1" }, [locBtn, projBtn, vge]);
+  const toolbar = new El("div", { "data-testid": "input-box-bottom-toolbar" }, [leadingGroup]);
+
+  // Also test dedicated aboveContent row wrapping only vge -> Xae -> environment-selector-trigger
+  const envBtn2 = new El("button", { "data-testid": "environment-selector-trigger" });
+  const xae2 = new El("div", { class: "flex items-center gap-0.5 min-w-0" }, [envBtn2]);
+  const vge2 = new El("div", { class: "flex items-center gap-1 min-w-0" }, [xae2]);
+  const aboveSlot = new El("div", { class: "above-content-slot" }, [vge2]);
+
+  const editor = new El("div", { "data-lexical-editor": "true", contenteditable: "true" });
+  const sendBtn = new El("button", { "data-testid": "send-button" });
+  const footer = new El("div", { class: "agy-composer-footer" }, [sendBtn]);
+  const card = new El("div", { class: "surface-composer-card" }, [editor, footer]);
+  const composer = new El("div", { class: "surface-composer" }, [toolbar, aboveSlot, card]);
+  const convoView = new El("div", { "data-testid": "conversation-view" }, [composer]);
+  const root = isMobileLayout
+    ? new El("div", { "data-testid": "mobile-layout" }, [convoView])
+    : new El("div", { class: "agy-inset-shell" }, [convoView]);
+
+  return { root, convoView, composer, toolbar, leadingGroup, locBtn, projBtn, vge, xae, envBtn, branchBtn, aboveSlot, vge2, xae2, envBtn2, card, editor, footer, sendBtn };
+}
+
+function isHiddenInEnv(el, { width, coarse }) {
+  for (const blk of topBlocks) {
+    if (!blk.body.includes("display: none")) continue;
+    let active = false;
+    if (!blk.header.startsWith("@")) {
+      active = true;
+    } else if (blk.header === "@media (max-width: 560px)") {
+      active = width <= 560;
+    } else if (blk.header === "@media (hover: none) and (pointer: coarse)") {
+      active = coarse;
+    }
+    if (!active) continue;
+    if (!blk.header.includes("environment-selector-trigger") && blk.header !== "@media (max-width: 560px)" && blk.header !== "@media (hover: none) and (pointer: coarse)") {
+      continue;
+    }
+    const innerBlocks = blk.header.startsWith("@") ? parseBlocks(blk.body) : [blk];
+    for (const ib of innerBlocks) {
+      if (!ib.body.includes("display: none")) continue;
+      for (const sel of splitTopLevelCommas(ib.header)) {
+        if (
+          sel.includes("environment-selector-trigger") ||
+          sel.includes("branch-pill-trigger") ||
+          sel.includes("jj-worktree-selector-trigger") ||
+          sel.includes("mgy-convo-branch-trigger")
+        ) {
+          if (matchesFullSelector(el, sel)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function assertProtectedControlsVisible(tree, env, label) {
+  for (const [name, node] of [
+    ["root", tree.root],
+    ["convoView", tree.convoView],
+    ["composer", tree.composer],
+    ["toolbar", tree.toolbar],
+    ["leadingGroup", tree.leadingGroup],
+    ["locBtn (本机)", tree.locBtn],
+    ["projBtn", tree.projBtn],
+    ["card", tree.card],
+    ["editor", tree.editor],
+    ["footer", tree.footer],
+    ["sendBtn", tree.sendBtn],
+  ]) {
+    assert.strictEqual(isHiddenInEnv(node, env), false, label + ": " + name + " must NEVER be hidden");
+  }
+}
+
+// Case A: Mobile portrait ([data-testid="mobile-layout"], 390px, coarse)
+const mobPortrait = buildWorkbenchTree({ isMobileLayout: true, withSiblingBranchInVge: false });
+const envMobPortrait = { width: 390, coarse: true };
+assert.strictEqual(isHiddenInEnv(mobPortrait.envBtn, envMobPortrait), true);
+assert.strictEqual(isHiddenInEnv(mobPortrait.xae, envMobPortrait), true);
+assert.strictEqual(isHiddenInEnv(mobPortrait.vge, envMobPortrait), true);
+assert.strictEqual(isHiddenInEnv(mobPortrait.aboveSlot, envMobPortrait), true);
+assertProtectedControlsVisible(mobPortrait, envMobPortrait, "mobile-portrait");
+
+// Case B: Mobile landscape ([data-testid="mobile-layout"], 844px > 560px, coarse — and even with fine pointer emulation in DevTools!)
+const mobLandscape = buildWorkbenchTree({ isMobileLayout: true, withSiblingBranchInVge: false });
+for (const env of [{ width: 844, coarse: true }, { width: 844, coarse: false }]) {
+  assert.strictEqual(isHiddenInEnv(mobLandscape.envBtn, env), true, "mobile-layout landscape must hide env trigger");
+  assert.strictEqual(isHiddenInEnv(mobLandscape.xae, env), true, "mobile-layout landscape must collapse Xae");
+  assert.strictEqual(isHiddenInEnv(mobLandscape.vge, env), true, "mobile-layout landscape must collapse vge");
+  assertProtectedControlsVisible(mobLandscape, env, "mobile-landscape");
+}
+
+// Case C: Mobile landscape where vge ALSO contains a visible sibling branch-pill-trigger (>560px)
+const mobLandscapeWithBranch = buildWorkbenchTree({ isMobileLayout: true, withSiblingBranchInVge: true });
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.envBtn, { width: 844, coarse: true }), true);
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.xae, { width: 844, coarse: true }), true);
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.branchBtn, { width: 844, coarse: true }), false, "landscape >560px keeps branch-pill-trigger visible");
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.vge, { width: 844, coarse: true }), false, "vge must stay visible when holding visible branch-pill-trigger on >560px");
+// Whereas on <=560px portrait, both envBtn and branchBtn hide so vge ALSO collapses cleanly!
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.branchBtn, { width: 390, coarse: true }), true);
+assert.strictEqual(isHiddenInEnv(mobLandscapeWithBranch.vge, { width: 390, coarse: true }), true);
+
+// Case D: Coarse-pointer tablet without mobile-layout (1024px, coarse) & narrow window (500px, fine)
+const tabletTree = buildWorkbenchTree({ isMobileLayout: false, withSiblingBranchInVge: false });
+assert.strictEqual(isHiddenInEnv(tabletTree.envBtn, { width: 1024, coarse: true }), true);
+assert.strictEqual(isHiddenInEnv(tabletTree.xae, { width: 1024, coarse: true }), true);
+assert.strictEqual(isHiddenInEnv(tabletTree.vge, { width: 1024, coarse: true }), true);
+assertProtectedControlsVisible(tabletTree, { width: 1024, coarse: true }, "coarse-tablet");
+
+assert.strictEqual(isHiddenInEnv(tabletTree.envBtn, { width: 500, coarse: false }), true);
+assert.strictEqual(isHiddenInEnv(tabletTree.xae, { width: 500, coarse: false }), true);
+assert.strictEqual(isHiddenInEnv(tabletTree.vge, { width: 500, coarse: false }), true);
+assertProtectedControlsVisible(tabletTree, { width: 500, coarse: false }, "narrow-500px");
+
+// Case E: Desktop (1440px > 560px, hover:hover + pointer:fine, outside mobile-layout) -> MUST STAY VISIBLE!
+const desktopTree = buildWorkbenchTree({ isMobileLayout: false, withSiblingBranchInVge: false });
+const envDesktop = { width: 1440, coarse: false };
+assert.strictEqual(isHiddenInEnv(desktopTree.envBtn, envDesktop), false, "desktop must keep environment-selector-trigger visible");
+assert.strictEqual(isHiddenInEnv(desktopTree.xae, envDesktop), false, "desktop must keep Xae visible");
+assert.strictEqual(isHiddenInEnv(desktopTree.vge, envDesktop), false, "desktop must keep vge visible");
+assertProtectedControlsVisible(desktopTree, envDesktop, "desktop-1440px");
+
+process.stdout.write("MOBILE_ENV_HIDE_OK");
+`
+	out, err := exec.Command(nodeBin, "-e", script).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "MOBILE_ENV_HIDE_OK" {
+		t.Fatalf("TestMobileHideEnvironmentSelector Node verification failed: err=%v out=%s", err, string(out))
 	}
 }

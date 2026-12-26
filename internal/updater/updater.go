@@ -25,8 +25,9 @@ import (
 
 	"antigravity-mobile/internal/config"
 	"antigravity-mobile/internal/i18n"
-	"antigravity-mobile/internal/localtls"
+	"antigravity-mobile/internal/macosapp"
 	"antigravity-mobile/internal/procutil"
+	"antigravity-mobile/internal/service"
 )
 
 const (
@@ -616,6 +617,10 @@ func waitWithContext(ctx context.Context, d time.Duration) bool {
 
 // ResolveExecutablePath resolves the real on-disk executable path (following symlinks).
 func ResolveExecutablePath(override string) (string, error) {
+	return resolveExecutablePath(override, runtime.GOOS)
+}
+
+func resolveExecutablePath(override, goos string) (string, error) {
 	exePath := strings.TrimSpace(override)
 	if exePath == "" {
 		var err error
@@ -637,6 +642,9 @@ func ResolveExecutablePath(override string) (string, error) {
 	abs, err := filepath.Abs(exePath)
 	if err == nil {
 		exePath = abs
+	}
+	if goos == "windows" {
+		exePath = service.WindowsGatewayPath(exePath)
 	}
 	return exePath, nil
 }
@@ -711,7 +719,10 @@ func InspectSelfUpdateCapabilityForLang(targetPathOverride, currentVersion, lang
 			Reason:    err.Error(),
 		}
 	}
-	targetDir := filepath.Dir(targetPath)
+	targetDir, _, err := updateLocation(targetPath, runtime.GOOS)
+	if err != nil {
+		return SelfUpdateCapability{TargetPath: targetPath, Reason: err.Error()}
+	}
 	cap := SelfUpdateCapability{
 		CanUpdate:  true,
 		TargetPath: targetPath,
@@ -744,11 +755,11 @@ func InspectSelfUpdateCapabilityForLang(targetPathOverride, currentVersion, lang
 	if IsHomebrewManagedPath(targetPath) {
 		cap.CanUpdate = false
 		cap.Reason = i18n.T5For(l,
-			"当前由 Homebrew 管理安装，请在电脑端执行 `brew upgrade agy` 升级",
-			"目前由 Homebrew 管理安裝，請在電腦端執行 `brew upgrade agy` 升級",
-			"Managed by Homebrew. Run `brew upgrade agy` on your computer to upgrade.",
-			"Homebrew で管理されているため、PC側で `brew upgrade agy` を実行して更新してください。",
-			"Homebrew tarafından yönetiliyor. Yükseltmek için bilgisayarınızda `brew upgrade agy` çalıştırın.",
+			"当前由 Homebrew 管理安装，请在电脑端执行 `brew upgrade aggy` 升级",
+			"目前由 Homebrew 管理安裝，請在電腦端執行 `brew upgrade aggy` 升級",
+			"Managed by Homebrew. Run `brew upgrade aggy` on your computer to upgrade.",
+			"Homebrew で管理されているため、PC側で `brew upgrade aggy` を実行して更新してください。",
+			"Homebrew tarafından yönetiliyor. Yükseltmek için bilgisayarınızda `brew upgrade aggy` çalıştırın.",
 		)
 		return cap
 	}
@@ -767,20 +778,20 @@ func InspectSelfUpdateCapabilityForLang(targetPathOverride, currentVersion, lang
 		cap.CanUpdate = false
 		if runtime.GOOS != "windows" {
 			cap.Reason = i18n.Sprintf5For(l,
-				"目录 %s 无写入权限，请在电脑端执行 sudo agy update",
-				"目錄 %s 無寫入權限，請在電腦端執行 sudo agy update",
-				"Directory %s is not writable. Run `sudo agy update` on your computer.",
-				"ディレクトリ %s に書き込み権限がありません。PCで `sudo agy update` を実行してください。",
-				"%s dizini yazılabilir değil. Bilgisayarınızda `sudo agy update` çalıştırın.",
+				"目录 %s 无写入权限，请在电脑端执行 sudo aggy update",
+				"目錄 %s 無寫入權限，請在電腦端執行 sudo aggy update",
+				"Directory %s is not writable. Run `sudo aggy update` on your computer.",
+				"ディレクトリ %s に書き込み権限がありません。PCで `sudo aggy update` を実行してください。",
+				"%s dizini yazılabilir değil. Bilgisayarınızda `sudo aggy update` çalıştırın.",
 				targetDir,
 			)
 		} else {
 			cap.Reason = i18n.Sprintf5For(l,
-				"目录 %s 无写入权限，请以管理员身份执行 agy update",
-				"目錄 %s 無寫入權限，請以管理員身分執行 agy update",
-				"Directory %s is not writable. Run `agy update` as Administrator.",
-				"ディレクトリ %s に書き込み権限がありません。管理者権限で `agy update` を実行してください。",
-				"%s dizini yazılabilir değil. Yönetici olarak `agy update` çalıştırın.",
+				"目录 %s 无写入权限，请以管理员身份执行 aggy update",
+				"目錄 %s 無寫入權限，請以管理員身分執行 aggy update",
+				"Directory %s is not writable. Run `aggy update` as Administrator.",
+				"ディレクトリ %s に書き込み権限がありません。管理者権限で `aggy update` を実行してください。",
+				"%s dizini yazılabilir değil. Yönetici olarak `aggy update` çalıştırın.",
 				targetDir,
 			)
 		}
@@ -816,11 +827,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	} else {
 		o.emitProgress("checking", i18n.T5For(l,
-			"正在检查 mgy 最新版本...",
-			"正在檢查 mgy 最新版本...",
-			"Checking for latest mgy version...",
-			"mgy の最新バージョンを確認中...",
-			"En son mgy sürümü denetleniyor...",
+			"正在检查 aggy 最新版本...",
+			"正在檢查 aggy 最新版本...",
+			"Checking for latest aggy version...",
+			"aggy の最新バージョンを確認中...",
+			"En son aggy sürümü denetleniyor...",
 		))
 		fmt.Fprintf(o.Out, i18n.T5For(l,
 			"🔍 正在检查 AnGe-Gravity 最新版本 (当前: v%s)...\n",
@@ -855,22 +866,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return res, nil
 	}
 
-	targetPath, err := ResolveExecutablePath(o.TargetPath)
+	targetPath, err := resolveExecutablePath(o.TargetPath, o.GOOS)
 	if err != nil {
 		return nil, err
 	}
 	res.TargetPath = targetPath
-	targetDir := filepath.Dir(targetPath)
+	targetDir, bundleRoot, err := updateLocation(targetPath, o.GOOS)
+	if err != nil {
+		return nil, err
+	}
 
 	// Fail fast before downloading if the install directory is not writable.
 	if err := checkDirWritable(targetDir); err != nil {
 		if o.GOOS != "windows" {
 			return nil, fmt.Errorf(i18n.T5For(l,
-				"目标目录 %s 无写入权限 (%v)，请检查权限或使用 sudo mgy update 重试",
-				"目標目錄 %s 無寫入權限 (%v)，請檢查權限或使用 sudo mgy update 重試",
-				"target directory %s is not writable (%v); check permissions or retry with sudo mgy update",
-				"対象ディレクトリ %s に書き込み権限がありません (%v)。権限を確認するか sudo mgy update を試してください",
-				"hedef dizin %s yazılabilir değil (%v); izinleri kontrol edin veya sudo mgy update ile tekrar deneyin",
+				"目标目录 %s 无写入权限 (%v)，请检查权限或使用 sudo aggy update 重试",
+				"目標目錄 %s 無寫入權限 (%v)，請檢查權限或使用 sudo aggy update 重試",
+				"target directory %s is not writable (%v); check permissions or retry with sudo aggy update",
+				"対象ディレクトリ %s に書き込み権限がありません (%v)。権限を確認するか sudo aggy update を試してください",
+				"hedef dizin %s yazılabilir değil (%v); izinleri kontrol edin veya sudo aggy update ile tekrar deneyin",
 			), targetDir, err)
 		}
 		return nil, fmt.Errorf(i18n.T5For(l,
@@ -881,9 +895,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			"hedef dizin %s yazılabilir değil: %w",
 		), targetDir, err)
 	}
-
-	// Best-effort cleanup of leftover backup from a previous Windows self-update.
-	_ = os.Remove(targetPath + ".old")
 
 	assets, err := assetCandidatesForLang(o.GOOS, o.GOARCH, l)
 	if err != nil {
@@ -1071,11 +1082,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				continue
 			}
 
-			if o.GOOS == "darwin" && !o.SkipDarwinSign {
+			if bundleRoot == "" && o.GOOS == "darwin" && !o.SkipDarwinSign {
 				prepareDarwinBinary(stagedPath)
 			}
 
-			if !o.SkipVerifyExec {
+			if bundleRoot == "" && !o.SkipVerifyExec {
 				if err := verifyBinaryExecutable(ctx, stagedPath); err != nil {
 					_ = os.Remove(stagedPath)
 					fmt.Fprintf(o.Out, i18n.T5For(l,
@@ -1097,7 +1108,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				"ゲートウェイバイナリを置換中...",
 				"Gateway ikili dosyası değiştiriliyor...",
 			))
-			if err := replaceBinary(stagedPath, targetPath, o.GOOS); err != nil {
+			if bundleRoot != "" {
+				err = replaceMacBundle(ctx, stagedPath, bundleRoot, latestVer, o)
+				_ = os.Remove(stagedPath)
+			} else {
+				err = replaceBinary(stagedPath, targetPath, o.GOOS)
+			}
+			if err != nil {
 				_ = os.Remove(stagedPath)
 				return nil, fmt.Errorf(i18n.T5For(l,
 					"替换可执行文件失败: %w",
@@ -1200,12 +1217,40 @@ func extractBinary(archivePath, destPath, goos string) error {
 	return extractBinaryFromTarGz(archivePath, destPath, goos)
 }
 
-func isCandidateBinaryName(name, goos string) bool {
+// candidateBinaryRank returns selection priority for an archive entry name
+// (1 = highest priority `aggy[.exe]`, 4 = lowest fallback `gateway[.exe]`, 0 = not a candidate).
+func candidateBinaryRank(name, goos string) int {
 	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	if goos == "windows" {
-		return strings.EqualFold(base, "agy.exe") || strings.EqualFold(base, "mgy.exe") || strings.EqualFold(base, "gateway.exe")
+		switch {
+		case strings.EqualFold(base, "aggy.exe"):
+			return 1
+		case strings.EqualFold(base, "agy.exe"):
+			return 2
+		case strings.EqualFold(base, "mgy.exe"):
+			return 3
+		case strings.EqualFold(base, "gateway.exe"):
+			return 4
+		default:
+			return 0
+		}
 	}
-	return base == "agy" || base == "mgy" || base == "gateway"
+	switch base {
+	case "aggy":
+		return 1
+	case "agy":
+		return 2
+	case "mgy":
+		return 3
+	case "gateway":
+		return 4
+	default:
+		return 0
+	}
+}
+
+func isCandidateBinaryName(name, goos string) bool {
+	return candidateBinaryRank(name, goos) > 0
 }
 
 func extractBinaryFromTarGz(archivePath, destPath, goos string) error {
@@ -1222,6 +1267,7 @@ func extractBinaryFromTarGz(archivePath, destPath, goos string) error {
 	defer gzr.Close()
 
 	tr := tar.NewReader(gzr)
+	bestRank := 0
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -1233,17 +1279,29 @@ func extractBinaryFromTarGz(archivePath, destPath, goos string) error {
 		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
 			continue
 		}
-		if !isCandidateBinaryName(hdr.Name, goos) {
+		rank := candidateBinaryRank(hdr.Name, goos)
+		if rank == 0 {
 			continue
 		}
-		return writeStagedBinary(destPath, tr)
+		if bestRank == 0 || rank < bestRank {
+			if err := writeStagedBinary(destPath, tr); err != nil {
+				return err
+			}
+			bestRank = rank
+			if bestRank == 1 {
+				return nil
+			}
+		}
+	}
+	if bestRank > 0 {
+		return nil
 	}
 	return fmt.Errorf("%s", i18n.T5(
-		"归档中未找到 mgy 可执行文件",
-		"封存檔中未找到 mgy 執行檔",
-		"mgy binary not found in archive",
-		"アーカイブ内に mgy バイナリが見つかりません",
-		"arşivde mgy ikili dosyası bulunamadı",
+		"归档中未找到 aggy 可执行文件",
+		"封存檔中未找到 aggy 執行檔",
+		"aggy binary not found in archive",
+		"アーカイブ内に aggy バイナリが見つかりません",
+		"arşivde aggy ikili dosyası bulunamadı",
 	))
 }
 
@@ -1254,14 +1312,26 @@ func extractBinaryFromZip(archivePath, destPath, goos string) error {
 	}
 	defer zr.Close()
 
+	var bestFile *zip.File
+	bestRank := 0
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
+		if f.FileInfo().IsDir() || (f.Mode()&os.ModeSymlink) != 0 {
 			continue
 		}
-		if !isCandidateBinaryName(f.Name, goos) {
+		rank := candidateBinaryRank(f.Name, goos)
+		if rank == 0 {
 			continue
 		}
-		rc, err := f.Open()
+		if bestRank == 0 || rank < bestRank {
+			bestFile = f
+			bestRank = rank
+			if bestRank == 1 {
+				break
+			}
+		}
+	}
+	if bestFile != nil {
+		rc, err := bestFile.Open()
 		if err != nil {
 			return err
 		}
@@ -1270,11 +1340,11 @@ func extractBinaryFromZip(archivePath, destPath, goos string) error {
 		return err
 	}
 	return fmt.Errorf("%s", i18n.T5(
-		"zip 归档中未找到 mgy.exe 可执行文件",
-		"zip 封存檔中未找到 mgy.exe 執行檔",
-		"mgy.exe binary not found in zip archive",
-		"zip アーカイブ内に mgy.exe が見つかりません",
-		"zip arşivinde mgy.exe ikili dosyası bulunamadı",
+		"zip 归档中未找到 aggy.exe 可执行文件",
+		"zip 封存檔中未找到 aggy.exe 執行檔",
+		"aggy.exe binary not found in zip archive",
+		"zip アーカイブ内に aggy.exe が見つかりません",
+		"zip arşivinde aggy.exe ikili dosyası bulunamadı",
 	))
 }
 
@@ -1307,7 +1377,7 @@ func writeStagedBinary(destPath string, src io.Reader) error {
 	return nil
 }
 
-const defaultDarwinCodesignIdentifier = "com.ange.gravity.agy"
+const defaultDarwinCodesignIdentifier = macosapp.BundleIdentifier
 
 func isSHA1Hex(s string) bool {
 	if len(s) != 40 {
@@ -1414,17 +1484,59 @@ func prepareDarwinBinary(binPath string) {
 	cancelFB()
 }
 
+// Sign and validate the staged bundle before replacing the running application.
+func prepareDarwinAppBundle(bundleRoot, identifier string, requireIdentity bool) error {
+	qCtx, cancelQ := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = exec.CommandContext(qCtx, "xattr", "-dr", "com.apple.quarantine", bundleRoot).Run()
+	cancelQ()
+
+	signID := strings.TrimSpace(os.Getenv("AGY_CODESIGN_ID"))
+	if signID == "" {
+		idCtx, cancelID := context.WithTimeout(context.Background(), 5*time.Second)
+		if out, err := exec.CommandContext(idCtx, "security", "find-identity", "-v", "-p", "codesigning").Output(); err == nil {
+			signID = parsePreferredDarwinSigningIdentity(string(out))
+		}
+		cancelID()
+	}
+
+	if signID == "" {
+		signID = "-"
+	}
+	if requireIdentity && signID == "-" {
+		return errors.New("updating a signed gateway requires an Apple code-signing identity")
+	}
+	sign := func(identity string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "codesign", "--force", "--sign", identity, "--identifier", identifier, "--timestamp=none", bundleRoot).Run()
+	}
+	if err := sign(signID); err != nil {
+		if requireIdentity || signID == "-" {
+			return fmt.Errorf("sign gateway bundle: %w", err)
+		}
+		if fallbackErr := sign("-"); fallbackErr != nil {
+			return fmt.Errorf("sign gateway bundle: %w", errors.Join(err, fallbackErr))
+		}
+	}
+	verifyCtx, cancelVerify := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelVerify()
+	if err := exec.CommandContext(verifyCtx, "codesign", "--verify", "--strict", bundleRoot).Run(); err != nil {
+		return fmt.Errorf("verify gateway bundle signature: %w", err)
+	}
+	return nil
+}
+
 func verifyBinaryExecutable(ctx context.Context, binPath string) error {
 	vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := procutil.HideWindow(exec.CommandContext(vctx, binPath, "version")).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf(i18n.T5(
-			"执行新版本 `mgy version` 失败: %w (%s)",
-			"執行新版本 `mgy version` 失敗: %w (%s)",
-			"failed to execute new `mgy version`: %w (%s)",
-			"新しい `mgy version` の実行に失敗しました: %w (%s)",
-			"yeni `mgy version` çalıştırılamadı: %w (%s)",
+			"执行新版本 `aggy version` 失败: %w (%s)",
+			"執行新版本 `aggy version` 失敗: %w (%s)",
+			"failed to execute new `aggy version`: %w (%s)",
+			"新しい `aggy version` の実行に失敗しました: %w (%s)",
+			"yeni `aggy version` çalıştırılamadı: %w (%s)",
 		), err, strings.TrimSpace(string(out)))
 	}
 	if !strings.Contains(string(out), "AnGe-Gravity") && !strings.Contains(string(out), "Multigravity (mgy)") {
@@ -1448,80 +1560,7 @@ func replaceBinary(stagedPath, targetPath, goos string) error {
 		return nil
 	}
 
-	// Windows: a running .exe cannot be overwritten directly, but it can be renamed away.
-	oldPath := targetPath + ".old"
-	_ = os.Remove(oldPath)
-
-	hadExisting := false
-	if _, err := os.Stat(targetPath); err == nil {
-		hadExisting = true
-		if err := os.Rename(targetPath, oldPath); err != nil {
-			return fmt.Errorf(i18n.T5(
-				"无法备份旧版可执行文件: %w",
-				"無法備份舊版執行檔: %w",
-				"failed to back up previous binary: %w",
-				"旧バイナリのバックアップに失敗しました: %w",
-				"önceki ikili dosya yedeklenemedi: %w",
-			), err)
-		}
-	}
-
-	if err := os.Rename(stagedPath, targetPath); err != nil {
-		if hadExisting {
-			_ = os.Rename(oldPath, targetPath)
-		}
-		return err
-	}
-
-	// Best-effort removal of old binary (may still be locked if mgy is running; cleaned up next update).
-	_ = os.Remove(oldPath)
-
-	// Keep WindowsApps copy in sync when installed via scripts/install.ps1.
-	syncWindowsAppsCopy(targetPath)
-	return nil
-}
-
-func syncWindowsAppsCopy(targetPath string) {
-	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-	if localAppData == "" {
-		return
-	}
-	winAppsCopy := filepath.Join(localAppData, "Microsoft", "WindowsApps", "mgy.exe")
-	if strings.EqualFold(filepath.Clean(winAppsCopy), filepath.Clean(targetPath)) {
-		return
-	}
-	if _, err := os.Stat(winAppsCopy); err != nil {
-		return
-	}
-	_ = copyFileBestEffort(targetPath, winAppsCopy)
-}
-
-func copyFileBestEffort(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return replaceWindowsGateway(stagedPath, service.WindowsGatewayPath(targetPath))
 }
 
 // ProbeRunningGatewayVersion checks whether a local gateway is listening on the given port.
@@ -1529,28 +1568,6 @@ func ProbeRunningGatewayVersion(port int) (string, bool) {
 	if port <= 0 {
 		return "", false
 	}
-	client := &http.Client{
-		Timeout:   1500 * time.Millisecond,
-		Transport: localtls.NewLoopbackTransport(),
-	}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))
-	if err != nil {
-		return "", false
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", false
-	}
-	var payload struct {
-		Status  string `json:"status"`
-		Version string `json:"version"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&payload); err != nil {
-		return "", false
-	}
-	if payload.Status != "ok" {
-		return "", false
-	}
-	return payload.Version, true
+	ok, version := service.ProbeHealthWithTimeout(port, 1500*time.Millisecond)
+	return version, ok
 }

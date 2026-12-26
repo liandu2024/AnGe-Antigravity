@@ -3,6 +3,8 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,12 +68,61 @@ func (p *Proxy) fetchUpstreamTrajectory(cascadeID string, port int, token string
 	return p.fetchUpstreamTrajectoryWithContext(context.Background(), cascadeID, port, token)
 }
 
+func (p *Proxy) ensureInstanceID() uint64 {
+	if p == nil {
+		return 0
+	}
+	if id := p.instanceID.Load(); id != 0 {
+		return id
+	}
+	newID := nextProxyInstanceID.Add(1)
+	if p.instanceID.CompareAndSwap(0, newID) {
+		return newID
+	}
+	return p.instanceID.Load()
+}
+
+func tokenIdentityDigest(token string) string {
+	if token == "" {
+		return "none"
+	}
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:8])
+}
+
+// trajectoryUpstreamKey computes a credential-free stable identity key binding proxy instance,
+// upstream and account epochs, transport scheme, port, and truncated token digest.
+func (p *Proxy) trajectoryUpstreamKey(port int, token string) string {
+	instID := p.ensureInstanceID()
+	scheme := p.ActiveUpstreamScheme()
+	ep := uint64(0)
+	if p != nil {
+		ep = p.upstreamEpoch.Load()
+	}
+	return fmt.Sprintf("p%d:e%d:a%d:%s:%d:%s", instID, ep, cockpit.CurrentAccountEpoch(), scheme, port, tokenIdentityDigest(token))
+}
+
+func (p *Proxy) isTrajectoryUpstreamStillCurrent(upstreamKey string, scheme string, port int, token string, epochAtStart uint64) bool {
+	if p == nil {
+		return true
+	}
+	if p.upstreamEpoch.Load() != epochAtStart {
+		return false
+	}
+	actPort, actTok := p.ActiveUpstream()
+	if actPort > 0 && (actPort != port || actTok != token || p.ActiveUpstreamScheme() != scheme) {
+		return false
+	}
+	return p.trajectoryUpstreamKey(port, token) == upstreamKey
+}
+
 func (p *Proxy) fetchUpstreamTrajectoryWithContext(ctx context.Context, cascadeID string, port int, token string) (*upstreamTrajectoryResp, error) {
 	if IsDeletedCascade(cascadeID) {
 		return nil, fmt.Errorf("cascade trajectory %s has been deleted", cascadeID)
 	}
 
 	tc := defaultTrajCache
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
 	// Status-aware TTL: completed sessions rarely change, so cache them longer.
 	// But if the cascade was just mutated (send/revert/cancel/interaction), bypass idle TTLs
 	// so upstream commit lag never gets pinned in cache for 60s.
@@ -80,7 +131,7 @@ func (p *Proxy) fetchUpstreamTrajectoryWithContext(ctx context.Context, cascadeI
 		maxAge = 250 * time.Millisecond
 	} else {
 		tc.trajCacheMu.RLock()
-		if cached, ok := tc.trajCache[cascadeID]; ok && cached.port == port {
+		if cached, ok := tc.trajCache[cascadeID]; ok && cached.matchesUpstream(port, upstreamKey) && cached.data != nil {
 			if cached.data.Status != "" && cached.data.Status != "CASCADE_RUN_STATUS_RUNNING" {
 				hasTitle := (cached.data.Trajectory.Annotations != nil && cached.data.Trajectory.Annotations.Title != "") ||
 					cached.data.Trajectory.Summary != ""
@@ -103,9 +154,11 @@ func (p *Proxy) fetchUpstreamTrajectoryWithContext(ctx context.Context, cascadeI
 		}
 		if loadErr := p.LoadTrajectory(cascadeID, port, token); loadErr == nil {
 			tc.trajCacheMu.Lock()
-			delete(tc.trajCache, cascadeID)
+			if cur, ok := tc.trajCache[cascadeID]; ok && cur.matchesUpstream(port, upstreamKey) {
+				delete(tc.trajCache, cascadeID)
+			}
 			tc.trajCacheMu.Unlock()
-			trajFlights.forget(cascadeID)
+			trajFlights.forget(upstreamKey + "\x00" + cascadeID)
 			if retryResp, retryErr := p.fetchUpstreamTrajectoryWithMaxAgeContext(ctx, cascadeID, port, token, 0); retryErr == nil && retryResp != nil {
 				return retryResp, nil
 			}
@@ -177,10 +230,11 @@ func (p *Proxy) lookupCascadeTitle(cascadeID string, port int, token string) str
 	}
 
 	// Fallback to cached trajectory first user prompt (never overwrites an authoritative title).
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
 	defaultTrajCache.trajCacheMu.RLock()
 	entry, hasEntry := defaultTrajCache.trajCache[cascadeID]
 	defaultTrajCache.trajCacheMu.RUnlock()
-	if hasEntry && entry != nil && entry.data != nil {
+	if hasEntry && entry != nil && (port <= 0 || entry.matchesUpstream(port, upstreamKey)) && entry.data != nil {
 		for _, s := range entry.data.Trajectory.Steps {
 			if s.Type == "CORTEX_STEP_TYPE_USER_INPUT" {
 				if t := extractTitleFromUserInput(s); t != "" && t != "未命名会话" {
@@ -261,35 +315,48 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		return fmt.Errorf("upstream port not set")
 	}
 
-	// Single-flight coalescing per upstream port: if another goroutine is already syncing this port
-	// (e.g., updateUpstream + handleGetAllCascadeTrajectories racing on reconnect), wait for it.
-	defaultTrajCache.loadedCascadesMu.Lock()
-	if defaultTrajCache.syncingPort == port && defaultTrajCache.syncingDone != nil {
-		waitCh := defaultTrajCache.syncingDone
-		defaultTrajCache.loadedCascadesMu.Unlock()
-		<-waitCh
+	limit := maxHistoricalSyncLimit()
+	tc := defaultTrajCache
+	instance := p.ensureInstanceID()
+	tokenID := tokenIdentityDigest(token)
+	generation := p.historyGeneration.Load()
+	if active, activeToken := p.ActiveUpstream(); limit != 0 && active > 0 && (active != port || (activeToken != "" && activeToken != token)) {
+		return nil // stale startup goroutine
+	}
+	tc.historyMu.Lock()
+	if generation != p.historyGeneration.Load() {
+		tc.historyMu.Unlock()
 		return nil
 	}
-	if port != defaultTrajCache.lastSyncedPort {
-		defaultTrajCache.loadedCascades = make(map[string]bool)
-		defaultTrajCache.lastSyncedPort = port
-	}
-	done := make(chan struct{})
-	defaultTrajCache.syncingPort = port
-	defaultTrajCache.syncingDone = done
-	defaultTrajCache.loadedCascadesMu.Unlock()
-
-	defer func() {
-		defaultTrajCache.loadedCascadesMu.Lock()
-		if defaultTrajCache.syncingDone == done {
-			defaultTrajCache.syncingPort = 0
-			defaultTrajCache.syncingDone = nil
+	entry := tc.history[instance]
+	if !entry.matches(port, generation, tokenID) {
+		// Only retain a small number of idle proxy instances. Never evict an
+		// active flight to make room for a new one.
+		if entry == nil && len(tc.history) >= 16 {
+			for id, old := range tc.history {
+				if old.done == nil {
+					delete(tc.history, id)
+					break
+				}
+			}
 		}
-		defaultTrajCache.loadedCascadesMu.Unlock()
-		close(done)
+		entry = &historicalSync{port: port, generation: generation, tokenID: tokenID, loaded: make(map[string]bool)}
+		tc.history[instance] = entry
+	}
+	if wait := entry.done; wait != nil {
+		tc.historyMu.Unlock()
+		<-wait
+		return nil
+	}
+	entry.done = make(chan struct{})
+	tc.historyMu.Unlock()
+	defer func() {
+		tc.historyMu.Lock()
+		close(entry.done)
+		entry.done = nil
+		tc.historyMu.Unlock()
 	}()
 
-	limit := maxHistoricalSyncLimit()
 	if limit == 0 {
 		return nil
 	}
@@ -308,14 +375,18 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		modTime   time.Time
 	}
 	var candidates []historicalCandidate
-	defaultTrajCache.loadedCascadesMu.Lock()
-	for _, entry := range entries {
-		name := entry.Name()
+	// Directory and annotation I/O must not block another upstream's sync.
+	var skippedIDs []string
+	for _, file := range entries {
+		name := file.Name()
 		if !strings.HasSuffix(name, ".db") {
 			continue
 		}
 		cascadeID := strings.TrimSuffix(name, ".db")
-		if defaultTrajCache.loadedCascades[cascadeID] || IsDeletedCascade(cascadeID) {
+		tc.historyMu.RLock()
+		loaded := entry.loaded[cascadeID]
+		tc.historyMu.RUnlock()
+		if loaded || IsDeletedCascade(cascadeID) {
 			continue
 		}
 
@@ -323,11 +394,11 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		// budget and starve active conversations in other workspaces. Archived sessions still appear
 		// via JetboxSubscribeToSummaries and load on demand via LoadTrajectory when opened.
 		if archived, found := readAnnotationArchived(cascadeID); found && archived {
-			defaultTrajCache.loadedCascades[cascadeID] = true
+			skippedIDs = append(skippedIDs, cascadeID)
 			continue
 		}
 
-		info, err := entry.Info()
+		info, err := file.Info()
 		if err != nil {
 			continue
 		}
@@ -339,7 +410,7 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		// Empty session schemas are exactly 48KB (49152 bytes) with 0 steps.
 		// If older than 15 minutes and <= 49152 bytes, skip loading old empty drafts.
 		if info.Size() <= 49152 && time.Since(info.ModTime()) > 15*time.Minute {
-			defaultTrajCache.loadedCascades[cascadeID] = true
+			skippedIDs = append(skippedIDs, cascadeID)
 			continue
 		}
 
@@ -348,7 +419,13 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 			modTime:   info.ModTime(),
 		})
 	}
-	defaultTrajCache.loadedCascadesMu.Unlock()
+	if len(skippedIDs) > 0 {
+		tc.historyMu.Lock()
+		for _, id := range skippedIDs {
+			entry.loaded[id] = true
+		}
+		tc.historyMu.Unlock()
+	}
 
 	if len(candidates) == 0 {
 		return nil
@@ -367,11 +444,11 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		candidates = candidates[:limit]
 		// Mark deferred older sessions as processed for this port so repeated calls do not keep
 		// loading older batches; opening any of them still triggers on-demand LoadTrajectory.
-		defaultTrajCache.loadedCascadesMu.Lock()
+		tc.historyMu.Lock()
 		for _, s := range skipped {
-			defaultTrajCache.loadedCascades[s.cascadeID] = true
+			entry.loaded[s.cascadeID] = true
 		}
-		defaultTrajCache.loadedCascadesMu.Unlock()
+		tc.historyMu.Unlock()
 		slog.Info("[Proxy] Capping eager historical trajectory sync to newest sessions; older sessions load on demand",
 			"syncing", limit, "total", totalCandidates)
 	} else if verboseRPC {
@@ -400,6 +477,9 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		go func() {
 			defer wg.Done()
 			for cid := range workCh {
+				if generation != p.historyGeneration.Load() {
+					return
+				}
 				if consecutiveErrs.Load() >= 4 {
 					continue
 				}
@@ -422,11 +502,11 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 	close(successCh)
 
 	// Batch-write all successes under a single lock acquisition instead of per-item locking.
-	defaultTrajCache.loadedCascadesMu.Lock()
+	tc.historyMu.Lock()
 	for cid := range successCh {
-		defaultTrajCache.loadedCascades[cid] = true
+		entry.loaded[cid] = true
 	}
-	defaultTrajCache.loadedCascadesMu.Unlock()
+	tc.historyMu.Unlock()
 
 	if verboseRPC {
 		slog.Info("[Proxy] Finished syncing historical trajectories")
@@ -532,47 +612,93 @@ func (p *Proxy) fetchUpstreamTrajectoryWithMaxAge(cascadeID string, port int, to
 }
 
 func (p *Proxy) fetchUpstreamTrajectoryWithMaxAgeContext(ctx context.Context, cascadeID string, port int, token string, maxAge time.Duration) (*upstreamTrajectoryResp, error) {
+	data, _, err := p.fetchUpstreamTrajectoryWithMaxAgeAndRaw(ctx, cascadeID, port, token, maxAge, false)
+	return data, err
+}
+
+// fetchUpstreamTrajectoryWithTransientRaw fetches or serves a cached trajectory while returning
+// the raw upstream JSON bytes directly from a cold singleflight read even when the payload exceeds
+// maxRawTrajectoryCacheBytes (8 MiB), without retaining oversized rawJSON in permanent trajCache.
+func (p *Proxy) fetchUpstreamTrajectoryWithTransientRaw(ctx context.Context, cascadeID string, port int, token string, maxAge time.Duration) (*upstreamTrajectoryResp, []byte, error) {
+	return p.fetchUpstreamTrajectoryWithMaxAgeAndRaw(ctx, cascadeID, port, token, maxAge, true)
+}
+
+func (p *Proxy) fetchUpstreamTrajectoryWithMaxAgeAndRaw(ctx context.Context, cascadeID string, port int, token string, maxAge time.Duration, _ bool) (*upstreamTrajectoryResp, []byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	if IsDeletedCascade(cascadeID) {
-		return nil, fmt.Errorf("cascade trajectory %s has been deleted", cascadeID)
+		return nil, nil, fmt.Errorf("cascade trajectory %s has been deleted", cascadeID)
 	}
 
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
 	defaultTrajCache.trajCacheMu.RLock()
-	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached.port == port {
+	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached.matchesUpstream(port, upstreamKey) {
 		if time.Since(cached.fetchedAt) < maxAge {
+			data, raw := cached.data, cached.rawJSON
 			defaultTrajCache.trajCacheMu.RUnlock()
-			return cached.data, nil
+			return data, raw, nil
 		}
 	}
 	defaultTrajCache.trajCacheMu.RUnlock()
 
-	// Coalesce concurrent cache misses for the same cascade into one upstream request,
-	// using a detached 10s upstream context so a short-deadline caller (e.g. 500ms probe)
-	// cannot cancel a shared in-flight fetch for stream subscribers.
-	return trajFlights.doCtx(ctx, cascadeID, func(upCtx context.Context) (*upstreamTrajectoryResp, error) {
-		return p.fetchUpstreamTrajectoryUncached(upCtx, cascadeID, port, token)
+	// Coalesce concurrent cache misses ONLY for the exact same upstream identity + cascadeID,
+	// while always capturing transientRaw for the duration of the singleflight so mixed parsed +
+	// desktop raw readers share 1 upstream call without pinning >8 MiB rawJSON in permanent cache.
+	flightKey := upstreamKey + "\x00" + cascadeID
+	return trajFlights.doCtxWithRaw(ctx, flightKey, func(upCtx context.Context) (*upstreamTrajectoryResp, []byte, error) {
+		return p.fetchUpstreamTrajectoryUncachedForUpstream(upCtx, cascadeID, port, token, upstreamKey, true)
 	})
 }
 
-// trajFlightGroup is a minimal singleflight keyed by cascade ID.
+// trajFlightGroup is a minimal singleflight keyed by (upstreamIdentityKey, cascadeID).
 type trajFlightGroup struct {
 	mu    sync.Mutex
 	calls map[string]*trajFlightCall
 }
 
 type trajFlightCall struct {
-	done chan struct{}
-	data *upstreamTrajectoryResp
-	err  error
+	done         chan struct{}
+	data         *upstreamTrajectoryResp
+	transientRaw []byte
+	err          error
 }
 
 var trajFlights = &trajFlightGroup{calls: make(map[string]*trajFlightCall)}
 
-// forget detaches any in-flight call for key so later callers start a fresh upstream request.
-// Callers already waiting on the old call still receive its result.
+// forget detaches any in-flight call matching key (either an exact composite flight key
+// or a bare cascadeID across all upstream identities) so later callers start a fresh request.
 func (g *trajFlightGroup) forget(key string) {
+	if key == "" {
+		return
+	}
+	suffix := "\x00" + key
 	g.mu.Lock()
 	delete(g.calls, key)
+	for k := range g.calls {
+		if strings.HasSuffix(k, suffix) {
+			delete(g.calls, k)
+		}
+	}
 	g.mu.Unlock()
+}
+
+func (g *trajFlightGroup) hasInFlight(key string) bool {
+	if key == "" {
+		return false
+	}
+	suffix := "\x00" + key
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, ok := g.calls[key]; ok {
+		return true
+	}
+	for k := range g.calls {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *trajFlightGroup) do(key string, fn func() (*upstreamTrajectoryResp, error)) (*upstreamTrajectoryResp, error) {
@@ -858,8 +984,16 @@ func decodeUpstreamTrajectoryBody(dec *json.Decoder, out *upstreamTrajectoryResp
 }
 
 func (g *trajFlightGroup) doCtx(ctx context.Context, key string, fn func(context.Context) (*upstreamTrajectoryResp, error)) (*upstreamTrajectoryResp, error) {
+	data, _, err := g.doCtxWithRaw(ctx, key, func(upCtx context.Context) (*upstreamTrajectoryResp, []byte, error) {
+		d, e := fn(upCtx)
+		return d, nil, e
+	})
+	return data, err
+}
+
+func (g *trajFlightGroup) doCtxWithRaw(ctx context.Context, key string, fn func(context.Context) (*upstreamTrajectoryResp, []byte, error)) (*upstreamTrajectoryResp, []byte, error) {
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	g.mu.Lock()
 	c, ok := g.calls[key]
@@ -877,24 +1011,38 @@ func (g *trajFlightGroup) doCtx(ctx context.Context, key string, fn func(context
 				g.mu.Unlock()
 				close(c.done)
 			}()
-			c.data, c.err = fn(upCtx)
+			c.data, c.transientRaw, c.err = fn(upCtx)
 		}()
 	}
 	g.mu.Unlock()
 
 	if ctx == nil {
 		<-c.done
-		return c.data, c.err
+		return c.data, c.transientRaw, c.err
 	}
 	select {
 	case <-c.done:
-		return c.data, c.err
+		return c.data, c.transientRaw, c.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 }
 
 func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID string, port int, token string) (*upstreamTrajectoryResp, error) {
+	data, _, err := p.fetchUpstreamTrajectoryUncachedWithRaw(ctx, cascadeID, port, token, false)
+	return data, err
+}
+
+func (p *Proxy) fetchUpstreamTrajectoryUncachedWithRaw(ctx context.Context, cascadeID string, port int, token string, captureTransientRaw bool) (*upstreamTrajectoryResp, []byte, error) {
+	return p.fetchUpstreamTrajectoryUncachedForUpstream(ctx, cascadeID, port, token, p.trajectoryUpstreamKey(port, token), captureTransientRaw)
+}
+
+func (p *Proxy) fetchUpstreamTrajectoryUncachedForUpstream(ctx context.Context, cascadeID string, port int, token string, upstreamKey string, captureTransientRaw bool) (*upstreamTrajectoryResp, []byte, error) {
+	scheme := p.ActiveUpstreamScheme()
+	var epochAtStart uint64
+	if p != nil {
+		epochAtStart = p.upstreamEpoch.Load()
+	}
 	defaultTrajCache.trajCacheMu.RLock()
 	gen := defaultTrajCache.cascadeGenLocked(cascadeID)
 	defaultTrajCache.trajCacheMu.RUnlock()
@@ -904,14 +1052,14 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 	buf.WriteString(`{"cascadeId":`)
 	buf.WriteString(strconv.Quote(cascadeID))
 	buf.WriteString(`}`)
-	url := p.upstreamLSURL(port, "GetCascadeTrajectory")
+	url := fmt.Sprintf("%s://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeTrajectory", scheme, port)
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, buf)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
@@ -921,20 +1069,20 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 
 	resp, err := p.trajectoryHTTPClient().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return nil, fmt.Errorf("upstream returned %d: %s", resp.StatusCode, string(b))
+		return nil, nil, fmt.Errorf("upstream returned %d: %s", resp.StatusCode, string(b))
 	}
 
 	var reader io.Reader = resp.Body
 	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
 		gzReader, err := GetGzipReader(resp.Body)
 		if err != nil {
-			return nil, fmt.Errorf("gzip reader failed: %w", err)
+			return nil, nil, fmt.Errorf("gzip reader failed: %w", err)
 		}
 		defer PutGzipReader(gzReader)
 		reader = gzReader
@@ -949,50 +1097,70 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 	rawBuf := GetHugeBuffer()
 	defer PutHugeBuffer(rawBuf)
 	if _, err := rawBuf.ReadFrom(io.LimitReader(reader, rawCacheLimit+1)); err != nil {
-		return nil, fmt.Errorf("failed to read upstream response: %w", err)
+		return nil, nil, fmt.Errorf("failed to read upstream response: %w", err)
 	}
 
 	var data upstreamTrajectoryResp
 	var preservedRaw []byte
+	var transientRaw []byte
 
 	if int64(rawBuf.Len()) > maxBytes {
-		return nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
+		return nil, nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
 	}
 
 	if int64(rawBuf.Len()) <= rawCacheLimit {
 		if err := json.Unmarshal(rawBuf.Bytes(), &data); err != nil {
-			return nil, fmt.Errorf("failed to decode upstream response: %w", err)
+			return nil, nil, fmt.Errorf("failed to decode upstream response: %w", err)
 		}
 		if rawBuf.Len() > 0 {
 			preservedRaw = make([]byte, rawBuf.Len())
 			copy(preservedRaw, rawBuf.Bytes())
+			transientRaw = preservedRaw
 		}
 		compactTrajectoryMedia(&data)
 	} else {
-		// Response exceeds raw cache ceiling (8 MiB): stream-decode step by step directly
-		// from the remaining HTTP response body without buffering the full payload in memory.
-		combined := io.MultiReader(bytes.NewReader(rawBuf.Bytes()), reader)
+		// Response exceeds raw cache ceiling (8 MiB): never retain rawJSON in permanent trajCache.
+		// When captureTransientRaw is true (always enabled on shared singleflight fetches), tee the
+		// stream into a flight-scoped slice so mixed parsed + desktop raw waiters share 1 upstream call.
+		var transientBuf bytes.Buffer
+		tailReader := reader
+		if captureTransientRaw {
+			_, _ = transientBuf.Write(rawBuf.Bytes())
+			tailReader = io.TeeReader(reader, &transientBuf)
+		}
+		combined := io.MultiReader(bytes.NewReader(rawBuf.Bytes()), tailReader)
 		cr := &limitedCountingReader{r: combined, limit: maxBytes}
 		if err := decodeUpstreamTrajectoryStreaming(cr, &data); err != nil {
 			if cr.exceeded || errors.Is(err, errUpstreamTrajectoryTooLarge) {
-				return nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
+				return nil, nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
 			}
-			return nil, fmt.Errorf("failed to decode upstream response: %w", err)
+			return nil, nil, fmt.Errorf("failed to decode upstream response: %w", err)
 		}
-		// Drain trailing whitespace/newline so the keep-alive connection stays reusable.
-		_, _ = io.Copy(io.Discard, io.LimitReader(reader, 4096))
+		if captureTransientRaw {
+			if _, drainErr := io.Copy(io.Discard, cr); drainErr != nil {
+				if cr.exceeded || errors.Is(drainErr, errUpstreamTrajectoryTooLarge) {
+					return nil, nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
+				}
+				return nil, nil, fmt.Errorf("failed to read trailing upstream response: %w", drainErr)
+			}
+			transientRaw = transientBuf.Bytes()
+		} else {
+			// Drain trailing whitespace/newline so the keep-alive connection stays reusable.
+			_, _ = io.Copy(io.Discard, io.LimitReader(reader, 4096))
+		}
 	}
 
 	cacheComplete := true
 	if data.NumTotalSteps > len(data.Trajectory.Steps) {
 		fetchedTail, tailErr := p.fetchRemainingTrajectorySteps(ctx, cascadeID, port, token, &data, maxBytes)
 		if fetchedTail {
-			// Tail steps were stitched in-memory, so preservedRaw no longer matches data.Trajectory.Steps.
+			// Tail steps were stitched in-memory, so initial RPC bytes no longer match data.Trajectory.Steps.
 			preservedRaw = nil
+			transientRaw = nil
 		}
 		if tailErr != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
 			slog.Warn("[Proxy] Failed to page remaining trajectory steps; returning partial snapshot without caching",
 				"cascadeId", shortCascadeID(cascadeID),
@@ -1000,29 +1168,76 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 				"numTotalSteps", data.NumTotalSteps,
 				"err", tailErr)
 			cacheComplete = false
+			transientRaw = nil
 		} else if data.NumTotalSteps > len(data.Trajectory.Steps) {
 			// Upstream returned fewer steps than announced even after paging (e.g. concurrent revert or page cap);
 			// avoid pinning a truncated snapshot in trajCache for 60s.
 			preservedRaw = nil
+			transientRaw = nil
 			cacheComplete = false
 		}
 	}
 
-	if cacheComplete {
+	if cacheComplete && p.isTrajectoryUpstreamStillCurrent(upstreamKey, scheme, port, token, epochAtStart) {
 		defaultTrajCache.trajCacheMu.Lock()
-		if defaultTrajCache.cascadeGenLocked(cascadeID) == gen {
+		if defaultTrajCache.cascadeGenLocked(cascadeID) == gen && p.isTrajectoryUpstreamStillCurrent(upstreamKey, scheme, port, token, epochAtStart) {
 			defaultTrajCache.trajCache[cascadeID] = &trajectoryCacheEntry{
-				fetchedAt: time.Now(),
-				port:      port,
-				data:      &data,
-				rawJSON:   preservedRaw,
+				fetchedAt:   time.Now(),
+				port:        port,
+				upstreamKey: upstreamKey,
+				data:        &data,
+				rawJSON:     preservedRaw,
 			}
 			defaultTrajCache.evictTrajCacheLocked()
 		}
 		defaultTrajCache.trajCacheMu.Unlock()
 	}
 
-	return &data, nil
+	return &data, transientRaw, nil
+}
+
+func (p *Proxy) fetchRawCascadeTrajectoryBytes(ctx context.Context, bodyBytes []byte, port int, token string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	url := p.upstreamLSURL(port, "GetCascadeTrajectory")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	if token != "" {
+		req.Header.Set("x-codeium-csrf-token", token)
+	}
+	resp, err := p.trajectoryHTTPClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		return nil, fmt.Errorf("upstream returned %d: %s", resp.StatusCode, string(b))
+	}
+	var reader io.Reader = resp.Body
+	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		gzReader, err := GetGzipReader(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("gzip reader failed: %w", err)
+		}
+		defer PutGzipReader(gzReader)
+		reader = gzReader
+	}
+	maxBytes := effectiveMaxUpstreamTrajectoryBytes()
+	cr := &limitedCountingReader{r: reader, limit: maxBytes}
+	raw, err := io.ReadAll(cr)
+	if err != nil {
+		if cr.exceeded || errors.Is(err, errUpstreamTrajectoryTooLarge) {
+			return nil, fmt.Errorf("%w (%s)", errUpstreamTrajectoryTooLarge, formatByteLimit(maxBytes))
+		}
+		return nil, err
+	}
+	return raw, nil
 }
 
 const maxTrajectoryStepPages = 64
@@ -1562,10 +1777,12 @@ type sessionStepUsage struct {
 }
 
 type contextMeterCacheEntry struct {
-	item       *ContextMeterItem
-	at         time.Time
-	nextOffset int
-	steps      []sessionStepUsage
+	accountEpoch uint64
+	upstreamKey  string
+	item         *ContextMeterItem
+	at           time.Time
+	nextOffset   int
+	steps        []sessionStepUsage
 }
 
 var resolveSessionTokenUsage = cockpit.ResolveConversationSessionUsage
@@ -1644,9 +1861,44 @@ func mergeSessionStepUsages(prev []sessionStepUsage, offset int, slice []session
 	return out
 }
 
+type contextMeterFlightCall struct {
+	done chan struct{}
+	item *ContextMeterItem
+}
+
+type contextMeterFlightGroup struct {
+	mu    sync.Mutex
+	calls map[string]*contextMeterFlightCall
+}
+
+func (g *contextMeterFlightGroup) do(key string, fn func() *ContextMeterItem) *ContextMeterItem {
+	g.mu.Lock()
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		<-c.done
+		return c.item
+	}
+	c := &contextMeterFlightCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		if g.calls[key] == c {
+			delete(g.calls, key)
+		}
+		g.mu.Unlock()
+		close(c.done)
+	}()
+
+	c.item = fn()
+	return c.item
+}
+
 var (
 	contextMeterCacheMu sync.Mutex
 	contextMeterCache   = make(map[string]contextMeterCacheEntry)
+	contextMeterFlights = &contextMeterFlightGroup{calls: make(map[string]*contextMeterFlightCall)}
 )
 
 const (
@@ -1721,15 +1973,58 @@ func (p *Proxy) fetchUpstreamGeneratorMetadata(cascadeID string, port int, token
 		return nil
 	}
 
+	accountEpoch := cockpit.CurrentAccountEpoch()
+	upstreamKey := p.trajectoryUpstreamKey(port, token)
+	finish := func(base *ContextMeterItem) *ContextMeterItem {
+		if accountEpoch != cockpit.CurrentAccountEpoch() {
+			return nil
+		}
+		item := p.enrichContextMeterWithUpstream(cascadeID, port, token, base)
+		if accountEpoch != cockpit.CurrentAccountEpoch() || upstreamKey != p.trajectoryUpstreamKey(port, token) {
+			return nil
+		}
+		return item
+	}
+	contextMeterCacheMu.Lock()
+	if entry, ok := contextMeterCache[cascadeID]; ok && entry.accountEpoch == accountEpoch && entry.upstreamKey == upstreamKey {
+		if time.Since(entry.at) < 1200*time.Millisecond {
+			cached := entry.item
+			contextMeterCacheMu.Unlock()
+			return finish(cached)
+		}
+	}
+	contextMeterCacheMu.Unlock()
+
+	flightKey := upstreamKey + "\x00" + cascadeID
+	base := contextMeterFlights.do(flightKey, func() *ContextMeterItem {
+		return p.fetchUpstreamGeneratorMetadataUncached(cascadeID, port, token, upstreamKey, accountEpoch)
+	})
+	return finish(base)
+}
+
+func (p *Proxy) fetchUpstreamGeneratorMetadataUncached(cascadeID string, port int, token string, upstreamKey string, accountEpoch uint64) *ContextMeterItem {
+	scheme := p.ActiveUpstreamScheme()
+	var epochAtStart uint64
+	if p != nil {
+		epochAtStart = p.upstreamEpoch.Load()
+	}
+	usageAttr := cockpit.CaptureUsageAttribution()
+	current := func() bool {
+		return accountEpoch == cockpit.CurrentAccountEpoch() && p.isTrajectoryUpstreamStillCurrent(upstreamKey, scheme, port, token, epochAtStart)
+	}
+	if usageAttr.AccountEpoch != accountEpoch || !current() {
+		return nil
+	}
+
 	reqOffset := 0
 	var prevItem *ContextMeterItem
 	var prevSteps []sessionStepUsage
 	contextMeterCacheMu.Lock()
-	if entry, ok := contextMeterCache[cascadeID]; ok {
+	if entry, ok := contextMeterCache[cascadeID]; ok && entry.accountEpoch == accountEpoch && entry.upstreamKey == upstreamKey {
 		if time.Since(entry.at) < 1200*time.Millisecond {
 			cached := entry.item
 			contextMeterCacheMu.Unlock()
-			return p.enrichContextMeterWithUpstream(cascadeID, port, token, cached)
+			return cached
 		}
 		reqOffset = entry.nextOffset
 		prevItem = entry.item
@@ -1782,18 +2077,21 @@ func (p *Proxy) fetchUpstreamGeneratorMetadata(cascadeID string, port int, token
 
 	item, sum, ok := doQuery(reqOffset)
 	if !ok {
-		return p.enrichContextMeterWithUpstream(cascadeID, port, token, prevItem)
+		return prevItem
 	}
 	// If trajectory reverted or tail slice had no chat model metrics, fall back to full offset=0 once.
 	if reqOffset > 0 && (item == nil || (!sum.hasMetrics && prevItem != nil)) {
 		reqOffset = 0
 		item, sum, ok = doQuery(0)
 		if !ok {
-			return p.enrichContextMeterWithUpstream(cascadeID, port, token, prevItem)
+			return prevItem
 		}
 	}
 	if item == nil {
-		return p.enrichContextMeterWithUpstream(cascadeID, port, token, nil)
+		return nil
+	}
+	if !current() {
+		return nil
 	}
 
 	if !sum.explicitMax && sum.model != "" {
@@ -1813,7 +2111,12 @@ func (p *Proxy) fetchUpstreamGeneratorMetadata(cascadeID string, port int, token
 	mergedSteps := mergeSessionStepUsages(prevSteps, reqOffset, sum.stepUsages)
 	applySessionUsageTotals(item, mergedSteps)
 
-	// Feed live per-step speed and pool token samples into cockpit stats (deduplicated by responseID).
+	if !current() {
+		return nil
+	}
+
+	// Feed live per-step speed and pool token samples into cockpit stats only after verifying
+	// both upstream identity/epoch and the request-initiation account attribution snapshot.
 	if item.ModelName != "" {
 		lastRespID := ""
 		for i := len(mergedSteps) - 1; i >= 0; i-- {
@@ -1826,7 +2129,7 @@ func (p *Proxy) fetchUpstreamGeneratorMetadata(cascadeID string, port int, token
 			cockpit.RecordModelSpeedSample(item.ModelName, item.TokensPerSecond, item.TimeToFirstToken, lastRespID, time.Now())
 		}
 		if item.InputTokens+item.CacheReadTokens+item.OutputTokens > 0 && lastRespID != "" {
-			cockpit.RecordPoolUsageEvent(time.Now(), item.ModelName, item.InputTokens, item.CacheReadTokens, item.OutputTokens, lastRespID)
+			cockpit.RecordPoolUsageEventWithAttribution(usageAttr, time.Now(), item.ModelName, item.InputTokens, item.CacheReadTokens, item.OutputTokens, lastRespID)
 		}
 	}
 
@@ -1837,18 +2140,25 @@ func (p *Proxy) fetchUpstreamGeneratorMetadata(cascadeID string, port int, token
 	}
 
 	contextMeterCacheMu.Lock()
-	if len(contextMeterCache) > 200 {
-		contextMeterCache = make(map[string]contextMeterCacheEntry)
-	}
-	contextMeterCache[cascadeID] = contextMeterCacheEntry{
-		item:       item,
-		at:         time.Now(),
-		nextOffset: nextOffset,
-		steps:      mergedSteps,
+	if current() {
+		if len(contextMeterCache) > 200 {
+			contextMeterCache = make(map[string]contextMeterCacheEntry)
+		}
+		contextMeterCache[cascadeID] = contextMeterCacheEntry{
+			upstreamKey:  upstreamKey,
+			accountEpoch: accountEpoch,
+			item:         item,
+			at:           time.Now(),
+			nextOffset:   nextOffset,
+			steps:        mergedSteps,
+		}
+	} else {
+		contextMeterCacheMu.Unlock()
+		return nil
 	}
 	contextMeterCacheMu.Unlock()
 
-	return p.enrichContextMeterWithUpstream(cascadeID, port, token, item)
+	return item
 }
 
 func (p *Proxy) enrichContextMeter(cascadeID string, base *ContextMeterItem) *ContextMeterItem {
@@ -2185,4 +2495,3 @@ func parseDurationToSec(s string) float64 {
 	}
 	return 0
 }
-

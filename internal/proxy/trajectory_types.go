@@ -251,15 +251,16 @@ type PermissionGrantDetails struct {
 // ApprovalPreviewDetails provides structured risk classification and a bounded compact diff
 // so mobile users can verify destructive commands, sensitive paths, and file edits within seconds.
 type ApprovalPreviewDetails struct {
-	RiskLevel     string   `json:"riskLevel"` // "high", "medium", "low"
-	RiskReasons   []string `json:"riskReasons,omitempty"`
-	DisplayPath   string   `json:"displayPath,omitempty"`
-	Cwd           string   `json:"cwd,omitempty"`
-	AddedLines    int      `json:"addedLines,omitempty"`
-	RemovedLines  int      `json:"removedLines,omitempty"`
-	IsNewFile     bool     `json:"isNewFile,omitempty"`
-	DiffPreview   string   `json:"diffPreview,omitempty"`
-	DiffTruncated bool     `json:"diffTruncated,omitempty"`
+	RiskLevel          string   `json:"riskLevel"` // "high", "medium", "low"
+	RiskReasons        []string `json:"riskReasons,omitempty"`
+	DisplayPath        string   `json:"displayPath,omitempty"`
+	Cwd                string   `json:"cwd,omitempty"`
+	AddedLines         int      `json:"addedLines,omitempty"`
+	RemovedLines       int      `json:"removedLines,omitempty"`
+	IsNewFile          bool     `json:"isNewFile,omitempty"`
+	DiffPreview        string   `json:"diffPreview,omitempty"`
+	DiffTruncated      bool     `json:"diffTruncated,omitempty"`
+	PreviewUnavailable bool     `json:"previewUnavailable,omitempty"`
 }
 
 type PendingInteraction struct {

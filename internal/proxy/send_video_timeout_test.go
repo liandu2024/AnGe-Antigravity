@@ -151,18 +151,22 @@ func TestSendUserCascadeMessage_SurvivesClientDisconnectDuringSlowVideoProcessin
 }
 
 func TestSendUserCascadeMessage_UpstreamErrorReleasesClientMessageDedup(t *testing.T) {
+	// Aligned with R4 F07: definite pre-execution 400 releases dedup (not_forwarded) allowing same-ID
+	// retry, whereas ambiguous 503 preserves SendLedgerStateUnknown to prevent duplicate upstream writes.
 	t.Setenv("HOME", t.TempDir())
 	var calls atomic.Int32
+	var nextStatus atomic.Int32
+	nextStatus.Store(http.StatusBadRequest)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/SendUserCascadeMessage") {
-			n := calls.Add(1)
-			if n == 1 {
-				http.Error(w, "temporary upstream 503", http.StatusServiceUnavailable)
+			calls.Add(1)
+			if st := int(nextStatus.Swap(http.StatusOK)); st != http.StatusOK {
+				http.Error(w, "upstream error", st)
 				return
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("{}"))
+		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer upstream.Close()
 
@@ -174,43 +178,53 @@ func TestSendUserCascadeMessage_UpstreamErrorReleasesClientMessageDedup(t *testi
 		IsHealthy: true,
 	})
 
-	payload := `{"cascadeId":"cas-dedup-release","items":[{"text":"retry after 503"}]}`
-	const cmid = "retry-after-503-cid"
+	payload := `{"cascadeId":"cas-dedup-release","items":[{"text":"retry after definite 400"}]}`
+	const cmid400 = "retry-after-400-cid"
 
-	// 1. First attempt fails upstream with 503 -> dedup entry must be released.
+	// 1. Definite 400 marks not_forwarded -> same X-Client-Message-Id safely retries and succeeds.
 	req1 := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
 	req1.Header.Set("Content-Type", "application/json")
-	req1.Header.Set("X-Client-Message-Id", cmid)
+	req1.Header.Set("X-Client-Message-Id", cmid400)
 	rec1 := httptest.NewRecorder()
 	p.ServeHTTP(rec1, req1)
-	if rec1.Code != http.StatusServiceUnavailable {
-		t.Fatalf("first attempt expected 503, got %d", rec1.Code)
+	if rec1.Code != http.StatusBadRequest || rec1.Header().Get(HeaderMgySendStatus) != SendStatusNotForwarded {
+		t.Fatalf("first attempt expected 400 not_forwarded, got %d %q", rec1.Code, rec1.Header().Get(HeaderMgySendStatus))
 	}
 
-	// 2. Retry with the SAME X-Client-Message-Id must reach upstream and succeed.
 	req2 := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
 	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set("X-Client-Message-Id", cmid)
+	req2.Header.Set("X-Client-Message-Id", cmid400)
 	rec2 := httptest.NewRecorder()
 	p.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("retry after 503 expected 200, got %d (%s)", rec2.Code, rec2.Body.String())
-	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("expected 2 upstream calls after 503 retry, got %d", got)
+	if rec2.Code != http.StatusOK || calls.Load() != 2 {
+		t.Fatalf("retry after definite 400 expected 200 and calls=2, got %d calls=%d", rec2.Code, calls.Load())
 	}
 
-	// 3. Subsequent repeat after success must be deduplicated cleanly.
+	// 2. Subsequent repeat after success is deduplicated cleanly.
 	req3 := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
 	req3.Header.Set("Content-Type", "application/json")
-	req3.Header.Set("X-Client-Message-Id", cmid)
+	req3.Header.Set("X-Client-Message-Id", cmid400)
 	rec3 := httptest.NewRecorder()
 	p.ServeHTTP(rec3, req3)
-	if rec3.Code != http.StatusOK || rec3.Body.String() != "{}" {
-		t.Fatalf("post-success repeat expected 200 {}, got %d %q", rec3.Code, rec3.Body.String())
+	if rec3.Code != http.StatusOK || calls.Load() != 2 {
+		t.Fatalf("post-success repeat expected 200 and calls=2, got %d calls=%d", rec3.Code, calls.Load())
 	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("expected post-success repeat to be deduplicated (calls=2), got %d", got)
+
+	// 3. Ambiguous 503 preserves SendLedgerStateUnknown and blocks same-ID replay.
+	const cmid503 = "ambiguous-503-cid"
+	nextStatus.Store(http.StatusServiceUnavailable)
+	for i := 1; i <= 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Client-Message-Id", cmid503)
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get(HeaderMgySendStatus) != SendStatusUnknown {
+			t.Fatalf("503 attempt %d expected 503 unknown, got %d %q", i, rec.Code, rec.Header().Get(HeaderMgySendStatus))
+		}
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("expected ambiguous 503 to execute upstream once (total calls=3), got %d", got)
 	}
 }
 
@@ -390,23 +404,47 @@ func TestSendUserCascadeMessage_RespectsUpstreamTimeoutCeiling(t *testing.T) {
 	if gotErr := rec1.Header().Get(HeaderMgyError); gotErr != ErrCodeUpstreamProxyError {
 		t.Fatalf("expected X-Mgy-Error=%q, got %q", ErrCodeUpstreamProxyError, gotErr)
 	}
+	if gotStatus := rec1.Header().Get(HeaderMgySendStatus); gotStatus != SendStatusUnknown {
+		t.Fatalf("expected X-Mgy-Send-Status=%q, got %q", SendStatusUnknown, gotStatus)
+	}
 	select {
 	case <-touch:
 		t.Fatal("timed out upstream send must not wake stream")
 	default:
 	}
 
-	// Retry with same clientMsgID must NOT be swallowed because the timed-out attempt failed.
+	// Per Y01 (FIX_PLAN.md:70-72), request 1 already reached upstream before timing out, so its
+	// delivery outcome is unknown: retrying with the SAME clientMsgID must be intercepted by the
+	// bounded unknown ledger rather than re-dispatching a duplicate execution.
 	req2 := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("X-Client-Message-Id", "timeout-cid-1")
 	rec2 := httptest.NewRecorder()
 	p.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("retry after upstream timeout expected 200, got %d", rec2.Code)
+	if rec2.Code != http.StatusBadGateway {
+		t.Fatalf("retry of unknown timed-out message expected 502, got %d (%s)", rec2.Code, rec2.Body.String())
+	}
+	if gotErr := rec2.Header().Get(HeaderMgyError); gotErr != ErrCodeUpstreamProxyError {
+		t.Fatalf("retry expected X-Mgy-Error=%q, got %q", ErrCodeUpstreamProxyError, gotErr)
+	}
+	if gotStatus := rec2.Header().Get(HeaderMgySendStatus); gotStatus != SendStatusUnknown {
+		t.Fatalf("retry expected X-Mgy-Send-Status=%q, got %q", SendStatusUnknown, gotStatus)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected unknown ledger to block duplicate upstream dispatch (calls=1), got %d", calls.Load())
+	}
+
+	// A fresh message carrying a new clientMsgID must still proceed normally once upstream recovers.
+	req3 := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage", strings.NewReader(payload))
+	req3.Header.Set("Content-Type", "application/json")
+	req3.Header.Set("X-Client-Message-Id", "timeout-cid-2")
+	rec3 := httptest.NewRecorder()
+	p.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("fresh message after upstream recovery expected 200, got %d (%s)", rec3.Code, rec3.Body.String())
 	}
 	if calls.Load() != 2 {
-		t.Fatalf("expected retry to reach upstream (calls=2), got %d", calls.Load())
+		t.Fatalf("expected fresh clientMsgID to reach upstream (calls=2), got %d", calls.Load())
 	}
 }
 

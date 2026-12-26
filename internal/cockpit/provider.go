@@ -24,7 +24,6 @@ import (
 	"antigravity-mobile/internal/inspector"
 )
 
-
 // QuotaMetric represents an individual quota dimension (percentage + reset time).
 type QuotaMetric struct {
 	RemainingFraction  float64 `json:"remaining_fraction"`
@@ -78,6 +77,8 @@ type AccountQuota struct {
 	OrganizationName    string              `json:"organization_name,omitempty"`
 	LicenseType         string              `json:"license_type,omitempty"`
 	IsCurrent           bool                `json:"is_current"`
+	Disabled            bool                `json:"disabled,omitempty"`
+	IsForbidden         bool                `json:"is_forbidden,omitempty"`
 	Claude5h            *QuotaMetric        `json:"claude_5h"`
 	ClaudeWeekly        *QuotaMetric        `json:"claude_weekly"`
 	Gemini5h            *QuotaMetric        `json:"gemini_5h"`
@@ -107,6 +108,10 @@ type CockpitQuotaResponse struct {
 	// AccountEpoch is a monotonic generation counter incremented on every account switch
 	// so clients can discard out-of-order pre-switch quota snapshots.
 	AccountEpoch uint64 `json:"account_epoch,omitempty"`
+
+	// ChatGPTQuota carries optional ChatGPT · Codex subscription plan and rate-limit windows
+	// when the ChatGPT engine is enabled or requested via ?engine=chatgpt.
+	ChatGPTQuota any `json:"chatgptQuota,omitempty"`
 }
 
 type accountsIndex struct {
@@ -301,7 +306,6 @@ func CheckCockpitConfigStatus() CockpitConfigStatus {
 		IsDefault:     false,
 	}
 }
-
 
 // GetAutoRefreshInterval reads the configured auto_refresh_minutes from ~/.antigravity_cockpit/config.json.
 // When auto_refresh_minutes is explicitly configured to <= 0 (e.g. -1 to disable in Cockpit Tools),
@@ -776,8 +780,9 @@ type quotaCacheEntry struct {
 }
 
 type decryptedQuotaCacheEntry struct {
-	modTime int64
-	quota   *storedAccountQuota
+	modTime  int64
+	disabled bool
+	quota    *storedAccountQuota
 }
 
 type rawQuotaFileCacheEntry struct {
@@ -810,7 +815,58 @@ func CurrentAccountEpoch() uint64 {
 // BumpAccountEpoch increments the monotonic account generation counter so any in-flight
 // quota reads from the previous account cannot write stale snapshots into quotaCacheByEmail.
 func BumpAccountEpoch() uint64 {
-	return accountEpoch.Add(1)
+	next := accountEpoch.Add(1)
+	onAccountEpochBumped(next)
+	return next
+}
+
+func cloneQuotaMetric(src *QuotaMetric) *QuotaMetric {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	return &cp
+}
+
+func cloneAccountQuota(src AccountQuota) AccountQuota {
+	cp := src
+	cp.Claude5h = cloneQuotaMetric(src.Claude5h)
+	cp.ClaudeWeekly = cloneQuotaMetric(src.ClaudeWeekly)
+	cp.Gemini5h = cloneQuotaMetric(src.Gemini5h)
+	cp.GeminiWeekly = cloneQuotaMetric(src.GeminiWeekly)
+	cp.Gemini4Argon = cloneQuotaMetric(src.Gemini4Argon)
+	if src.BankedResets != nil {
+		cp.BankedResets = make([]BankedQuotaReset, len(src.BankedResets))
+		for i, br := range src.BankedResets {
+			brCopy := br
+			if br.BucketIDs != nil {
+				brCopy.BucketIDs = append([]string(nil), br.BucketIDs...)
+			}
+			cp.BankedResets[i] = brCopy
+		}
+	}
+	if src.ModelAvailabilities != nil {
+		cp.ModelAvailabilities = append([]ModelAvailability(nil), src.ModelAvailabilities...)
+	}
+	return cp
+}
+
+func cloneQuotaResponse(src *CockpitQuotaResponse) *CockpitQuotaResponse {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.CurrentAccount != nil {
+		cur := cloneAccountQuota(*src.CurrentAccount)
+		cp.CurrentAccount = &cur
+	}
+	if src.Accounts != nil {
+		cp.Accounts = make([]AccountQuota, len(src.Accounts))
+		for i := range src.Accounts {
+			cp.Accounts[i] = cloneAccountQuota(src.Accounts[i])
+		}
+	}
+	return &cp
 }
 
 // writeQuotaCacheIfEpoch stores resp into quotaCacheByEmail ONLY if the active AccountEpoch
@@ -819,6 +875,7 @@ func writeQuotaCacheIfEpoch(emailKey string, startEpoch uint64, resp *CockpitQuo
 	if resp == nil {
 		return false
 	}
+	snapshot := cloneQuotaResponse(resp)
 	quotaCacheMu.Lock()
 	defer quotaCacheMu.Unlock()
 	if CurrentAccountEpoch() != startEpoch {
@@ -828,7 +885,7 @@ func writeQuotaCacheIfEpoch(emailKey string, startEpoch uint64, resp *CockpitQuo
 		quotaCacheByEmail = make(map[string]*quotaCacheEntry)
 	}
 	quotaCacheByEmail[emailKey] = &quotaCacheEntry{
-		data:      resp,
+		data:      snapshot,
 		epoch:     startEpoch,
 		expiresAt: time.Now().Add(ttl),
 	}
@@ -883,24 +940,24 @@ func loadCachedQuotaPayloadFile(cachePath string) (cachePayload, bool) {
 	return cp, true
 }
 
-func getCachedStoredAccountQuota(dataDir, accountID string) *storedAccountQuota {
+func getCachedStoredAccountMeta(dataDir, accountID string) (*storedAccountQuota, bool) {
 	accountFilePath := filepath.Join(dataDir, "accounts", accountID+".json")
 	fi, err := os.Stat(accountFilePath)
 	if err != nil || fi.IsDir() {
-		return nil
+		return nil, false
 	}
 	mtime := fi.ModTime().UnixNano()
 
 	quotaCacheMu.RLock()
 	if cached, ok := decryptedQuotaCache[accountID]; ok && cached.modTime == mtime {
 		quotaCacheMu.RUnlock()
-		return cached.quota
+		return cached.quota, cached.disabled
 	}
 	quotaCacheMu.RUnlock()
 
 	detail, dErr := DecryptAccountByExactID(accountID)
 	if dErr != nil || detail == nil {
-		return nil
+		return nil, false
 	}
 	sq := extractStoredAccountQuota(detail.Quota)
 
@@ -909,10 +966,16 @@ func getCachedStoredAccountQuota(dataDir, accountID string) *storedAccountQuota 
 		decryptedQuotaCache = make(map[string]decryptedQuotaCacheEntry)
 	}
 	decryptedQuotaCache[accountID] = decryptedQuotaCacheEntry{
-		modTime: mtime,
-		quota:   sq,
+		modTime:  mtime,
+		disabled: detail.Disabled,
+		quota:    sq,
 	}
 	quotaCacheMu.Unlock()
+	return sq, detail.Disabled
+}
+
+func getCachedStoredAccountQuota(dataDir, accountID string) *storedAccountQuota {
+	sq, _ := getCachedStoredAccountMeta(dataDir, accountID)
 	return sq
 }
 
@@ -930,7 +993,7 @@ func GetQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 	if entry := quotaCacheByEmail[emailKey]; entry != nil && entry.epoch == startEpoch && time.Now().Before(entry.expiresAt) {
 		cached := entry.data
 		quotaCacheMu.RUnlock()
-		return cached, nil
+		return cloneQuotaResponse(cached), nil
 	}
 	quotaCacheMu.RUnlock()
 
@@ -1021,10 +1084,18 @@ func GetQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 		}
 
 		// 1. Read account detail from ~/.cockpit_tools/accounts/<id>.json first
-		// to determine subscription_tier and have model percentage fallback ready (cached by mtime).
-		sq := getCachedStoredAccountQuota(dataDir, acc.ID)
-		if sq != nil && sq.SubscriptionTier != "" {
-			item.SubscriptionTier = normalizeSubscriptionTier(sq.SubscriptionTier)
+		// to determine subscription_tier, disabled/forbidden flags, and model fallback (cached by mtime).
+		sq, isDisabled := getCachedStoredAccountMeta(dataDir, acc.ID)
+		if isDisabled {
+			item.Disabled = true
+		}
+		if sq != nil {
+			if sq.IsForbidden {
+				item.IsForbidden = true
+			}
+			if sq.SubscriptionTier != "" {
+				item.SubscriptionTier = normalizeSubscriptionTier(sq.SubscriptionTier)
+			}
 		}
 
 		argonMergedInGeminiGroup := false
@@ -1204,9 +1275,10 @@ func GetQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 		}
 
 		if item.IsCurrent {
-			currentAcc = &item
+			curCopy := cloneAccountQuota(item)
+			currentAcc = &curCopy
 		}
-		accountsList = append(accountsList, item)
+		accountsList = append(accountsList, cloneAccountQuota(item))
 	}
 
 	// Sort accounts so current active account is ALWAYS at the very top,
@@ -1214,14 +1286,14 @@ func GetQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 	// preserving their original relative order within each tier group.
 	ordered := make([]AccountQuota, 0, len(accountsList))
 	if currentAcc != nil {
-		ordered = append(ordered, *currentAcc)
+		ordered = append(ordered, cloneAccountQuota(*currentAcc))
 	}
 	backups := make([]AccountQuota, 0, len(accountsList))
 	for _, a := range accountsList {
 		if currentAcc != nil && a.ID == currentAcc.ID {
 			continue
 		}
-		backups = append(backups, a)
+		backups = append(backups, cloneAccountQuota(a))
 	}
 	sort.SliceStable(backups, func(i, j int) bool {
 		return accountTierSortRank(backups[i]) < accountTierSortRank(backups[j])
@@ -1232,8 +1304,14 @@ func GetQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 		maxUpdatedAt = time.Now().UnixMilli()
 	}
 
+	var respCurrent *AccountQuota
+	if currentAcc != nil {
+		curCopy := cloneAccountQuota(*currentAcc)
+		respCurrent = &curCopy
+	}
+
 	resp := &CockpitQuotaResponse{
-		CurrentAccount: currentAcc,
+		CurrentAccount: respCurrent,
 		Accounts:       ordered,
 		UpdatedAt:      maxUpdatedAt,
 		AccountEpoch:   CurrentAccountEpoch(),
@@ -1568,6 +1646,71 @@ func RefreshQuotas(activeEmails ...string) (*CockpitQuotaResponse, error) {
 	return quotas, outcome.Err
 }
 
+// RefreshSingleAccountQuota refreshes quota for one specific account via Cockpit Tools (when
+// locally configured and reachable) and returns a deep-copied snapshot of that account.
+// In isolated custom data directories without server.json or config.json, it fails closed
+// without probing global host processes.
+func RefreshSingleAccountQuota(accountID string) (*AccountQuota, error) {
+	target := strings.TrimSpace(accountID)
+	if target == "" {
+		return nil, errors.New("account_id is required")
+	}
+	dataDir, err := GetCockpitDataDir()
+	if err != nil {
+		return nil, err
+	}
+	idx, err := LoadAccountIndex(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	resolvedID := ""
+	resolvedEmail := ""
+	for _, acc := range idx.Accounts {
+		if acc.ID == target || (acc.Email != "" && strings.EqualFold(strings.TrimSpace(acc.Email), target)) {
+			resolvedID = acc.ID
+			resolvedEmail = acc.Email
+			break
+		}
+	}
+	if resolvedID == "" {
+		return nil, fmt.Errorf("account %q not found in cockpit index", target)
+	}
+	if sq, isDisabled := getCachedStoredAccountMeta(dataDir, resolvedID); isDisabled || (sq != nil && sq.IsForbidden) {
+		return nil, fmt.Errorf("account %q is disabled or forbidden", resolvedID)
+	}
+	if strings.TrimSpace(os.Getenv("COCKPIT_TOOLS_DATA_DIR")) != "" || strings.TrimSpace(os.Getenv("COCKPIT_DATA_DIR")) != "" {
+		_, srvErr := os.Stat(filepath.Join(dataDir, "server.json"))
+		_, cfgErr := os.Stat(filepath.Join(dataDir, "config.json"))
+		if srvErr != nil && cfgErr != nil {
+			return nil, fmt.Errorf("cockpit service not configured in %s", dataDir)
+		}
+	}
+
+	status, rErr := runCockpitBackupRefresh([]string{resolvedID})
+	if status != RefreshStatusRefreshed {
+		if rErr != nil {
+			return nil, rErr
+		}
+		return nil, fmt.Errorf("cockpit quota refresh unavailable: %s", status)
+	}
+	InvalidateQuotaCache()
+	resp, qErr := GetQuotas()
+	if qErr != nil || resp == nil {
+		if qErr != nil {
+			return nil, qErr
+		}
+		return nil, errors.New("empty quota snapshot after refresh")
+	}
+	for i := range resp.Accounts {
+		acc := resp.Accounts[i]
+		if acc.ID == resolvedID || (resolvedEmail != "" && strings.EqualFold(acc.Email, resolvedEmail)) {
+			cp := cloneAccountQuota(acc)
+			return &cp, nil
+		}
+	}
+	return nil, fmt.Errorf("account %q missing from refreshed snapshot", resolvedID)
+}
+
 // DetectAntigravityAppPath locates the installed Antigravity application path on the current system.
 func DetectAntigravityAppPath() string {
 	return inspector.DetectDesktopAppPath()
@@ -1578,10 +1721,10 @@ var detectAntigravityAppPathFn = DetectAntigravityAppPath
 
 // EnsureCockpitAntigravityConfig checks and aligns ~/.cockpit_tools/config.json
 // (or legacy ~/.antigravity_cockpit/config.json):
-// 1. Sets antigravity_launch_on_switch to false so that Cockpit does not abort switch requests
-//    with APP_PATH_NOT_FOUND when Antigravity is not currently running (gateway manages graceful quit & relaunch).
-// 2. Sets antigravity_app_path to the detected local Antigravity installation if missing or invalid.
-// 3. Ensures state.vscdb SQLite databases and Antigravity IDE paths exist.
+//  1. Sets antigravity_launch_on_switch to false so that Cockpit does not abort switch requests
+//     with APP_PATH_NOT_FOUND when Antigravity is not currently running (gateway manages graceful quit & relaunch).
+//  2. Sets antigravity_app_path to the detected local Antigravity installation if missing or invalid.
+//  3. Ensures state.vscdb SQLite databases and Antigravity IDE paths exist.
 //
 // Note: Intentionally never writes inside third-party macOS .app bundles (e.g. legacy
 // Contents/MacOS/Electron symlinks). Mutating Antigravity.app triggers repeated macOS
@@ -1664,4 +1807,3 @@ func EnsureCockpitAntigravityConfig() error {
 
 	return nil
 }
-

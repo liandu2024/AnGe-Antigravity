@@ -30,6 +30,8 @@ type APNsRelayAlertRequest struct {
 	Category          string `json:"category,omitempty"`
 	CascadeID         string `json:"cascade_id,omitempty"`
 	GatewayID         string `json:"gateway_id,omitempty"`
+	NodeID            string `json:"node_id,omitempty"`
+	EventID           string `json:"event_id,omitempty"`
 	URL               string `json:"url,omitempty"`
 }
 
@@ -40,6 +42,8 @@ type APNsRelayBackgroundRequest struct {
 	Action      string `json:"action"`
 	CascadeID   string `json:"cascade_id,omitempty"`
 	GatewayID   string `json:"gateway_id,omitempty"`
+	NodeID      string `json:"node_id,omitempty"`
+	EventID     string `json:"event_id,omitempty"`
 	CollapseID  string `json:"collapse_id,omitempty"`
 }
 
@@ -199,98 +203,77 @@ func (c *APNsRelayClient) Send(ctx context.Context, payload PushPayload) error {
 	cleanTitle := truncateString(SanitizePushText(payload.Title), 80)
 	cleanBody := truncateString(SanitizePushText(payload.Body), 240)
 
-	var (
-		wg    sync.WaitGroup
-		errCh = make(chan error, len(targets))
-	)
-
 	sem := c.alertSem
 	if sem == nil {
 		sem = make(chan struct{}, 8)
 	}
 
-	for _, target := range targets {
-		wg.Add(1)
-		go func(t APNsAlertTarget) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				errCh <- ctx.Err()
-				return
+	return fanOutPush(ctx, "apns", targets, func(t APNsAlertTarget) string { return nonEmpty(t.DeviceID, t.Token) }, func(t APNsAlertTarget) error {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		targetTitle := cleanTitle
+		targetBody := cleanBody
+		if payload.Localize != nil && t.Lang != "" {
+			locTitle, locBody := payload.Localize(t.Lang)
+			if locTitle != "" {
+				targetTitle = truncateString(SanitizePushText(locTitle), 80)
 			}
-			targetTitle := cleanTitle
-			targetBody := cleanBody
-			if payload.Localize != nil && t.Lang != "" {
-				locTitle, locBody := payload.Localize(t.Lang)
-				if locTitle != "" {
-					targetTitle = truncateString(SanitizePushText(locTitle), 80)
-				}
-				if locBody != "" {
-					targetBody = truncateString(SanitizePushText(locBody), 240)
-				}
+			if locBody != "" {
+				targetBody = truncateString(SanitizePushText(locBody), 240)
 			}
-			targetSubtitle := ""
-			threadID := "multigravity"
-			if t.ShowGatewayLabel {
-				if !c.Redact() {
-					lbl := strings.TrimSpace(t.GatewayLabel)
-					if lbl == "" {
-						lbl = strings.TrimSpace(payload.GatewayName)
-					}
-					if lbl != "" {
-						targetSubtitle = truncateString(SanitizePushText(lbl), 32)
-					}
+		}
+		targetSubtitle := ""
+		threadID := "multigravity"
+		if t.ShowGatewayLabel {
+			if !c.Redact() {
+				lbl := strings.TrimSpace(t.GatewayLabel)
+				if lbl == "" {
+					lbl = strings.TrimSpace(payload.GatewayName)
 				}
-				if gw := strings.TrimSpace(payload.GatewayID); gw != "" {
-					threadID = "multigravity-" + gw
+				if lbl != "" {
+					targetSubtitle = truncateString(SanitizePushText(lbl), 32)
 				}
 			}
-			req := APNsRelayAlertRequest{
-				DeviceToken:       t.Token,
-				Env:               t.Env,
-				Title:             targetTitle,
-				Subtitle:          targetSubtitle,
-				Body:              targetBody,
-				Sound:             resolveAlertSound(t, payload),
-				InterruptionLevel: interruption,
-				ThreadID:          threadID,
-				CollapseID:        collapseID,
-				Category:          payload.Category,
-				CascadeID:         cascadeID,
-				GatewayID:         strings.TrimSpace(payload.GatewayID),
-				URL:               payload.URL,
+			if gw := strings.TrimSpace(payload.GatewayID); gw != "" {
+				threadID = "multigravity-" + gw
 			}
-			resp, err := c.postRelay(ctx, "/v1/push/alert", req, true)
-			if err != nil {
-				errCh <- err
-				return
-			}
-			if resp.Unregistered {
-				slog.Info("[APNs] 🧹 Clearing unregistered alert device token", "device_id", t.DeviceID, "reason", resp.Reason)
-				c.store.ClearAlertToken(t.DeviceID, t.Token)
-				return
-			}
-			if !resp.OK {
-				errCh <- fmt.Errorf("apns alert rejected (%d %s)", resp.Status, resp.Reason)
-				return
-			}
-			slog.Info(fmt.Sprintf("[APNs] 🚀 推送成功: %s", targetTitle), "device_id", t.DeviceID, "env", t.Env)
-		}(target)
-	}
-
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 && len(errs) == len(targets) {
-		return errs[0]
-	}
-	return nil
+		}
+		req := APNsRelayAlertRequest{
+			DeviceToken:       t.Token,
+			Env:               t.Env,
+			Title:             targetTitle,
+			Subtitle:          targetSubtitle,
+			Body:              targetBody,
+			Sound:             resolveAlertSound(t, payload),
+			InterruptionLevel: interruption,
+			ThreadID:          threadID,
+			CollapseID:        collapseID,
+			Category:          payload.Category,
+			CascadeID:         cascadeID,
+			GatewayID:         strings.TrimSpace(payload.GatewayID),
+			NodeID:            payload.SourceNodeID,
+			EventID:           payload.EventID,
+			URL:               payload.URL,
+		}
+		resp, err := c.postRelay(ctx, "/v1/push/alert", req, true)
+		if err != nil {
+			return err
+		}
+		if resp.Unregistered {
+			slog.Info("[APNs] 🧹 Clearing unregistered alert device token", "device_id", t.DeviceID, "reason", resp.Reason)
+			c.store.ClearAlertToken(t.DeviceID, t.Token)
+			return nil
+		}
+		if !resp.OK {
+			return fmt.Errorf("apns alert rejected (%d %s)", resp.Status, resp.Reason)
+		}
+		slog.Info(fmt.Sprintf("[APNs] 🚀 推送成功: %s", targetTitle), "device_id", t.DeviceID, "env", t.Env)
+		return nil
+	})
 }
 
 func (c *APNsRelayClient) sendBackground(ctx context.Context, targets []APNsAlertTarget, payload PushPayload, cascadeID string) error {
@@ -313,68 +296,48 @@ func (c *APNsRelayClient) sendBackground(ctx context.Context, targets []APNsAler
 		}
 	}
 
-	var (
-		wg    sync.WaitGroup
-		errCh = make(chan error, len(targets))
-	)
 	sem := c.alertSem
 	if sem == nil {
 		sem = make(chan struct{}, 8)
 	}
 
-	for _, target := range targets {
-		wg.Add(1)
-		go func(t APNsAlertTarget) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				errCh <- ctx.Err()
-				return
-			}
-			req := APNsRelayBackgroundRequest{
-				DeviceToken: t.Token,
-				Env:         t.Env,
-				Action:      action,
-				CascadeID:   cascadeID,
-				GatewayID:   strings.TrimSpace(payload.GatewayID),
-				CollapseID:  collapseID,
-			}
-			resp, err := c.postRelay(ctx, "/v1/push/background", req, false)
-			if err != nil {
-				errCh <- err
-				return
-			}
-			if resp.Unregistered {
-				slog.Info("[APNs] 🧹 Clearing unregistered alert device token", "device_id", t.DeviceID, "reason", resp.Reason)
-				c.store.ClearAlertToken(t.DeviceID, t.Token)
-				return
-			}
-			if resp.Status == http.StatusNotFound {
-				// Graceful degradation if pointed at an older self-hosted APNs relay without /v1/push/background.
-				slog.Debug("[APNs] relay does not support /v1/push/background yet", "device_id", t.DeviceID)
-				return
-			}
-			if !resp.OK {
-				errCh <- fmt.Errorf("apns background %s rejected (%d %s)", action, resp.Status, resp.Reason)
-				return
-			}
-			slog.Info("[APNs] 🧹 静默推送成功", "action", action, "cascade_id", shortID(cascadeID), "device_id", t.DeviceID, "env", t.Env)
-		}(target)
-	}
-
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 && len(errs) == len(targets) {
-		return errs[0]
-	}
-	return nil
+	return fanOutPush(ctx, "apns_background", targets, func(t APNsAlertTarget) string { return nonEmpty(t.DeviceID, t.Token) }, func(t APNsAlertTarget) error {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		req := APNsRelayBackgroundRequest{
+			DeviceToken: t.Token,
+			Env:         t.Env,
+			Action:      action,
+			CascadeID:   cascadeID,
+			GatewayID:   strings.TrimSpace(payload.GatewayID),
+			NodeID:      payload.SourceNodeID,
+			EventID:     payload.EventID,
+			CollapseID:  collapseID,
+		}
+		resp, err := c.postRelay(ctx, "/v1/push/background", req, false)
+		if err != nil {
+			return err
+		}
+		if resp.Unregistered {
+			slog.Info("[APNs] 🧹 Clearing unregistered alert device token", "device_id", t.DeviceID, "reason", resp.Reason)
+			c.store.ClearAlertToken(t.DeviceID, t.Token)
+			return nil
+		}
+		if resp.Status == http.StatusNotFound {
+			// Graceful degradation if pointed at an older self-hosted APNs relay without /v1/push/background.
+			slog.Debug("[APNs] relay does not support /v1/push/background yet", "device_id", t.DeviceID)
+			return nil
+		}
+		if !resp.OK {
+			return fmt.Errorf("apns background %s rejected (%d %s)", action, resp.Status, resp.Reason)
+		}
+		slog.Info("[APNs] 🧹 静默推送成功", "action", action, "cascade_id", shortID(cascadeID), "device_id", t.DeviceID, "env", t.Env)
+		return nil
+	})
 }
 
 func (c *APNsRelayClient) now() time.Time {

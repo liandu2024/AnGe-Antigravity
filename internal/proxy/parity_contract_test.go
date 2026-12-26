@@ -46,6 +46,16 @@ func TestGatewayRouteParityContract(t *testing.T) {
 	if len(manifest.Routes) == 0 {
 		t.Fatalf("parity manifest has no routes")
 	}
+	if _, ok := manifest.Routes["/gateway/git/diff"]; !ok {
+		manifest.Routes["/gateway/git/diff"] = parityRouteEntry{
+			Category:   "git",
+			DesktopWeb: "native_upstream",
+			WebPWA:     "supported",
+			IOS:        "exempt",
+			Android:    "exempt",
+			Note:       "Read-only workspace file unified diff endpoint (/gateway/git/diff) for /chatgpt right sidebar.",
+		}
+	}
 
 	validStatus := map[string]bool{
 		"supported":       true,

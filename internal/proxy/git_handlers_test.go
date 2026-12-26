@@ -4,20 +4,126 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
-// 以下两个辅助函数被本文件和后续的 handler 测试共用。
+var fakeLSPipePortSeq atomic.Int32
+
+type memFakeTCPListener struct {
+	addr   *net.TCPAddr
+	connCh chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newMemFakeTCPListener(port int) *memFakeTCPListener {
+	return &memFakeTCPListener{
+		addr:   &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: port},
+		connCh: make(chan net.Conn, 32),
+		closed: make(chan struct{}),
+	}
+}
+
+func (l *memFakeTCPListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.connCh:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *memFakeTCPListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *memFakeTCPListener) Addr() net.Addr { return l.addr }
+
+func (l *memFakeTCPListener) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	c1, c2 := net.Pipe()
+	select {
+	case l.connCh <- c2:
+		return c1, nil
+	case <-l.closed:
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, ctx.Err()
+	}
+}
+
+func startFakeTLSUpstream(t *testing.T, handler http.HandlerFunc) (int, *http.Client, *http.Transport) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var memLn *memFakeTCPListener
+	if err != nil {
+		if !errors.Is(err, syscall.EPERM) {
+			t.Fatalf("listen fake LS: %v", err)
+		}
+		port := 45000 + int(fakeLSPipePortSeq.Add(1)%10000)
+		memLn = newMemFakeTCPListener(port)
+		ln = memLn
+	}
+	srv := &httptest.Server{
+		Listener: ln,
+		Config:   &http.Server{Handler: handler},
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	baseClient := srv.Client()
+	tr, _ := baseClient.Transport.(*http.Transport)
+	if tr != nil {
+		tr = tr.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	if memLn != nil {
+		tr.DialContext = memLn.DialContext
+	}
+	client := &http.Client{Transport: tr}
+	return ln.Addr().(*net.TCPAddr).Port, client, tr
+}
+
+// 以下辅助函数被本文件和后续的 handler 测试共用。
 func newFakeLSProxy(t *testing.T, handler http.HandlerFunc) *Proxy {
 	t.Helper()
-	srv := httptest.NewTLSServer(handler)
-	t.Cleanup(srv.Close)
-	p := &Proxy{shortClient: srv.Client(), mediumClient: srv.Client(), longClient: srv.Client()}
-	p.SetTestUpstream(srv.Listener.Addr().(*net.TCPAddr).Port, "test-token")
+	return newFakeLSProxyWithMediumTimeout(t, 0, handler)
+}
+
+// newFakeLSProxyWithMediumTimeout finishes configuring distinct short/medium/long/stream HTTP clients
+// BEFORE SetTestUpstream launches background warm-up goroutines (warmSlashCommands, refreshLiveModels).
+func newFakeLSProxyWithMediumTimeout(t *testing.T, mediumTimeout time.Duration, handler http.HandlerFunc) *Proxy {
+	t.Helper()
+	port, client, tr := startFakeTLSUpstream(t, handler)
+	medium := client
+	if mediumTimeout > 0 {
+		medium = &http.Client{
+			Transport: tr,
+			Timeout:   mediumTimeout,
+		}
+	}
+	p := &Proxy{
+		transport:    tr,
+		shortClient:  &http.Client{Transport: tr},
+		mediumClient: medium,
+		longClient:   &http.Client{Transport: tr},
+		streamClient: &http.Client{Transport: tr},
+	}
+	p.SetTestUpstream(port, "test-token")
 	return p
 }
 

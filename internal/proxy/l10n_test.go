@@ -409,6 +409,20 @@ func TestPatchMainJS_RootMediaModalBridge(t *testing.T) {
 		t.Fatalf("expected no-op when MediaModal definition anchor is missing")
 	}
 
+	// Antigravity 2.42+ variant: const/comma declaration, reordered MediaModal props, extra provider prop & 3 sibling null-prop elements.
+	v242Sample := []byte(
+		`const X0=1,V242Modal=({isOpen:b,media:a,src:d,onClose:c,zoomVariant:z,originalFilePath:h})=>null;` +
+			`function Wrap242(q,p){return R.createElement(RootProv,{settingsSyncedState:q.settingsSyncedState,themeMode:q.themeMode},R.createElement(A1,null),R.createElement(B2,null),R.createElement(C3,null),p);}`,
+	)
+	v242Out := string(PatchMainJS(v242Sample))
+	if !strings.Contains(v242Out, `R.createElement(V242Modal,{media:null,isOpen:!0,`) ||
+		!strings.Contains(v242Out, `R.createElement(C3,null),R.createElement((window.__MGY_MEDIA_MODAL_HOST_COMP__`) {
+		t.Fatalf("expected V242 MediaModal & RootProv variant to be bridged; got:\n%s", v242Out)
+	}
+	if !bytes.Equal(PatchMainJS([]byte(v242Out)), []byte(v242Out)) {
+		t.Fatalf("expected V242 MediaModal bridge to remain idempotent")
+	}
+
 	// Syntax & runtime behavior check via Node.js.
 	if _, err := exec.LookPath("node"); err == nil {
 		patched := string(PatchMainJS(sample))
@@ -447,6 +461,3 @@ console.log("OK");`
 		}
 	}
 }
-
-
-

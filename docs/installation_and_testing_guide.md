@@ -1,4 +1,4 @@
-# AnGe-Antigravity (`agy` / `mgy`) 全平台安装、本地测试与卸载运维指南
+# AnGe-Antigravity (`aggy`) 全平台安装、本地测试与卸载运维指南
 
 > 🌐 **简体中文** | [English](installation_and_testing_guide_en.md)
 
@@ -43,11 +43,11 @@ irm https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/i
 
 #### 🔄 已安装用户一键自更新
 ```bash
-mgy update                  # 自动检测最新正式版并完成 SHA-256 校验覆盖升级
-mgy update v1.3.0           # 指定安装某一版本（支持预发布版，重复拉取可加 -force）
-mgy service restart         # 若使用后台服务模式，升级后重启生效
+aggy update                  # 自动检测最新正式版并完成 SHA-256 校验覆盖升级
+aggy update v1.3.0           # 指定安装某一版本（支持预发布版，重复拉取可加 -force）
+aggy service restart         # 若使用后台服务模式，升级后重启生效
 ```
-> 手机端亦可在 **设置 → 关于 → 宿主机更新** 中远程一键触发电脑端 `mgy` 自更新。
+> 手机端亦可在 **设置 → 关于 → 宿主机更新** 中远程一键触发电脑端 `aggy` 自更新。
 
 #### 💻 本地源码编译安装（需要 Go 1.26+）
 ```bash
@@ -56,11 +56,11 @@ make install-local
 
 # 或手动构建：
 # macOS / Linux
-go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o ~/.local/bin/mgy ./cmd/gateway
-codesign -s - -f ~/.local/bin/mgy 2>/dev/null || true
+go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o ~/.local/bin/aggy ./cmd/gateway
+codesign -s - -f ~/.local/bin/aggy 2>/dev/null || true
 
 # Windows (PowerShell)
-go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o "$HOME\.local\bin\mgy.exe" ./cmd/gateway
+go build -ldflags="-s -w -X 'main.Version=1.3.0'" -o "$HOME\.local\bin\aggy.exe" ./cmd/gateway
 ```
 
 ---
@@ -80,38 +80,38 @@ flowchart TD
     DetectProxy --> Download[下载对应单架构二进制包并校验]
     Download -- 失败或超时 --> FallbackMirror[自动切换镜像 / 通用包兜底]
 
-    Download & FallbackMirror --> Extract["安装至 ~/.local/bin/mgy"]
+    Download & FallbackMirror --> Extract["安装至 ~/.local/bin/aggy"]
     Extract --> Security{系统平台安全处理}
     Security -- macOS --> Codesign["移除隔离属性 xattr + Ad-hoc codesign"]
     Security -- Windows --> WinApps["注册用户 PATH 与启动环境"]
     Security -- Linux --> Chmod["chmod +x 赋权"]
 
-    Codesign & WinApps & Chmod --> CheckEnv["初始化 ~/.multigravity/.env"]
+    Codesign & WinApps & Chmod --> CheckEnv["初始化 ~/.agy/.env"]
     CheckEnv --> Done([安装完成，输出版本与指引])
 ```
 
 1. **精准架构匹配**：自动区分 macOS `arm64`/`amd64`、Linux `amd64`/`arm64` 与 Windows `amd64`，优先下载对应轻量单架构包。
 2. **自适应代理嗅探**：未设置 `HTTP_PROXY` 时，自动检测常见本地代理端口并在直连与加速镜像间自动回退。
 3. **免拦截安全处理**：macOS 自动清除 Gatekeeper 隔离属性（`xattr -d com.apple.quarantine`）并执行本地 Ad-hoc 签名；Linux 自动赋权；Windows 自动写入用户 PATH。
-4. **即刻全局可用**：自动软链接至常见系统 `$PATH` 目录并持久化 Shell 配置，安装完无需重启终端即可运行 `mgy`。
+4. **即刻全局可用**：自动软链接至常见系统 `$PATH` 目录并持久化 Shell 配置，安装完无需重启终端即可运行 `aggy`。
 
 ---
 
 ## 2. 全局配置与数据目录规范
 
-全部运行配置、凭证与日志统一收敛在 `~/.multigravity/`（Windows 为 `%USERPROFILE%\.multigravity\`，自动兼容迁移旧版 `~/.antigravity-mobile/`）：
+全部运行配置、凭证与日志统一收敛在 `~/.agy/`（Windows 为 `%USERPROFILE%\.agy\`，自动兼容迁移旧版 `~/.antigravity-mobile/`）：
 
 | 路径 | 用途说明 | 权限 |
 | :--- | :--- | :--- |
-| `~/.local/bin/mgy` | 网关主执行程序（内嵌 Web/PWA 静态资产） | `0755` |
-| `~/.multigravity/.env` | 全局环境变量配置文件 | `0600` |
-| `~/.multigravity/admin_token` | 管理员特权密钥（首次启动自动生成） | `0600` |
-| `~/.multigravity/auth_salt` | 配对设备 Token 加盐哈希 Salt | `0600` |
-| `~/.multigravity/auth_store.json` | 已授权配对设备清单（设备名、公钥、语言偏好、活跃时间） | `0600` |
-| `~/.multigravity/hub_*.json` | 多机聚合 `mgy hub` / `mgy node` 节点与授权配置 | `0600` |
-| `~/.multigravity/logs/` | 后台服务轮转日志目录（`service.log`） | `0755` |
+| `~/.local/bin/aggy` | 网关主执行程序（内嵌 Web/PWA 静态资产） | `0755` |
+| `~/.agy/.env` | 全局环境变量配置文件 | `0600` |
+| `~/.agy/admin_token` | 管理员特权密钥（首次启动自动生成） | `0600` |
+| `~/.agy/auth_salt` | 配对设备 Token 加盐哈希 Salt | `0600` |
+| `~/.agy/auth_store.json` | 已授权配对设备清单（设备名、公钥、语言偏好、活跃时间） | `0600` |
+| `~/.agy/hub_*.json` | 多机聚合 `aggy hub` / `aggy node` 节点与授权配置 | `0600` |
+| `~/.agy/logs/` | 后台服务轮转日志目录（`service.log`） | `0755` |
 
-### 常用核心环境变量（`~/.multigravity/.env`）
+### 常用核心环境变量（`~/.agy/.env`）
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -134,16 +134,16 @@ flowchart TD
 
 ### 场景一：在线安装与版本验收
 ```bash
-rm -f ~/.local/bin/mgy
+rm -f ~/.local/bin/aggy
 curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/install.sh | bash
-which mgy
-mgy version
+which aggy
+aggy version
 ```
 
 ### 场景二：纯净首次启动（Clean Slate Test）
 ```bash
-rm -rf ~/.multigravity
-mgy
+rm -rf ~/.agy
+aggy
 ```
 预期结果：
 - 自动生成数据目录、`.env` 与 `admin_token`；
@@ -157,25 +157,25 @@ mgy
 
 ### 场景四：常用 CLI 与开机后台守护验证
 ```bash
-mgy pair                   # 随时生成新的 5 分钟有效配对二维码与 6 位码（-hub 签发 Hub 码）
-mgy list                   # 查看已配对设备
-mgy clear all              # 解绑所有设备（或 mgy clear <dev_id>）
-mgy cockpit                # 配置 Cockpit 报表服务与低风控刷新策略
-mgy hub scan               # 扫描局域网可聚合的 mgy 设备
+aggy pair                   # 随时生成新的 5 分钟有效配对二维码与 6 位码（-hub 签发 Hub 码）
+aggy list                   # 查看已配对设备
+aggy clear all              # 解绑所有设备（或 aggy clear <dev_id>）
+aggy cockpit                # 配置 Cockpit 报表服务与低风控刷新策略
+aggy hub scan               # 扫描局域网可聚合的 aggy 设备
 
 # 跨平台开机自启后台守护（macOS launchd / Linux systemd / Windows 任务计划，支持零管理员回退）
-mgy service install        # 注册并立即启动后台服务
-mgy service status         # 查看服务状态与本地端口探活
-mgy service logs -f        # 实时追踪 ~/.multigravity/logs/service.log
-mgy service restart        # 升级或修改 .env 后重启后台服务
-mgy service uninstall      # 停止并卸载后台服务
+aggy service install        # 注册并立即启动后台服务
+aggy service status         # 查看服务状态与本地端口探活
+aggy service logs -f        # 实时追踪 ~/.agy/logs/service.log
+aggy service restart        # 升级或修改 .env 后重启后台服务
+aggy service uninstall      # 停止并卸载后台服务
 ```
 
 ---
 
 ## 4. 完整卸载方案
 
-卸载脚本自动执行三步清理：停止后台守护与残留进程 → 移除 `mgy` 二进制及全局软链接 → 清空数据配置目录。
+卸载脚本自动执行三步清理：停止后台守护与残留进程 → 移除 `aggy` 二进制及全局软链接 → 清空数据配置目录。
 
 ### 方法 A：一键在线彻底卸载（推荐）
 
@@ -210,10 +210,10 @@ irm https://raw.githubusercontent.com/liandu2024/AnGe-Antigravity/main/scripts/u
 
 ### 方法 C：手动命令行清理
 ```bash
-mgy service uninstall 2>/dev/null || true
-pkill -f mgy || true
-rm -f ~/.local/bin/mgy /usr/local/bin/mgy /opt/homebrew/bin/mgy 2>/dev/null || true
-rm -rf ~/.multigravity
+aggy service uninstall 2>/dev/null || true
+pkill -f aggy || true
+rm -f ~/.local/bin/aggy /usr/local/bin/aggy /opt/homebrew/bin/aggy 2>/dev/null || true
+rm -rf ~/.agy
 ```
 
 ### 清理 Shell PATH（可选）
@@ -238,27 +238,27 @@ export PATH="$HOME/.local/bin:$PATH"
 | `multigravity-darwin-universal.tar.gz` | macOS 通用包 | arm64 + amd64 通用胖二进制 |
 | `multigravity-linux-amd64.tar.gz` | Linux x86_64 | 含 NAS / 无头服务器支持 |
 | `multigravity-linux-arm64.tar.gz` | Linux ARM64 | 树莓派 / Oracle ARM / AWS Graviton 等 |
-| `multigravity-windows-amd64.zip` | Windows x86_64 | 含 `mgy.exe`（未实测的 Windows ARM64 不进入正式资产） |
+| `multigravity-windows-amd64.zip` | Windows x86_64 | 含 `aggy.exe`（未实测的 Windows ARM64 不进入正式资产） |
 
 ---
 
 ## 6. 常见问题与故障排查（FAQ）
 
-### Q1: 安装后执行 `mgy` 提示 `command not found`？
+### Q1: 安装后执行 `aggy` 提示 `command not found`？
 当前终端在安装前已打开、尚未加载新 `PATH`。新开一个终端标签页，或执行 `source ~/.zshrc`（bash 为 `source ~/.bashrc` / `source ~/.bash_profile`）。
 
 ### Q2: 提示 `bind: address already in use` 端口冲突？
-后台已有正在运行的 `mgy`（例如已安装 `mgy service` 或另一个终端窗口）。执行 `mgy service status` 查看；如需前台运行，先执行 `mgy service stop` 或 `lsof -i :58900` 排查。
+后台已有正在运行的 `aggy`（例如已安装 `aggy service` 或另一个终端窗口）。执行 `aggy service status` 查看；如需前台运行，先执行 `aggy service stop` 或 `lsof -i :58900` 排查。
 
 ### Q3: macOS 提示 Gatekeeper 安全拦截或 Linux 提示无执行权限？
 手动拷贝二进制时可补跑签名或赋权：
 ```bash
 # macOS
-xattr -d com.apple.quarantine ~/.local/bin/mgy
-codesign -s - -f ~/.local/bin/mgy
+xattr -d com.apple.quarantine ~/.local/bin/aggy
+codesign -s - -f ~/.local/bin/aggy
 
 # Linux
-chmod +x ~/.local/bin/mgy
+chmod +x ~/.local/bin/aggy
 ```
 
 ### Q4: 手机扫码后连接超时，或反向代理出现 403 / WebSocket 断连？

@@ -46,34 +46,43 @@ const (
 
 // NodeConfig represents a persisted remote LAN mgy node registered with the Hub.
 type NodeConfig struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	BaseURL string    `json:"base_url"`
-	Token   string    `json:"token,omitempty"`
-	OS      string    `json:"os,omitempty"`
-	Version string    `json:"version,omitempty"`
-	Static  bool      `json:"static,omitempty"`
-	Enabled bool      `json:"enabled"`
-	AddedAt time.Time `json:"added_at"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	BaseURL        string    `json:"base_url"`
+	Token          string    `json:"token,omitempty"`
+	OS             string    `json:"os,omitempty"`
+	Version        string    `json:"version,omitempty"`
+	EnabledEngines []string  `json:"enabled_engines,omitempty"`
+	ConfigRevision uint64    `json:"config_revision,omitempty"`
+	Static         bool      `json:"static,omitempty"`
+	Enabled        bool      `json:"enabled"`
+	AddedAt        time.Time `json:"added_at"`
 }
 
 // NodeStatus is the live runtime snapshot of a registered node returned by Hub status APIs.
 type NodeStatus struct {
-	ID           string                `json:"id"`
-	Name         string                `json:"name"`
-	BaseURL      string                `json:"base_url,omitempty"`
-	OS           string                `json:"os,omitempty"`
-	Version      string                `json:"version,omitempty"`
-	Local        bool                  `json:"local,omitempty"`
-	Static       bool                  `json:"static,omitempty"`
-	Enabled      bool                  `json:"enabled"`
-	Online       bool                  `json:"online"`
-	LSHealthy    bool                  `json:"ls_healthy"`
-	LatencyMs    int64                 `json:"latency_ms,omitempty"`
-	LastSeen     time.Time             `json:"last_seen,omitempty"`
-	LastError    string                `json:"last_error,omitempty"`
-	CascadeCount int                   `json:"cascade_count"`
-	Summary      *proxy.GatewaySummary `json:"summary,omitempty"`
+	// Only actual status probes can refresh the aggregate status cache. Other
+	// activity (a list fetch, a WS heartbeat) also updates LastSeen.
+	configRevision uint64
+	statusAt       time.Time
+	engines        *proxy.GatewayEnginesStatus
+
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	BaseURL        string                `json:"base_url,omitempty"`
+	OS             string                `json:"os,omitempty"`
+	Version        string                `json:"version,omitempty"`
+	EnabledEngines []string              `json:"enabled_engines,omitempty"`
+	Local          bool                  `json:"local,omitempty"`
+	Static         bool                  `json:"static,omitempty"`
+	Enabled        bool                  `json:"enabled"`
+	Online         bool                  `json:"online"`
+	LSHealthy      bool                  `json:"ls_healthy"`
+	LatencyMs      int64                 `json:"latency_ms,omitempty"`
+	LastSeen       time.Time             `json:"last_seen,omitempty"`
+	LastError      string                `json:"last_error,omitempty"`
+	CascadeCount   int                   `json:"cascade_count"`
+	Summary        *proxy.GatewaySummary `json:"summary,omitempty"`
 }
 
 // DiscoveredNode represents a LAN mgy gateway heard over UDP discovery that has not yet been paired/approved.
@@ -112,15 +121,16 @@ type HubStatusResponse struct {
 
 // RegisterNodeRequest is sent by a LAN mgy node to POST /api/v1/hub/register.
 type RegisterNodeRequest struct {
-	NodeID    string `json:"node_id"`
-	Name      string `json:"name"`
-	BaseURL   string `json:"base_url,omitempty"`
-	Port      int    `json:"port,omitempty"`
-	OS        string `json:"os,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Secret    string `json:"secret,omitempty"`
-	JoinCode  string `json:"join_code,omitempty"`
-	NodeToken string `json:"node_token,omitempty"`
+	NodeID         string   `json:"node_id"`
+	Name           string   `json:"name"`
+	BaseURL        string   `json:"base_url,omitempty"`
+	Port           int      `json:"port,omitempty"`
+	OS             string   `json:"os,omitempty"`
+	Version        string   `json:"version,omitempty"`
+	EnabledEngines []string `json:"enabled_engines,omitempty"`
+	Secret         string   `json:"secret,omitempty"`
+	JoinCode       string   `json:"join_code,omitempty"`
+	NodeToken      string   `json:"node_token,omitempty"`
 }
 
 // RegisterNodeResponse is returned by POST /api/v1/hub/register on success.
@@ -140,6 +150,7 @@ type NodeEventPayload struct {
 	NodeName  string `json:"node_name,omitempty"`
 	Type      string `json:"type"` // "push" | "live_activity" | "live_activity_end" | "list_changed"
 	CascadeID string `json:"cascade_id,omitempty"`
+	EventID   string `json:"event_id,omitempty"`
 
 	// Push alert fields (when Type == "push")
 	Title     string               `json:"title,omitempty"`
@@ -205,12 +216,13 @@ type HubPairConfirmPayload struct {
 
 // HubPairConfirmResponse is returned by POST /api/v1/hub/pair-confirm upon successful code verification.
 type HubPairConfirmResponse struct {
-	Status    string `json:"status"`
-	NodeID    string `json:"node_id"`
-	NodeName  string `json:"node_name"`
-	NodeToken string `json:"node_token"`
-	OS        string `json:"os,omitempty"`
-	Version   string `json:"version,omitempty"`
+	Status         string   `json:"status"`
+	NodeID         string   `json:"node_id"`
+	NodeName       string   `json:"node_name"`
+	NodeToken      string   `json:"node_token"`
+	OS             string   `json:"os,omitempty"`
+	Version        string   `json:"version,omitempty"`
+	EnabledEngines []string `json:"enabled_engines,omitempty"`
 }
 
 // HubPairCodeResponse is returned locally to `mgy pair -hub` by POST /api/v1/hub/pair-code.

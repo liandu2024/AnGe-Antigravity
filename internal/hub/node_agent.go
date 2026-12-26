@@ -33,9 +33,10 @@ type NodeAgentOptions struct {
 	ListenLoopback    bool // when true in PassiveStandalone mode, skip LAN UDP discovery
 	PassiveStandalone bool // true for ordinary `mgy`: passive discovery only, requires secondary pair code
 	IsLSHealthy       func() bool
+	EnabledEngines    func() []string
 	Notifier          *notifier.Notifier
-	OnRelayActivated  func()                                   // optional hook invoked when Hub push relay is hot-enabled
-	OnPairPrompt      func(hubName, requesterIP, code string)  // optional override for terminal prompt (useful in tests)
+	OnRelayActivated  func()                                  // optional hook invoked when Hub push relay is hot-enabled
+	OnPairPrompt      func(hubName, requesterIP, code string) // optional override for terminal prompt (useful in tests)
 }
 
 // NodeAgent runs on a LAN mgy gateway: it authenticates incoming Hub requests via dedicated node tokens,
@@ -112,7 +113,7 @@ func NewNodeAgent(opts NodeAgentOptions) (*NodeAgent, error) {
 		explicitHubURL: explicitHubURL,
 		client: &http.Client{
 			Transport:     newNodeTransport(),
-			Timeout:       4 * time.Second,
+			Timeout:       15 * time.Second,
 			CheckRedirect: rejectCrossOriginOrDowngradeRedirect,
 		},
 		creds:       creds,
@@ -316,16 +317,21 @@ func (a *NodeAgent) RegisterWithHub(ctx context.Context, hubURL string) error {
 		return fmt.Errorf("hub secret or join code is required to register")
 	}
 
+	var enabledEngines []string
+	if a.opts.EnabledEngines != nil {
+		enabledEngines = a.opts.EnabledEngines()
+	}
 	reqPayload := RegisterNodeRequest{
-		NodeID:    creds.NodeID,
-		Name:      creds.NodeName,
-		BaseURL:   NormalizeBaseURL(a.opts.AdvertiseBaseURL),
-		Port:      a.opts.HTTPPort,
-		OS:        runtime.GOOS,
-		Version:   a.opts.Version,
-		Secret:    secret,
-		JoinCode:  code,
-		NodeToken: nodeToken,
+		NodeID:         creds.NodeID,
+		Name:           creds.NodeName,
+		BaseURL:        NormalizeBaseURL(a.opts.AdvertiseBaseURL),
+		Port:           a.opts.HTTPPort,
+		OS:             runtime.GOOS,
+		Version:        a.opts.Version,
+		EnabledEngines: enabledEngines,
+		Secret:         secret,
+		JoinCode:       code,
+		NodeToken:      nodeToken,
 	}
 	raw, err := json.Marshal(reqPayload)
 	if err != nil {
@@ -413,6 +419,9 @@ func (a *NodeAgent) eventTargets() (nodeID, nodeName string, targets []hubEventT
 func (a *NodeAgent) postEvent(ctx context.Context, ev NodeEventPayload) error {
 	nodeID, nodeName, targets := a.eventTargets()
 	if len(targets) == 0 {
+		if ev.Type == "push" && !a.opts.PassiveStandalone {
+			return fmt.Errorf("no authorized Hub available for notification")
+		}
 		return nil
 	}
 	ev.NodeID = nodeID
@@ -423,9 +432,15 @@ func (a *NodeAgent) postEvent(ctx context.Context, ev NodeEventPayload) error {
 		return err
 	}
 
+	timeout := 3 * time.Second
+	if ev.Type == "push" {
+		// Hub acknowledges after downstream delivery, which may take up to
+		// the provider's HTTP timeout. Registration keeps its own 4s deadline.
+		timeout = 15 * time.Second
+	}
 	var firstErr error
 	for _, tgt := range targets {
-		pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		pctx, cancel := context.WithTimeout(ctx, timeout)
 		req, err := http.NewRequestWithContext(pctx, http.MethodPost, tgt.hubURL+"/api/v1/hub/internal/event", bytes.NewReader(body))
 		if err != nil {
 			cancel()
@@ -496,6 +511,7 @@ func (s *nodePushRelaySender) Send(ctx context.Context, payload notifier.PushPay
 	ev := NodeEventPayload{
 		Type:      "push",
 		CascadeID: payload.CascadeID,
+		EventID:   payload.EventID,
 		Title:     payload.Title,
 		Body:      payload.Body,
 		URL:       payload.URL,
