@@ -214,6 +214,12 @@ function createChatGPTMediaHarness() {
       escapeHTML,
       formatInlineMarkdown,
       renderMarkdownSafe,
+      classifyPreviewableCodeBlock,
+      prepareSvgForPreview,
+      buildSandboxedPreviewSrcdoc,
+      createSandboxedPreviewIframe,
+      toggleCodeBlockPreviewMode,
+      isHtmlPathOrExt,
       extractUserMessagePayload,
       upsertTurnElement,
       upsertTurnItemElement,
@@ -920,8 +926,8 @@ test("T02.5: CI workflow, CONTRIBUTING.md verification commands, and test fixtur
     "ci.yml web syntax check loop must include `web/_chatgpt/assets/*.js`"
   );
   assert.ok(
-    ciYaml.includes("node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs"),
-    "ci.yml web job must run `node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs`"
+    ciYaml.includes("node --test web/*_test.mjs"),
+    "ci.yml web job must run `node --test web/*_test.mjs`"
   );
 
   const contributing = fs.readFileSync(path.join(repoRoot, "CONTRIBUTING.md"), "utf8");
@@ -934,8 +940,8 @@ test("T02.5: CI workflow, CONTRIBUTING.md verification commands, and test fixtur
     "CONTRIBUTING.md Local Verification must syntax-check all web & desktop overlay JS paths"
   );
   assert.ok(
-    contributing.includes("node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs"),
-    "CONTRIBUTING.md Local Verification must run media_render_test.mjs, chatgpt_workbench_test.mjs, and desktop_drafts_p0_test.mjs"
+    contributing.includes("node --test web/*_test.mjs"),
+    "CONTRIBUTING.md Local Verification must include every web test suite"
   );
 
   const forbiddenPrefix = ["/Users", "ange"].join("/");
@@ -961,4 +967,94 @@ test("T02.5: CI workflow, CONTRIBUTING.md verification commands, and test fixtur
     [],
     `source/test files under internal/, web/, cmd/ must not hardcode machine path ${forbiddenPrefix}: found in ${offenders.join(", ")}`
   );
+});
+
+test("T02.6: ChatGPT workbench classifies and renders SVG and HTML code blocks as safe default-preview cards without raw tag injection", () => {
+  const { api } = createChatGPTMediaHarness();
+
+  const pelicanSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1260" width="1400" height="1260">',
+    "  <title>海风骑行 · 3D 鹈鹕</title>",
+    '  <circle cx="200" cy="200" r="80" fill="#57c5e6"><animate attributeName="r" values="80;90;80" dur="2s" repeatCount="indefinite"/></circle>',
+    "</svg>",
+  ].join("\n");
+
+  const svgMd = "纯 SVG 原生动画：\n\n```svg pelican-3d.svg\n" + pelicanSvg + "\n```";
+  const svgOut = api.renderMarkdownSafe(svgMd);
+  assert.ok(svgOut.includes('class="cx-code-wrap cx-code-previewable is-preview-mode"'), "SVG block must default to preview card");
+  assert.ok(svgOut.includes('data-code-preview-kind="svg"'), "must mark preview kind as svg");
+  assert.ok(svgOut.includes('data-code-preview-filename="pelican-3d.svg"'), "must extract filename from fence info string");
+  assert.ok(svgOut.includes('data-toggle-code-preview="1"'), "must include toggle code/preview button");
+  assert.ok(svgOut.includes('data-expand-code-preview="1"'), "must include fullscreen preview button");
+  assert.ok(svgOut.includes('data-copy-code="1"'), "must preserve copy-code button");
+  assert.ok(svgOut.includes("<pre class=\"cx-code-block\"><code>&lt;svg "), "must keep escaped source code intact inside <code>");
+  assert.ok(!svgOut.includes("<svg "), "renderMarkdownSafe must never emit raw <svg> into parent DOM");
+  assert.ok(!svgOut.includes("<iframe"), "renderMarkdownSafe must never emit raw <iframe> strings");
+
+  // SVG normalization: missing xmlns + missing width/height or missing viewBox + interactive script detection
+  const bareSvg = api.prepareSvgForPreview('<svg viewBox="0 0 800 600"><rect width="800" height="600"/></svg>');
+  assert.ok(bareSvg.svgText.includes('xmlns="http://www.w3.org/2000/svg"'), "must add missing xmlns");
+  assert.ok(bareSvg.svgText.includes('width="800"') && bareSvg.svgText.includes('height="600"'), "must backfill intrinsic width/height from viewBox");
+  assert.equal(bareSvg.needsIframe, false, "static/SMIL SVG should render via lightweight <img>");
+
+  const noViewBoxSvg = api.prepareSvgForPreview('<svg width="640" height="480"><rect width="640" height="480"/></svg>');
+  assert.ok(noViewBoxSvg.svgText.includes('viewBox="0 0 640 480"'), "must backfill viewBox from numeric width/height");
+
+  const interactiveSvg = api.prepareSvgForPreview('<svg viewBox="0 0 100 100"><circle onclick="go()" r="20"/></svg>');
+  assert.equal(interactiveSvg.needsIframe, true, "interactive SVG with event handlers must route to sandboxed iframe");
+
+  // HTML classification: full doc and rich visual snippets preview; bare script/meta snippets stay code-only
+  assert.equal(api.classifyPreviewableCodeBlock("html", "<!DOCTYPE html><html><body><h1>Hi</h1></body></html>"), "html");
+  assert.equal(api.classifyPreviewableCodeBlock("html", '<style>.box{color:red}</style><div class="box">Demo</div>'), "html");
+  assert.equal(api.classifyPreviewableCodeBlock("html", '<script>alert("fenced")</script>'), "");
+  assert.equal(api.classifyPreviewableCodeBlock("html", '<meta charset="utf-8">'), "");
+  assert.equal(api.classifyPreviewableCodeBlock("svg", '<svg viewBox="0 0 100 100"><rect/>'), "", "unclosed streaming SVG must wait before preview");
+  assert.equal(api.classifyPreviewableCodeBlock("xml", '<?xml version="1.0"?><svg viewBox="0 0 10 10"><rect/></svg>'), "svg");
+
+  // HTML 4-backtick fence containing inner triple backticks
+  const nestedFenceMd = "````html demo.html\n<div class=\"card\">```inline```</div>\n````";
+  const nestedOut = api.renderMarkdownSafe(nestedFenceMd);
+  assert.ok(nestedOut.includes('data-code-preview-kind="html"'), "4-backtick HTML fence must parse without premature close");
+  assert.ok(nestedOut.includes('data-code-preview-filename="demo.html"'), "4-backtick HTML fence must extract filename");
+
+  // Rich preview disabled explicitly (e.g. user bubbles / reasoning)
+  const disabledOut = api.renderMarkdownSafe(svgMd, { richCodePreview: false });
+  assert.ok(!disabledOut.includes("cx-code-previewable"), "richCodePreview:false must stay standard code block");
+});
+
+test("T02.7: Sandboxed preview iframe enforces strict opaque-origin sandbox without allow-same-origin and toggles preview/code state", () => {
+  const { api, makeElement } = createChatGPTMediaHarness();
+
+  const frame = api.createSandboxedPreviewIframe("html", "<style>body{color:#111}</style><div>Hello</div>", { title: "Demo" });
+  const sandboxAttr = frame.getAttribute("sandbox") || "";
+  assert.ok(sandboxAttr.includes("allow-scripts"), "HTML sandbox iframe must allow scripts");
+  assert.ok(!sandboxAttr.includes("allow-same-origin"), "sandbox iframe must NEVER combine allow-scripts with allow-same-origin");
+  assert.equal(frame.getAttribute("referrerpolicy"), "no-referrer");
+  assert.ok(String(frame.srcdoc || "").includes('<base target="_blank" />'), "srcdoc must inject safe base target");
+  assert.ok(String(frame.srcdoc || "").includes("cx-preview-resize"), "inline srcdoc must include resize postMessage bridge");
+
+  // Fullscreen/rail fullHeight mode omits inline resize bridge
+  const fullSrcdoc = api.buildSandboxedPreviewSrcdoc("html", "<!DOCTYPE html><html><head><title>App</title></head><body><main>OK</main></body></html>", "", { fullHeight: true });
+  assert.ok(fullSrcdoc.includes('<base target="_blank" />'), "full-doc srcdoc must inject base target into <head>");
+  assert.ok(!fullSrcdoc.includes("cx-preview-resize"), "fullHeight preview should not inject inline height bridge");
+
+  // Rail HTML extension detection
+  assert.equal(api.isHtmlPathOrExt("/tmp/demo.html"), true);
+  assert.equal(api.isHtmlPathOrExt("/tmp/index.HTM"), true);
+  assert.equal(api.isHtmlPathOrExt("/tmp/app.ts"), false);
+
+  // Mode toggle persistence
+  const wrap = makeElement("div");
+  wrap.className = "cx-code-wrap cx-code-previewable is-preview-mode";
+  wrap.classList.add("cx-code-wrap", "cx-code-previewable", "is-preview-mode");
+  wrap.setAttribute("data-code-preview-kind", "html");
+  wrap.setAttribute("data-code-preview-mode", "preview");
+  wrap.setAttribute("data-code-preview-key", "turn-1::item-1::0::html");
+  api.toggleCodeBlockPreviewMode(wrap);
+  assert.equal(wrap.getAttribute("data-code-preview-mode"), "code");
+  assert.equal(api.state.codePreviewModes.get("turn-1::item-1::0::html"), "code");
+  assert.ok(wrap.classList.contains("is-code-mode") && !wrap.classList.contains("is-preview-mode"));
+  api.toggleCodeBlockPreviewMode(wrap);
+  assert.equal(wrap.getAttribute("data-code-preview-mode"), "preview");
+  assert.equal(api.state.codePreviewModes.get("turn-1::item-1::0::html"), "preview");
 });

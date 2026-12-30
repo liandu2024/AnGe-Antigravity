@@ -47,8 +47,8 @@ android {
         applicationId = "com.ange.gravity"
         minSdk = 26
         targetSdk = 36
-        versionCode = 69
-        versionName = "1.8.0"
+        versionCode = 70
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

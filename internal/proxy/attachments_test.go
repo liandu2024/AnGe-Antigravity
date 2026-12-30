@@ -18,8 +18,14 @@ import (
 
 func setupInbox(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "inbox")
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "inbox")
+	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("MULTIGRAVITY_DATA_DIR", "")
 	t.Setenv("MGY_INBOX_DIR", dir)
+	ResetFileTransferPrefsCache()
+	t.Cleanup(ResetFileTransferPrefsCache)
 	return dir
 }
 
@@ -579,13 +585,17 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 	if defaultInboxQuotaMB != 4096 {
 		t.Fatalf("defaultInboxQuotaMB = %d, want 4096", defaultInboxQuotaMB)
 	}
-	if got := DirectAttachmentRouteMaxBytes(); got != 200*1024*1024 {
-		t.Fatalf("DirectAttachmentRouteMaxBytes() = %d, want 200MB", got)
+	// Default: MaxUploadMB=0 (unlimited on direct LAN/reverse proxy; Relay hard-capped at 64 MiB).
+	if got := DirectAttachmentRouteMaxBytes(); got != -1 {
+		t.Fatalf("DirectAttachmentRouteMaxBytes() = %d, want -1 (unlimited)", got)
 	}
 
 	directReq := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", nil)
-	if lim, capped := maxUploadBytesForRequest(directReq, "video"); lim != 200*1024*1024 || capped {
-		t.Fatalf("direct video limit = (%d, %v), want (200MB, false)", lim, capped)
+	if lim, capped := maxUploadBytesForRequest(directReq, "video"); lim != 0 || capped {
+		t.Fatalf("direct video default limit = (%d, %v), want (0, false)", lim, capped)
+	}
+	if lim, capped := maxUploadBytesForRequest(directReq, "document"); lim != 0 || capped {
+		t.Fatalf("direct document default limit = (%d, %v), want (0, false)", lim, capped)
 	}
 
 	relayReq := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", nil)
@@ -593,8 +603,8 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 	if lim, capped := maxUploadBytesForRequest(relayReq, "video"); lim != 64*1024*1024 || !capped {
 		t.Fatalf("relay video limit = (%d, %v), want (64MB, true)", lim, capped)
 	}
-	if lim, capped := maxUploadBytesForRequest(relayReq, "document"); lim != 50*1024*1024 || capped {
-		t.Fatalf("relay document limit = (%d, %v), want (50MB, false)", lim, capped)
+	if lim, capped := maxUploadBytesForRequest(relayReq, "document"); lim != 64*1024*1024 || !capped {
+		t.Fatalf("relay document limit = (%d, %v), want (64MB, true)", lim, capped)
 	}
 
 	// Declared Content-Length > 64MB on relay is rejected with relay-specific 413 message.
@@ -607,8 +617,56 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("relay 65MB status = %d, want 413", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "64MB") || !strings.Contains(rec.Body.String(), "200MB") {
-		t.Fatalf("relay 413 body missing expected hint: %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "64 MB") {
+		t.Fatalf("relay 413 body missing expected 64 MB hint: %s", rec.Body.String())
+	}
+
+	// User configures MaxUploadMB = 20 (<64MB) via Gateway Settings -> applies to both direct & relay.
+	p := &Proxy{}
+	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(20)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := DirectAttachmentRouteMaxBytes(); got != 20*1024*1024 {
+		t.Fatalf("DirectAttachmentRouteMaxBytes() with 20MB setting = %d, want 20MB", got)
+	}
+	if lim, capped := maxUploadBytesForRequest(directReq, "video"); lim != 20*1024*1024 || capped {
+		t.Fatalf("direct video 20MB setting = (%d, %v), want (20MB, false)", lim, capped)
+	}
+	if lim, capped := maxUploadBytesForRequest(relayReq, "document"); lim != 20*1024*1024 || capped {
+		t.Fatalf("relay document 20MB setting = (%d, %v), want (20MB, false)", lim, capped)
+	}
+
+	// Declared Content-Length > 20MB on direct is rejected with Gateway Settings hint.
+	overDirect := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", nil)
+	overDirect.Header.Set("X-File-Name", "big.mp4")
+	overDirect.ContentLength = 25 * 1024 * 1024
+	recDirect := httptest.NewRecorder()
+	p.HandleAttachmentUpload(recDirect, overDirect)
+	if recDirect.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("direct 25MB with 20MB cap status = %d, want 413", recDirect.Code)
+	}
+	if !strings.Contains(recDirect.Body.String(), "20 MB") || !strings.Contains(recDirect.Body.String(), "网关设置") {
+		t.Fatalf("direct 413 body missing expected hint: %s", recDirect.Body.String())
+	}
+
+	// User configures MaxUploadMB = 500 (>64MB) -> direct uses 500MB, relay remains hard-capped at 64MB.
+	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(500)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := DirectAttachmentRouteMaxBytes(); got != 500*1024*1024 {
+		t.Fatalf("DirectAttachmentRouteMaxBytes() with 500MB setting = %d, want 500MB", got)
+	}
+	if lim, capped := maxUploadBytesForRequest(relayReq, "video"); lim != 64*1024*1024 || !capped {
+		t.Fatalf("relay video with 500MB setting = (%d, %v), want (64MB, true)", lim, capped)
+	}
+
+	// Explicit Gateway Setting MaxUploadMB=0 overrides env MGY_MAX_UPLOAD_MB=10.
+	t.Setenv("MGY_MAX_UPLOAD_MB", "10")
+	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := DirectAttachmentRouteMaxBytes(); got != -1 {
+		t.Fatalf("explicit MaxUploadMB=0 must override env, got DirectAttachmentRouteMaxBytes()=%d", got)
 	}
 }
 
@@ -633,5 +691,49 @@ func TestExceedsRelayRawDownloadLimit(t *testing.T) {
 	}
 	if !exceedsRelayRawDownloadLimit(fileSize, "bytes=-1048576", limit) {
 		t.Error("150MB file must remain blocked on relay even with suffix Range header")
+	}
+}
+
+func TestUploadDoesNotStageBeyondInboxQuota(t *testing.T) {
+	inbox := setupInbox(t)
+	t.Setenv("MGY_INBOX_QUOTA_MB", "1")
+	t.Setenv("MGY_MAX_UPLOAD_MB", "")
+	const mib = 1 << 20
+	for _, length := range []int64{3 * mib, -1} {
+		body := bytes.NewReader(bytes.Repeat([]byte("x"), 3*mib))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", body)
+		req.ContentLength = length
+		req.Header.Set("X-File-Name", "large.bin")
+		rec := httptest.NewRecorder()
+		(&Proxy{}).HandleAttachmentUpload(rec, req)
+		if got := rec.Code; got != http.StatusInsufficientStorage || rec.Header().Get(HeaderMgyError) != "quota_exceeded" {
+			t.Errorf("length %d got %d, %s", length, got, rec.Body.String())
+		}
+		consumed := 3*mib - body.Len()
+		if length > 0 && consumed > 0 || consumed > mib+1 {
+			t.Errorf("length %d consumed %d bytes for a 1MiB inbox", length, consumed)
+		}
+		if n := countTmpResidueFiles(t, inbox); n != 0 {
+			t.Errorf("temporary files left behind: %d", n)
+		}
+	}
+}
+
+func TestStagingFailureKeepsOriginalOutOfMovableMedia(t *testing.T) {
+	inbox := setupInbox(t)
+	a := decodeAttachment(t, upload(t, "keep.pdf", []byte("original")))
+	dir := filepath.Join(inbox, ".tmp")
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"text": "read", "attachments": []any{a.ID}}
+	if changed, err := applyAttachmentsToMessage(body); !changed || err != nil {
+		t.Fatalf("resolve: %v, %v", changed, err)
+	}
+	if body["media"] != nil || !strings.Contains(body["text"].(string), a.Path) {
+		t.Fatalf("must send the path without a transferable original: %+v", body)
 	}
 }

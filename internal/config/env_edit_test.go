@@ -46,3 +46,43 @@ func TestInterruptedSavePreservesNewerFields(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadDotEnvRejectsEntireBinaryFile(t *testing.T) {
+	dataDir, _ := isolateConfigTestEnv(t)
+	path := filepath.Join(dataDir, ".env")
+	t.Setenv("TEST_ENV_PREFIX", "")
+	if err := os.WriteFile(path, []byte("TEST_ENV_PREFIX=ignored\ninvalid\x00binary\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	LoadDotEnv(path)
+	if got := os.Getenv("TEST_ENV_PREFIX"); got != "" {
+		t.Fatalf("corrupted file changed process environment: %q", got)
+	}
+}
+
+func TestConcurrentEnvUpdatesKeepEveryField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	const keys = "ABCDEFGHIJKL"
+	start := make(chan struct{})
+	done := make(chan error, len(keys))
+	for _, key := range keys {
+		go func() {
+			<-start
+			_, err := UpdateEnvVariablesTargetTx(path, map[string]string{string(key): "saved"}, false)
+			done <- err
+		}()
+	}
+	close(start)
+	for range keys {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != len(keys)*len("A=saved\n") {
+		t.Fatalf("concurrent edits lost updates: %s", b)
+	}
+}

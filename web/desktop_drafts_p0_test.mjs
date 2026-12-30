@@ -494,6 +494,9 @@ function createClassicDesktopEnv(opts = {}) {
     assert.ok(startSend > 0 && stopSend > startSend, "must locate sendCascadeDirectText in desktop_power_tools.js");
     scriptToRun += "\n" + toolsSrc.slice(startSend, stopSend) + "\nwindow.__directSend = sendCascadeDirectText;";
   }
+  if (typeof opts.beforeRun === "function") {
+    opts.beforeRun(sandbox, { makeEl, mockComposer, mockEditor, MockWebSocket });
+  }
   vm.runInNewContext(scriptToRun, sandbox);
 
   function dispatchDocEvent(type, props = {}, targetOverride = null) {
@@ -3664,4 +3667,897 @@ test("R26.21 lost HTTP reply reconciles by original ID on reload and before manu
       assert.equal(calls.length, 1);
     }
   }
+});
+
+test("R27.1: Local >20MB video upload shows host-upload label and injects payload.attachments + X-Mgy-Draft-Attach-Ids into 2.42 Connect-WS SendUserCascadeMessage", async () => {
+  const cid = "e3edfee6-49d6-496e-bf82-0e907f7bbbf1";
+  const scope = "conv:" + cid;
+  const attId = "a1c16cb408342b51";
+  const attSha = "a1c16cb408342b51" + "0".repeat(48);
+  const promptText = "我上传视频了";
+  let env;
+  env = createClassicDesktopEnv({
+    cid,
+    useTextarea: true,
+    fetchImpl: async (url, init = {}) => {
+      await Promise.resolve();
+      const u = String(url);
+      if (init.method === "POST" && u.startsWith("/api/v1/attachments")) {
+        return jsonRes(200, {
+          id: attId,
+          name: "grok-video.mp4",
+          mime: "video/mp4",
+          kind: "video",
+          size: 145363663,
+          sha256: attSha,
+          path: "/Users/demo/Multigravity/Inbox/2026-12/a1c16cb408342b51-grok-video.mp4",
+        });
+      }
+      if (init.method === "PUT" && u === "/gateway/drafts") {
+        const b = JSON.parse(init.body);
+        return jsonRes(200, { status: "ok", draft: { ...b, rev: (b.baseRev || 0) + 1 } });
+      }
+      return jsonRes(200, { drafts: {} });
+    },
+  });
+  await flushAsync(10);
+
+  // Capture a local 138.6MB video file (exceeds Antigravity native 20MB cap)
+  const bigVideoFile = { name: "grok-video.mp4", type: "video/mp4", size: 145363663 };
+  await env.api.handleComposerFilesCaptured([bigVideoFile]);
+  await flushAsync(10);
+
+  const bar = env.sandbox.document.getElementById("mgy-draft-attachments-bar");
+  assert.ok(bar && bar.style.display !== "none", "large local upload bar must display immediately without waiting for native grace timer");
+  assert.ok(bar.innerHTML.includes("已上传至本机 · 发送时自动附带"), "local-only direct upload must show host-upload label rather than cross-device sync label");
+  assert.equal(bar.innerHTML.includes("已跨端同步"), false, "local-only direct upload must not show misleading cross-device sync label");
+
+  env.setEditorText(promptText);
+  env.pressEnter();
+  env.setEditorText("");
+
+  const ws = new env.sandbox.WebSocket(WS_PROTO + "//127.0.0.1:58900/connect-websocket");
+  ws.send(JSON.stringify({
+    streamId: "stream-video-242",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+    stream: false,
+    headers: {
+      "Content-Type": ["application/json"],
+      "Connect-Protocol-Version": ["1"],
+    },
+    payload: {
+      cascadeId: cid,
+      clientMessageId: "video242-1111-4222-8333-444444444444",
+      items: [{ text: promptText }],
+    },
+  }));
+
+  assert.equal(ws.sentFrames.length, 1);
+  const fwd = JSON.parse(ws.sentFrames[0]);
+  assert.deepEqual(fwd.payload.attachments, [{ id: attId }], "Connect-WS SendUserCascadeMessage must inject gateway attachment IDs");
+  assert.deepEqual(fwd.headers["X-Mgy-Draft-Attach-Ids"], [attId], "Connect-WS headers must include X-Mgy-Draft-Attach-Ids in 2.42 []string format");
+  assert.deepEqual(fwd.headers["X-Mgy-Draft-Sent-Attachments"], [attId], "Connect-WS headers must include injected attachment ID in X-Mgy-Draft-Sent-Attachments");
+});
+
+test("RC1: React remount replacing [data-testid=input-attachment] DOM nodes must NOT wipe attachments from draft", async () => {
+  const projectId = "e38839d6-e914-4bea-bb25-1257a5dc644a";
+  const scope = "new:project:" + projectId;
+  const att1 = {
+    attachmentId: "d6daeeb80da1b813",
+    filename: "PixPin_2026-12-28_10-36-42.png",
+    kind: "image",
+    mimeType: "image/png",
+    sizeBytes: 297989,
+    sha256: "d6daeeb80da1b813" + "a".repeat(48),
+  };
+  const att2 = {
+    attachmentId: "65a9a85f30c081ec",
+    filename: "PixPin_2026-12-28_10-37-03.png",
+    kind: "image",
+    mimeType: "image/png",
+    sizeBytes: 506443,
+    sha256: "65a9a85f30c081ec" + "b".repeat(48),
+  };
+  const putCalls = [];
+  let nativeEls = [];
+  let makeElRef = null;
+  let mutationCb = null;
+
+  const env = createClassicDesktopEnv({
+    pathname: "/",
+    search: "?project=" + projectId,
+    useTextarea: false,
+    beforeRun(sandbox, helpers) {
+      makeElRef = helpers.makeEl;
+      const makeAttNode = (filename) => {
+        const el = helpers.makeEl("div");
+        el.setAttribute("data-testid", "input-attachment");
+        el.setAttribute("title", filename);
+        const img = helpers.makeEl("img");
+        img.setAttribute("alt", filename);
+        el.appendChild(img);
+        el.querySelector = (sel) => (sel === "img" ? img : null);
+        return el;
+      };
+      nativeEls = [makeAttNode(att1.filename), makeAttNode(att2.filename)];
+      helpers.mockComposer.querySelectorAll = (sel) =>
+        String(sel || "").includes("input-attachment") ? nativeEls.filter((e) => e.isConnected) : [];
+      const OrigMO = sandbox.MutationObserver;
+      sandbox.MutationObserver = class extends OrigMO {
+        constructor(cb) {
+          super(cb);
+          mutationCb = cb;
+        }
+      };
+    },
+    fetchImpl: async (url, init = {}) => {
+      await Promise.resolve();
+      const u = String(url);
+      if ((!init.method || init.method === "GET") && u.startsWith("/gateway/drafts")) {
+        return jsonRes(200, {
+          globalRev: 2,
+          drafts: {
+            [scope]: {
+              scopeKey: scope,
+              rev: 2,
+              globalRev: 2,
+              text: "",
+              textHash: shaPrefix(""),
+              attachments: [att1, att2],
+              deleted: false,
+            },
+          },
+        });
+      }
+      if (init.method === "PUT" && u === "/gateway/drafts") {
+        const b = JSON.parse(init.body);
+        putCalls.push(b);
+        return jsonRes(200, {
+          status: "ok",
+          draft: { ...b, rev: (b.baseRev || 0) + 1, deleted: Boolean(b.clear) },
+        });
+      }
+      return jsonRes(200, {});
+    },
+  });
+  await flushAsync(12);
+
+  // Trigger initial render so trackedNativeAttachments tracks the first pair of DOM nodes
+  env.api.renderAllUI();
+  assert.equal(env.api.getScopeState(scope).attachments.length, 2, "precondition: draft starts with 2 attachments");
+
+  // Simulate React re-rendering the attachment strip: old DOM nodes detach, fresh DOM nodes with same files mount in same composer!
+  nativeEls[0].isConnected = false;
+  nativeEls[1].isConnected = false;
+  const makeFreshAttNode = (filename) => {
+    const el = makeElRef("div");
+    el.setAttribute("data-testid", "input-attachment");
+    el.setAttribute("title", filename);
+    const img = makeElRef("img");
+    img.setAttribute("alt", filename);
+    el.appendChild(img);
+    el.querySelector = (sel) => (sel === "img" ? img : null);
+    return el;
+  };
+  nativeEls = [makeFreshAttNode(att1.filename), makeFreshAttNode(att2.filename)];
+
+  // Fire MutationObserver callback (just like React committing the re-rendered strip)
+  assert.ok(typeof mutationCb === "function", "MutationObserver must be installed");
+  mutationCb([{ type: "childList", target: env.sandbox.document.body, addedNodes: [], removedNodes: [] }]);
+  await flushAsync(12);
+
+  assert.equal(
+    putCalls.length,
+    0,
+    "React remount of [data-testid=input-attachment] must emit 0 destructive PUT/clear calls"
+  );
+  assert.equal(
+    env.api.getScopeState(scope).attachments.length,
+    2,
+    "both attachments must remain intact in draft state after React DOM replacement"
+  );
+
+  // Now simulate user genuinely removing attachment 2 (only 1 native node remains connected)
+  nativeEls[1].isConnected = false;
+  mutationCb([{ type: "childList", target: env.sandbox.document.body, addedNodes: [], removedNodes: [] }]);
+  await flushAsync(12);
+  assert.equal(
+    env.api.getScopeState(scope).attachments.length,
+    1,
+    "genuine native removal must still remove the detached attachment"
+  );
+  assert.equal(env.api.getScopeState(scope).attachments[0].attachmentId, att1.attachmentId);
+});
+
+test("RC2: E2EEWebSocket dual-hook (>15ms slow frame) must NEVER re-enter onWsSendDetected and wipe new:project sendCtx", async () => {
+  const WS_PROTO = "w" + "s:";
+  const projectId = "e38839d6-e914-4bea-bb25-1257a5dc644a";
+  const projectScope = "new:project:" + projectId;
+  const newCid = "27925854-9443-439b-a7cd-1c044a9400b9";
+  const promptText = "图1 增加 图2 这个 运行时长 显示";
+  const sentDeletes = [];
+  let E2EEWSClass = null;
+
+  const env = createClassicDesktopEnv({
+    pathname: "/",
+    search: "?project=" + projectId,
+    useTextarea: true,
+    beforeRun(sandbox, { MockWebSocket }) {
+      // Simulate real e2ee.js E2EEWebSocket whose send() calls window.__MGY_ON_WS_SEND__
+      // AND simulate a >20ms pause before calling __MGY_ON_WS_SEND__ (as on slow/large frames).
+      class MockE2EEWebSocket extends MockWebSocket {
+        send(data) {
+          const origNow = sandbox.Date.now;
+          // Advance Date.now by +30ms to guarantee the fragile 15ms timer cache expires
+          sandbox.Date.now = () => origNow.call(sandbox.Date) + 30;
+          try {
+            if (typeof sandbox.window.__MGY_ON_WS_SEND__ === "function") {
+              const next = sandbox.window.__MGY_ON_WS_SEND__(this.url, data, this);
+              if (typeof next === "string" && typeof data === "string") data = next;
+            }
+          } finally {
+            sandbox.Date.now = origNow;
+          }
+          super.send(data);
+        }
+      }
+      E2EEWSClass = MockE2EEWebSocket;
+      sandbox.window.__MGY_E2EE__ = { E2EEWebSocket: MockE2EEWebSocket };
+    },
+    fetchImpl: async (url, init = {}) => {
+      await Promise.resolve();
+      const u = String(url);
+      if ((!init.method || init.method === "GET") && u.startsWith("/gateway/drafts")) {
+        return jsonRes(200, {
+          globalRev: 10,
+          drafts: {
+            [projectScope]: {
+              scopeKey: projectScope,
+              rev: 526,
+              globalRev: 27217,
+              text: promptText,
+              textHash: shaPrefix(promptText),
+              updatedByDeviceId: "desk-1",
+              updatedByWriterId: "writer-e2ee-1",
+              attachments: [],
+              deleted: false,
+            },
+          },
+        });
+      }
+      if (init.method === "DELETE" && u.startsWith("/gateway/drafts?")) {
+        const qs = new URL(HTTP_PROTO + "//local" + u).searchParams;
+        sentDeletes.push(qs);
+        return jsonRes(200, {
+          status: "ok",
+          draft: { scopeKey: qs.get("scopeKey"), rev: 527, globalRev: 27218, deleted: true, deletedReason: "sent" },
+        });
+      }
+      return jsonRes(200, {});
+    },
+  });
+  await flushAsync(12);
+
+  env.setEditorText(promptText);
+  env.pressEnter();
+  env.setEditorText("");
+
+  const ws = new E2EEWSClass(WS_PROTO + "//relay.example/connect-websocket");
+  ws.send(JSON.stringify({ streamId: "s-start", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/StartCascade", payload: {} }));
+  env.sandbox.history.pushState({}, "", "/c/" + newCid);
+
+  ws.send(JSON.stringify({
+    streamId: "s-send-rc2",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+    headers: { "Content-Type": ["application/json"] },
+    payload: {
+      cascadeId: newCid,
+      clientMessageId: "bedec608-4f0a-4f9b-adf9-05b1317691d5",
+      items: [{ text: promptText }],
+    },
+  }));
+
+  const fwd = JSON.parse(ws.sentFrames[1]);
+  assert.deepEqual(fwd.headers["X-Mgy-Draft-Scope"], [projectScope], "WS start frame must preserve X-Mgy-Draft-Scope");
+  assert.deepEqual(fwd.headers["X-Mgy-Draft-Base-Rev"], ["526"], "WS start frame must carry X-Mgy-Draft-Base-Rev");
+  assert.deepEqual(
+    fwd.headers["X-Mgy-Draft-Synced-Text-Hash"],
+    [shaPrefix(promptText)],
+    "WS start frame must carry X-Mgy-Draft-Synced-Text-Hash"
+  );
+
+  // Upstream confirms send with terminal end frame -> MUST issue DELETE ?reason=sent for new:project:<id>!
+  ws._receiveJson({ streamId: "s-send-rc2", type: "end" });
+  await flushAsync(20);
+
+  const projDelete = sentDeletes.find((q) => q.get("scopeKey") === projectScope && q.get("reason") === "sent");
+  assert.ok(projDelete, "E2EEWebSocket send confirmation must issue DELETE ?reason=sent for new:project scope even when frame processing exceeds 15ms");
+  assert.equal(projDelete.get("baseRev"), "526");
+  assert.equal(env.api.getScopeState(projectScope).deleted, true);
+  assert.equal(env.api.getScopeState(projectScope).deletedReason, "sent");
+});
+
+test("RC3: extractPlainTextFromLexical ignores Lexical ghost-text autocomplete nodes so ghost suggestions are never saved as drafts", async () => {
+  const env = createClassicDesktopEnv({
+    pathname: "/",
+    useTextarea: false,
+    fetchImpl: async () => jsonRes(200, { globalRev: 1, drafts: {} }),
+  });
+  await flushAsync(8);
+
+  const ghostOnlyState = {
+    root: {
+      type: "root",
+      version: 1,
+      children: [
+        {
+          type: "paragraph",
+          version: 1,
+          children: [{ type: "ghost-text", text: "mesmo eu", version: 1 }],
+        },
+      ],
+    },
+  };
+  assert.equal(
+    env.api.extractPlainTextFromLexical(ghostOnlyState),
+    "",
+    "ghost-text autocomplete node must not be extracted as user draft text"
+  );
+
+  const mixedState = {
+    root: {
+      type: "root",
+      version: 1,
+      children: [
+        {
+          type: "paragraph",
+          version: 1,
+          children: [
+            { type: "text", text: "hello ", version: 1 },
+            { type: "ghost-text", text: "world suggestion", version: 1 },
+          ],
+        },
+      ],
+    },
+  };
+  assert.equal(
+    env.api.extractPlainTextFromLexical(mixedState),
+    "hello ",
+    "mixed paragraph must preserve real user text while stripping ghost-text suggestion"
+  );
+});
+
+test("RC4: In-flight own PUT advancing st.rev past frozenBaseRev before WS end must still clear draft cleanly instead of leaving dirty state", async () => {
+  const WS_PROTO = "w" + "s:";
+  const projectId = "e38839d6-e914-4bea-bb25-1257a5dc644a";
+  const projectScope = "new:project:" + projectId;
+  const newCid = "27925854-4444-439b-a7cd-1c044a9400d4";
+  const sentDeletes = [];
+  let putGate = deferred();
+  let putSeqCaptured = 0;
+  let serverDraft = {
+    scopeKey: projectScope,
+    rev: 525,
+    globalRev: 27216,
+    text: "图1 增加 图2 这个 运行",
+    textHash: shaPrefix("图1 增加 图2 这个 运行"),
+    updatedByDeviceId: "desk-rc4",
+    updatedByWriterId: "",
+    clientSeq: 1,
+    attachments: [],
+    deleted: false,
+  };
+
+  let env;
+  env = createClassicDesktopEnv({
+    pathname: "/",
+    search: "?project=" + projectId,
+    useTextarea: true,
+    fetchImpl: async (url, init = {}) => {
+      await Promise.resolve();
+      const u = String(url);
+      if ((!init.method || init.method === "GET") && u.startsWith("/gateway/drafts")) {
+        serverDraft.updatedByWriterId = env.api.writerId;
+        return jsonRes(200, { globalRev: serverDraft.globalRev, drafts: { [projectScope]: { ...serverDraft } } });
+      }
+      if (init.method === "PUT" && u === "/gateway/drafts") {
+        const b = JSON.parse(init.body);
+        putSeqCaptured = Number(b.clientSeq || 0);
+        // Simulate server committing rev=526 before client aborts on Enter
+        serverDraft = {
+          ...serverDraft,
+          rev: 526,
+          globalRev: 27217,
+          text: b.text,
+          textHash: shaPrefix(b.text),
+          clientSeq: putSeqCaptured,
+          updatedByWriterId: b.writerId,
+        };
+        await putGate.promise;
+        return jsonRes(200, { status: "ok", draft: { ...serverDraft } });
+      }
+      if (init.method === "DELETE" && u.startsWith("/gateway/drafts?")) {
+        const qs = new URL(HTTP_PROTO + "//local" + u).searchParams;
+        sentDeletes.push(qs);
+        if (Number(qs.get("baseRev")) !== serverDraft.rev) {
+          return jsonRes(409, { status: "conflict", error: "draft_conflict", serverDraft: { ...serverDraft } });
+        }
+        serverDraft = { ...serverDraft, rev: serverDraft.rev + 1, text: "", deleted: true, deletedReason: "sent" };
+        return jsonRes(200, { status: "ok", draft: { ...serverDraft } });
+      }
+      return jsonRes(200, {});
+    },
+  });
+  await flushAsync(12);
+
+  // User finishes typing full text; PUT rev=526 starts and reaches server, but response is still in flight
+  env.setEditorText("图1 增加 图2 这个 运行时长 显示");
+  const st = env.api.getScopeState(projectScope);
+  st.text = "图1 增加 图2 这个 运行时长 显示";
+  st.dirty = true;
+  const inflightPut = env.api.flushScopeNow(projectScope, { keepalive: false });
+  await flushAsync(4);
+  assert.equal(serverDraft.rev, 526, "precondition: server already committed rev=526");
+  assert.equal(st.rev, 525, "precondition: client has not yet seen rev=526");
+
+  // User hits Enter while PUT rev=526 is still in flight
+  env.pressEnter();
+  env.setEditorText("");
+  putGate.resolve();
+  await inflightPut;
+
+  // Simulate another pull or state update revealing st.rev = 526 while st.dirty remained true
+  st.rev = 526;
+  st.serverDraft = { ...serverDraft };
+  st.dirty = true;
+
+  const ws = new env.sandbox.WebSocket(WS_PROTO + "//127.0.0.1:58900/connect-websocket");
+  ws.send(JSON.stringify({ streamId: "s-start-4", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/StartCascade", payload: {} }));
+  env.sandbox.history.pushState({}, "", "/c/" + newCid);
+  ws.send(JSON.stringify({
+    streamId: "s-send-rc4",
+    type: "start",
+    procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+    headers: { "Content-Type": ["application/json"] },
+    payload: {
+      cascadeId: newCid,
+      clientMessageId: "rc4-1111-4222-8333-444444444444",
+      items: [{ text: "图1 增加 图2 这个 运行时长 显示" }],
+    },
+  }));
+
+  const fwd = JSON.parse(ws.sentFrames[1]);
+  assert.ok(
+    Number(fwd.headers["X-Mgy-Draft-Pre-Submit-Seq"] && fwd.headers["X-Mgy-Draft-Pre-Submit-Seq"][0]) >= putSeqCaptured,
+    "WS start frame must include X-Mgy-Draft-Pre-Submit-Seq covering pre-Enter own PUT"
+  );
+
+  ws._receiveJson({ streamId: "s-send-rc4", type: "end" });
+  await flushAsync(24);
+
+  assert.equal(serverDraft.deleted, true, "server draft rev=526 must be deleted via confirmed send or controlled 409 retry");
+  assert.equal(serverDraft.deletedReason, "sent");
+  assert.equal(env.api.getScopeState(projectScope).deleted, true, "local draft state must also be cleared");
+});
+
+test("RC6: Zombie local recoverable submission copies (in_flight / failed_recoverable) auto-prune on reload when server already holds a newer sent/deleted tombstone even under same-rev replay guard, while preserving genuine unsent failed copies", async () => {
+  const projectScope = "new:project:e38839d6-e914-4bea-bb25-1257a5dc644a";
+  const unsentScope = "conv:11112222-3333-4444-8555-666677778888";
+  const storageBacking = new Map();
+  const earlierMs = Date.now() - 10 * 3600 * 1000;
+  const laterSentMs = Date.now() - 2 * 3600 * 1000;
+
+  // Pre-seed localStorage: client already saw rev=534 deleted=true (triggers same-rev replay guard on reload),
+  // yet two zombie recoverable copies from rev=525 remained stuck in mgy_recoverable_failed_sends_v1.
+  storageBacking.set(
+    "mgy_draft_revs",
+    JSON.stringify({
+      [projectScope]: { rev: 534, globalRev: 27741, deleted: true, deletedReason: "sent", updatedAtMs: laterSentMs },
+    })
+  );
+  storageBacking.set(
+    "mgy_recoverable_failed_sends_v1",
+    JSON.stringify([
+      {
+        clientMsgId: "zombie-inflight-1",
+        scopeKey: projectScope,
+        nodeId: "",
+        targetCid: "",
+        text: "图1 增加 图2 这个 运行时长 显示",
+        attachments: [],
+        baseRev: 525,
+        status: "in_flight",
+        createdAtMs: earlierMs,
+        updatedAtMs: earlierMs,
+      },
+      {
+        clientMsgId: "zombie-failed-2",
+        scopeKey: projectScope,
+        nodeId: "",
+        targetCid: "",
+        text: "图1 增加 图2 这个 运行时长 显示",
+        attachments: [],
+        baseRev: 525,
+        status: "failed_recoverable",
+        createdAtMs: earlierMs,
+        updatedAtMs: earlierMs,
+      },
+      {
+        clientMsgId: "real-failed-keep",
+        scopeKey: unsentScope,
+        nodeId: "",
+        targetCid: "11112222-3333-4444-8555-666677778888",
+        text: "still unsent real failed message",
+        attachments: [],
+        baseRev: 3,
+        status: "failed_recoverable",
+        createdAtMs: laterSentMs,
+        updatedAtMs: laterSentMs,
+      },
+    ])
+  );
+
+  const env = createClassicDesktopEnv({
+    pathname: "/c/8f14c364-cce1-4256-ba1e-e47ed116e429",
+    useTextarea: true,
+    storageBacking,
+    fetchImpl: async (url, init = {}) => {
+      const u = String(url);
+      if ((!init.method || init.method === "GET") && u.startsWith("/gateway/drafts")) {
+        return jsonRes(200, {
+          globalRev: 27741,
+          drafts: {
+            [projectScope]: {
+              scopeKey: projectScope,
+              rev: 534,
+              globalRev: 27741,
+              text: "",
+              textHash: shaPrefix(""),
+              updatedAtMs: laterSentMs,
+              deleted: true,
+              deletedReason: "sent",
+            },
+            [unsentScope]: {
+              scopeKey: unsentScope,
+              rev: 4,
+              globalRev: 27742,
+              text: "newer unsent edit on unsentScope",
+              textHash: shaPrefix("newer unsent edit on unsentScope"),
+              updatedAtMs: laterSentMs + 1000,
+              deleted: false,
+            },
+          },
+        });
+      }
+      return jsonRes(200, {});
+    },
+  });
+
+  await flushAsync(20);
+
+  // Both zombie copies for projectScope must be pruned automatically even though st.rev === 534 hit same-rev guard
+  assert.equal(
+    env.api.getRecoverableSubmissions(projectScope).length,
+    0,
+    "sent tombstone rev=534 must auto-prune both in_flight and failed_recoverable zombie copies from baseRev=525"
+  );
+  // Genuine failed copy for unsentScope (where server draft is deleted=false) MUST remain intact
+  const kept = env.api.getRecoverableSubmissions(unsentScope);
+  assert.equal(kept.length, 1, "genuine failed_recoverable copy must survive when server draft is not deleted");
+  assert.equal(kept[0].clientMsgId, "real-failed-keep");
+
+  // Re-sending the same text on unsentScope with a brand-new clientMsgId must prune the old failed_recoverable copy on accept
+  const envUnsent = createClassicDesktopEnv({
+    cid: "11112222-3333-4444-8555-666677778888",
+    useTextarea: true,
+    storageBacking,
+    fetchImpl: async (url, init = {}) => {
+      const u = String(url);
+      if (init.method === "POST" && u.includes("SendUserCascadeMessage")) {
+        return jsonRes(200, { ok: true });
+      }
+      if (init.method === "DELETE" && u.startsWith("/gateway/drafts")) {
+        return jsonRes(200, { status: "ok", draft: { scopeKey: unsentScope, rev: 5, deleted: true, deletedReason: "sent" } });
+      }
+      return jsonRes(200, { globalRev: 27742, drafts: {} });
+    },
+  });
+  await flushAsync(10);
+  editClassicDraft(envUnsent, "still unsent real failed message");
+  envUnsent.pressEnter();
+  await sendClassicDraft(envUnsent, "still unsent real failed message");
+  await flushAsync(12);
+  assert.equal(
+    envUnsent.api.getRecoverableSubmissions(unsentScope).length,
+    0,
+    "re-sending identical text under a new clientMsgId must clear matching failed_recoverable copy on accept"
+  );
+});
+
+test("P0-52: Option+Enter triggers the same upload-blocking and pre-submit freeze protection as Cmd+Enter", async () => {
+  const cid = "52525252-1111-4222-8333-444455556666";
+  const uploadGate = deferred();
+  const env = createClassicDesktopEnv({
+    cid,
+    useTextarea: true,
+    initialEditorText: "option enter upload test",
+    fetchImpl: async (url, init = {}) => {
+      const u = String(url);
+      if (init.method === "POST" && u === "/api/v1/attachments") {
+        await uploadGate.promise;
+        return jsonRes(200, {
+          attachment: {
+            attachmentId: "att-opt-enter-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 128,
+            sha256: "opt-enter-sha",
+          },
+        });
+      }
+      return jsonRes(200, { globalRev: 1, drafts: {} });
+    },
+  });
+  await flushAsync(8);
+
+  const file = new File(["png-bytes"], "shot.png", { type: "image/png" });
+  const uploadPromise = env.api.handleComposerFilesCaptured([file]);
+  await flushAsync(4);
+  assert.equal(env.api.hasPendingUploadsForScope("conv:" + cid), true);
+
+  const optEnterEv = env.dispatchDocEvent("keydown", {
+    key: "Enter",
+    code: "Enter",
+    keyCode: 13,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+  }, env.mockEditor);
+  assert.equal(
+    optEnterEv.defaultPrevented,
+    true,
+    "Option+Enter during in-flight attachment upload must be blocked identically to Cmd+Enter"
+  );
+
+  // Shift+Option+Enter is NOT a submit shortcut and should not be blocked as submit.
+  const shiftOptEnterEv = env.dispatchDocEvent("keydown", {
+    key: "Enter",
+    code: "Enter",
+    keyCode: 13,
+    altKey: true,
+    shiftKey: true,
+    metaKey: false,
+    ctrlKey: false,
+  }, env.mockEditor);
+  assert.equal(
+    shiftOptEnterEv.defaultPrevented,
+    false,
+    "Shift+Option+Enter must not be treated as a submit trigger"
+  );
+
+  uploadGate.resolve();
+  await uploadPromise;
+  await flushAsync(6);
+});
+
+test("Trash delete keeps local text, files and retry state on failed or malformed replies", async () => {
+  for (const result of [null, jsonRes(503, {}), jsonRes(200, {})]) {
+    const env = createClassicDesktopEnv({
+      useTextarea: true, fakeTimers: true,
+      fetchImpl: async (_url, init = {}) => {
+        if (init.method === "DELETE") {
+          if (!result) throw new Error("offline");
+          return result;
+        }
+        return jsonRes(200, { drafts: {} });
+      },
+    });
+    await flushAsync();
+    const scope = "conv:" + env.cid;
+    editClassicDraft(env, "local only");
+    const st = env.api.getScopeState(scope);
+    st.attachments = [{ attachmentId: "abababababababab", filename: "one.txt" }];
+    await env.api.deleteRemoteDraft(scope);
+    assert.equal(st.text, "local only");
+    assert.equal(st.attachments[0].filename, "one.txt");
+    assert.equal(st.deleted, false);
+    assert.equal(st.dirty, true);
+    assert.ok(env.elementsById.get("mgy-draft-upload-err")?.textContent);
+  }
+});
+
+test("A late trash response cannot wipe edits made during deletion or affect another gateway", async () => {
+  for (const switched of [false, true]) {
+    for (const status of [200, 409]) {
+      const gate = deferred();
+      const env = createClassicDesktopEnv({
+        useTextarea: true, fakeTimers: true, search: "?gw=one",
+        fetchImpl: async (_url, init = {}) => init.method === "DELETE" ? gate.promise : jsonRes(200, { drafts: {} }),
+      });
+      await flushAsync();
+      const scope = "conv:" + env.cid;
+      env.api.applyRemoteDraft({ scopeKey: scope, rev: 5, text: "delete me" });
+      const pending = env.api.deleteRemoteDraft(scope);
+      if (switched) {
+        env.sandbox.history.pushState({}, "", env.sandbox.location.pathname + "?gw=two");
+        await flushAsync();
+      }
+      editClassicDraft(env, "new edit");
+      gate.resolve(status === 200
+        ? jsonRes(200, { status: "ok", draft: { scopeKey: scope, rev: 6, deleted: true, deletedReason: "deleted" } })
+        : jsonRes(409, { status: "conflict", serverDraft: { scopeKey: scope, rev: 6, text: "other device" } }));
+      await pending;
+      const st = env.api.getScopeState(scope);
+      assert.equal(st.text, "new edit");
+      assert.equal(env.getEditorText(), "new edit");
+      assert.equal(st.dirty, true);
+      assert.equal(st.deleted, false);
+      assert.equal(st.rev, switched ? 0 : 6);
+      if (!switched && status === 409) assert.equal(st.conflict?.serverDraft.text, "other device");
+    }
+  }
+});
+
+test("A successful retry clears only a matching failed copy, including its attachments", async () => {
+  const env = createClassicDesktopEnv({
+    useTextarea: true, fakeTimers: true,
+    fetchImpl: async (_url, init = {}) => init.method === "POST" ?
+      jsonRes(200, { ok: true }) : jsonRes(200, { drafts: {} }),
+  });
+  await flushAsync();
+  const scope = "conv:" + env.cid;
+  const copy = {
+    scopeKey: scope, targetCid: env.cid, nodeId: "", text: "review this", status: "failed_recoverable",
+    createdAtMs: Date.now() - 10000, updatedAtMs: Date.now() - 10000, baseRev: 1,
+  };
+  env.storageBacking.set("mgy_recoverable_failed_sends_v1", JSON.stringify([
+    { ...copy, clientMsgId: "with-file", attachments: [{ attachmentId: "abababababababab", filename: "proof.txt" }] },
+    { ...copy, clientMsgId: "no-file", attachments: [] },
+    { ...copy, clientMsgId: "other-send", text: "keep me", attachments: [], status: "in_flight" },
+  ]));
+  editClassicDraft(env, copy.text);
+  env.pressEnter();
+  await sendClassicDraft(env, copy.text);
+  await flushAsync();
+  const ids = () => Array.from(env.api.getRecoverableSubmissions(scope), rec => rec.clientMsgId);
+  assert.deepEqual(ids(), ["with-file", "other-send"]);
+  env.api.applyRemoteDraft({ scopeKey: scope, rev: 2, deleted: true, deletedReason: "sent", updatedAtMs: Date.now() });
+  assert.deepEqual(ids(), ["with-file", "other-send"]);
+});
+
+test("Switching gateways starts a full pull even if the previous gateway has not responded", async () => {
+  const stalePull = deferred();
+  let calls = 0;
+  const env = createClassicDesktopEnv({
+    useTextarea: true, fakeTimers: true, search: "?gw=one",
+    fetchImpl: async () => {
+      if (++calls === 1) return stalePull.promise;
+      return jsonRes(200, { drafts: { [scope]: { scopeKey: scope, rev: 3, text: "second gateway" } } });
+    },
+  });
+  const scope = "conv:" + env.cid;
+  await flushAsync();
+  env.sandbox.history.pushState({}, "", env.sandbox.location.pathname + "?gw=two");
+  await flushAsync();
+  assert.equal(env.api.getScopeState(scope).text, "second gateway");
+  stalePull.resolve(jsonRes(200, { drafts: { [scope]: { scopeKey: scope, rev: 4, text: "first gateway" } } }));
+  await flushAsync();
+  assert.equal(env.api.getScopeState(scope).text, "second gateway");
+});
+
+test("Connect-WS never spends one inline image twice when sending a mixed native and roaming draft", async () => {
+  const bytes = Buffer.from("inline image bytes");
+  const inlineSHA = createHash("sha256").update(bytes).digest("hex");
+  const image = { attachmentId: inlineSHA.slice(0, 16), sha256: inlineSHA, filename: "inline.png", kind: "image", mimeType: "image/png" };
+  const remote = { attachmentId: "1111222233334444", filename: "from-phone.png", kind: "image", mimeType: "image/png" };
+  for (const attachments of [[image, remote], [remote, image]]) {
+    const env = createClassicDesktopEnv({
+      useTextarea: true, fakeTimers: true, fetchImpl: async () => jsonRes(200, { drafts: {} }),
+    });
+    await flushAsync();
+    env.api.applyRemoteDraft({ scopeKey: "conv:" + env.cid, rev: 1, text: "compare", attachments });
+    env.setEditorText("compare");
+    env.pressEnter();
+    env.setEditorText("");
+    const ws = new env.sandbox.WebSocket(WS_PROTO + "//localhost/connect-websocket");
+    ws.send(JSON.stringify({
+      streamId: "mixed", type: "start", procedure: "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage",
+      headers: { "Content-Type": ["application/json"] },
+      payload: { cascadeId: env.cid, items: [{ text: "compare" }], media: [{ mimeType: "image/png", inlineData: bytes.toString("base64") }] },
+    }));
+    const frame = JSON.parse(ws.sentFrames[0]);
+    assert.deepEqual(frame.payload.attachments, [{ id: remote.attachmentId }]);
+    assert.deepEqual(frame.headers["X-Mgy-Draft-Attach-Ids"], [remote.attachmentId]);
+  }
+});
+
+test("A different device sending its saved draft cannot discard unsynced local edits", async () => {
+  const env = createClassicDesktopEnv({
+    useTextarea: true, fakeTimers: true, fetchImpl: async () => jsonRes(200, { drafts: {} }),
+  });
+  await flushAsync();
+  const scope = "conv:" + env.cid;
+  env.api.applyRemoteDraft({ scopeKey: scope, rev: 5, text: "old shared draft" });
+  editClassicDraft(env, "new unsaved text");
+  env.api.applyRemoteDraft({ scopeKey: scope, rev: 6, deleted: true, deletedReason: "sent", updatedByDeviceId: "gateway" });
+  const st = env.api.getScopeState(scope);
+  assert.equal(st.text, "new unsaved text");
+  assert.equal(st.deleted, false);
+  assert.equal(st.dirty, true);
+  assert.equal(st.rev, 6);
+  assert.equal(env.getEditorText(), "new unsaved text");
+});
+
+test("Merged PUT applies the server extension unless typing continued, then it preserves both versions", async () => {
+  for (const continuedEditing of [false, true]) {
+    const gate = deferred();
+    let sent;
+    const env = createClassicDesktopEnv({
+      useTextarea: true, fakeTimers: true,
+      fetchImpl: async (_url, init = {}) => {
+        if (init.method === "PUT") {
+          sent = JSON.parse(init.body);
+          return gate.promise;
+        }
+        return jsonRes(200, { drafts: {} });
+      },
+    });
+    await flushAsync();
+    const scope = "conv:" + env.cid;
+    editClassicDraft(env, "base");
+    const waiting = env.api.flushScopeNow(scope);
+    await flushAsync();
+    const st = env.api.getScopeState(scope);
+    if (continuedEditing) {
+      editClassicDraft(env, "base-local");
+      st.attachments = [{ attachmentId: "abababababababab", filename: "later.txt" }];
+    }
+    env.mockEditor.blur();
+    gate.resolve(jsonRes(200, {
+      status: "merged",
+      draft: { scopeKey: scope, rev: 3, text: "base-remote", updatedByWriterId: sent.writerId, attachments: [] },
+    }));
+    await waiting;
+    assert.equal(st.rev, 3);
+    assert.equal(st.text, continuedEditing ? "base-local" : "base-remote");
+    assert.equal(env.getEditorText(), st.text);
+    assert.equal(st.dirty, continuedEditing);
+    if (continuedEditing) {
+      assert.equal(st.conflict?.serverDraft.text, "base-remote");
+      assert.equal(st.attachments[0].filename, "later.txt");
+    }
+  }
+});
+
+test("Project editor never guesses an ambiguous or missing ID, nor borrows another gateway's cache", async () => {
+  const src = fs.readFileSync(powerToolsPath, "utf8");
+  const start = src.indexOf("  const projModalState =");
+  const end = src.indexOf("  async function fetchGatewayDirsSafe", start);
+  assert.ok(start > 0 && end > start);
+  let gw = "first";
+  const first = [{ id: "one", name: "Work" }, { id: "two", name: "work", alias: "Other" }];
+  const second = [{ id: "three", name: "Work" }];
+  const wait = deferred();
+  let response = jsonRes(200, first);
+  const api = vm.runInNewContext(src.slice(start, end) + "\n({ matchLocalProjectFromList, fetchGatewayProjectsListSafe })", {
+    currentMetaRoute: () => ({ gw, node: "" }), fetch: async () => response, window: { addEventListener() {} },
+  });
+  assert.equal(api.matchLocalProjectFromList(first, "two", "Work").id, "two");
+  assert.equal(api.matchLocalProjectFromList(first, "", "Other").id, "two");
+  assert.equal(api.matchLocalProjectFromList(first, "", "work"), null);
+  assert.equal(api.matchLocalProjectFromList(second, "deleted-id", "Work"), null);
+  assert.equal((await api.fetchGatewayProjectsListSafe(false))[0].id, "one");
+  response = wait.promise;
+  const late = api.fetchGatewayProjectsListSafe(true);
+  gw = "second";
+  response = jsonRes(200, second);
+  assert.equal((await api.fetchGatewayProjectsListSafe(false))[0].id, "three");
+  wait.resolve(jsonRes(200, first));
+  assert.equal((await late).length, 0);
+  response = jsonRes(503, {});
+  assert.equal((await api.fetchGatewayProjectsListSafe(false))[0].id, "three");
+  assert.equal((await api.fetchGatewayProjectsListSafe(true)).length, 0);
 });

@@ -1,11 +1,14 @@
-// AnGe-Gravity Desktop Web — Long-Press Drag-and-Drop Attachment Reordering
-// Supports both native React composer attachments ([data-mgy-att-group]) and
-// roaming draft attachments (#mgy-draft-attachments-bar [data-dr-att-id]).
+// AnGe-Gravity Shared — Attachment Drag-and-Drop Reordering Engine
+// Single source of truth shared by AntiGravity Desktop Web ([data-mgy-att-group] /
+// #mgy-draft-attachments-bar) and ChatGPT Workbench (#cx-attachments-bar [data-mgy-att-group]).
+// - Mouse: drag starts immediately after 6px pointer travel OR 220ms press-and-hold.
+// - Touch / Pen: 220ms long-press triggers drag (moving >8px before 220ms yields to native scrolling).
 (() => {
   if (window.__MGY_DESKTOP_ATT_REORDER_INIT__) return;
   window.__MGY_DESKTOP_ATT_REORDER_INIT__ = true;
 
   const LONG_PRESS_MS = 220;
+  const MOUSE_DRAG_START_PX = 6;
   const MOVE_CANCEL_PX = 8;
   const SWAP_COOLDOWN_MS = 75;
   const REMOVE_BTN_SELECTOR = [
@@ -13,6 +16,7 @@
     "[data-dr-rm-att]",
     ".mgy-dr-att-img-rm",
     ".mgy-dr-att-file-rm",
+    ".cx-att-remove",
     'button[aria-label^="Remove "]',
     'button[aria-label*="移除"]',
     'button[aria-label*="删除"]',
@@ -121,15 +125,15 @@
 
   function queryGroupItems(mode, groupId, stripEl) {
     if (mode === "native") {
-      const selector = `[data-mgy-att-group="${CSS && CSS.escape ? CSS.escape(groupId) : groupId.replace(/"/g, '\\"')}"]`;
+      const selector = `[data-mgy-att-group="${typeof CSS !== "undefined" && CSS && CSS.escape ? CSS.escape(groupId) : groupId.replace(/"/g, '\\"')}"]`;
       return Array.from(document.querySelectorAll(selector))
-        .filter((el) => el.isConnected && !el.closest(".mgy-att-drag-ghost"))
+        .filter((el) => el.isConnected !== false && !(typeof el.closest === "function" && el.closest(".mgy-att-drag-ghost")))
         .sort((a, b) => Number(a.getAttribute("data-mgy-att-idx") || 0) - Number(b.getAttribute("data-mgy-att-idx") || 0));
     }
-    const bar = (stripEl && stripEl.isConnected) ? stripEl : document.querySelector("#mgy-draft-attachments-bar .mgy-dr-att-strip");
+    const bar = (stripEl && stripEl.isConnected !== false) ? stripEl : document.querySelector("#mgy-draft-attachments-bar .mgy-dr-att-strip");
     if (!bar) return [];
     return Array.from(bar.querySelectorAll("[data-dr-att-id]"))
-      .filter((el) => el.isConnected && !el.closest(".mgy-att-drag-ghost"));
+      .filter((el) => el.isConnected !== false && !(typeof el.closest === "function" && el.closest(".mgy-att-drag-ghost")));
   }
 
   function resolveItemTarget(target) {
@@ -231,7 +235,7 @@
     return closest;
   }
 
-  let pending = null; // { pointerId, timer, startX, startY, curX, curY, info }
+  let pending = null; // { pointerId, pointerType, timer, startX, startY, curX, curY, info }
   let activeDrag = null; // { pointerId, mode, groupId, stripEl, origIdx, currentIdx, ghost, grabOffsetX, grabOffsetY, lastSwapAt, curX, curY }
   let suppressClickUntil = 0;
 
@@ -284,7 +288,7 @@
       el.style.transition = "transform 180ms cubic-bezier(0.23, 1, 0.32, 1)";
       el.style.transform = "translate3d(0, 0, 0)";
       setTimeout(() => {
-        if (el.isConnected && el.getAttribute("data-mgy-att-placeholder") !== "1") {
+        if (el.isConnected !== false && el.getAttribute("data-mgy-att-placeholder") !== "1") {
           el.style.transition = "";
           el.style.transform = "";
         }
@@ -331,7 +335,7 @@
     if (!pending) return;
     const { pointerId, curX, curY, info } = pending;
     const items = queryGroupItems(info.mode, info.groupId, info.stripEl);
-    if (items.length < 2 || !info.el.isConnected) {
+    if (items.length < 2 || info.el.isConnected === false) {
       clearPending();
       return;
     }
@@ -344,17 +348,29 @@
     ensureStyles();
 
     const rect = info.el.getBoundingClientRect();
-    const ghost = info.el.cloneNode(true);
-    ghost.classList.remove("mgy-att-pressing");
-    ghost.classList.add("mgy-att-drag-ghost");
-    ghost.removeAttribute("data-mgy-att-group");
-    ghost.removeAttribute("data-mgy-att-idx");
-    ghost.removeAttribute("data-dr-att-id");
-    ghost.setAttribute("data-mgy-ai-ui", "1");
-    ghost.style.width = `${rect.width}px`;
-    ghost.style.height = `${rect.height}px`;
-    ghost.style.transition = prefersReducedMotion() ? "none" : "box-shadow 140ms ease-out";
-    (document.body || document.documentElement).appendChild(ghost);
+    let ghost = null;
+    if (typeof info.el.cloneNode === "function") {
+      ghost = info.el.cloneNode(true);
+      if (ghost.classList) {
+        ghost.classList.remove("mgy-att-pressing");
+        ghost.classList.add("mgy-att-drag-ghost");
+      }
+      if (typeof ghost.removeAttribute === "function") {
+        ghost.removeAttribute("data-mgy-att-group");
+        ghost.removeAttribute("data-mgy-att-idx");
+        ghost.removeAttribute("data-dr-att-id");
+        ghost.removeAttribute("data-testid");
+      }
+      if (typeof ghost.setAttribute === "function") {
+        ghost.setAttribute("data-mgy-ai-ui", "1");
+      }
+      if (ghost.style) {
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+        ghost.style.transition = prefersReducedMotion() ? "none" : "box-shadow 140ms ease-out";
+      }
+      (document.body || document.documentElement).appendChild(ghost);
+    }
 
     document.documentElement.classList.add("mgy-att-dragging");
     applyPlaceholder(items, currentIdx);
@@ -410,7 +426,8 @@
       }
     } catch (_) {}
 
-    requestAnimationFrame(() => {
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 0);
+    raf(() => {
       if (!activeDrag || activeDrag !== drag) return;
       const itemsAfter = queryGroupItems(drag.mode, drag.groupId, drag.stripEl);
       applyPlaceholder(itemsAfter, drag.currentIdx);
@@ -458,7 +475,7 @@
 
     const itemsNow = queryGroupItems(drag.mode, drag.groupId, drag.stripEl);
     const targetEl = itemsNow[settledIdx];
-    if (ghost && targetEl && targetEl.isConnected && !prefersReducedMotion()) {
+    if (ghost && targetEl && targetEl.isConnected !== false && !prefersReducedMotion()) {
       const targetRect = targetEl.getBoundingClientRect();
       ghost.style.transition = "transform 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 160ms ease-out";
       ghost.style.boxShadow = "0 1px 4px rgba(0, 0, 0, 0.1)";
@@ -469,11 +486,14 @@
     }
 
     if (settledChanged && drag.mode === "native") {
-      requestAnimationFrame(() => {
+      const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 0);
+      raf(() => {
         try {
-          window.dispatchEvent(new CustomEvent("mgy:native-attachments-reordered", {
-            detail: { groupId: drag.groupId, fromIdx: drag.origIdx, toIdx: settledIdx }
-          }));
+          if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
+            window.dispatchEvent(new CustomEvent("mgy:native-attachments-reordered", {
+              detail: { groupId: drag.groupId, fromIdx: drag.origIdx, toIdx: settledIdx }
+            }));
+          }
         } catch (_) {}
       });
     }
@@ -490,9 +510,10 @@
 
     ensureStyles();
     clearPending();
-    info.el.classList.add("mgy-att-pressing");
+    if (info.el && info.el.classList) info.el.classList.add("mgy-att-pressing");
     pending = {
       pointerId: ev.pointerId,
+      pointerType: ev.pointerType || "mouse",
       startX: ev.clientX,
       startY: ev.clientY,
       curX: ev.clientX,
@@ -507,7 +528,12 @@
     if (pending && ev.pointerId === pending.pointerId) {
       pending.curX = ev.clientX;
       pending.curY = ev.clientY;
-      if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) > MOVE_CANCEL_PX) {
+      const dist = Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY);
+      if (pending.pointerType === "mouse") {
+        if (dist >= MOUSE_DRAG_START_PX) {
+          startDragFromPending();
+        }
+      } else if (dist > MOVE_CANCEL_PX) {
         clearPending();
       }
       return;

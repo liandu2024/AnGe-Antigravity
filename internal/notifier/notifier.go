@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -881,6 +882,29 @@ func deliveryKeyForPayload(dedupKey string, payload PushPayload) string {
 	return ""
 }
 
+// The watcher observes an end-of-turn transition only once. Retry a failed
+// connection inside the per-target receipt, never by replaying the whole fan-out.
+// Other errors (including a joined error, EOF, or a lost HTTP response) do not
+// establish non-delivery and must not trigger an automatic replay.
+type terminalDeliveryKey struct{}
+
+func terminalDeliveryContext() context.Context {
+	return context.WithValue(context.Background(), terminalDeliveryKey{}, true)
+}
+
+func isTerminalDelivery(ctx context.Context) bool {
+	return ctx.Value(terminalDeliveryKey{}) == true
+}
+
+func failedBeforePushConnection(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if op, ok := err.(*net.OpError); ok {
+			return op.Op == "dial"
+		}
+	}
+	return false
+}
+
 func (n *Notifier) deliverChannelOnce(
 	ctx context.Context,
 	receiptKey string,
@@ -927,6 +951,14 @@ func (n *Notifier) deliverChannelOnce(
 		}
 	}()
 	sendErr = fn()
+	if isTerminalDelivery(ctx) && failedBeforePushConnection(sendErr) {
+		select {
+		case <-ctx.Done():
+			sendErr = ctx.Err()
+		case <-time.After(700 * time.Millisecond):
+			sendErr = fn()
+		}
+	}
 	panicked = false
 
 	n.flightMu.Lock()
@@ -1364,7 +1396,7 @@ func (n *Notifier) NotifyCompleted(cascadeID, title string, totalSteps int) erro
 		Localize:  buildCompletedCopy,
 	}
 
-	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
+	if err := n.sendToAllWithKey(terminalDeliveryContext(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}
@@ -1409,7 +1441,7 @@ func (n *Notifier) NotifyFailed(cascadeID, title string, totalSteps int) error {
 		Localize:  buildFailedCopy,
 	}
 
-	if err := n.sendToAllWithKey(context.Background(), dedupKey, payload); err != nil {
+	if err := n.sendToAllWithKey(terminalDeliveryContext(), dedupKey, payload); err != nil {
 		n.dedup.Remove(dedupKey)
 		return err
 	}

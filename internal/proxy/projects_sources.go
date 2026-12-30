@@ -411,15 +411,25 @@ func fetchProjectsFromGeminiConfig() []ProjectItem {
 			}
 
 			uri := ""
+			var rootPaths []string
+			seenRoot := map[string]bool{}
 			if prj.ProjectResources != nil {
 				for _, r := range prj.ProjectResources.Resources {
-					if r.FolderURI != "" {
-						uri = r.FolderURI
-						break
+					resURI := strings.TrimSpace(r.FolderURI)
+					if resURI == "" && r.GitFolder != nil {
+						resURI = strings.TrimSpace(r.GitFolder.FolderURI)
 					}
-					if r.GitFolder != nil && r.GitFolder.FolderURI != "" {
-						uri = r.GitFolder.FolderURI
-						break
+					if resURI == "" {
+						continue
+					}
+					if uri == "" {
+						uri = resURI
+					}
+					nURI := normalizeURI(resURI)
+					p := uriToPath(nURI)
+					if p != "" && !isDriveRoot(p) && !seenRoot[p] {
+						seenRoot[p] = true
+						rootPaths = append(rootPaths, p)
 					}
 				}
 			}
@@ -465,6 +475,7 @@ func fetchProjectsFromGeminiConfig() []ProjectItem {
 				Name:        name,
 				URI:         norm,
 				Path:        parsedPath,
+				RootPaths:   rootPaths,
 				IsWorkspace: prj.IsWorkspaceOnly,
 				Archived:    prj.Archived,
 				LastActive:  &modTime,
@@ -793,48 +804,56 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 
 				if err := json.NewDecoder(reader).Decode(&readResp); err == nil && len(readResp.Projects) > 0 {
 					projMap := make(map[string]struct {
-						id       string
-						name     string
-						uri      string
-						isWs     bool
-						archived bool
+						id        string
+						name      string
+						uri       string
+						rootPaths []string
+						isWs      bool
+						archived  bool
 					})
 
 					var allLocalResourceURIs []string
 					for _, prj := range readResp.Projects {
 						uri := ""
+						var rootPaths []string
+						seenRoot := map[string]bool{}
 						if prj.ProjectResources != nil {
 							for _, r := range prj.ProjectResources.Resources {
-								if r.FolderURI != "" {
-									if !isRemoteURI(r.FolderURI) {
-										allLocalResourceURIs = append(allLocalResourceURIs, r.FolderURI)
-									}
-									if uri == "" {
-										uri = r.FolderURI
-									}
+								resURI := strings.TrimSpace(r.FolderURI)
+								if resURI == "" && r.GitFolder != nil {
+									resURI = strings.TrimSpace(r.GitFolder.FolderURI)
 								}
-								if r.GitFolder != nil && r.GitFolder.FolderURI != "" {
-									if !isRemoteURI(r.GitFolder.FolderURI) {
-										allLocalResourceURIs = append(allLocalResourceURIs, r.GitFolder.FolderURI)
-									}
-									if uri == "" {
-										uri = r.GitFolder.FolderURI
-									}
+								if resURI == "" {
+									continue
+								}
+								if !isRemoteURI(resURI) {
+									allLocalResourceURIs = append(allLocalResourceURIs, resURI)
+								}
+								if uri == "" {
+									uri = resURI
+								}
+								nURI := normalizeURI(resURI)
+								p := uriToPath(nURI)
+								if p != "" && !isDriveRoot(p) && !seenRoot[p] {
+									seenRoot[p] = true
+									rootPaths = append(rootPaths, p)
 								}
 							}
 						}
 						projMap[prj.ID] = struct {
-							id       string
-							name     string
-							uri      string
-							isWs     bool
-							archived bool
+							id        string
+							name      string
+							uri       string
+							rootPaths []string
+							isWs      bool
+							archived  bool
 						}{
-							id:       prj.ID,
-							name:     prj.Name,
-							uri:      uri,
-							isWs:     prj.IsWorkspaceOnly,
-							archived: prj.Archived,
+							id:        prj.ID,
+							name:      prj.Name,
+							uri:       uri,
+							rootPaths: rootPaths,
+							isWs:      prj.IsWorkspaceOnly,
+							archived:  prj.Archived,
 						}
 					}
 					syncDiscoveredWorkspaceRoots(allLocalResourceURIs)
@@ -855,6 +874,7 @@ func (p *Proxy) fetchOfficialProjects(port int, token string, sessionStats map[s
 								Name:        pInfo.name,
 								URI:         norm,
 								Path:        path,
+								RootPaths:   pInfo.rootPaths,
 								IsWorkspace: pInfo.isWs,
 								Archived:    pInfo.archived,
 							})

@@ -2,8 +2,12 @@ package proxy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -34,11 +38,24 @@ type nextPromptCacheEntry struct {
 	UpdatedAt  time.Time
 }
 
+type nextPromptFlightKey struct {
+	session, turn string
+}
+
+type nextPromptFlight struct {
+	key    nextPromptFlightKey
+	done   chan struct{}
+	entry  nextPromptCacheEntry // published by closing done
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
 type nextPromptEngine struct {
 	mu          sync.RWMutex
 	cache       map[string]nextPromptCacheEntry
-	inFlight    map[string]string // cascadeID -> turnKey currently predicting
-	lastSkipLog map[string]string // cascadeID -> "turnKey:reason" for once-per-turn skip logging
+	inFlight    map[nextPromptFlightKey]*nextPromptFlight
+	latest      map[string]*nextPromptFlight
+	lastSkipLog map[string]string // sessionKey -> "turnKey:reason" for once-per-turn skip logging
 }
 
 var (
@@ -58,7 +75,13 @@ func (e *nextPromptEngine) clearAll() []string {
 		ids = append(ids, id)
 	}
 	e.cache = make(map[string]nextPromptCacheEntry)
-	e.inFlight = make(map[string]string)
+	for key, f := range e.inFlight {
+		f.cancel()
+		f.entry = nextPromptCacheEntry{TurnKey: key.turn, Abstained: true}
+		close(f.done)
+	}
+	clear(e.inFlight)
+	clear(e.latest)
 	e.lastSkipLog = make(map[string]string)
 	return ids
 }
@@ -112,10 +135,14 @@ func (e *nextPromptEngine) signature(cascadeID string) string {
 func (e *nextPromptEngine) put(cascadeID string, entry nextPromptCacheEntry) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.putLocked(cascadeID, entry)
+}
+
+func (e *nextPromptEngine) putLocked(cascadeID string, entry nextPromptCacheEntry) {
 	if e.cache == nil {
 		e.cache = make(map[string]nextPromptCacheEntry)
 	}
-	if len(e.cache) >= nextPromptMaxCacheSize {
+	if _, replacing := e.cache[cascadeID]; !replacing && len(e.cache) >= nextPromptMaxCacheSize {
 		var oldestID string
 		var oldestAt time.Time
 		for k, v := range e.cache {
@@ -150,13 +177,19 @@ func computeNextPromptTurnKey(details *TrajectoryDetails) string {
 		return ""
 	}
 	lastID := ""
-	lastLen := 0
+	lastText, userText := "", ""
 	if n := len(details.AllMessages); n > 0 {
 		last := details.AllMessages[n-1]
-		lastID = last.ID
-		lastLen = len(last.Text)
+		lastID, lastText = last.ID, last.Text
+		for i := n - 2; i >= 0; i-- {
+			if details.AllMessages[i].Role == "user" {
+				userText = details.AllMessages[i].Text
+				break
+			}
+		}
 	}
-	return fmt.Sprintf("%d:%d:%s:%d", details.TotalSteps, len(details.AllMessages), lastID, lastLen)
+	// External histories use positional IDs. Equal-length edits are distinct turns.
+	return fmt.Sprintf("%d:%d:%s:%x:%x", details.TotalSteps, len(details.AllMessages), lastID, sha256.Sum256([]byte(userText)), sha256.Sum256([]byte(lastText)))
 }
 
 type nextPromptChecklist struct {
@@ -408,6 +441,10 @@ func shouldSkipNextPromptPrediction(details *TrajectoryDetails, rawResp *upstrea
 
 func buildNextPromptInput(cascadeID string, details *TrajectoryDetails) (string, nextPromptChecklist) {
 	checklist := collectNextPromptChecklist(cascadeID, details)
+	return buildNextPromptInputWithChecklist(details, checklist), checklist
+}
+
+func buildNextPromptInputWithChecklist(details *TrajectoryDetails, checklist nextPromptChecklist) string {
 
 	var userTexts []string
 	var lastUser string
@@ -547,7 +584,7 @@ func buildNextPromptInput(cascadeID string, details *TrajectoryDetails) (string,
 	sb.WriteString("[ASSISTANT] Last assistant reply tail:\n")
 	sb.WriteString(truncateRunesHeadAndTail(lastAssistant.Text, nextPromptMaxAsstRunes, nextPromptAsstTailRunes))
 
-	return sb.String(), checklist
+	return sb.String()
 }
 
 // collectNextPromptVerificationEvidence extracts bounded, redacted terminal/test verification
@@ -693,33 +730,14 @@ func (p *Proxy) ResolveOrScheduleNextPrompt(cascadeID string, details *Trajector
 	}
 
 	// Single-flight guard per (cascadeID, turnKey).
-	p.nextPrompt.mu.Lock()
-	if p.nextPrompt.inFlight == nil {
-		p.nextPrompt.inFlight = make(map[string]string)
-	}
-	if p.nextPrompt.inFlight[cascadeID] == turnKey {
-		p.nextPrompt.mu.Unlock()
+	flight, start := p.nextPrompt.acquire(cascadeID, turnKey)
+	if !start {
 		return nil, ""
 	}
-	p.nextPrompt.inFlight[cascadeID] = turnKey
-	p.nextPrompt.mu.Unlock()
-
 	prompt, checklist := buildNextPromptInput(cascadeID, details)
-
 	go func() {
-		defer func() {
-			p.nextPrompt.mu.Lock()
-			if p.nextPrompt.inFlight[cascadeID] == turnKey {
-				delete(p.nextPrompt.inFlight, cascadeID)
-			}
-			p.nextPrompt.mu.Unlock()
-		}()
-
 		startedAt := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), nextPromptTimeout)
-		defer cancel()
-
-		rawText, usedModel, err := p.CallNextPromptModelResponse(ctx, prompt)
+		rawText, usedModel, err := p.CallNextPromptModelResponse(flight.ctx, prompt)
 		tookMs := time.Since(startedAt).Milliseconds()
 		if err != nil {
 			slog.Warn("[NextPrompt] prediction failed",
@@ -728,7 +746,7 @@ func (p *Proxy) ResolveOrScheduleNextPrompt(cascadeID string, details *Trajector
 				"took_ms", tookMs,
 				"err", err,
 			)
-			p.nextPrompt.put(cascadeID, nextPromptCacheEntry{
+			p.nextPrompt.finish(flight, nextPromptCacheEntry{
 				TurnKey:   turnKey,
 				Abstained: true,
 				UpdatedAt: time.Now(),
@@ -737,12 +755,14 @@ func (p *Proxy) ResolveOrScheduleNextPrompt(cascadeID string, details *Trajector
 		}
 
 		cleaned, reason := sanitizeNextPromptSuggestionWithReason(rawText, checklist)
-		p.nextPrompt.put(cascadeID, nextPromptCacheEntry{
+		if !p.nextPrompt.finish(flight, nextPromptCacheEntry{
 			TurnKey:    turnKey,
 			Suggestion: cleaned,
 			Abstained:  cleaned == "",
 			UpdatedAt:  time.Now(),
-		})
+		}) {
+			return
+		}
 		if cleaned != "" {
 			slog.Info("[NextPrompt] ✨ generated",
 				"cascade_id", shortCascadeID(cascadeID),
@@ -764,4 +784,332 @@ func (p *Proxy) ResolveOrScheduleNextPrompt(cascadeID string, details *Trajector
 	}()
 
 	return nil, ""
+}
+
+// acquire joins only the same session and turn. Recheck the cache under the
+// same lock so a result arriving after the first lookup cannot trigger a duplicate.
+func (e *nextPromptEngine) acquire(session, turn string) (*nextPromptFlight, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := nextPromptFlightKey{session, turn}
+	if f := e.inFlight[key]; f != nil {
+		return f, false
+	}
+	f := &nextPromptFlight{key: key, done: make(chan struct{})}
+	if cached, ok := e.cache[session]; ok && cached.TurnKey == turn {
+		f.entry = cached
+		close(f.done)
+		return f, false
+	}
+	if e.inFlight == nil {
+		e.inFlight = make(map[nextPromptFlightKey]*nextPromptFlight)
+		e.latest = make(map[string]*nextPromptFlight)
+	}
+	f.ctx, f.cancel = context.WithTimeout(context.Background(), nextPromptTimeout)
+	e.inFlight[key], e.latest[session] = f, f
+	return f, true
+}
+
+// A prior turn may satisfy its own subscribers but cannot evict the current
+// prediction. A cleared flight cannot publish into a restarted identical turn.
+func (e *nextPromptEngine) finish(f *nextPromptFlight, entry nextPromptCacheEntry) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inFlight[f.key] != f {
+		return false
+	}
+	f.cancel()
+	delete(e.inFlight, f.key)
+	f.entry = entry
+	close(f.done)
+	if e.latest[f.key.session] != f {
+		return false
+	}
+	delete(e.latest, f.key.session)
+	e.putLocked(f.key.session, entry)
+	return true
+}
+
+type aiAssistNextPromptReq struct {
+	SessionID      string                   `json:"sessionId"`
+	TurnKey        string                   `json:"turnKey"`
+	Status         string                   `json:"status,omitempty"`
+	Messages       []aiAssistNextPromptMsg  `json:"messages"`
+	Checklist      *aiAssistNextPromptCheck `json:"checklist,omitempty"`
+	LastActivityAt string                   `json:"lastActivityAt,omitempty"`
+	Wait           *bool                    `json:"wait,omitempty"`
+}
+
+type aiAssistNextPromptMsg struct {
+	Role        string                 `json:"role"`
+	Text        string                 `json:"text"`
+	ToolDetails []aiAssistNextToolItem `json:"toolDetails,omitempty"`
+}
+
+type aiAssistNextToolItem struct {
+	Name      string `json:"name,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Command   string `json:"command,omitempty"`
+	ExitCode  *int   `json:"exitCode,omitempty"`
+	Output    string `json:"output,omitempty"`
+	ErrorText string `json:"errorText,omitempty"`
+}
+
+type aiAssistNextPromptCheck struct {
+	Completed  []string `json:"completed,omitempty"`
+	InProgress []string `json:"inProgress,omitempty"`
+	Pending    []string `json:"pending,omitempty"`
+}
+
+type aiAssistNextPromptResp struct {
+	Enabled     bool     `json:"enabled"`
+	Available   bool     `json:"available"`
+	Status      string   `json:"status"`
+	Reason      string   `json:"reason,omitempty"`
+	TurnKey     string   `json:"turnKey,omitempty"`
+	Suggestions []string `json:"suggestions"`
+	Source      string   `json:"source,omitempty"`
+}
+
+func parseActivityTimestamp(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return parsed, true
+	}
+	if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+		return parsed, true
+	}
+	return time.Time{}, false
+}
+
+// HandleAIAssistNextPrompt serves POST /gateway/ai-assist/next-prompt so non-Cascade workbenches
+// (such as the ChatGPT / Codex workbench) reuse the exact same nextPromptEngine, preferences,
+// staleness guard, prompt builder, sanitizer, and single-flight cache as AntiGravity.
+func (p *Proxy) HandleAIAssistNextPrompt(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	var req aiAssistNextPromptReq
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+
+	enabled := p != nil && p.AIAssistPrefs().NextPromptEnabled
+	available := p != nil && p.IsNextPromptAvailable()
+	if !enabled || !available {
+		_ = json.NewEncoder(w).Encode(aiAssistNextPromptResp{
+			Enabled:     enabled,
+			Available:   available,
+			Status:      "disabled",
+			Suggestions: []string{},
+		})
+		return
+	}
+
+	sessionID := strings.TrimSpace(req.SessionID)
+	if sessionID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "missing sessionId"})
+		return
+	}
+	cacheKey := "ext:" + sessionID
+	if len(sessionID) > 160 {
+		cacheKey = fmt.Sprintf("ext-long:%x", sha256.Sum256([]byte(sessionID)))
+	}
+
+	// Build TrajectoryDetails from generic conversation messages so the exact same gate & prompt logic applies.
+	details := TrajectoryDetails{
+		CascadeID: sessionID,
+		Status:    "CASCADE_RUN_STATUS_IDLE",
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Status), "running") || strings.Contains(strings.ToUpper(req.Status), "RUNNING") {
+		details.Status = "CASCADE_RUN_STATUS_RUNNING"
+	}
+
+	startIdx := 0
+	if len(req.Messages) > 12 {
+		startIdx = len(req.Messages) - 12
+	}
+	for i, m := range req.Messages[startIdx:] {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		switch role {
+		case "user":
+			role = "user"
+		case "assistant", "agent":
+			role = "assistant"
+		default:
+			continue
+		}
+		item := CascadeMessageItem{
+			ID:   fmt.Sprintf("m%d", i),
+			Role: role,
+			Text: m.Text,
+		}
+		for _, td := range m.ToolDetails {
+			item.ToolDetails = append(item.ToolDetails, ToolDetailItem{
+				Name:      td.Name,
+				Summary:   td.Summary,
+				Status:    td.Status,
+				Command:   td.Command,
+				ExitCode:  td.ExitCode,
+				Output:    td.Output,
+				ErrorText: td.ErrorText,
+			})
+		}
+		details.AllMessages = append(details.AllMessages, item)
+	}
+	details.TotalSteps = len(details.AllMessages)
+
+	turnKey := strings.TrimSpace(req.TurnKey)
+	if turnKey == "" {
+		turnKey = computeNextPromptTurnKey(&details)
+	}
+
+	if skip, reason := shouldSkipNextPromptState(&details); skip {
+		_ = json.NewEncoder(w).Encode(aiAssistNextPromptResp{
+			Enabled:     true,
+			Available:   true,
+			Status:      "skipped",
+			Reason:      reason,
+			TurnKey:     turnKey,
+			Suggestions: []string{},
+		})
+		return
+	}
+
+	writeResult := func(entry nextPromptCacheEntry) {
+		resp := aiAssistNextPromptResp{
+			Enabled: true, Available: true, TurnKey: turnKey,
+			Status: "abstained", Suggestions: []string{},
+		}
+		if !entry.Abstained && entry.Suggestion != "" {
+			resp.Status, resp.Source = "ready", SuggestionSourcePredicted
+			resp.Suggestions = []string{entry.Suggestion}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}
+	if entry, ok := p.nextPrompt.get(cacheKey, turnKey); ok {
+		writeResult(entry)
+		return
+	}
+
+	if ts, ok := parseActivityTimestamp(req.LastActivityAt); ok && time.Since(ts) > nextPromptStaleCutoff {
+		_ = json.NewEncoder(w).Encode(aiAssistNextPromptResp{
+			Enabled:     true,
+			Available:   true,
+			Status:      "skipped",
+			Reason:      "stale_session",
+			TurnKey:     turnKey,
+			Suggestions: []string{},
+		})
+		return
+	}
+
+	var checklist nextPromptChecklist
+	if req.Checklist != nil {
+		addUnique := func(dst *[]string, items []string) {
+			seen := make(map[string]bool)
+			for _, raw := range items {
+				t := truncateRunesTail(redactSensitiveForAI(raw), 120)
+				if t == "" {
+					continue
+				}
+				k := strings.ToLower(t)
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				*dst = append(*dst, t)
+			}
+		}
+		addUnique(&checklist.Completed, req.Checklist.Completed)
+		addUnique(&checklist.InProgress, req.Checklist.InProgress)
+		addUnique(&checklist.Pending, req.Checklist.Pending)
+	}
+
+	wait := true
+	if req.Wait != nil {
+		wait = *req.Wait
+	}
+	flight, start := p.nextPrompt.acquire(cacheKey, turnKey)
+	if start {
+		prompt := buildNextPromptInputWithChecklist(&details, checklist)
+		go func() {
+			startedAt := time.Now()
+			rawText, usedModel, err := p.CallNextPromptModelResponse(flight.ctx, prompt)
+			tookMs := time.Since(startedAt).Milliseconds()
+			if err != nil {
+				slog.Warn("[NextPrompt] external prediction failed",
+					"session_id", shortCascadeID(sessionID),
+					"model", usedModel.ID,
+					"took_ms", tookMs,
+					"err", err,
+				)
+				finalEntry := nextPromptCacheEntry{
+					TurnKey:   turnKey,
+					Abstained: true,
+					UpdatedAt: time.Now(),
+				}
+				p.nextPrompt.finish(flight, finalEntry)
+				return
+			}
+
+			cleaned, reason := sanitizeNextPromptSuggestionWithReason(rawText, checklist)
+			finalEntry := nextPromptCacheEntry{
+				TurnKey:    turnKey,
+				Suggestion: cleaned,
+				Abstained:  cleaned == "",
+				UpdatedAt:  time.Now(),
+			}
+			if !p.nextPrompt.finish(flight, finalEntry) {
+				return
+			}
+			if cleaned != "" {
+				slog.Info("[NextPrompt] ✨ generated (external)",
+					"session_id", shortCascadeID(sessionID),
+					"model", usedModel.ID,
+					"took_ms", tookMs,
+					"suggestion", cleaned,
+				)
+			} else {
+				rawPreview := truncateRunesTail(strings.ReplaceAll(strings.TrimSpace(redactSensitiveForAI(rawText)), "\n", " "), 60)
+				slog.Info("[NextPrompt] abstained (external)",
+					"session_id", shortCascadeID(sessionID),
+					"model", usedModel.ID,
+					"reason", reason,
+					"raw", rawPreview,
+					"took_ms", tookMs,
+				)
+			}
+		}()
+	}
+
+	if !wait {
+		_ = json.NewEncoder(w).Encode(aiAssistNextPromptResp{
+			Enabled:     true,
+			Available:   true,
+			Status:      "pending",
+			TurnKey:     turnKey,
+			Suggestions: []string{},
+		})
+		return
+	}
+
+	select {
+	case <-flight.done:
+		writeResult(flight.entry)
+	case <-r.Context().Done():
+		return
+	}
 }

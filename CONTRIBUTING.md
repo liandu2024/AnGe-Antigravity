@@ -30,5 +30,8 @@ go test -race -count=1 ./...
 
 # Web / Workbench
 for f in web/js/*.js web/sw.js web/admin.js web/_chatgpt/assets/*.js internal/proxy/*.js; do node --check "$f" || exit 1; done
-node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs
+node --test web/*_test.mjs
+
+# Android
+(cd android && ./gradlew compileReleaseKotlin testDirectDebugUnitTest testPlayDebugUnitTest --no-daemon)
 ```

@@ -78,7 +78,7 @@ func (s *Service) readHistorySource(ctx context.Context, conn *rpcConn, tid stri
 		if RawThreadID(res.Thread.ID) != tid {
 			return nil, "", errHistoryCursor
 		}
-		enrichTurnsTimestampsFromRollout(&res.Thread)
+		s.enrichRolloutTiming(tid, res.Thread.Path, res.Thread.Turns)
 		return res.Thread.Turns, "", nil
 	}
 	pos.Upstream = true
@@ -100,7 +100,7 @@ func (s *Service) readHistorySource(ctx context.Context, conn *rpcConn, tid stri
 	if res.NextCursor != "" && res.NextCursor == pos.Source {
 		return nil, "", errHistoryCursor
 	}
-	enrichTurnSnapshotsFromRollout(tid, "", res.Data)
+	s.enrichRolloutTiming(tid, "", res.Data)
 	normalizeTurnsChronologicalOrder(res.Data)
 	return res.Data, res.NextCursor, nil
 }

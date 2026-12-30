@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URI
 
 class PairingLinkParserTest {
     private val sep = ":" + "//"
@@ -19,6 +20,55 @@ class PairingLinkParserTest {
     private fun httpsU(hostPort: String) = "https$sep$hostPort"
     private fun agyPair(query: String) = "agy${sep}pair?$query"
     private fun mgyPair(query: String) = "multigravity${sep}pair?$query"
+
+    @Test
+    fun bareScanCodesAreNotGatewayAddressesButManualHostnamesStillWork() {
+        for (raw in listOf("123456", "manual-code", "ab_CD-12")) {
+            assertTrue(PairingLinkParser.isBareScanCode(raw))
+        }
+        for (raw in listOf("localhost", "host.local", pubDomain, agyPair("host=box.local&code=123456"))) {
+            assertFalse(PairingLinkParser.isBareScanCode(raw))
+        }
+        assertEquals(httpsU("myhost"), PairingLinkParser.parse("myhost")?.primaryUrl)
+    }
+
+    @Test
+    fun removingInactiveProfileKeepsTheMountedWorkbenchAndPairingAttempt() {
+        val current = GatewayProfile(name = "A", primaryUrl = httpsU(pubDomain))
+        val alternate = GatewayProfile(name = "B", primaryUrl = httpsU(workDomain))
+        val state = GatewayUiState(
+            profiles = listOf(current, alternate), activeProfileId = current.id,
+            reloadNonce = 8, manualRoundNonce = 3, isAutoFailoverHop = true,
+            pendingPairCode = "token", pendingDeepLinkPath = "/chatgpt?thread=task"
+        )
+        assertEquals(state, state.removingProfile("unknown"))
+        val retained = state.removingProfile(alternate.id)
+        assertEquals(state.copy(profiles = listOf(current)), retained)
+        assertNotNull(retained.completingPairing(state.reloadNonce, current.primaryUrl, "GA"))
+        val switched = state.removingProfile(current.id)
+        assertEquals(alternate, switched.activeProfile)
+        assertNull(switched.pendingPairCode)
+        assertNull(switched.pendingDeepLinkPath)
+        assertFalse(switched.isAutoFailoverHop)
+        assertEquals(9L, switched.reloadNonce)
+        assertEquals(4L, switched.manualRoundNonce)
+        assertNull(switched.removingProfile(alternate.id).buildLaunchUrl())
+    }
+
+    @Test
+    fun sessionLinksRetainTheGatewayNodeAndEngineWithoutSplittingEscapedIds() {
+        val current = GatewayProfile(name = "A", primaryUrl = httpsU(pubDomain), gatewayId = "GA", gatewayIdVerified = true)
+        val state = GatewayUiState(profiles = listOf(current), activeProfileId = current.id, isAutoFailoverHop = true)
+        val opened = state.openingSession(URI("agy${sep}session/cx_task?gw=GA&node=node-A"))!!
+        assertEquals(httpsU(pubDomain) + "/chatgpt?thread=task&node=node-A&gw=GA", opened.buildLaunchUrl())
+        assertFalse(opened.isAutoFailoverHop)
+        assertEquals(1L, opened.manualRoundNonce)
+        val legacy = state.openingSession(URI("antigravity${sep}cascade/cas%26more?action=review"))!!
+        assertEquals(httpsU(pubDomain) + "/desktop?cascade=cas%26more&gw=GA", legacy.buildLaunchUrl())
+        assertNull(state.openingSession(URI("agy${sep}cascade/cas?gw=GB")))
+        assertNull(state.openingSession(URI("agy${sep}cascade/cas?node=A&node_id=B")))
+        assertNull(state.openingSession(URI("agy${sep}cascade/cx_")))
+    }
 
     @Test
     fun repeatScanDoesNotTrustNewAliasesUntilSameGatewayConfirms() {

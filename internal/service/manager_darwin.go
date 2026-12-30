@@ -81,7 +81,9 @@ func (m *darwinManager) Install(ctx context.Context, cfg InstallConfig) (Install
 		return InstallResult{}, err
 	}
 	if previous.Installed {
-		bootoutDarwinService(ctx, m.migrationEnv(), previous.ConfigPath, previous.Name)
+		if err := bootoutDarwinService(ctx, m.migrationEnv(), previous.ConfigPath, previous.Name); err != nil {
+			return InstallResult{}, err
+		}
 	}
 
 	tmpPath := m.plistPath + ".tmp"
@@ -137,7 +139,9 @@ func (m *darwinManager) Uninstall(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	bootoutDarwinService(ctx, m.migrationEnv(), st.ConfigPath, st.Name)
+	if err := bootoutDarwinService(ctx, m.migrationEnv(), st.ConfigPath, st.Name); err != nil {
+		return false, err
+	}
 	if err := macosapp.ConfigureCodexBridge(ctx, m.dataDir, ""); err != nil {
 		return false, fmt.Errorf("restore Codex launch environment: %w", err)
 	}
@@ -194,8 +198,7 @@ func (m *darwinManager) Stop(ctx context.Context) error {
 	if !st.Installed {
 		return ErrNotInstalled
 	}
-	bootoutDarwinService(ctx, m.migrationEnv(), st.ConfigPath, st.Name)
-	return nil
+	return bootoutDarwinService(ctx, m.migrationEnv(), st.ConfigPath, st.Name)
 }
 
 func (m *darwinManager) Restart(ctx context.Context) error {

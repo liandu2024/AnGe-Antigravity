@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release Tag (e.g. v1.5.0 or v1.5.0-beta.1)'
         required: false
-        default: 'v1.8.0'
+        default: 'v1.9.0'
       prerelease:
         description: 'Mark as Pre-release (auto-enabled when tag contains "-")'
         type: boolean
@@ -20,10 +20,36 @@ permissions:
   contents: write
 
 jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag_name: ${{ steps.validate.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Check release tag and native versions
+        id: validate
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
+            TAG_NAME="$REF_NAME"
+          else
+            TAG_NAME="${INPUT_TAG:-v1.9.0}"
+          fi
+          ./scripts/check-release.sh "$TAG_NAME"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
   # ============================================================================
   # 1. 构建 Android Direct Release APK (私有密钥库由 GitHub Secrets 注入，支持覆盖升级与应用内自更新)
   # ============================================================================
   build-android:
+    needs: validate-release
     name: Build Android APK
     runs-on: ubuntu-latest
     outputs:
@@ -121,16 +147,9 @@ jobs:
       - name: Prepare APK Asset
         if: steps.check_keystore.outputs.has_keystore == 'true'
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           mkdir -p dist
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
           APK_PATH=$(find android/app/build/outputs/apk/direct/release -name "*.apk" | head -n 1)
           if [ -z "$APK_PATH" ]; then
             echo "❌ 未找到构建好的 APK 文件"
@@ -150,6 +169,7 @@ jobs:
   # 1.5. 构建 iOS 未签名 Release IPA (供自签 / 侧载工具使用)
   # ============================================================================
   build-ios:
+    needs: validate-release
     name: Build iOS Unsigned IPA
     runs-on: macos-latest
     steps:
@@ -173,16 +193,9 @@ jobs:
 
       - name: Package & Verify Unsigned IPA
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           set -euo pipefail
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
 
           APP_SRC="$RUNNER_TEMP/Multigravity.xcarchive/Products/Applications/Multigravity.app"
           if [ ! -d "$APP_SRC" ]; then
@@ -230,6 +243,7 @@ jobs:
   # 2. 构建 macOS Universal 通用二进制 (Apple Silicon + Intel Mac)
   # ============================================================================
   build-macos:
+    needs: validate-release
     name: Build macOS Universal Binary
     runs-on: ubuntu-latest
     steps:
@@ -253,16 +267,9 @@ jobs:
 
       - name: Build macOS Binaries (arm64, amd64 & Universal)
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           mkdir -p dist/arm64 dist/amd64 dist/universal
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
           VERSION_NUM="${TAG_NAME#v}"
 
           # 1. 编译 Apple Silicon (M系列)
@@ -290,6 +297,7 @@ jobs:
   # 3. 构建 Windows 二进制 (amd64)
   # ============================================================================
   build-windows:
+    needs: validate-release
     name: Build Windows Binaries
     runs-on: ubuntu-latest
     steps:
@@ -306,16 +314,9 @@ jobs:
 
       - name: Build Windows Binaries
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           mkdir -p dist/amd64 dist/out
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
           VERSION_NUM="${TAG_NAME#v}"
 
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/aggy.exe ./cmd/gateway
@@ -332,6 +333,7 @@ jobs:
   # 3.5. 构建 Linux 二进制 (amd64 & arm64)
   # ============================================================================
   build-linux:
+    needs: validate-release
     name: Build Linux Binaries
     runs-on: ubuntu-latest
     steps:
@@ -345,16 +347,9 @@ jobs:
 
       - name: Build Linux Binaries (amd64 & arm64)
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
         run: |
           mkdir -p dist/amd64 dist/arm64 dist/out
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
           VERSION_NUM="${TAG_NAME#v}"
 
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.Version=${VERSION_NUM}'" -o dist/amd64/aggy ./cmd/gateway
@@ -375,8 +370,10 @@ jobs:
   # ============================================================================
   publish-release:
     name: Publish GitHub Release
-    needs: [build-android, build-ios, build-macos, build-windows, build-linux]
-    if: always() && needs.build-macos.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success'
+    needs: [validate-release, build-android, build-ios, build-macos, build-windows, build-linux]
+    concurrency:
+      group: publish-${{ needs.validate-release.outputs.tag_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
@@ -436,16 +433,9 @@ jobs:
       - name: Resolve Release Metadata & Notes
         id: release_meta
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
-            TAG_NAME="$REF_NAME"
-          else
-            TAG_NAME="${INPUT_TAG:-v1.8.0}"
-          fi
 
           # Any tag containing "-" (e.g. v1.2.8-beta.1, v1.2.8-rc.1, v1.2.8-alpha.1)
           # or explicit workflow_dispatch prerelease=true is published as a Pre-release
@@ -496,10 +486,24 @@ jobs:
 
           echo "✅ Release metadata resolved: tag=${TAG_NAME}, prerelease=${IS_PRERELEASE}, make_latest=${MAKE_LATEST}, body_path=${BODY_PATH}, generate_release_notes=${GEN_NOTES}"
 
+      - name: Refuse to overwrite an existing release
+        env:
+          TAG_NAME: ${{ needs.validate-release.outputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME")
+          if [ "$status" != 404 ]; then
+            echo "Release $TAG_NAME already exists or could not be checked (HTTP $status)" >&2
+            exit 1
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-assets/*
+          target_commitish: ${{ github.sha }}
           tag_name: ${{ steps.release_meta.outputs.tag_name }}
           name: "AnGe-Antigravity ${{ steps.release_meta.outputs.tag_name }}"
           body_path: ${{ steps.release_meta.outputs.body_path }}

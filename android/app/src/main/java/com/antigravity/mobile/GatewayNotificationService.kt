@@ -28,6 +28,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -68,6 +69,13 @@ enum class BackgroundChannelCapability {
     REQUIRES_WEB_SESSION_COOKIE,
     BLOCKED_AUTH_TERMINAL,
     BLOCKED_UPGRADE_REQUIRED
+}
+
+// NotificationManager uses (tag, id). PendingIntent ignores extras when matching.
+// Use the same unambiguous route in both keys, including for Java hash collisions.
+internal fun taskNotificationKey(gateway: String, node: String, cascade: String): String {
+    if (cascade.isEmpty()) return "event-${UUID.randomUUID()}"
+    return "task-${gateway.length}:$gateway${node.length}:$node$cascade"
 }
 
 object BackgroundEventsPolicy {
@@ -836,6 +844,7 @@ class GatewayNotificationService : Service() {
         const val EXTRA_OPEN_NODE_ID = "open_node_id"
         const val EXTRA_OPEN_GATEWAY_ID = "open_gateway_id"
         private const val ONGOING_NOTIFICATION_ID = 41001
+        private const val TASK_NOTIFICATION_ID = 42000
         private const val PREFS_NAME = "agy_notif_service"
         private const val KEY_LAST_URL = "last_base_url"
 
@@ -982,7 +991,9 @@ class GatewayNotificationService : Service() {
                 lastDedupAt = now
             }
 
+            val tag = taskNotificationKey(cleanGatewayId, cleanNodeId, cleanCascadeId)
             val launchIntent = Intent(context, MainActivity::class.java).apply {
+                action = "${context.packageName}.OPEN_TASK.$tag"
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (cleanCascadeId.isNotEmpty()) {
                     putExtra(EXTRA_OPEN_CASCADE_ID, cleanCascadeId)
@@ -997,15 +1008,9 @@ class GatewayNotificationService : Service() {
                     putExtra(EXTRA_OPEN_GATEWAY_ID, cleanGatewayId)
                 }
             }
-            val notifKey = "$cleanGatewayId|$cleanNodeId|$cleanCascadeId"
-            val notifId = if (cleanCascadeId.isNotEmpty()) {
-                42000 + (notifKey.hashCode() and 0x0FFF)
-            } else {
-                (System.currentTimeMillis() % 10000).toInt() + 42000
-            }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                notifId,
+                TASK_NOTIFICATION_ID,
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -1024,7 +1029,7 @@ class GatewayNotificationService : Service() {
                 .build()
 
             runCatching {
-                NotificationManagerCompat.from(context).notify(notifId, notification)
+                NotificationManagerCompat.from(context).notify(tag, TASK_NOTIFICATION_ID, notification)
             }
         }
     }

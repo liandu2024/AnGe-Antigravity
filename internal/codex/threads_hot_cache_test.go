@@ -271,3 +271,47 @@ func TestStartThreadNoProjectScratchDir(t *testing.T) {
 		t.Fatal("IsNoProjectCwd must NOT match normal user repository")
 	}
 }
+
+func TestListThreadsPassesUpdatedAtSortKeyAndSortsDesc(t *testing.T) {
+	var seenSortKey string
+	var mu sync.Mutex
+
+	s := review23PipeService(t, func(e rpcEnvelope) string {
+		switch e.Method {
+		case "thread/loaded/list":
+			return `"result":{"data":[]}`
+		case "thread/list":
+			var p map[string]any
+			_ = json.Unmarshal(e.Params, &p)
+			mu.Lock()
+			seenSortKey, _ = p["sortKey"].(string)
+			mu.Unlock()
+			return `"result":{"data":[{"id":"t_mid","name":"Mid","createdAt":1798270000,"updatedAt":1798272000},{"id":"t_old","name":"Old","createdAt":1798260000,"updatedAt":1798261000},{"id":"t_new","name":"Newest","createdAt":1797250000,"updatedAt":1798359651}],"nextCursor":""}`
+		}
+		return `"result":{}`
+	})
+
+	ctx := context.Background()
+	list, _, err := s.ListThreadsWithOptions(ctx, 50, "", true)
+	if err != nil {
+		t.Fatalf("ListThreadsWithOptions failed: %v", err)
+	}
+	mu.Lock()
+	gotSortKey := seenSortKey
+	mu.Unlock()
+	if gotSortKey != "updated_at" {
+		t.Fatalf("expected thread/list sortKey=updated_at, got %q", gotSortKey)
+	}
+	if len(list) != 3 || list[0].ID != "t_new" || list[1].ID != "t_mid" || list[2].ID != "t_old" {
+		t.Fatalf("expected threads sorted newest-to-oldest by updatedAt, got %+v", list)
+	}
+
+	// Hot cache read must also preserve newest-to-oldest order.
+	cached, _, err := s.ListThreadsWithOptions(ctx, 50, "", false)
+	if err != nil {
+		t.Fatalf("cached ListThreadsWithOptions failed: %v", err)
+	}
+	if len(cached) != 3 || cached[0].ID != "t_new" || cached[1].ID != "t_mid" || cached[2].ID != "t_old" {
+		t.Fatalf("expected cached threads sorted newest-to-oldest by updatedAt, got %+v", cached)
+	}
+}

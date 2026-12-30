@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"antigravity-mobile/internal/i18n"
+	"antigravity-mobile/web"
 )
 
 const powertoolsProtectedSelectors = `[data-no-i18n],[data-mgy-tasks-root],#mgy-ange-settings-panel,#mgy-tasks-tab-bar,#mgy-tasks-panel,#mgy-desktop-lang-select,#mgy-desktop-lang-popover,#mgy-ange-dismiss-popover,#mgy-convo-context-bar,#mgy-convo-context-popover,#mgy-ag-engine-switcher,#mgy-ag-engine-popover,`
@@ -306,7 +307,7 @@ func (p *Proxy) HandleHostNativeI18nJS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && len(bundle.gzipBody) > 0 {
+	if web.AcceptsGzip(r) && len(bundle.gzipBody) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(bundle.gzipBody)))
 		w.WriteHeader(http.StatusOK)

@@ -1,12 +1,15 @@
 package proxy
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -757,4 +760,179 @@ func TestConnectWebSocketJSONEnvelopeExtractsRealCascadeIDNotStreamID(t *testing
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("expected realCascadeID %s draft + image attachment to be tombstoned as sent", realCascadeID)
+}
+
+func TestConnectWebSocketExpandsGatewayAttachments(t *testing.T) {
+	inbox := setupInbox(t)
+	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
+	draftsMu.Lock()
+	draftsLoaded = false
+	draftsPath = ""
+	draftsGlobalRev = 0
+	draftsStore = make(map[string]*RoamingDraft)
+	draftsMu.Unlock()
+
+	// Upload a real MP4 attachment to the local gateway inbox
+	mp4Bytes := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, bytes.Repeat([]byte("V"), 2048)...)
+	att := decodeAttachment(t, upload(t, "grok-video.mp4", mp4Bytes))
+	if att.Kind != "video" || !strings.HasPrefix(att.Path, inbox) {
+		t.Fatalf("unexpected uploaded video attachment: %+v", att)
+	}
+
+	const (
+		cid        = "e3edfee6-49d6-496e-bf82-0e907f7bbbf1"
+		streamOK   = "ws-att-ok-001"
+		streamFail = "ws-att-bad-002"
+	)
+
+	var upstreamMu sync.Mutex
+	var upstreamFrames []string
+	upstreamSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			mt, msg, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			upstreamMu.Lock()
+			upstreamFrames = append(upstreamFrames, string(msg))
+			upstreamMu.Unlock()
+			sid := extractJSONStringField(msg, "streamId")
+			_ = conn.WriteMessage(mt, []byte(`{"streamId":"`+sid+`","type":"data","payload":{}}`))
+			_ = conn.WriteMessage(mt, []byte(`{"streamId":"`+sid+`","type":"end","statusCode":200}`))
+		}
+	}))
+	defer upstreamSrv.Close()
+	u, _ := url.Parse(upstreamSrv.URL)
+	upstreamPort, _ := strconv.Atoi(u.Port())
+
+	p := NewProxy(&stubDiscoverer{info: &inspector.InstanceInfo{
+		PID:          2099,
+		Port:         upstreamPort,
+		CSRFToken:    "tok",
+		DiscoveredAt: time.Now(),
+		IsHealthy:    true,
+	}})
+
+	_ = doDraftPut(t, p, map[string]any{
+		"scopeKey":    "conv:" + cid,
+		"writerId":    "writer-242",
+		"baseRev":     0,
+		"deviceId":    "desktop-1",
+		"text":        "我上传视频了",
+		"attachments": []map[string]any{{"attachmentId": att.ID, "sha256": att.SHA256, "kind": "video", "filename": att.Name, "mimeType": att.Mime, "sizeBytes": att.Size}},
+	})
+
+	gw := httptest.NewServer(http.HandlerFunc(p.HandleWebSocket))
+	defer gw.Close()
+	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gw.URL, "http")+"/connect-websocket", nil)
+	if err != nil {
+		t.Fatalf("dial gateway ws: %v", err)
+	}
+	defer client.Close()
+
+	// 1. Missing attachment ID with explicit X-Mgy-Draft-Attach-Ids must fail cleanly without reaching upstream or clearing draft
+	badFrame := `{"streamId":"` + streamFail + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"headers":{"Content-Type":["application/json"],"X-Mgy-Draft-Base-Rev":["1"],"X-Mgy-Draft-Origin-Writer":["writer-242"],"X-Mgy-Draft-Attach-Ids":["deadbeef00001111"],"X-Mgy-Draft-Sent-Attachments":["deadbeef00001111"]},"payload":{"cascadeId":"` + cid + `","items":[{"text":"我上传视频了"}],"attachments":[{"id":"deadbeef00001111"}]}}`
+	if err := client.WriteMessage(websocket.TextMessage, []byte(badFrame)); err != nil {
+		t.Fatal(err)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, errReply, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("expected error frame for missing attachment, got err=%v", err)
+	}
+	if !strings.Contains(string(errReply), `"streamId":"`+streamFail+`"`) || !strings.Contains(string(errReply), `"invalid_argument"`) {
+		t.Fatalf("unexpected error reply frame: %s", string(errReply))
+	}
+	upstreamMu.Lock()
+	if len(upstreamFrames) != 0 {
+		t.Fatalf("missing attachment frame must NOT be forwarded upstream, got %d frames", len(upstreamFrames))
+	}
+	upstreamMu.Unlock()
+
+	// 2. Valid gateway attachment over Connect-WS must expand into media[].uri + host absolute path block + strip private headers
+	okFrame := `{"streamId":"` + streamOK + `","type":"start","procedure":"/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage","stream":false,"headers":{"Content-Type":["application/json"],"Connect-Protocol-Version":["1"],"X-Mgy-Draft-Base-Rev":["1"],"X-Mgy-Draft-Origin-Writer":["writer-242"],"X-Mgy-Draft-Attach-Ids":["` + att.ID + `"],"X-Mgy-Draft-Sent-Attachments":["` + att.ID + `"]},"payload":{"cascadeId":"` + cid + `","items":[{"text":"我上传视频了"}],"attachments":[{"id":"` + att.ID + `"}]}}`
+	if err := client.WriteMessage(websocket.TextMessage, []byte(okFrame)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = client.ReadMessage() // data
+	if err != nil {
+		t.Fatalf("read data frame: %v", err)
+	}
+	_, _, err = client.ReadMessage() // end
+	if err != nil {
+		t.Fatalf("read end frame: %v", err)
+	}
+
+	upstreamMu.Lock()
+	if len(upstreamFrames) != 1 {
+		upstreamMu.Unlock()
+		t.Fatalf("expected 1 upstream frame, got %d", len(upstreamFrames))
+	}
+	fwdRaw := upstreamFrames[0]
+	upstreamMu.Unlock()
+
+	var fwd struct {
+		Headers map[string]interface{} `json:"headers"`
+		Payload map[string]interface{} `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(fwdRaw), &fwd); err != nil {
+		t.Fatalf("unmarshal forwarded ws frame: %v\nraw=%s", err, fwdRaw)
+	}
+	for k := range fwd.Headers {
+		if strings.HasPrefix(strings.ToLower(k), "x-mgy-draft-") {
+			t.Fatalf("private header %q leaked upstream: %+v", k, fwd.Headers)
+		}
+	}
+	if _, stillHasAtt := fwd.Payload["attachments"]; stillHasAtt {
+		t.Fatalf("payload.attachments must be consumed before reaching upstream: %+v", fwd.Payload)
+	}
+	mediaList, ok := fwd.Payload["media"].([]interface{})
+	if !ok || len(mediaList) != 1 {
+		t.Fatalf("expected 1 staged native media entry in upstream WS frame, got %+v", fwd.Payload["media"])
+	}
+	mediaObj, _ := mediaList[0].(map[string]interface{})
+	mediaURI, _ := mediaObj["uri"].(string)
+	if !strings.HasPrefix(mediaURI, "file://") || !strings.HasSuffix(mediaURI, "-grok-video.mp4") {
+		t.Fatalf("unexpected staged media uri: %q", mediaURI)
+	}
+	if _, statErr := os.Stat(strings.TrimPrefix(mediaURI, "file://")); statErr != nil {
+		t.Fatalf("staged media file does not exist on disk: %v", statErr)
+	}
+	items, _ := fwd.Payload["items"].([]interface{})
+	if len(items) == 0 {
+		t.Fatalf("expected items in upstream payload")
+	}
+	firstItem, _ := items[0].(map[string]interface{})
+	txt, _ := firstItem["text"].(string)
+	if !strings.Contains(txt, "我上传视频了") || !strings.Contains(txt, attachmentHeader) || !strings.Contains(txt, att.Path) {
+		t.Fatalf("expected expanded attachment path block in items[0].text, got %q", txt)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		draftsMu.Lock()
+		d := cloneDraft(draftsStore["conv:"+cid])
+		draftsMu.Unlock()
+		if d != nil && d.Deleted && d.DeletedReason == "sent" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected conv:%s draft to be tombstoned as sent after WS attachment delivery", cid)
+}
+
+func TestWSExplicitUploadCannotDisappearDuringRewrite(t *testing.T) {
+	setupInbox(t)
+	for _, payload := range []string{`null`, `"invalid"`, `{"attachments":[{"id":"bbbbaaaa00000000"}]}`} {
+		raw := []byte(`{"streamId":"s","headers":{"X-Mgy-Draft-Attach-Ids":["aaaa0000aaaa0000"]},"payload":` + payload + `}`)
+		if out, _, _, sid, _, _, err := rewriteWSFrameAttachments(raw); err == nil || len(out) != 0 || sid != "s" {
+			t.Fatalf("expected scoped rejection for %s: %s %s %v", payload, sid, out, err)
+		}
+	}
 }

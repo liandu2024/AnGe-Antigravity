@@ -723,6 +723,33 @@ func (h *reactiveSummariesHub) SyncEntriesWhileDisconnectedForUpstream(port int,
 	}
 }
 
+// ReconcileFreshEntriesForUpstream heals stale live summariesHub entries (e.g., when
+// JetboxSubscribeToSummaries lags or drops a final RUNNING -> IDLE flip) using fresher
+// GetAllCascadeTrajectories entries without overwriting any newer reactive delta that arrived in between.
+func (h *reactiveSummariesHub) ReconcileFreshEntriesForUpstream(port int, scheme, token string, fresh map[string]json.RawMessage) {
+	if port <= 0 || len(fresh) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.matchesUpstreamLocked(port, scheme, token) || h.entries == nil {
+		return
+	}
+	for id, raw := range fresh {
+		if IsDeletedCascade(id) {
+			delete(h.entries, id)
+			continue
+		}
+		cur, exists := h.entries[id]
+		if !exists || !shouldGATOverrideLiveHubSummary(cur, raw) {
+			continue
+		}
+		cp := make(json.RawMessage, len(raw))
+		copy(cp, raw)
+		h.entries[id] = cp
+	}
+}
+
 // WaitReady blocks until the initial chunked summary burst finishes for port, unsupported is detected,
 // or timeout/ctx expires. Returns immediately if already ready.
 func (h *reactiveSummariesHub) WaitReady(ctx context.Context, port int, timeout time.Duration) bool {
@@ -1187,10 +1214,15 @@ func (p *Proxy) applyReactiveSummarySnapshot(port int, token string, snapshot ma
 			}
 		}
 		parsed := buildTrajectoriesIndexFromMap(merged)
+		now := time.Now()
 		s.entries = merged
 		s.body = nil // lazily serialized on next fetchAllTrajectoriesRaw
 		s.parsed = parsed
-		s.fetchedAt = time.Now()
+		s.fetchedAt = now
+		if s.gatSyncedAt.IsZero() {
+			s.gatSyncedAt = now
+		}
+		s.hasReactiveOnlyUpdates = true
 		s.gen++
 		observedSig, hasSig = parsed.computeListSignature()
 	}
@@ -1296,6 +1328,7 @@ func (p *Proxy) applyReactiveSummaryUpdatesForGen(streamGen uint64, scheme strin
 			s.parsed = s.parsed.cloneWithDelta(deltaSigs, deltaLive, hasLive, removed)
 			s.body = nil // lazily serialized on next fetchAllTrajectoriesRaw
 			s.fetchedAt = time.Now()
+			s.hasReactiveOnlyUpdates = true
 			s.gen++
 			if sig, ok := s.parsed.computeListSignature(); ok {
 				observedSig = sig
@@ -1306,13 +1339,16 @@ func (p *Proxy) applyReactiveSummaryUpdatesForGen(streamGen uint64, scheme strin
 			s.gen++
 		}
 	} else if isInitial && len(initialSnapshot) > 0 {
+		now := time.Now()
 		parsed := buildTrajectoriesIndexFromMap(initialSnapshot)
 		s.port = port
 		s.token = token
 		s.entries = initialSnapshot
 		s.body = nil // lazily serialized on next fetchAllTrajectoriesRaw
 		s.parsed = parsed
-		s.fetchedAt = time.Now()
+		s.fetchedAt = now
+		s.gatSyncedAt = now
+		s.hasReactiveOnlyUpdates = true
 		s.gen++
 		if sig, ok := parsed.computeListSignature(); ok {
 			observedSig = sig

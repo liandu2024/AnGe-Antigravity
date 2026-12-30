@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -392,5 +394,36 @@ func TestFormatUpdateNetworkHint_FourLocalesAndProxyRedaction(t *testing.T) {
 	unixHint := formatUpdateNetworkHint(context.DeadlineExceeded, "darwin", nil)
 	if !strings.Contains(unixHint, `HTTPS_PROXY=http://127.0.0.1:7890 aggy update`) || !strings.Contains(unixHint, "TUN") {
 		t.Fatalf("unexpected Unix no-proxy hint: %q", unixHint)
+	}
+}
+
+func TestParseUpdateArgsNeverIgnoresTrailingFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args         string
+		check, force bool
+		target       string
+		wantErr      bool
+	}{
+		{"v1.8.1 --check", true, false, "v1.8.1", false},
+		{"--force v1.8.1 --check", true, true, "v1.8.1", false},
+		{"check --version v1.8.1", true, false, "v1.8.1", false},
+		{"v1.8.1 --force", false, true, "v1.8.1", false},
+		{"v1.8.1 --unknown", false, false, "", true},
+		{"v1.8.1 --version v1.7.0", false, false, "", true},
+		{"--version --check", false, false, "", true},
+		{"--version=", false, false, "", true},
+		{"v1.8.1 v1.8.0", false, false, "", true},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			fs := flag.NewFlagSet("update", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			check := fs.Bool("check", false, "")
+			force := fs.Bool("force", false, "")
+			version := fs.String("version", "", "")
+			err := parseUpdateArgs(fs, strings.Fields(tc.args), check, version)
+			if (err != nil) != tc.wantErr || err == nil && (*check != tc.check || *force != tc.force || *version != tc.target) {
+				t.Fatalf("check=%v force=%v version=%q err=%v", *check, *force, *version, err)
+			}
+		})
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,8 +177,11 @@ type Service struct {
 	rateLimitsLastAttemptAt time.Time
 	oversizedThreads        map[string]bool
 
-	idleReconcileMu sync.Mutex
-	idleReconciling map[string]bool
+	idleReconcileMu           sync.Mutex
+	idleReconciling           map[string]bool
+	idleReconcileTimers       map[string]*time.Timer
+	idleReconcileDelay        time.Duration
+	finalAnswerReconcileDelay time.Duration
 
 	listMu                 sync.Mutex
 	listFlights            map[string]*listThreadsFlight
@@ -1214,6 +1219,39 @@ func (s *Service) connectAndServeOnce(ctx context.Context, forceRestartDaemon bo
 			}
 		}
 		s.state.HandleNotificationForEpoch(connEpoch, method, params)
+		if connEpoch == s.state.CurrentConnEpoch() {
+			switch method {
+			case "thread/status/changed":
+				var p struct {
+					ThreadID string          `json:"threadId"`
+					Status   json.RawMessage `json:"status"`
+				}
+				if json.Unmarshal(params, &p) == nil && p.ThreadID != "" {
+					tid := RawThreadID(p.ThreadID)
+					if classifyThreadStatus(p.Status).knownIdle {
+						if curTurnID := s.state.ActiveTurnID(tid); curTurnID != "" {
+							s.scheduleIdleTurnReconcile(connEpoch, tid, curTurnID, s.effectiveIdleReconcileDelay())
+						}
+					}
+				}
+			case "item/completed":
+				var p struct {
+					ThreadID string `json:"threadId"`
+					TurnID   string `json:"turnId"`
+					Item     struct {
+						Type  string `json:"type"`
+						Phase string `json:"phase"`
+					} `json:"item"`
+				}
+				if json.Unmarshal(params, &p) == nil && p.ThreadID != "" &&
+					p.Item.Type == "agentMessage" && strings.EqualFold(strings.TrimSpace(p.Item.Phase), "final_answer") {
+					tid := RawThreadID(p.ThreadID)
+					if curTurnID := s.state.ActiveTurnID(tid); curTurnID != "" && (p.TurnID == "" || p.TurnID == curTurnID) {
+						s.scheduleIdleTurnReconcile(connEpoch, tid, curTurnID, s.effectiveFinalAnswerReconcileDelay())
+					}
+				}
+			}
+		}
 	}
 	onRequest := func(rawID json.RawMessage, method string, params json.RawMessage) {
 		s.state.HandleServerRequestForEpoch(connEpoch, rawID, method, params)
@@ -1579,7 +1617,7 @@ func (s *Service) bootstrapConnectedState(ctx context.Context, conn *rpcConn) {
 		// status first (and proactively mark >=32 MiB rollouts oversized) so background calibration
 		// never floods the single shared RPC WebSocket with hundreds of MiB of history.
 		if largeRolloutBootstrapThresholdBytes > 0 {
-			if rolloutBytes := rolloutFileSizeBytes(rawID); rolloutBytes >= largeRolloutBootstrapThresholdBytes {
+			if rolloutBytes := s.rolloutFileSizeBytes(rawID); rolloutBytes >= largeRolloutBootstrapThresholdBytes {
 				if oversizedRolloutThresholdBytes > 0 && rolloutBytes >= oversizedRolloutThresholdBytes {
 					s.markThreadOversized(rawID)
 				}
@@ -2586,6 +2624,69 @@ func (s *Service) refreshRateLimitsAsync(conn *rpcConn, force bool) <-chan struc
 	return done
 }
 
+func (s *Service) effectiveIdleReconcileDelay() time.Duration {
+	s.idleReconcileMu.Lock()
+	d := s.idleReconcileDelay
+	s.idleReconcileMu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return 350 * time.Millisecond
+}
+
+func (s *Service) effectiveFinalAnswerReconcileDelay() time.Duration {
+	s.idleReconcileMu.Lock()
+	d := s.finalAnswerReconcileDelay
+	s.idleReconcileMu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return 1500 * time.Millisecond
+}
+
+// scheduleIdleTurnReconcile debounces a short verification read when upstream signals
+// thread.status=idle or final_answer item completion without a matching turn/completed frame.
+func (s *Service) scheduleIdleTurnReconcile(connEpoch uint64, rawID, expectedTurnID string, delay time.Duration) {
+	if s == nil || rawID == "" || expectedTurnID == "" {
+		return
+	}
+	if delay <= 0 {
+		delay = 350 * time.Millisecond
+	}
+	s.idleReconcileMu.Lock()
+	if s.idleReconcileTimers == nil {
+		s.idleReconcileTimers = make(map[string]*time.Timer)
+	}
+	if prev := s.idleReconcileTimers[rawID]; prev != nil {
+		prev.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(delay, func() {
+		s.idleReconcileMu.Lock()
+		if s.idleReconcileTimers[rawID] != t {
+			s.idleReconcileMu.Unlock()
+			return
+		}
+		delete(s.idleReconcileTimers, rawID)
+		s.idleReconcileMu.Unlock()
+
+		if connEpoch != 0 && s.state.CurrentConnEpoch() != connEpoch {
+			return
+		}
+		curTurnID := s.state.ActiveTurnID(rawID)
+		if curTurnID == "" || curTurnID != expectedTurnID {
+			return
+		}
+		conn, err := s.activeConn()
+		if err != nil || conn == nil {
+			return
+		}
+		s.reconcileIdleActiveThreadAsync(conn, rawID)
+	})
+	s.idleReconcileTimers[rawID] = t
+	s.idleReconcileMu.Unlock()
+}
+
 func (s *Service) reconcileIdleActiveThreadAsync(conn *rpcConn, rawID string) {
 	if s == nil || conn == nil || rawID == "" {
 		return
@@ -2672,7 +2773,36 @@ func isAuthoritativeThreadNotFoundError(err error) bool {
 		(msg == "thread not found" || msg == "no such thread" || msg == "unknown thread" || msg == "thread_not_found")
 }
 
+func isThreadClosingRPCError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || rpcErr == nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(rpcErr.Message))
+	return strings.Contains(msg, "is closing") && strings.Contains(msg, "retry")
+}
+
+func (s *Service) markOversizedIfLargeRollout(rawID string) {
+	if s == nil || rawID == "" || s.isThreadOversized(rawID) {
+		return
+	}
+	thresh := largeRolloutBootstrapThresholdBytes
+	if thresh <= 0 {
+		return
+	}
+	if s.rolloutFileSizeBytes(rawID) >= thresh {
+		s.markThreadOversized(rawID)
+	}
+}
+
 func (s *Service) ensureThreadResumedOnConn(ctx context.Context, conn *rpcConn, rawID string) error {
+	if conn != nil && conn.isThreadResumed(rawID) {
+		return nil
+	}
+	s.markOversizedIfLargeRollout(rawID)
 	_, err := s.resumeThreadSingleflight(ctx, conn, rawID)
 	return err
 }
@@ -2806,6 +2936,22 @@ func (s *Service) waitReconnectedActiveConn(ctx context.Context, deadConn *rpcCo
 
 func (s *Service) readThreadBoundedFallback(ctx context.Context, conn *rpcConn, rawID string) (*ThreadDetail, error) {
 	wm := s.state.CaptureThreadReadWatermark(rawID)
+	// The header and newest page are independent read-only RPCs. Dispatch
+	// both before waiting so a large conversation needs only one round trip.
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var turnsRes struct {
+		NextCursor string         `json:"nextCursor"`
+		Data       []TurnSnapshot `json:"data"`
+		Turns      []TurnSnapshot `json:"turns"`
+	}
+	turnsDone := make(chan error, 1)
+	go func() {
+		turnsDone <- conn.Call(readCtx, "thread/turns/list", map[string]any{
+			"threadId": rawID,
+			"limit":    20,
+		}, &turnsRes)
+	}()
 	var hdrRes struct {
 		Thread ThreadDetail `json:"thread"`
 	}
@@ -2834,15 +2980,10 @@ func (s *Service) readThreadBoundedFallback(ctx context.Context, conn *rpcConn, 
 	}
 	td.ID = rawID
 
-	var turnsRes struct {
-		NextCursor string         `json:"nextCursor"`
-		Data       []TurnSnapshot `json:"data"`
-		Turns      []TurnSnapshot `json:"turns"`
+	tErr := <-turnsDone
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	tErr := conn.Call(ctx, "thread/turns/list", map[string]any{
-		"threadId": rawID,
-		"limit":    20,
-	}, &turnsRes)
 	if tErr == nil {
 		if len(turnsRes.Data) > 0 {
 			td.Turns = turnsRes.Data
@@ -2850,9 +2991,14 @@ func (s *Service) readThreadBoundedFallback(ctx context.Context, conn *rpcConn, 
 			td.Turns = turnsRes.Turns
 		}
 		if len(td.Turns) > 0 {
-			enrichTurnSnapshotsFromRollout(rawID, td.Path, td.Turns)
+			path := s.rolloutPath(rawID, td.Path)
+			if path != "" {
+				enrichTurnSnapshotsFromRollout(rawID, path, td.Turns)
+			}
 			normalizeTurnsChronologicalOrder(td.Turns)
-			enrichTurnItemsFromRolloutTail(rawID, td.Path, td.Turns)
+			if path != "" {
+				enrichTurnItemsFromRolloutTail(rawID, path, td.Turns)
+			}
 		}
 	}
 	statusActive, statusWaiting := parseThreadStatusFlags(td.Status)
@@ -2880,7 +3026,6 @@ func (s *Service) readThreadBoundedFallback(ctx context.Context, conn *rpcConn, 
 			},
 		}
 	}
-	enrichTurnsTimestampsFromRollout(&td)
 	boundThreadDetailForDelivery(&td)
 	if tErr == nil && td.NextHistoryCursor == "" && turnsRes.NextCursor != "" {
 		td.HistoryTruncated = true
@@ -3092,6 +3237,80 @@ func (s *Service) refreshThreadsCacheAsync(conn *rpcConn) {
 	}()
 }
 
+func parseThreadAnyTimestampMs(raw any) int64 {
+	switch v := raw.(type) {
+	case nil:
+		return 0
+	case int64:
+		if v <= 0 {
+			return 0
+		}
+		if v < 1_000_000_000_000 {
+			return v * 1000
+		}
+		return v
+	case int:
+		return parseThreadAnyTimestampMs(int64(v))
+	case float64:
+		if v <= 0 {
+			return 0
+		}
+		if v < 1e12 {
+			return int64(v * 1000)
+		}
+		return int64(v)
+	case json.Number:
+		if iv, err := v.Int64(); err == nil {
+			return parseThreadAnyTimestampMs(iv)
+		}
+		if fv, err := v.Float64(); err == nil {
+			return parseThreadAnyTimestampMs(fv)
+		}
+		return 0
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return 0
+		}
+		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return parseThreadAnyTimestampMs(iv)
+		}
+		if fv, err := strconv.ParseFloat(s, 64); err == nil {
+			return parseThreadAnyTimestampMs(fv)
+		}
+		if ts, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			return ts.UnixMilli()
+		}
+		if ts, err := time.Parse(time.RFC3339, s); err == nil {
+			return ts.UnixMilli()
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func threadLastActivityMs(td *ThreadDetail) int64 {
+	if td == nil {
+		return 0
+	}
+	u := parseThreadAnyTimestampMs(td.UpdatedAt)
+	c := parseThreadAnyTimestampMs(td.CreatedAt)
+	if u >= c {
+		return u
+	}
+	return c
+}
+
+func sortThreadsByLastActivityDesc(threads []ThreadDetail) {
+	if len(threads) <= 1 {
+		return
+	}
+	sort.SliceStable(threads, func(i, j int) bool {
+		return threadLastActivityMs(&threads[i]) > threadLastActivityMs(&threads[j])
+	})
+}
+
 func (s *Service) ListThreads(ctx context.Context, limit int, cursor string) ([]ThreadDetail, string, error) {
 	return s.ListThreadsWithOptions(ctx, limit, cursor, false)
 }
@@ -3119,6 +3338,8 @@ func (s *Service) ListThreadsWithOptions(ctx context.Context, limit int, cursor 
 			for i := range out {
 				s.state.EnrichThreadListItemWithCacheTime(&out[i], cacheFetchedAtMs)
 			}
+			ApplyNativeProjectOverlay(out, s.ListNativeProjects(ctx))
+			sortThreadsByLastActivityDesc(out)
 			if needBg {
 				s.refreshThreadsCacheAsync(conn)
 			}
@@ -3144,6 +3365,8 @@ func (s *Service) fetchThreadsListSingleflight(ctx context.Context, conn *rpcCon
 			for i := range out {
 				s.state.EnrichThreadListItem(&out[i])
 			}
+			ApplyNativeProjectOverlay(out, s.ListNativeProjects(ctx))
+			sortThreadsByLastActivityDesc(out)
 			return out, existing.nextCursor, nil
 		case <-ctx.Done():
 			return nil, "", ctx.Err()
@@ -3213,7 +3436,10 @@ func (s *Service) fetchThreadsListSingleflight(ctx context.Context, conn *rpcCon
 		}
 	}
 
-	params := map[string]any{"limit": limit}
+	params := map[string]any{
+		"limit":   limit,
+		"sortKey": "updated_at",
+	}
 	if cleanCursor != "" {
 		params["cursor"] = cleanCursor
 	}
@@ -3264,6 +3490,8 @@ func (s *Service) fetchThreadsListSingleflight(ctx context.Context, conn *rpcCon
 		}
 		s.state.EnrichThreadListItemWithCacheTime(&out[i], listFetchStartMs)
 	}
+	ApplyNativeProjectOverlay(out, s.ListNativeProjects(ctx))
+	sortThreadsByLastActivityDesc(out)
 	return out, res.NextCursor, nil
 }
 
@@ -3280,6 +3508,7 @@ func (s *Service) ReadThread(ctx context.Context, threadID string) (*ThreadDetai
 		return nil, fmt.Errorf("threadId is required")
 	}
 
+	s.markOversizedIfLargeRollout(rawID)
 	if s.isThreadOversized(rawID) {
 		return s.readThreadBoundedFallback(ctx, conn, rawID)
 	}
@@ -3342,7 +3571,7 @@ func (s *Service) ReadThread(ctx context.Context, threadID string) (*ThreadDetai
 	if td.IsLoaded || td.IsRunning {
 		_ = s.ensureThreadResumedOnConn(ctx, conn, rawID)
 	}
-	enrichTurnsTimestampsFromRollout(&td)
+	s.enrichRolloutTiming(rawID, td.Path, td.Turns)
 	boundThreadDetailForDelivery(&td)
 	return &td, nil
 }
@@ -3365,6 +3594,9 @@ func approxTurnSnapshotJSONBytes(tr *TurnSnapshot) int {
 		exactJSONRawEncodedLen(tr.TokenUsage)
 	for i := range tr.Items {
 		total += turnItemApproxJSONBytes(&tr.Items[i])
+	}
+	for i := range tr.PendingSteers {
+		total += turnItemApproxJSONBytes(&tr.PendingSteers[i])
 	}
 	return total
 }
@@ -3801,6 +4033,9 @@ func (s *Service) StartThread(ctx context.Context, p CreateThreadParams, isGuest
 	}
 	if model := strings.TrimSpace(p.Model); model != "" {
 		rpcParams["model"] = model
+	}
+	if tier := strings.TrimSpace(p.ServiceTier); tier != "" {
+		rpcParams["serviceTier"] = tier
 	}
 
 	inputs := normalizeTurnInputs(p.Prompt, p.Input)
@@ -4302,7 +4537,26 @@ func (s *Service) StartTurn(ctx context.Context, p StartTurnParams, isGuestLAN b
 	// Ensure thread is resumed/loaded once per connection generation before starting turn; abort on blocking errors.
 	// Allow unmaterialized/no-rollout threads (e.g. freshly created empty threads in daemon memory) to proceed
 	// directly to turn/start, which materializes the first turn and rollout cleanly.
-	if rErr := s.ensureThreadResumedOnConn(ctx, conn, rawID); rErr != nil && !isIgnorableResumeError(rErr) && !isUnmaterializedThreadError(rErr) {
+	// Briefly retry transient "thread is closing" daemon states instead of immediately failing user submission.
+	var rErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		rErr = s.ensureThreadResumedOnConn(ctx, conn, rawID)
+		if rErr == nil || isIgnorableResumeError(rErr) || isUnmaterializedThreadError(rErr) {
+			rErr = nil
+			break
+		}
+		if !isThreadClosingRPCError(rErr) || attempt == 4 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			rErr = ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+			continue
+		}
+		break
+	}
+	if rErr != nil {
 		return nil, rErr
 	}
 
@@ -4312,9 +4566,10 @@ func (s *Service) StartTurn(ctx context.Context, p StartTurnParams, isGuestLAN b
 	}
 
 	rpcParams := map[string]any{
-		"threadId":           rawID,
-		"input":              inputs,
-		"clientSubmissionId": submissionID,
+		"threadId":            rawID,
+		"input":               inputs,
+		"clientSubmissionId":  submissionID,
+		"clientUserMessageId": submissionID,
 	}
 	if model := strings.TrimSpace(p.Model); model != "" {
 		rpcParams["model"] = model
@@ -4455,6 +4710,7 @@ func (s *Service) SteerTurn(
 		(len(receipt.Error) != 0 && string(receipt.Error) != "null") {
 		return ErrSteerOutcomeUnknown
 	}
+	s.state.RecordAcceptedSteer(rawID, expTurn, clientUserMsgID, inputs)
 	return nil
 }
 

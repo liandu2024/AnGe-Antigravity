@@ -21,6 +21,10 @@ import (
 // language_server (and our JSON decoding) from being hit once per consumer.
 const allTrajectoriesTTL = time.Second
 
+// allTrajectoriesGATReconcileInterval bounds how long continuous JetboxSubscribeToSummaries deltas
+// may extend the shared snapshot TTL before forcing a GetAllCascadeTrajectories reconciliation.
+var allTrajectoriesGATReconcileInterval = 3 * time.Second
+
 // maxAllTrajectoriesBody caps the upstream list response we are willing to buffer.
 var maxAllTrajectoriesBody int64 = 128 * 1024 * 1024
 
@@ -225,16 +229,18 @@ type allTrajectoriesFlight struct {
 // response body for the active upstream, with single-flight de-duplication.
 // The zero value is ready to use. Cached bytes are shared and must be treated as read-only.
 type allTrajectoriesSnapshot struct {
-	mu        sync.Mutex
-	port      int
-	scheme    string
-	token     string
-	fetchedAt time.Time
-	entries   map[string]json.RawMessage
-	body      []byte // lazily encoded when nil and entries != nil
-	parsed    *allTrajectoriesParsed
-	flight    *allTrajectoriesFlight
-	gen       uint64 // bumped by invalidate so an in-flight result fetched before a mutation is not cached
+	mu                     sync.Mutex
+	port                   int
+	scheme                 string
+	token                  string
+	fetchedAt              time.Time
+	gatSyncedAt            time.Time
+	hasReactiveOnlyUpdates bool
+	entries                map[string]json.RawMessage
+	body                   []byte // lazily encoded when nil and entries != nil
+	parsed                 *allTrajectoriesParsed
+	flight                 *allTrajectoriesFlight
+	gen                    uint64 // bumped by invalidate so an in-flight result fetched before a mutation is not cached
 }
 
 // fetchAllTrajectoriesRaw returns the raw `{}`-request GetAllCascadeTrajectories body,
@@ -268,7 +274,12 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 	s := &p.allTrajectories
 
 	s.mu.Lock()
-	if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme) && time.Since(s.fetchedAt) < maxAge {
+	freshByTTL := time.Since(s.fetchedAt) < maxAge
+	freshByGAT := !s.hasReactiveOnlyUpdates ||
+		p.mediumClient == nil ||
+		allTrajectoriesGATReconcileInterval <= 0 ||
+		(!s.gatSyncedAt.IsZero() && time.Since(s.gatSyncedAt) < allTrajectoriesGATReconcileInterval)
+	if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme) && freshByTTL && freshByGAT {
 		if needBody && s.body == nil && s.entries != nil {
 			// Copy map header under lock and marshal outside s.mu so large 500+ session
 			// serialization never stalls concurrent readers or reactive summary updates.
@@ -309,7 +320,7 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 		go func() {
 			// Detached from any single caller's context so one cancelled waiter cannot fail the others;
 			// mediumClient still enforces its own timeout.
-			entries, body, disconnectedFresh, err := p.fetchAllTrajectoriesComplete(context.Background(), port, scheme, token)
+			entries, body, disconnectedFresh, reconciledLiveFresh, err := p.fetchAllTrajectoriesComplete(context.Background(), port, scheme, token)
 			var parsed *allTrajectoriesParsed
 			if err == nil {
 				if entries != nil {
@@ -325,11 +336,15 @@ func (p *Proxy) fetchAllTrajectoriesMaxAgeOpts(ctx context.Context, port int, to
 			if err == nil {
 				canCommit := s.gen == gen && (s.port == 0 || (s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme)))
 				if canCommit {
-					s.port, s.scheme, s.token, s.entries, s.body, s.parsed, s.fetchedAt = port, scheme, token, entries, body, parsed, time.Now()
-					// Commit disconnected summary-hub sidecar strictly under the same snapshot generation lock
+					now := time.Now()
+					s.port, s.scheme, s.token, s.entries, s.body, s.parsed, s.fetchedAt, s.gatSyncedAt, s.hasReactiveOnlyUpdates = port, scheme, token, entries, body, parsed, now, now, false
+					// Commit summary-hub reconciliations strictly under the same snapshot generation lock
 					// (lock order: allTrajectories.mu -> summariesHub.mu) so invalidated flights never pollute summariesHub.
 					if len(disconnectedFresh) > 0 {
 						p.summariesHub.SyncEntriesWhileDisconnectedForUpstream(port, scheme, token, disconnectedFresh)
+					}
+					if len(reconciledLiveFresh) > 0 {
+						p.summariesHub.ReconcileFreshEntriesForUpstream(port, scheme, token, reconciledLiveFresh)
 					}
 				} else if (s.body != nil || s.entries != nil) && s.port == port && s.token == token && (s.scheme == "" || s.scheme == scheme) {
 					if s.body == nil && s.entries != nil {
@@ -381,21 +396,89 @@ func (p *Proxy) invalidateAllTrajectories() {
 	s.body = nil
 	s.parsed = nil
 	s.flight = nil
+	s.gatSyncedAt = time.Time{}
+	s.hasReactiveOnlyUpdates = false
 	s.gen++
 	s.mu.Unlock()
 	p.invalidateEnrichedListCache()
 	p.events.requestCheck()
 }
 
+type summaryFreshnessMeta struct {
+	status    string
+	stepCount int
+	modTime   time.Time
+}
+
+func parseSummaryFreshnessMeta(raw json.RawMessage) (summaryFreshnessMeta, bool) {
+	if len(raw) == 0 {
+		return summaryFreshnessMeta{}, false
+	}
+	var s struct {
+		Status           string `json:"status"`
+		StepCount        int    `json:"stepCount"`
+		LastModifiedTime string `json:"lastModifiedTime"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return summaryFreshnessMeta{}, false
+	}
+	var mod time.Time
+	if trimmed := strings.TrimSpace(s.LastModifiedTime); trimmed != "" {
+		if parsed, err := parseTime(trimmed); err == nil {
+			mod = parsed.UTC()
+		}
+	}
+	return summaryFreshnessMeta{
+		status:    strings.TrimSpace(s.Status),
+		stepCount: s.StepCount,
+		modTime:   mod,
+	}, true
+}
+
+// shouldGATOverrideLiveHubSummary reports whether a live GetAllCascadeTrajectories entry is
+// demonstrably fresher than the cached JetboxSubscribeToSummaries entry (e.g., Jetbox lagged
+// behind in stepCount/lastModifiedTime or dropped the final RUNNING -> IDLE transition).
+// Equal-progress IDLE entries keep Jetbox's richer notFullyIdle/backgroundTaskCount fields, and
+// equal-progress RUNNING GAT entries never regress a freshly IDLE Jetbox entry.
+func shouldGATOverrideLiveHubSummary(hubRaw, gatRaw json.RawMessage) bool {
+	hub, okHub := parseSummaryFreshnessMeta(hubRaw)
+	gat, okGat := parseSummaryFreshnessMeta(gatRaw)
+	if !okGat {
+		return false
+	}
+	if !okHub {
+		return true
+	}
+	// Never regress to a strictly older GAT snapshot.
+	if gat.stepCount > 0 && hub.stepCount > 0 && gat.stepCount < hub.stepCount {
+		return false
+	}
+	if !gat.modTime.IsZero() && !hub.modTime.IsZero() && gat.modTime.Before(hub.modTime) {
+		return false
+	}
+	// Strictly newer progress in GAT wins immediately.
+	if gat.stepCount > hub.stepCount {
+		return true
+	}
+	if !gat.modTime.IsZero() && (hub.modTime.IsZero() || gat.modTime.After(hub.modTime)) {
+		return true
+	}
+	// Equal progress: reconcile a stale active Jetbox entry whose GAT copy already reached IDLE/terminal.
+	hubActive := isRunningCascadeStatus(hub.status) || isWaitingCascadeStatus(hub.status)
+	gatTerminal := gat.status != "" && !isRunningCascadeStatus(gat.status) && !isWaitingCascadeStatus(gat.status)
+	return hubActive && gatTerminal
+}
+
 // fetchAllTrajectoriesComplete assembles the complete conversation summary map by combining:
 //  1. JetboxSubscribeToSummaries (the authoritative full index streamed by Antigravity 2.32+,
 //     including all unloaded historical sessions and rich live fields such as backgroundTaskCount / notFullyIdle),
-//  2. GetAllCascadeTrajectories (RAM-loaded trajectories, supplying /btw side-question branches and
-//     immediate read-after-write state for recently mutated cascades).
+//  2. GetAllCascadeTrajectories (RAM-loaded trajectories, supplying /btw side-question branches,
+//     immediate read-after-write state for recently mutated cascades, and fresher state whenever
+//     JetboxSubscribeToSummaries lags or drops a RUNNING -> IDLE transition).
 //
 // For older Antigravity builds where JetboxSubscribeToSummaries is explicitly unsupported, missing
 // unloaded sessions are backfilled from local conversation_summaries.db.
-func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, scheme, token string) (map[string]json.RawMessage, []byte, map[string]json.RawMessage, error) {
+func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, scheme, token string) (map[string]json.RawMessage, []byte, map[string]json.RawMessage, map[string]json.RawMessage, error) {
 	if activePort, activeTok := p.ActiveUpstream(); activePort == port && activeTok == token && port > 0 && p.streamingHTTPClient() != nil {
 		p.summariesHub.EnsureStarted(p, port)
 		p.summariesHub.WaitReady(ctx, port, 450*time.Millisecond)
@@ -406,9 +489,10 @@ func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, sche
 
 	if len(hubEntries) > 0 {
 		if !isHubLive && gatErr != nil {
-			return nil, nil, nil, gatErr
+			return nil, nil, nil, nil, gatErr
 		}
 		var disconnectedFresh map[string]json.RawMessage
+		var reconciledLiveFresh map[string]json.RawMessage
 		if gatErr == nil && len(gatBody) > 0 {
 			var env struct {
 				TrajectorySummaries map[string]json.RawMessage `json:"trajectorySummaries"`
@@ -428,18 +512,31 @@ func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, sche
 					p.backfillLocalSummariesIfOverlapping(ctx, env.TrajectorySummaries, hubEntries)
 				} else {
 					for id, raw := range env.TrajectorySummaries {
-						if _, exists := hubEntries[id]; !exists || isCascadeRecentlyMutated(id) {
+						if IsDeletedCascade(id) {
+							delete(hubEntries, id)
+							continue
+						}
+						hubRaw, exists := hubEntries[id]
+						if !exists || isCascadeRecentlyMutated(id) {
 							hubEntries[id] = raw
+							continue
+						}
+						if shouldGATOverrideLiveHubSummary(hubRaw, raw) {
+							hubEntries[id] = raw
+							if reconciledLiveFresh == nil {
+								reconciledLiveFresh = make(map[string]json.RawMessage)
+							}
+							reconciledLiveFresh[id] = raw
 						}
 					}
 				}
 			}
 		}
-		return hubEntries, nil, disconnectedFresh, nil
+		return hubEntries, nil, disconnectedFresh, reconciledLiveFresh, nil
 	}
 
 	if gatErr != nil {
-		return nil, nil, nil, gatErr
+		return nil, nil, nil, nil, gatErr
 	}
 
 	// Fallback when JetboxSubscribeToSummaries is unsupported or currently disconnected without warm hub entries:
@@ -456,12 +553,12 @@ func (p *Proxy) fetchAllTrajectoriesComplete(ctx context.Context, port int, sche
 				merged[id] = raw
 			}
 			if p.backfillLocalSummariesIfOverlapping(ctx, env.TrajectorySummaries, merged) {
-				return merged, nil, nil, nil
+				return merged, nil, nil, nil, nil
 			}
 		}
 	}
 
-	return nil, gatBody, nil, nil
+	return nil, gatBody, nil, nil, nil
 }
 
 func (p *Proxy) backfillLocalSummariesIfOverlapping(ctx context.Context, upstreamEntries, dst map[string]json.RawMessage) bool {
@@ -496,6 +593,9 @@ func (p *Proxy) backfillLocalSummariesIfOverlapping(ctx context.Context, upstrea
 }
 
 func (p *Proxy) fetchAllTrajectoriesUpstream(ctx context.Context, port int, token string) ([]byte, error) {
+	if p == nil || p.mediumClient == nil {
+		return nil, fmt.Errorf("upstream http client not initialized")
+	}
 	url := p.upstreamLSURL(port, "GetAllCascadeTrajectories")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
@@ -745,6 +845,11 @@ func (p *Proxy) computeGatewaySummary(ctx context.Context, allowFetch bool) *Gat
 				} else if len(details.RunningTasks) > 0 && !isRunningCascadeStatus(status) {
 					// Pure standing-daemon session: do not let notFullyIdle/backgroundTaskCount inflate RunningCount.
 					isRunning = false
+				} else if isRunningCascadeStatus(status) && !hasAction &&
+					details.Status != "" && !isWaitingCascadeStatus(details.Status) &&
+					summaryStepCount(s["backgroundTaskCount"]) <= len(details.RunningTasks) {
+					// Authoritative snapshot confirms stale RUNNING summary already reached IDLE.
+					isRunning = false
 				} else if isSummaryErrorState(s) && hasSummaryNonIdleHint(s) {
 					// Recovered from stale ERROR summary while still non-idle.
 					isRunning = true
@@ -755,8 +860,21 @@ func (p *Proxy) computeGatewaySummary(ctx context.Context, allowFetch bool) *Gat
 			if entry.HasPendingInteract || (entry.CanProceed && !proceedDismissed) {
 				needsInput = true
 			}
-			if !isSummaryErrorState(s) && (entry.HasRunningTasks || entry.HasRunningSubagents) {
-				isRunning = true
+			if entry.HasError {
+				isRunning = false
+			} else if !isSummaryErrorState(s) {
+				derivedRunning := isRunningCascadeStatus(entry.DerivedStatus)
+				if derivedRunning || entry.HasRunningTasks || entry.HasActiveStep || entry.HasRunningSubagents {
+					isRunning = true
+				} else if entry.RunningTaskCount > 0 && !isRunningCascadeStatus(status) && !hasRunningSub {
+					// Pure standing-daemon session served from SummaryEnrichmentStore.
+					isRunning = false
+				} else if isRunningCascadeStatus(status) && !hasRunningSub && !needsInput &&
+					entry.DerivedStatus != "" && !isWaitingCascadeStatus(entry.DerivedStatus) &&
+					summaryStepCount(s["backgroundTaskCount"]) <= entry.RunningTaskCount {
+					// Authoritative enrichment confirms stale RUNNING summary already reached IDLE.
+					isRunning = false
+				}
 			}
 		}
 

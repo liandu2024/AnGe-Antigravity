@@ -19,6 +19,7 @@ import (
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
+	"antigravity-mobile/web"
 )
 
 // IsDesktopI18nCatalogPath checks whether path is a valid upstream Antigravity 2.41+
@@ -347,7 +348,7 @@ func (p *Proxy) HandleDesktopBundle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("Vary", "Accept-Encoding")
 
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && len(bundle.gzipBody) > 0 {
+	if web.AcceptsGzip(r) && len(bundle.gzipBody) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("Content-Length", strconv.Itoa(len(bundle.gzipBody)))
 		w.WriteHeader(http.StatusOK)
@@ -874,7 +875,7 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", "Accept-Encoding")
 	}
 
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && len(item.gzipBody) > 0 {
+	if web.AcceptsGzip(r) && len(item.gzipBody) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("Content-Length", strconv.Itoa(len(item.gzipBody)))
 		w.WriteHeader(http.StatusOK)
@@ -2044,7 +2045,20 @@ func desktopLangSwitcherJS(lang, pref string) string {
           });
           window.addEventListener("scroll", (e) => {
             if (!activePopover) return;
-            if (e && e.target && (e.target === activePopover || (activePopover.contains && activePopover.contains(e.target)))) return;
+            const t = e && e.target;
+            if (t && (t === activePopover || (activePopover.contains && activePopover.contains(t)))) return;
+            if (
+              activeTrigger &&
+              t &&
+              t !== window &&
+              t !== document &&
+              t !== document.documentElement &&
+              t !== document.body &&
+              typeof t.contains === "function" &&
+              !t.contains(activeTrigger)
+            ) {
+              return;
+            }
             closeLangPopover(false);
           }, true);
         }
@@ -2486,6 +2500,8 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 ` + desktopTextInterceptorJS(lang) + "\n" + desktopHostI18nSyncJS(lang) + "\n" + desktopLangSwitcherJS(lang, pref) + "\n" + desktopTasksTabJS(lang) + `
     </script>
     <script>` + themePresetFix + desktopSidecarIframeFixJS + desktopRPCMuxJS + `</script>` + powertoolsNativeI18nScriptTag(lang) + `
+    <script defer src="/js/custom-select.js?v=10"></script>
+    <script defer src="/js/next-prompt-bar.js?v=1"></script>
     <script defer src="/gateway/desktop-bundle.js?v=` + bundleVer + `"></script>`
 	if reDesktopFavicon.MatchString(htmlStr) {
 		htmlStr = reDesktopFavicon.ReplaceAllLiteralString(htmlStr, multigravityIconsMeta)
@@ -3872,6 +3888,7 @@ body.dark .agy-user-bubble {
 [data-testid="media-modal"] div:has(> [data-testid="media-modal-zoom-controls"]) {
   position: relative !important;
   z-index: 20 !important;
+  align-items: center !important;
   height: auto !important;
   min-height: 56px !important;
   padding-top: 12px !important;
@@ -3889,6 +3906,7 @@ body.dark .agy-user-bubble {
   bottom: calc(env(safe-area-inset-bottom, 0px) + 4.75rem) !important;
 }
 [data-testid="media-modal-zoom-controls"] {
+  box-sizing: border-box !important;
   padding: 2px !important;
   gap: 2px !important;
   border-radius: var(--agy-radius-field, 18px) !important;

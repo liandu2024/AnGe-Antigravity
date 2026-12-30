@@ -13,6 +13,7 @@ import (
 	"hash/maphash"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -436,6 +437,9 @@ func (it *activeItemState) reconcileFromSnapshotLocked(candIt TurnItemSnapshot, 
 	if len(candIt.Images) > 0 {
 		it.snap.Images = append([]string(nil), candIt.Images...)
 	}
+	if len(candIt.Mentions) > 0 {
+		it.snap.Mentions = append([]UserMentionSnapshot(nil), candIt.Mentions...)
+	}
 	if candIt.Command != "" {
 		it.snap.Command = candIt.Command
 	}
@@ -453,6 +457,9 @@ func (it *activeItemState) reconcileFromSnapshotLocked(candIt TurnItemSnapshot, 
 	}
 	if candIt.Status != "" {
 		it.snap.Status = candIt.Status
+	}
+	if candIt.CreatedAtMs > 0 && (it.snap.CreatedAtMs <= 0 || candIt.CreatedAtMs < it.snap.CreatedAtMs) {
+		it.snap.CreatedAtMs = candIt.CreatedAtMs
 	}
 	if candIt.ExitCode != nil {
 		it.snap.ExitCode = candIt.ExitCode
@@ -685,17 +692,33 @@ func mergeSnapshotIntoActiveTurnLocked(at *activeTurnState, cand TurnSnapshot) {
 		}
 		for _, id := range prevOrder {
 			if !used[id] {
-				rebuilt = append(rebuilt, id)
+				if it := at.itemsByID[id]; it != nil && isUserMessageItemType(it.snap.Type) {
+					rebuilt = insertItemIDChronologically(rebuilt, id, it.snap, at.itemsByID)
+				} else {
+					rebuilt = append(rebuilt, id)
+				}
 				used[id] = true
 			}
 		}
 		for _, id := range at.itemOrder {
 			if !used[id] {
-				rebuilt = append(rebuilt, id)
+				if it := at.itemsByID[id]; it != nil && isUserMessageItemType(it.snap.Type) {
+					rebuilt = insertItemIDChronologically(rebuilt, id, it.snap, at.itemsByID)
+				} else {
+					rebuilt = append(rebuilt, id)
+				}
 				used[id] = true
 			}
 		}
 		at.itemOrder = rebuilt
+	}
+	if terminal {
+		at.pendingSteers = nil
+	} else {
+		for _, ps := range cand.PendingSteers {
+			at.addPendingSteerLocked(ps)
+		}
+		at.reconcilePendingSteersLocked()
 	}
 }
 
@@ -753,6 +776,7 @@ type activeTurnState struct {
 	status             string
 	itemOrder          []string
 	itemsByID          map[string]*activeItemState
+	pendingSteers      []TurnItemSnapshot
 	diff               string
 	plan               json.RawMessage
 	errRaw             json.RawMessage
@@ -803,29 +827,7 @@ func (at *activeTurnState) snapshot() TurnSnapshot {
 			continue
 		}
 		it.materializeLocked()
-		cp := it.snap
-		if len(it.snap.CommandActions) > 0 {
-			cp.CommandActions = append([]CommandActionSnapshot(nil), it.snap.CommandActions...)
-		}
-		if it.snap.DurationMs != nil {
-			v := *it.snap.DurationMs
-			cp.DurationMs = &v
-		}
-		if len(it.snap.Raw) > 0 {
-			cp.Raw = append(json.RawMessage(nil), it.snap.Raw...)
-		}
-		if len(it.snap.Summary) > 0 {
-			cp.Summary = append([]string(nil), it.snap.Summary...)
-		}
-		if len(it.snap.SummaryBytes) > 0 {
-			cp.SummaryBytes = append([]int64(nil), it.snap.SummaryBytes...)
-		}
-		if len(it.snap.Content) > 0 {
-			cp.Content = append([]string(nil), it.snap.Content...)
-		}
-		if len(it.snap.ContentBytes) > 0 {
-			cp.ContentBytes = append([]int64(nil), it.snap.ContentBytes...)
-		}
+		cp := cloneTurnItemSnapshot(it.snap)
 		if it.cmdOut != nil {
 			txt, trunc := it.cmdOut.String()
 			if txt != "" || cp.AggregatedOutput == "" {
@@ -842,11 +844,20 @@ func (at *activeTurnState) snapshot() TurnSnapshot {
 		}
 		items = append(items, cp)
 	}
+	var pendingSteers []TurnItemSnapshot
+	if !isTurnStatusTerminal(at.status) && len(at.pendingSteers) > 0 {
+		pendingSteers = make([]TurnItemSnapshot, 0, len(at.pendingSteers))
+		for _, ps := range at.pendingSteers {
+			cp := cloneTurnItemSnapshot(ps)
+			pendingSteers = append(pendingSteers, cp)
+		}
+	}
 	return TurnSnapshot{
 		ID:                 at.turnID,
 		ClientSubmissionID: at.clientSubmissionID,
 		Status:             at.status,
 		Items:              items,
+		PendingSteers:      pendingSteers,
 		Diff:               at.diff,
 		Plan:               append(json.RawMessage(nil), at.plan...),
 		Error:              append(json.RawMessage(nil), at.errRaw...),
@@ -854,6 +865,307 @@ func (at *activeTurnState) snapshot() TurnSnapshot {
 		StartedAtMs:        at.startedAtMs,
 		CompletedAtMs:      at.completedAtMs,
 	}
+}
+
+func isUserMessageItemType(typ string) bool {
+	return strings.EqualFold(typ, "userMessage") || strings.EqualFold(typ, "user_message")
+}
+
+func cloneTurnItemSnapshot(src TurnItemSnapshot) TurnItemSnapshot {
+	cp := src
+	if len(src.Images) > 0 {
+		cp.Images = append([]string(nil), src.Images...)
+	}
+	if len(src.Mentions) > 0 {
+		cp.Mentions = append([]UserMentionSnapshot(nil), src.Mentions...)
+	}
+	if len(src.CommandActions) > 0 {
+		cp.CommandActions = append([]CommandActionSnapshot(nil), src.CommandActions...)
+	}
+	if len(src.Summary) > 0 {
+		cp.Summary = append([]string(nil), src.Summary...)
+	}
+	if len(src.SummaryBytes) > 0 {
+		cp.SummaryBytes = append([]int64(nil), src.SummaryBytes...)
+	}
+	if len(src.Content) > 0 {
+		cp.Content = append([]string(nil), src.Content...)
+	}
+	if len(src.ContentBytes) > 0 {
+		cp.ContentBytes = append([]int64(nil), src.ContentBytes...)
+	}
+	if len(src.Changes) > 0 {
+		cp.Changes = append(json.RawMessage(nil), src.Changes...)
+	}
+	if len(src.Raw) > 0 {
+		cp.Raw = append(json.RawMessage(nil), src.Raw...)
+	}
+	if src.DurationMs != nil {
+		v := *src.DurationMs
+		cp.DurationMs = &v
+	}
+	if src.ExitCode != nil {
+		v := *src.ExitCode
+		cp.ExitCode = &v
+	}
+	return cp
+}
+
+func sameStringSliceTrimmed(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.TrimSpace(a[i]) != strings.TrimSpace(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func pendingSteerMatchesRealUserItem(ps, real TurnItemSnapshot) bool {
+	if !isUserMessageItemType(real.Type) {
+		return false
+	}
+	psCID := strings.TrimSpace(ps.ClientSubmissionID)
+	realCID := strings.TrimSpace(real.ClientSubmissionID)
+	if psCID != "" && realCID != "" {
+		return psCID == realCID
+	}
+	if strings.TrimSpace(ps.Text) != strings.TrimSpace(real.Text) {
+		return false
+	}
+	if !sameStringSliceTrimmed(ps.Images, real.Images) || !slices.Equal(ps.Mentions, real.Mentions) {
+		return false
+	}
+	if ps.CreatedAtMs > 0 {
+		if realTs, ok := turnItemChronoTimeMs(real); ok && realTs+5000 < ps.CreatedAtMs {
+			return false
+		}
+	}
+	return true
+}
+
+func (at *activeTurnState) addPendingSteerLocked(ps TurnItemSnapshot) bool {
+	if at == nil || isTurnStatusTerminal(at.status) {
+		return false
+	}
+	if strings.TrimSpace(ps.ID) == "" {
+		if cid := strings.TrimSpace(ps.ClientSubmissionID); cid != "" {
+			ps.ID = "pending_steer_" + cid
+		} else {
+			ps.ID = fmt.Sprintf("pending_steer_%d", time.Now().UnixNano())
+		}
+	}
+	ps.Type = "userMessage"
+	if strings.TrimSpace(ps.Status) == "" {
+		ps.Status = "pending_steer"
+	}
+	for _, it := range at.itemsByID {
+		if it != nil && pendingSteerMatchesRealUserItem(ps, it.snap) {
+			return false
+		}
+	}
+	for i, existing := range at.pendingSteers {
+		if existing.ID == ps.ID || (ps.ClientSubmissionID != "" && existing.ClientSubmissionID == ps.ClientSubmissionID) {
+			at.pendingSteers[i] = cloneTurnItemSnapshot(ps)
+			return false
+		}
+	}
+	at.pendingSteers = append(at.pendingSteers, cloneTurnItemSnapshot(ps))
+	return true
+}
+
+func (at *activeTurnState) reconcilePendingSteersLocked() bool {
+	if at == nil || len(at.pendingSteers) == 0 {
+		return false
+	}
+	if isTurnStatusTerminal(at.status) {
+		at.pendingSteers = nil
+		return true
+	}
+	kept := at.pendingSteers[:0]
+	changed := false
+	for _, ps := range at.pendingSteers {
+		matched := false
+		for _, it := range at.itemsByID {
+			if it != nil && pendingSteerMatchesRealUserItem(ps, it.snap) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			changed = true
+			continue
+		}
+		kept = append(kept, ps)
+	}
+	if len(kept) == 0 {
+		at.pendingSteers = nil
+	} else {
+		at.pendingSteers = kept
+	}
+	return changed
+}
+
+func insertItemIDChronologically(order []string, id string, item TurnItemSnapshot, byID map[string]*activeItemState) []string {
+	itemTs, hasTs := turnItemChronoTimeMs(item)
+	if !hasTs {
+		return append(order, id)
+	}
+	insertAt := -1
+	for i, existingID := range order {
+		ex := byID[existingID]
+		if ex == nil {
+			continue
+		}
+		exTs, ok := turnItemChronoTimeMs(ex.snap)
+		if ok && itemTs < exTs {
+			insertAt = i
+			break
+		}
+	}
+	if insertAt < 0 {
+		return append(order, id)
+	}
+	out := make([]string, 0, len(order)+1)
+	out = append(out, order[:insertAt]...)
+	out = append(out, id)
+	out = append(out, order[insertAt:]...)
+	return out
+}
+
+func insertTurnItemChronologically(items []TurnItemSnapshot, item TurnItemSnapshot) ([]TurnItemSnapshot, bool) {
+	itemTs, hasTs := turnItemChronoTimeMs(item)
+	if !hasTs {
+		return append(items, item), false
+	}
+	insertAt := -1
+	for i, ex := range items {
+		exTs, ok := turnItemChronoTimeMs(ex)
+		if ok && itemTs < exTs {
+			insertAt = i
+			break
+		}
+	}
+	if insertAt < 0 {
+		return append(items, item), false
+	}
+	out := make([]TurnItemSnapshot, 0, len(items)+1)
+	out = append(out, items[:insertAt]...)
+	out = append(out, item)
+	out = append(out, items[insertAt:]...)
+	return out, true
+}
+
+func mergePendingSteersForTurn(terminal bool, items, baseSteers, liveSteers []TurnItemSnapshot) []TurnItemSnapshot {
+	if terminal || (len(baseSteers) == 0 && len(liveSteers) == 0) {
+		return nil
+	}
+	merged := make([]TurnItemSnapshot, 0, len(baseSteers)+len(liveSteers))
+	seen := make(map[string]bool, len(baseSteers)+len(liveSteers))
+	add := func(ps TurnItemSnapshot) {
+		for _, real := range items {
+			if pendingSteerMatchesRealUserItem(ps, real) {
+				return
+			}
+		}
+		key := strings.TrimSpace(ps.ClientSubmissionID)
+		if key == "" {
+			key = strings.TrimSpace(ps.ID)
+		}
+		if key != "" {
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+		}
+		merged = append(merged, cloneTurnItemSnapshot(ps))
+	}
+	for _, ps := range baseSteers {
+		add(ps)
+	}
+	for _, ps := range liveSteers {
+		add(ps)
+	}
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+// RecordAcceptedSteer records an upstream-accepted `turn/steer` input on the active turn
+// and immediately broadcasts `turn_updated` so clients can display the steering bubble
+// without waiting for a long in-flight step (e.g. context compaction) to finish.
+func (s *StateStore) RecordAcceptedSteer(threadID, turnID, clientUserMsgID string, inputs []TurnInputItem) {
+	if s == nil {
+		return
+	}
+	tid := RawThreadID(threadID)
+	tID := strings.TrimSpace(turnID)
+	if tid == "" || tID == "" || len(inputs) == 0 {
+		return
+	}
+	var textParts []string
+	var imgs []string
+	var mentions []UserMentionSnapshot
+	for _, inp := range inputs {
+		switch strings.ToLower(strings.TrimSpace(inp.Type)) {
+		case "localimage", "local_image", "image":
+			if p := strings.TrimSpace(inp.Path); p != "" {
+				imgs = append(imgs, p)
+			}
+		case "mention", "skill":
+			mentions = appendUniqueUserMention(mentions, inp.Type, inp.Name, inp.Path)
+		default:
+			if inp.Text != "" {
+				textParts = append(textParts, inp.Text)
+			}
+		}
+	}
+	text := strings.Join(textParts, "\n")
+	if strings.TrimSpace(text) == "" && len(imgs) == 0 && len(mentions) == 0 {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	cid := strings.TrimSpace(clientUserMsgID)
+	psID := "pending_steer_" + cid
+	if cid == "" {
+		psID = fmt.Sprintf("pending_steer_%d", time.Now().UnixNano())
+	}
+	ps := TurnItemSnapshot{
+		ID:                 psID,
+		Type:               "userMessage",
+		ClientSubmissionID: cid,
+		Status:             "pending_steer",
+		CreatedAtMs:        nowMs,
+		Text:               text,
+		TextBytes:          int64(len(text)),
+		Images:             imgs,
+		Mentions:           mentions,
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := s.findTurnStateLocked(tid, tID)
+	if at == nil || isTurnStatusTerminal(at.status) {
+		return
+	}
+	added := at.addPendingSteerLocked(ps)
+	reconciled := at.reconcilePendingSteersLocked()
+	if !added && !reconciled {
+		return
+	}
+	at.lastActivityAtMs = nowMs
+	snap := at.snapshot()
+	s.broadcastImmediateLocked(WSEvent{
+		Type:     "turn_updated",
+		TS:       nowMs,
+		ThreadID: tid,
+		TurnID:   tID,
+		ItemID:   ps.ID,
+		Turn:     &snap,
+	})
 }
 
 func (at *activeTurnState) compactForRecentCacheLocked() int {
@@ -1150,6 +1462,9 @@ func turnItemApproxJSONBytes(it *TurnItemSnapshot) int {
 	for _, img := range it.Images {
 		n += 8 + exactJSONStringEncodedLen(img)
 	}
+	for _, m := range it.Mentions {
+		n += 36 + exactJSONStringEncodedLen(m.Type) + exactJSONStringEncodedLen(m.Name) + exactJSONStringEncodedLen(m.Path)
+	}
 	for _, sm := range it.Summary {
 		n += 8 + exactJSONStringEncodedLen(sm)
 	}
@@ -1185,6 +1500,9 @@ func wsEventApproxBytes(ev WSEvent) int {
 		n += 128 + exactJSONStringEncodedLen(ev.Turn.Diff) + exactJSONRawEncodedLen(ev.Turn.Plan) + exactJSONRawEncodedLen(ev.Turn.Error) + exactJSONRawEncodedLen(ev.Turn.TokenUsage)
 		for i := range ev.Turn.Items {
 			n += turnItemApproxJSONBytes(&ev.Turn.Items[i])
+		}
+		for i := range ev.Turn.PendingSteers {
+			n += turnItemApproxJSONBytes(&ev.Turn.PendingSteers[i])
 		}
 	}
 	if ev.Approval != nil {
@@ -2297,6 +2615,7 @@ func (s *StateStore) reconcileTerminalTurnCleanupLocked(
 			mergeSnapshotIntoActiveTurnLocked(closingTurn, *snap)
 		}
 		closingTurn.status = effStatus
+		closingTurn.pendingSteers = nil
 		if completedAtMs > 0 {
 			closingTurn.completedAtMs = completedAtMs
 		}
@@ -2684,6 +3003,9 @@ func hydrateActiveTurnFromSnapshotLocked(tid string, snap TurnSnapshot) *activeT
 		if len(itSnap.Images) > 0 {
 			cp.Images = append([]string(nil), itSnap.Images...)
 		}
+		if len(itSnap.Mentions) > 0 {
+			cp.Mentions = append([]UserMentionSnapshot(nil), itSnap.Mentions...)
+		}
 		if len(itSnap.Summary) > 0 {
 			cp.Summary = append([]string(nil), itSnap.Summary...)
 			it.summaryLogicalBytes = make([]int64, len(itSnap.Summary))
@@ -2729,6 +3051,12 @@ func hydrateActiveTurnFromSnapshotLocked(tid string, snap TurnSnapshot) *activeT
 		} else if len(itSnap.AggregatedOutput) > 0 {
 			it.cmdLogicalBytes = int64(len(itSnap.AggregatedOutput))
 		}
+	}
+	if len(snap.PendingSteers) > 0 && !isTurnStatusTerminal(at.status) {
+		for _, ps := range snap.PendingSteers {
+			at.addPendingSteerLocked(ps)
+		}
+		at.reconcilePendingSteersLocked()
 	}
 	return at
 }
@@ -3134,12 +3462,21 @@ func (s *StateStore) EnrichThreadListItemWithCacheTime(td *ThreadDetail, cacheFe
 	s.mu.Lock()
 	if IsSubagentThread(td) {
 		s.markSubagentThreadLocked(tid, firstNonEmptyStr(td.ParentThreadID, td.AttachedToThreadID))
-	} else if !s.subagentThreads[tid] &&
-		(len(bytesTrimSpace(td.Source)) > 0 || strings.TrimSpace(td.Name) != "" || strings.TrimSpace(td.Preview) != "" || strings.TrimSpace(td.Cwd) != "" || td.CreatedAt != nil) {
-		if s.topLevelThreads == nil {
-			s.topLevelThreads = make(map[string]bool)
+	} else {
+		source := bytes.TrimSpace(td.Source)
+		hasAuthoritativeRootSource := len(source) > 0 && !bytes.Equal(source, []byte("null"))
+		if hasAuthoritativeRootSource && s.subagentThreads[tid] {
+			s.clearActiveSubagentEverywhereLocked(tid)
+			delete(s.subagentThreads, tid)
+			delete(s.subagentParent, tid)
 		}
-		s.topLevelThreads[tid] = true
+		if !s.subagentThreads[tid] &&
+			(hasAuthoritativeRootSource || strings.TrimSpace(td.Name) != "" || strings.TrimSpace(td.Preview) != "" || strings.TrimSpace(td.Cwd) != "" || td.CreatedAt != nil) {
+			if s.topLevelThreads == nil {
+				s.topLevelThreads = make(map[string]bool)
+			}
+			s.topLevelThreads[tid] = true
+		}
 	}
 	if name := strings.TrimSpace(td.Name); name != "" {
 		s.threadTitles[tid] = name
@@ -3199,9 +3536,21 @@ func (s *StateStore) MergeThreadDetailWithWatermark(td *ThreadDetail, wm *Thread
 	s.EnrichThreadListItem(td)
 	tid := td.ID
 
+	type reconciledTurnAlert struct {
+		turnID       string
+		status       string
+		title        string
+		finalSummary string
+		errRaw       json.RawMessage
+		itemCount    int
+		alertKind    string
+		shouldAlert  bool
+	}
 	var (
 		liveSnap          *TurnSnapshot
 		extraOpenSnap     []TurnSnapshot
+		closedTurns       []TurnSnapshot
+		reconciledAlerts  []reconciledTurnAlert
 		staleApprovalKeys []string
 		actChanged        bool
 		actVal            bool
@@ -3293,6 +3642,7 @@ func (s *StateStore) MergeThreadDetailWithWatermark(td *ThreadDetail, wm *Thread
 			closed, staleKeys := s.reconcileTerminalTurnCleanupLocked(tid, tID, effStatus, effCompleted, &td.Turns[i], true)
 			if closed {
 				closedOpenTurn = true
+				closedTurns = append(closedTurns, td.Turns[i])
 			}
 			if len(staleKeys) > 0 {
 				staleApprovalKeys = append(staleApprovalKeys, staleKeys...)
@@ -3353,7 +3703,55 @@ func (s *StateStore) MergeThreadDetailWithWatermark(td *ThreadDetail, wm *Thread
 	if closedOpenTurn || hydrated {
 		actChanged, actVal, nowIdle = s.syncActivitySignalLocked()
 		if !s.subagentThreads[tid] {
-			s.broadcastImmediateLocked(WSEvent{Type: "threads_changed", TS: time.Now().UnixMilli(), ThreadID: tid})
+			nowMs := time.Now().UnixMilli()
+			if closedOpenTurn && len(closedTurns) > 0 {
+				title := s.threadTitles[tid]
+				for idx := range closedTurns {
+					ct := boundTurnForWSBroadcast(closedTurns[idx])
+					s.broadcastImmediateLocked(WSEvent{
+						Type:     "turn_updated",
+						TS:       nowMs,
+						ThreadID: tid,
+						TurnID:   ct.ID,
+						Turn:     &ct,
+					})
+					stLower := strings.ToLower(strings.TrimSpace(ct.Status))
+					hasSnapErr := len(ct.Error) > 0 && strings.TrimSpace(string(ct.Error)) != "null"
+					alertKind := ""
+					if stLower == "failed" || stLower == "error" || hasSnapErr {
+						alertKind = "error"
+					} else if stLower != "interrupted" && stLower != "cancelled" && stLower != "canceled" {
+						alertKind = "done"
+					}
+					shouldAlert := false
+					if alertKind != "" {
+						deferDone := alertKind == "done" && (s.hasOpenTurnForThreadLocked(tid) ||
+							s.hasPendingApprovalForThreadLocked(tid) ||
+							s.hasActiveSubagentsLocked(tid))
+						if !deferDone {
+							shouldAlert = s.markTurnAlertedLocked(tid, ct.ID)
+						}
+					}
+					finalSummary := ""
+					for k := len(ct.Items) - 1; k >= 0; k-- {
+						if ct.Items[k].Type == "agentMessage" && strings.TrimSpace(ct.Items[k].Text) != "" {
+							finalSummary = strings.TrimSpace(ct.Items[k].Text)
+							break
+						}
+					}
+					reconciledAlerts = append(reconciledAlerts, reconciledTurnAlert{
+						turnID:       ct.ID,
+						status:       ct.Status,
+						title:        title,
+						finalSummary: finalSummary,
+						errRaw:       append(json.RawMessage(nil), ct.Error...),
+						itemCount:    len(ct.Items),
+						alertKind:    alertKind,
+						shouldAlert:  shouldAlert,
+					})
+				}
+			}
+			s.broadcastImmediateLocked(WSEvent{Type: "threads_changed", TS: nowMs, ThreadID: tid})
 		}
 	}
 	primaryID := ""
@@ -3400,6 +3798,26 @@ func (s *StateStore) MergeThreadDetailWithWatermark(td *ThreadDetail, wm *Thread
 	}
 	if closedOpenTurn && nowIdle && s.cb.OnAllTurnsIdle != nil {
 		s.cb.OnAllTurnsIdle()
+	}
+	for _, ra := range reconciledAlerts {
+		slog.Info("[CodexRPC] turn reconciled completed",
+			"engine", EngineName,
+			"thread_id", tid,
+			"turn_id", ra.turnID,
+			"status", ra.status,
+		)
+		if ra.shouldAlert && s.hasAlertCallback() && tid != "" {
+			dedupKey := ""
+			if ra.turnID != "" {
+				dedupKey = ra.turnID + ":" + ra.alertKind
+			}
+			if ra.alertKind == "error" {
+				errSummary := extractErrorSummary(ra.errRaw, ra.finalSummary)
+				s.enqueueAlertWithDedup("error", tid, ra.title, errSummary, ra.itemCount, false, dedupKey)
+			} else if ra.alertKind == "done" {
+				s.enqueueAlertWithDedup("done", tid, ra.title, ra.finalSummary, ra.itemCount, false, dedupKey)
+			}
+		}
 	}
 
 	sort.Slice(approvals, func(i, j int) bool {
@@ -3557,6 +3975,9 @@ func mergeTurnSnapshots(base, live TurnSnapshot) TurnSnapshot {
 			if liveIt.Status != "" {
 				merged.Status = liveIt.Status
 			}
+			if liveIt.CreatedAtMs > 0 && (merged.CreatedAtMs <= 0 || liveIt.CreatedAtMs < merged.CreatedAtMs) {
+				merged.CreatedAtMs = liveIt.CreatedAtMs
+			}
 			if liveIt.ExitCode != nil {
 				merged.ExitCode = liveIt.ExitCode
 			}
@@ -3579,10 +4000,26 @@ func mergeTurnSnapshots(base, live TurnSnapshot) TurnSnapshot {
 			if len(liveIt.Images) > 0 && len(merged.Images) == 0 {
 				merged.Images = append([]string(nil), liveIt.Images...)
 			}
+			if len(liveIt.Mentions) > 0 && len(merged.Mentions) == 0 {
+				merged.Mentions = append([]UserMentionSnapshot(nil), liveIt.Mentions...)
+			}
 			out.Items[idx] = merged
-		} else if !baseHasUser && (strings.EqualFold(liveIt.Type, "userMessage") || strings.EqualFold(liveIt.Type, "user_message")) {
+		} else if !baseHasUser && isUserMessageItemType(liveIt.Type) {
 			baseHasUser = true
 			leadingUsers = append(leadingUsers, liveIt)
+		} else if isUserMessageItemType(liveIt.Type) {
+			// Guard against mid-turn/partial-tail inversion: never append an earlier userMessage
+			// (by CreatedAtMs / UUIDv7) behind newer items or a later mid-turn steer userMessage.
+			var insertedEarlier bool
+			out.Items, insertedEarlier = insertTurnItemChronologically(out.Items, liveIt)
+			if insertedEarlier {
+				byID = make(map[string]int, len(out.Items))
+				for i, it := range out.Items {
+					byID[it.ID] = i
+				}
+			} else {
+				byID[liveIt.ID] = len(out.Items) - 1
+			}
 		} else {
 			byID[liveIt.ID] = len(out.Items)
 			out.Items = append(out.Items, liveIt)
@@ -3591,6 +4028,7 @@ func mergeTurnSnapshots(base, live TurnSnapshot) TurnSnapshot {
 	if len(leadingUsers) > 0 {
 		out.Items = append(leadingUsers, out.Items...)
 	}
+	out.PendingSteers = mergePendingSteersForTurn(isTurnStatusTerminal(out.Status), out.Items, base.PendingSteers, live.PendingSteers)
 	return out
 }
 
@@ -4039,6 +4477,73 @@ func (sub *wsSubscriber) enqueueDelta(
 	case sub.wakeDeltaCh <- struct{}{}:
 	default:
 	}
+}
+
+// boundTurnForWSBroadcast keeps terminal turn_updated WebSocket payloads strictly under
+// maxSubscriberQueueBytes so large multi-hundred-step turns never collapse into resync_required.
+func boundTurnForWSBroadcast(src TurnSnapshot) TurnSnapshot {
+	cp := src
+	// boundSingleTurnForDelivery takes a private copy of the item list.
+	boundSingleTurnForDelivery(&cp, false)
+	ev := WSEvent{Type: "turn_updated", ThreadID: "t", TurnID: cp.ID, Turn: &cp}
+	const budget = maxSubscriberQueueBytes - 128*1024
+	if wsEventApproxBytes(ev) <= budget {
+		return cp
+	}
+	// Trim heavy per-item command output / raw / changes fields while keeping item identities,
+	// statuses, commands, and full user/agent prose intact for immediate UI convergence.
+	cp.Diff = ""
+	for i := range cp.Items {
+		it := &cp.Items[i]
+		if it.Type == "userMessage" || it.Type == "agentMessage" || it.Type == "plan" {
+			continue
+		}
+		if len(it.AggregatedOutput) > 1024 {
+			it.AggregatedOutput = ""
+			it.Truncated = true
+		}
+		if len(it.Raw) > 1024 {
+			it.Raw = nil
+		}
+		if len(it.Changes) > 1024 {
+			it.Changes = nil
+		}
+	}
+	ev.Turn = &cp
+	if wsEventApproxBytes(ev) <= budget {
+		return cp
+	}
+	// Ultimate fallback: retain all user/agent messages plus the last 16 intermediate items.
+	slim := make([]TurnItemSnapshot, 0, 32)
+	for i := range cp.Items {
+		it := cp.Items[i]
+		if it.Type == "userMessage" || it.Type == "agentMessage" || it.Type == "plan" || i >= len(cp.Items)-16 {
+			slim = append(slim, it)
+		}
+	}
+	cp.Items = slim
+	cp.Truncated = true
+	if wsEventApproxBytes(ev) > budget {
+		// Long prose can exceed the queue even with every tool result removed.
+		// Keep a contiguous suffix and the terminal state, and let the client
+		// recover omitted history via the regular detail endpoint.
+		cp.Items = nil
+		remaining := budget - wsEventApproxBytes(ev)
+		from := len(slim)
+		for from > 0 {
+			n := turnItemApproxJSONBytes(&slim[from-1])
+			if n > remaining {
+				break
+			}
+			remaining -= n
+			from--
+		}
+		cp.Items = slim[from:]
+		cp.TotalItems = max(cp.TotalItems, len(src.Items))
+		cp.HasMoreItems = true
+		cp.OmittedItems = cp.TotalItems - len(cp.Items)
+	}
+	return cp
 }
 
 func (s *StateStore) broadcastImmediateLocked(ev WSEvent) {
@@ -5868,6 +6373,7 @@ func (s *StateStore) handleNotificationInternal(epoch uint64, method string, par
 				s.threadLastTerminalAtMs[tid] = nowMs
 			}
 			at.status = termStatus
+			at.pendingSteers = nil
 			rawErrTrim := strings.TrimSpace(string(p.Turn.Error))
 			if len(p.Turn.Error) > 0 && rawErrTrim != "null" {
 				at.errRaw = append(json.RawMessage(nil), p.Turn.Error...)
@@ -5926,12 +6432,13 @@ func (s *StateStore) handleNotificationInternal(epoch uint64, method string, par
 				return
 			}
 			if !isSubagent && (firstTerminal || closedOpen) {
+				boundedSnap := boundTurnForWSBroadcast(snap)
 				s.broadcastImmediateLocked(WSEvent{
 					Type:     "turn_updated",
 					TS:       nowMs,
 					ThreadID: tid,
 					TurnID:   turnID,
-					Turn:     &snap,
+					Turn:     &boundedSnap,
 				})
 				s.broadcastImmediateLocked(WSEvent{Type: "threads_changed", TS: nowMs, ThreadID: tid})
 			}
@@ -6091,8 +6598,12 @@ func (s *StateStore) handleNotificationInternal(epoch uint64, method string, par
 					}
 					return
 				}
+				if parsed.CreatedAtMs <= 0 {
+					parsed.CreatedAtMs = nowMs
+				}
 				it := at.ensureItem(parsed.ID, parsed.Type)
 				it.reconcileFromSnapshotLocked(parsed, method == "item/completed")
+				at.reconcilePendingSteersLocked()
 				at.lastActivityAtMs = nowMs
 				snap := at.snapshot()
 				actChanged, actVal, _ := s.syncActivitySignalLocked()
@@ -6595,6 +7106,51 @@ func isSubagentStatusActive(status string) (active bool, terminal bool) {
 	}
 }
 
+func isRootAgentPath(raw string) bool {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	return p == "/root" || p == "root"
+}
+
+func (s *StateStore) isSubagentAncestorLocked(candAncestor, nodeID string) bool {
+	anc := RawThreadID(candAncestor)
+	cur := RawThreadID(nodeID)
+	if anc == "" || cur == "" {
+		return false
+	}
+	for depth := 0; depth < 16 && cur != ""; depth++ {
+		parent := s.subagentParent[cur]
+		if parent == "" {
+			return false
+		}
+		if parent == anc {
+			return true
+		}
+		cur = parent
+	}
+	return false
+}
+
+// markInferredSubagentLocked records a child subagent observed from collab/subAgentActivity items
+// without ever poisoning confirmed top-level root threads (e.g. when a subagent reports back to "/root").
+func (s *StateStore) markInferredSubagentLocked(cid, pid, agentPath string) bool {
+	cleanChild := RawThreadID(cid)
+	cleanParent := RawThreadID(pid)
+	if cleanChild == "" || cleanParent == "" || cleanChild == cleanParent {
+		return false
+	}
+	if isRootAgentPath(agentPath) {
+		return false
+	}
+	if s.topLevelThreads[cleanChild] {
+		return false
+	}
+	if s.isSubagentAncestorLocked(cleanChild, cleanParent) {
+		return false
+	}
+	s.markSubagentThreadLocked(cleanChild, cleanParent)
+	return true
+}
+
 // observeSubagentItemLocked inspects collabAgentToolCall and subAgentActivity items emitted on a parent thread
 // to immediately register child subagent thread IDs and track whether any subagents remain active.
 func (s *StateStore) observeSubagentItemLocked(threadID string, rawItem json.RawMessage, isCompletedEvent bool) {
@@ -6605,12 +7161,20 @@ func (s *StateStore) observeSubagentItemLocked(threadID string, rawItem json.Raw
 		Type              string   `json:"type"`
 		Status            string   `json:"status"`
 		SenderThreadID    string   `json:"senderThreadId"`
+		SenderThreadIDSnk string   `json:"sender_thread_id"`
 		ReceiverThreadIDs []string `json:"receiverThreadIds"`
+		ReceiverIDsSnk    []string `json:"receiver_thread_ids"`
 		AgentsStates      map[string]struct {
 			Status string `json:"status"`
 		} `json:"agentsStates"`
-		AgentThreadID string `json:"agentThreadId"`
-		Kind          string `json:"kind"`
+		AgentsStatesSnk map[string]struct {
+			Status string `json:"status"`
+		} `json:"agents_states"`
+		AgentThreadID    string `json:"agentThreadId"`
+		AgentThreadIDSnk string `json:"agent_thread_id"`
+		AgentPath        string `json:"agentPath"`
+		AgentPathSnk     string `json:"agent_path"`
+		Kind             string `json:"kind"`
 	}
 	if json.Unmarshal(rawItem, &env) != nil {
 		return
@@ -6618,17 +7182,24 @@ func (s *StateStore) observeSubagentItemLocked(threadID string, rawItem json.Raw
 	typ := strings.ToLower(strings.TrimSpace(env.Type))
 	switch typ {
 	case "collabagenttoolcall", "collab_agent_tool_call":
-		parentID := RawThreadID(firstNonEmptyStr(env.SenderThreadID, threadID))
+		parentID := RawThreadID(firstNonEmptyStr(env.SenderThreadID, env.SenderThreadIDSnk, threadID))
 		if parentID == "" {
 			return
 		}
-		for _, rawCID := range env.ReceiverThreadIDs {
+		receivers := env.ReceiverThreadIDs
+		if len(receivers) == 0 {
+			receivers = env.ReceiverIDsSnk
+		}
+		states := env.AgentsStates
+		if len(states) == 0 {
+			states = env.AgentsStatesSnk
+		}
+		for _, rawCID := range receivers {
 			cid := RawThreadID(rawCID)
-			if cid == "" || cid == parentID {
+			if !s.markInferredSubagentLocked(cid, parentID, "") {
 				continue
 			}
-			s.markSubagentThreadLocked(cid, parentID)
-			if st, ok := env.AgentsStates[rawCID]; ok {
+			if st, ok := states[rawCID]; ok {
 				active, term := isSubagentStatusActive(st.Status)
 				if active {
 					s.setSubagentActiveLocked(parentID, cid, true)
@@ -6639,12 +7210,11 @@ func (s *StateStore) observeSubagentItemLocked(threadID string, rawItem json.Raw
 				s.setSubagentActiveLocked(parentID, cid, true)
 			}
 		}
-		for rawCID, st := range env.AgentsStates {
+		for rawCID, st := range states {
 			cid := RawThreadID(rawCID)
-			if cid == "" || cid == parentID {
+			if !s.markInferredSubagentLocked(cid, parentID, "") {
 				continue
 			}
-			s.markSubagentThreadLocked(cid, parentID)
 			active, term := isSubagentStatusActive(st.Status)
 			if active {
 				s.setSubagentActiveLocked(parentID, cid, true)
@@ -6654,12 +7224,12 @@ func (s *StateStore) observeSubagentItemLocked(threadID string, rawItem json.Raw
 		}
 
 	case "subagentactivity", "sub_agent_activity":
-		cid := RawThreadID(env.AgentThreadID)
+		cid := RawThreadID(firstNonEmptyStr(env.AgentThreadID, env.AgentThreadIDSnk))
 		parentID := RawThreadID(threadID)
-		if cid == "" || parentID == "" || cid == parentID {
+		agentPath := firstNonEmptyStr(env.AgentPath, env.AgentPathSnk)
+		if !s.markInferredSubagentLocked(cid, parentID, agentPath) {
 			return
 		}
-		s.markSubagentThreadLocked(cid, parentID)
 		switch strings.ToLower(strings.TrimSpace(env.Kind)) {
 		case "started", "interacted":
 			s.setSubagentActiveLocked(parentID, cid, true)

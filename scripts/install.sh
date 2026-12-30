@@ -344,7 +344,16 @@ fi
 
 # 5. 下载并安装对应架构二进制
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
+STAGED_BIN=""
+APP_WORK=""
+cleanup_install() {
+    rm -rf "${TMP_DIR}"
+    if [ -n "${STAGED_BIN}" ]; then rm -f "${STAGED_BIN}"; fi
+    if [ -n "${APP_WORK}" ] && [ ! -e "${APP_WORK}/previous.app" ]; then
+        rm -rf "${APP_WORK}"
+    fi
+}
+trap cleanup_install EXIT
 PKG_FILE="${TMP_DIR}/multigravity.${PKG_EXT}"
 
 # 自动探测本机常用代理端口 (Clash / Clash Verge Rev / v2rayN / NekoBox / Surge 等)
@@ -590,7 +599,10 @@ if [ "${DOWNLOAD_SUCCESS}" = "true" ]; then
     fi
 
     chmod 755 "${STAGED_BIN}" 2>/dev/null || true
-    mv -f "${STAGED_BIN}" "${INSTALL_DIR}/${BIN_NAME}"
+    if [ "${OS_TYPE}" != "darwin" ]; then
+        mv -f "${STAGED_BIN}" "${INSTALL_DIR}/${BIN_NAME}"
+        chmod +x "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+    fi
 else
     msg \
         "❌ 未能下载并通过官方 SHA-256 校验获取预编译包 (${ARCH_PKG})。" \
@@ -604,33 +616,31 @@ else
     exit 1
 fi
 
-chmod +x "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-
 # 6. Windows / macOS / Linux 平台特性与全局软链接处理
 GLOBAL_LINKED=false
 
 if [ "${OS_TYPE}" = "darwin" ]; then
     AGY_SIGN_IDENTIFIER="${AGY_CODESIGN_IDENTIFIER:-com.ange.gravity.agy}"
     AGY_SIGN_ID="${AGY_CODESIGN_ID:-}"
-    xattr -d com.apple.quarantine "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
+    xattr -d com.apple.quarantine "${STAGED_BIN}" 2>/dev/null || true
 
     # Wrap the macOS binary into ~/Applications/AnGe-Gravity.app with full Info.plist + AppIcon.icns
     # so macOS Privacy & Security (App Management / Login Items) shows "AnGe-Gravity" and its brand icon
     # instead of a generic terminal exec icon named "aggy".
     APP_BUNDLE_DIR="${HOME}/Applications/AnGe-Gravity.app"
-    APP_BUNDLE_STAGE="${HOME}/Applications/.AnGe-Gravity.app.new"
     APP_BUNDLE_BIN="${APP_BUNDLE_DIR}/Contents/MacOS/AnGe-Gravity"
     mkdir -p "${HOME}/Applications"
-    rm -rf "${APP_BUNDLE_STAGE}"
-    codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true
-    if "${INSTALL_DIR}/${BIN_NAME}" bundle-macos-app -dest "${APP_BUNDLE_STAGE}" -identifier "${AGY_SIGN_IDENTIFIER}" >/dev/null 2>&1 && \
+    APP_WORK="$(mktemp -d "${HOME}/Applications/.aggy-install.XXXXXX")"
+    APP_BUNDLE_STAGE="${APP_WORK}/AnGe-Gravity.app"
+    codesign --force --sign - --identifier "${AGY_SIGN_IDENTIFIER}" "${STAGED_BIN}" 2>/dev/null || true
+    if "${STAGED_BIN}" bundle-macos-app -dest "${APP_BUNDLE_STAGE}" -identifier "${AGY_SIGN_IDENTIFIER}" >/dev/null 2>&1 && \
        [ -x "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity" ]; then
         :
     else
         mkdir -p "${APP_BUNDLE_STAGE}/Contents/MacOS" "${APP_BUNDLE_STAGE}/Contents/Resources"
-        cp -p "${INSTALL_DIR}/${BIN_NAME}" "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity"
+        cp -p "${STAGED_BIN}" "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity"
         chmod 755 "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity"
-        APP_VER="${LATEST_TAG:-${RELEASE_TAG:-1.0.0}}"
+        APP_VER="$("${STAGED_BIN}" version | awk 'END {print $NF}')"
         APP_VER="${APP_VER#v}"
         [ -n "${APP_VER}" ] || APP_VER="1.0.0"
         cat > "${APP_BUNDLE_STAGE}/Contents/Info.plist" <<EOF
@@ -686,9 +696,23 @@ EOF
     fi
 
     xattr -dr com.apple.quarantine "${APP_BUNDLE_STAGE}" 2>/dev/null || true
-    rm -rf "${APP_BUNDLE_DIR}"
-    mv "${APP_BUNDLE_STAGE}" "${APP_BUNDLE_DIR}"
-    ln -sfn "${APP_BUNDLE_BIN}" "${INSTALL_DIR}/${BIN_NAME}"
+    codesign --verify --strict "${APP_BUNDLE_STAGE}"
+    "${APP_BUNDLE_STAGE}/Contents/MacOS/AnGe-Gravity" version >/dev/null
+    # Keep the live CLI intact until both the signed app and its link are ready.
+    [ ! -d "${INSTALL_DIR}/${BIN_NAME}" ] || exit 1
+    rm -f "${STAGED_BIN}"
+    ln -s "${APP_BUNDLE_BIN}" "${STAGED_BIN}"
+    if [ -d "${APP_BUNDLE_DIR}" ]; then
+        mv "${APP_BUNDLE_DIR}" "${APP_WORK}/previous.app"
+    fi
+    if ! mv "${APP_BUNDLE_STAGE}" "${APP_BUNDLE_DIR}" || ! mv -f "${STAGED_BIN}" "${INSTALL_DIR}/${BIN_NAME}"; then
+        if [ ! -d "${APP_BUNDLE_STAGE}" ]; then rm -rf "${APP_BUNDLE_DIR}"; fi
+        if [ -d "${APP_WORK}/previous.app" ]; then
+            mv "${APP_WORK}/previous.app" "${APP_BUNDLE_DIR}" || echo "Previous app retained at ${APP_WORK}/previous.app" >&2
+        fi
+        exit 1
+    fi
+    rm -rf "${APP_WORK}/previous.app"
     LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     if [ -x "${LSREG}" ]; then
         "${LSREG}" -f "${APP_BUNDLE_DIR}" >/dev/null 2>&1 || true

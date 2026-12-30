@@ -464,7 +464,7 @@ func TestBtwStartAndReply_SlowVideoAttachmentUsesLongClient(t *testing.T) {
 			mu.Lock()
 			sendCalls++
 			mu.Unlock()
-			// Exceeds the artificially tight 35ms mediumClient timeout to prove callUpstreamRPCLong is used.
+			// Simulate a video send that needs a longer processing window.
 			time.Sleep(80 * time.Millisecond)
 			_, _ = w.Write([]byte("{}"))
 		default:
@@ -475,7 +475,16 @@ func TestBtwStartAndReply_SlowVideoAttachmentUsesLongClient(t *testing.T) {
 
 	p := NewProxy(inspector.NewInspector(5 * time.Second))
 	defer p.Shutdown()
-	p.mediumClient = &http.Client{Timeout: 35 * time.Millisecond, Transport: p.transport}
+	// Check the selected client directly. A global 35ms limit also timed out
+	// the unrelated StartCascade TLS handshake on busy race-test builders.
+	var longSends atomic.Int32
+	streamTransport := p.streamClient.Transport
+	p.streamClient.Transport = &mockComparableTransport{fn: func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/SendUserCascadeMessage") {
+			longSends.Add(1)
+		}
+		return streamTransport.RoundTrip(r)
+	}}
 	p.updateUpstream(inspector.InstanceInfo{
 		Port:      upstream.Listener.Addr().(*net.TCPAddr).Port,
 		CSRFToken: "test-token",
@@ -506,7 +515,7 @@ func TestBtwStartAndReply_SlowVideoAttachmentUsesLongClient(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if sendCalls != 2 {
-		t.Fatalf("expected 2 SendUserCascadeMessage calls (start + reply), got %d", sendCalls)
+	if sendCalls != 2 || longSends.Load() != 2 {
+		t.Fatalf("expected both video sends (start + reply) on the long client, got %d of %d", longSends.Load(), sendCalls)
 	}
 }

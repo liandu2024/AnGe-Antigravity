@@ -34,6 +34,50 @@ type cliHintsState struct {
 	FirstPairHintAt       time.Time `json:"first_pair_hint_at,omitempty"`
 }
 
+// Go's flag parser stops at the first positional argument. Parse the tail
+// too, so "update v1.2.0 --check" cannot silently perform an install.
+func parseUpdateArgs(fs *flag.FlagSet, args []string, checkOnly *bool, targetVersion *string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var positional string
+	if fs.NArg() > 0 {
+		positional = strings.TrimSpace(fs.Arg(0))
+		if strings.EqualFold(positional, "help") {
+			fs.Usage()
+			return flag.ErrHelp
+		}
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 || positional == "" || strings.HasPrefix(positional, "-") {
+			fs.Usage()
+			return fmt.Errorf("invalid update arguments")
+		}
+	}
+	var versionSpecified bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "version" {
+			versionSpecified = true
+		}
+	})
+	*targetVersion = strings.TrimSpace(*targetVersion)
+	if versionSpecified && (*targetVersion == "" || strings.HasPrefix(*targetVersion, "-")) {
+		fs.Usage()
+		return fmt.Errorf("missing update version")
+	}
+	if strings.EqualFold(positional, "check") {
+		*checkOnly = true
+	} else if positional != "" {
+		if *targetVersion != "" {
+			fs.Usage()
+			return fmt.Errorf("multiple update versions")
+		}
+		*targetVersion = positional
+	}
+	return nil
+}
+
 func runUpdateCmd(args []string) {
 	if len(args) > 0 {
 		switch strings.ToLower(strings.TrimSpace(args[0])) {
@@ -76,27 +120,11 @@ func runUpdateCmd(args []string) {
 		"Yerel Gateway'in çalışıp çalışmadığını denetlemek için kullanılan port",
 	))
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseUpdateArgs(fs, args, checkOnly, targetVersion); err != nil {
 		if err == flag.ErrHelp {
 			return
 		}
 		os.Exit(1)
-	}
-
-	// Support optional positional argument: `aggy update check` or `aggy update v1.2.0`
-	if fs.NArg() > 0 {
-		arg := strings.TrimSpace(fs.Arg(0))
-		switch strings.ToLower(arg) {
-		case "check":
-			*checkOnly = true
-		case "help":
-			runUpdateHelp()
-			return
-		default:
-			if *targetVersion == "" {
-				*targetVersion = arg
-			}
-		}
 	}
 
 	resolvedExec, _ := updater.ResolveExecutablePath("")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -567,5 +568,128 @@ func TestRolloutRateLimitsFallbackAndIdleActiveTurnReconcile(t *testing.T) {
 	}
 	if !sawThreadsChanged {
 		t.Fatalf("expected MergeThreadDetail closing open turn to broadcast threads_changed WS event")
+	}
+}
+
+func TestRolloutOversizedCompactionBoundaryHydrationAndChronologicalSteerOrder(t *testing.T) {
+	// Reproduce the real 250 MiB rollout failure where a 26+ MiB single `compacted` line pushes
+	// the turn's opening UserMessage/commentary/MCP/FileChange items beyond the initial 24 MiB tail window.
+	dir := t.TempDir()
+	rolloutPath := filepath.Join(dir, "rollout-oversized-compaction.jsonl")
+	f, err := os.Create(rolloutPath)
+	if err != nil {
+		t.Fatalf("create rollout: %v", err)
+	}
+	writeLine := func(s string) {
+		if _, wErr := f.WriteString(s + "\n"); wErr != nil {
+			t.Fatalf("write rollout line: %v", wErr)
+		}
+	}
+
+	turnID := "01a2c57e-5a8b-7810-825c-dbf737471d2b"
+	u1ID := "01a2c57e-5b38-72f2-be8b-6df84a521215"
+	u2ID := "01a2c584-29d8-7370-9443-dba3168c2d4e"
+	compID := "01a2c581-e64b-7f91-9814-1dd064a63c6f"
+
+	writeLine(`{"timestamp":"2026-12-30T05:48:42.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"` + turnID + `"}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:48:42.243Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798609722243,"item":{"type":"UserMessage","id":"` + u1ID + `","content":[{"type":"text","text":"图1 原始需求"}]}}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:48:55.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798609735000,"item":{"type":"AgentMessage","id":"msg_open","phase":"commentary","content":[{"type":"Text","text":"我会按图里的弧线执行"}]}}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:49:10.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798609750000,"item":{"type":"McpToolCall","id":"mcp_1","server":"open-design","tool":"list_skills","status":"failed"}}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:52:03.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798609923000,"item":{"type":"FileChange","id":"fc_1","changes":{"/repo/a.vue":{"type":"update"}},"status":"completed"}}}`)
+	// Write a 26 MiB compacted blob line so opening items are >26 MiB from EOF (>24 MiB initial tail window).
+	bigPad := strings.Repeat("A", 26<<20)
+	writeLine(`{"timestamp":"2026-12-30T05:54:59.276Z","type":"compacted","payload":{"message":"compacted","replacement_history":["` + bigPad + `"]}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:54:59.577Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798609954379,"item":{"type":"ContextCompaction","id":"` + compID + `"}}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:55:02.824Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798610102823,"item":{"type":"UserMessage","id":"` + u2ID + `","client_id":"cxs-steer-2","content":[{"type":"text","text":"要注意，太阳或月亮图层要在背景之后"}]}}}`)
+	writeLine(`{"timestamp":"2026-12-30T05:55:29.546Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"` + turnID + `","started_at_ms":1798610128990,"item":{"type":"AgentMessage","id":"msg_after_steer","phase":"commentary","content":[{"type":"Text","text":"会把日月放在山丘后面"}]}}}`)
+	if err := f.Close(); err != nil {
+		t.Fatalf("close rollout: %v", err)
+	}
+
+	turns := []TurnSnapshot{
+		{
+			ID:     turnID,
+			Status: "inProgress",
+			Items: []TurnItemSnapshot{
+				{ID: u1ID, Type: "userMessage", Text: "图1 原始需求"},
+			},
+		},
+	}
+	enrichTurnItemsFromRolloutTail("thr_oversized_compact", rolloutPath, turns)
+
+	gotIDs := make([]string, 0, len(turns[0].Items))
+	for _, it := range turns[0].Items {
+		gotIDs = append(gotIDs, it.ID)
+	}
+	wantIDs := []string{u1ID, "msg_open", "mcp_1", "fc_1", compID, u2ID, "msg_after_steer"}
+	if len(gotIDs) != len(wantIDs) {
+		t.Fatalf("hydrated items len=%d got=%v want=%v", len(gotIDs), gotIDs, wantIDs)
+	}
+	for i := range wantIDs {
+		if gotIDs[i] != wantIDs[i] {
+			t.Fatalf("hydrated item[%d]=%q want %q (full=%v)", i, gotIDs[i], wantIDs[i], gotIDs)
+		}
+	}
+
+	// Defense-in-depth: even if mergeTurnSnapshots receives a truncated base starting at compID + later u2ID,
+	// merging earlier u1ID must NEVER append u1ID after u2ID.
+	partialBase := TurnSnapshot{
+		ID:     turnID,
+		Status: "inProgress",
+		Items: []TurnItemSnapshot{
+			{ID: compID, Type: "contextCompaction", CreatedAtMs: 1798609954379},
+			{ID: u2ID, Type: "userMessage", CreatedAtMs: 1798610102823, Text: "后发插队"},
+		},
+	}
+	sparseLive := TurnSnapshot{
+		ID:     turnID,
+		Status: "inProgress",
+		Items: []TurnItemSnapshot{
+			{ID: u1ID, Type: "userMessage", Text: "最早原始消息"},
+		},
+	}
+	merged := mergeTurnSnapshots(partialBase, sparseLive)
+	if len(merged.Items) != 3 || merged.Items[0].ID != u1ID || merged.Items[2].ID != u2ID {
+		t.Fatalf("mergeTurnSnapshots inverted earlier userMessage behind mid-turn steer: %+v", merged.Items)
+	}
+}
+
+func TestRecordAcceptedSteerBroadcastsAndAutoReconciles(t *testing.T) {
+	st := NewStateStore(StateCallbacks{})
+	sub, unsub := st.Subscribe()
+	defer unsub()
+
+	st.HandleNotification("turn/started", json.RawMessage(`{"threadId":"thr_ps","turn":{"id":"turn_ps_1","status":"inProgress"}}`))
+	for len(sub.immediateCh) > 0 {
+		<-sub.immediateCh
+	}
+
+	// 1. Accepted steer immediately populates PendingSteers and broadcasts turn_updated
+	st.RecordAcceptedSteer("thr_ps", "turn_ps_1", "cxs-steer-99", []TurnInputItem{
+		{Type: "text", Text: "图层放在背景后面"},
+		{Type: "localImage", Path: "/tmp/sky.png"},
+	})
+	select {
+	case ev := <-sub.immediateCh:
+		if ev.Type != "turn_updated" || ev.Turn == nil || len(ev.Turn.PendingSteers) != 1 {
+			t.Fatalf("expected turn_updated with 1 pendingSteer, got %+v", ev)
+		}
+		ps := ev.Turn.PendingSteers[0]
+		if ps.ClientSubmissionID != "cxs-steer-99" || ps.Text != "图层放在背景后面" || len(ps.Images) != 1 || ps.Images[0] != "/tmp/sky.png" {
+			t.Fatalf("unexpected pendingSteer payload: %+v", ps)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for pendingSteer turn_updated broadcast")
+	}
+
+	// 2. Real item/completed with matching client_id auto-clears PendingSteers
+	st.HandleNotification("item/completed", json.RawMessage(`{"threadId":"thr_ps","turnId":"turn_ps_1","item":{"id":"01a2c584-29d8-7370-9443-dba3168c2d4e","type":"userMessage","client_id":"cxs-steer-99","text":"图层放在背景后面","images":["/tmp/sky.png"]}}`))
+	td := ThreadDetail{ID: "thr_ps", Turns: []TurnSnapshot{{ID: "turn_ps_1", Status: "inProgress"}}}
+	st.MergeThreadDetail(&td)
+	if len(td.Turns[0].PendingSteers) != 0 {
+		t.Fatalf("expected PendingSteers to clear after matching real userMessage arrived, got %+v", td.Turns[0].PendingSteers)
+	}
+	if len(td.Turns[0].Items) != 1 || td.Turns[0].Items[0].ClientSubmissionID != "cxs-steer-99" {
+		t.Fatalf("expected real userMessage in Items, got %+v", td.Turns[0].Items)
 	}
 }

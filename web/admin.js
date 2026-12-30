@@ -56,6 +56,7 @@
     { value: "-1", label: "永不自动移出" },
   ];
 
+  const UPLOAD_LIMIT_VALUES = [20, 50, 100, 200, 500, 1024, 2048, 0];
   const PREVIEW_LIMIT_VALUES = [10, 20, 32, 50, 64, 100, 200, 0];
   const DOWNLOAD_LIMIT_VALUES = [20, 32, 50, 64, 200, 500, 1024, 2048, 0];
 
@@ -92,7 +93,8 @@
       chatgpt: "",
     },
     fileLimits: {
-      maxPreviewMB: 20,
+      maxUploadMB: 0,
+      maxPreviewMB: 0,
       maxDownloadMB: 0,
       loaded: false,
     },
@@ -124,6 +126,7 @@
   let adminSessionToken = "";
   let fetchHookInstalled = false;
   let dismissSelectCtrl = null;
+  let uploadLimitSelectCtrl = null;
   let previewLimitSelectCtrl = null;
   let downloadLimitSelectCtrl = null;
   let radiusSaveTimer = null;
@@ -1395,6 +1398,10 @@
     const grantBtn = $("sys-notif-grant-btn");
     if (grantBtn) grantBtn.classList.toggle("hidden", !(hasSys && perm === "default"));
 
+    if (uploadLimitSelectCtrl) {
+      uploadLimitSelectCtrl.setOptions(buildLimitOptions(UPLOAD_LIMIT_VALUES, state.fileLimits.maxUploadMB, true));
+      uploadLimitSelectCtrl.setValue(String(state.fileLimits.maxUploadMB));
+    }
     if (previewLimitSelectCtrl) {
       previewLimitSelectCtrl.setOptions(buildLimitOptions(PREVIEW_LIMIT_VALUES, state.fileLimits.maxPreviewMB, false));
       previewLimitSelectCtrl.setValue(String(state.fileLimits.maxPreviewMB));
@@ -1405,51 +1412,69 @@
     }
   }
 
-  async function loadFileLimits() {
-    try {
-      const res = await fetch("/gateway/file-limits", { credentials: "same-origin" });
-      if (!res.ok) return;
-      const d = await res.json();
-      if (d && typeof d.maxPreviewMB === "number") {
-        state.fileLimits.maxPreviewMB = d.maxPreviewMB;
-        try { localStorage.setItem("mgy_max_preview_mb", String(d.maxPreviewMB)); } catch (_) {}
-      }
-      if (d && typeof d.maxDownloadMB === "number") {
-        state.fileLimits.maxDownloadMB = d.maxDownloadMB;
-        try { localStorage.setItem("mgy_max_download_mb", String(d.maxDownloadMB)); } catch (_) {}
-      }
-      state.fileLimits.loaded = true;
-      syncSystemTabUI();
-    } catch (_) {}
+  let fileLimitsReadSeq = 0;
+  let fileLimitsWrites = Promise.resolve();
+  const fileLimitKeys = {
+    maxUploadMB: "mgy_max_upload_mb",
+    maxPreviewMB: "mgy_max_preview_mb",
+    maxDownloadMB: "mgy_max_download_mb",
+  };
+
+  function applyFileLimits(snapshot, required) {
+    const valid = key => Number.isSafeInteger(snapshot?.[key]) && snapshot[key] >= 0;
+    if (!required.every(valid)) throw new Error("文件限制响应无效");
+    for (const [key, storageKey] of Object.entries(fileLimitKeys)) {
+      if (!valid(key)) continue;
+      state.fileLimits[key] = snapshot[key];
+      try { localStorage.setItem(storageKey, String(snapshot[key])); } catch (_) {}
+    }
+    state.fileLimits.loaded = true;
+    syncSystemTabUI();
   }
 
-  async function saveFileLimitsPatch(patch) {
+  async function loadFileLimits() {
+    const readSeq = ++fileLimitsReadSeq;
+    await fileLimitsWrites;
+    if (readSeq !== fileLimitsReadSeq) return;
     try {
-      const res = await fetch("/gateway/file-limits", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) throw new Error("保存文件限制失败");
-      const d = await res.json().catch(() => null);
-      if (d && typeof d.maxPreviewMB === "number") {
-        state.fileLimits.maxPreviewMB = d.maxPreviewMB;
-        try { localStorage.setItem("mgy_max_preview_mb", String(d.maxPreviewMB)); } catch (_) {}
-      }
-      if (d && typeof d.maxDownloadMB === "number") {
-        state.fileLimits.maxDownloadMB = d.maxDownloadMB;
-        try { localStorage.setItem("mgy_max_download_mb", String(d.maxDownloadMB)); } catch (_) {}
-      }
-      syncSystemTabUI();
-      notifyParentUpdated("file-limits", {
-        maxPreviewMB: state.fileLimits.maxPreviewMB,
-        maxDownloadMB: state.fileLimits.maxDownloadMB,
-      });
-      showToast("文件上限配置已同步");
-    } catch (err) {
-      showToast(err.message || "保存文件限制失败", true);
+      const res = await fetch("/gateway/file-limits", { credentials: "same-origin" });
+      if (!res.ok) throw new Error("读取文件限制失败");
+      const snapshot = await res.json();
+      if (readSeq !== fileLimitsReadSeq) return;
+      // Older gateways do not expose the upload limit.
+      applyFileLimits(snapshot, ["maxPreviewMB", "maxDownloadMB"]);
+    } catch (_) {
+      if (readSeq === fileLimitsReadSeq) showToast("读取文件限制失败", true);
     }
+  }
+
+  function saveFileLimitsPatch(patch) {
+    // Each write returns all three limits. Preserve selection order and ignore
+    // older reads so a late snapshot cannot overwrite a successful save.
+    ++fileLimitsReadSeq;
+    fileLimitsWrites = fileLimitsWrites.then(async () => {
+      try {
+        const res = await fetch("/gateway/file-limits", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) throw new Error("保存文件限制失败");
+        const snapshot = await res.json().catch(() => null);
+        applyFileLimits(snapshot, Object.keys(patch));
+        notifyParentUpdated("file-limits", {
+          maxUploadMB: state.fileLimits.maxUploadMB,
+          maxPreviewMB: state.fileLimits.maxPreviewMB,
+          maxDownloadMB: state.fileLimits.maxDownloadMB,
+        });
+        showToast("文件上限配置已同步");
+      } catch (err) {
+        syncSystemTabUI();
+        showToast(err.message || "保存文件限制失败", true);
+      }
+    });
+    return fileLimitsWrites;
   }
 
   // ---- About Tab (1:1 Aligned with desktop_power_tools.js) ----
@@ -2191,6 +2216,18 @@
           } catch (_) {}
         }
         showToast("已发送测试提醒");
+      });
+    }
+    if ($("sys-upload-limit-select") && window.AgySelect && typeof window.AgySelect.mount === "function") {
+      uploadLimitSelectCtrl = window.AgySelect.mount($("sys-upload-limit-select"), {
+        options: buildLimitOptions(UPLOAD_LIMIT_VALUES, state.fileLimits.maxUploadMB, true),
+        value: String(state.fileLimits.maxUploadMB),
+        minWidth: 168,
+        align: "end",
+        onChange: (nextVal) => {
+          const mb = parseInt(String(nextVal), 10);
+          if (!Number.isNaN(mb)) saveFileLimitsPatch({ maxUploadMB: mb });
+        },
       });
     }
     if ($("sys-preview-limit-select") && window.AgySelect && typeof window.AgySelect.mount === "function") {

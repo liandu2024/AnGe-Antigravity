@@ -1840,6 +1840,7 @@ func applyTrajectoryDetailsToSummary(s map[string]interface{}, cid string, detai
 		}
 		detailsRunning := isRunningCascadeStatus(details.Status)
 
+		wasRunningStatus := isRunningCascadeStatus(curStatus)
 		if len(details.RunningTasks) > 0 {
 			s["runningTaskCount"] = len(details.RunningTasks)
 			// hasRunningTasks drives the "running" badge on native conversation lists, so it only
@@ -1855,6 +1856,17 @@ func applyTrajectoryDetailsToSummary(s map[string]interface{}, cid string, detai
 		}
 		if detailsRunning || hasActiveStep {
 			s["status"] = "CASCADE_RUN_STATUS_RUNNING"
+		} else if wasRunningStatus && !hasNonDaemonTasks && !hasRunningSub &&
+			!hasAction && summaryStepCount(s["swarmWorkingCount"]) == 0 &&
+			details.Status != "" && !isWaitingCascadeStatus(details.Status) {
+			// Authoritative live trajectory confirms the main turn already left RUNNING
+			// (e.g. JetboxSubscribeToSummaries lagged or dropped the final RUNNING -> IDLE flip).
+			s["status"] = details.Status
+			delete(s, "hasRunningTasks")
+			if summaryStepCount(s["backgroundTaskCount"]) <= len(details.RunningTasks) {
+				delete(s, "notFullyIdle")
+				delete(s, "backgroundTaskCount")
+			}
 		}
 
 		// Daemon guard: when live details confirm the only running tasks are standing daemons

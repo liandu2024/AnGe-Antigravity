@@ -355,6 +355,10 @@ object PairingLinkParser {
         }
     }
 
+    // A bare QR code is also a valid single-label host for manual entry.
+    fun isBareScanCode(raw: String): Boolean =
+        !raw.equals("localhost", ignoreCase = true) && raw.matches(Regex("[A-Za-z0-9_-]+"))
+
     fun parse(rawInput: String, overrideCode: String? = null): ParsedPairingLink? {
         val explicitCode = overrideCode?.trim()?.takeIf { it.isNotEmpty() }
         val trimmed = rawInput.trim()
@@ -1220,6 +1224,69 @@ data class GatewayUiState(
         )
     }
 
+    fun removingProfile(id: String): GatewayUiState {
+        val remaining = profiles.filterNot { it.id == id }
+        if (remaining.size == profiles.size) return this
+        // AndroidView is keyed by reloadNonce. Deleting a different profile
+        // must leave the mounted workbench and its in-flight callbacks intact.
+        if (id != activeProfileId) return copy(profiles = remaining)
+        return GatewayUiState(
+            profiles = remaining,
+            activeProfileId = remaining.firstOrNull()?.id,
+            reloadNonce = reloadNonce + 1,
+            manualRoundNonce = manualRoundNonce + 1
+        )
+    }
+
+    fun openingSession(uri: URI): GatewayUiState? {
+        val profile = activeProfile ?: return null
+        val id = uri.path.orEmpty().trim('/').trim()
+        if (id.isEmpty() || id == "cx_") return null
+        val nodes = mutableSetOf<String>()
+        for ((name, raw) in PairingLinkParser.parseQueryParams(uri.rawQuery)) {
+            val value = raw.trim()
+            when (name.lowercase()) {
+                "gw", "gateway_id", "gatewayid" ->
+                    if (value.isEmpty() || value != profile.verifiedGatewayId) return null
+                "node", "node_id", "nodeid", "mgy_node", "sourcenodeid", "source_node_id" -> {
+                    if (value.isEmpty()) return null
+                    nodes.add(value)
+                }
+            }
+        }
+        if (nodes.size > 1) return null
+        return copy(
+            pendingDeepLinkPath = makeNotificationDeepLinkPath(id, nodes.singleOrNull(), profile.verifiedGatewayId),
+            reloadNonce = reloadNonce + 1,
+            manualRoundNonce = manualRoundNonce + 1,
+            isAutoFailoverHop = false
+        )
+    }
+
+    internal fun makeNotificationDeepLinkPath(
+        cascadeId: String,
+        nodeId: String?,
+        gatewayId: String?
+    ): String {
+        val cleanCid = cascadeId.trim()
+        val params = mutableListOf<String>()
+        val path = if (cleanCid.startsWith("cx_")) {
+            val tid = cleanCid.removePrefix("cx_").trim()
+            if (tid.isNotEmpty()) params.add("thread=${URLEncoder.encode(tid, "UTF-8")}")
+            "/chatgpt"
+        } else {
+            if (cleanCid.isNotEmpty()) params.add("cascade=${URLEncoder.encode(cleanCid, "UTF-8")}")
+            "/desktop"
+        }
+        nodeId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            params.add("node=${URLEncoder.encode(it, "UTF-8")}")
+        }
+        gatewayId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            params.add("gw=${URLEncoder.encode(it, "UTF-8")}")
+        }
+        return if (params.isEmpty()) path else "$path?${params.joinToString("&")}"
+    }
+
     fun nextFallbackEndpoint(): String? {
         val profile = activeProfile ?: return null
         val candidates = profile.allCandidateUrls
@@ -1326,26 +1393,13 @@ class GatewayStore(context: Context) {
 
     fun removeProfile(id: String) {
         val current = _state.value
-        val updated = current.profiles.filterNot { it.id == id }
-        val nextActive = if (current.activeProfileId == id) updated.firstOrNull()?.id else current.activeProfileId
-        persist(updated, nextActive)
-        val switchedActive = current.activeProfileId == id
-        val nextState = current.copy(
-            profiles = updated,
-            activeProfileId = nextActive,
-            activeEndpointOverride = if (switchedActive) null else current.activeEndpointOverride,
-            pendingPairCode = if (switchedActive) null else current.pendingPairCode,
-            expectedPairGatewayId = if (switchedActive) null else current.expectedPairGatewayId,
-            pendingProfileUpdate = if (switchedActive) null else current.pendingProfileUpdate,
-            pendingDeepLinkPath = if (switchedActive) null else current.pendingDeepLinkPath,
-            reloadNonce = current.reloadNonce + 1,
-            manualRoundNonce = if (switchedActive) current.manualRoundNonce + 1 else current.manualRoundNonce,
-            isAutoFailoverHop = false
-        )
+        val nextState = current.removingProfile(id)
+        if (nextState === current) return
+        persist(nextState.profiles, nextState.activeProfileId)
         _state.value = nextState
-        if (updated.isEmpty()) {
+        if (nextState.profiles.isEmpty()) {
             com.antigravity.mobile.GatewayNotificationService.syncStop(appContext)
-        } else if (switchedActive) {
+        } else if (current.activeProfileId != nextState.activeProfileId) {
             val nextBase = nextState.currentBaseUrl
             if (!nextBase.isNullOrBlank()) {
                 com.antigravity.mobile.GatewayNotificationService.syncStart(appContext, nextBase)
@@ -1394,30 +1448,6 @@ class GatewayStore(context: Context) {
         )
     }
 
-    private fun makeNotificationDeepLinkPath(
-        cascadeId: String,
-        nodeId: String?,
-        gatewayId: String?
-    ): String {
-        val cleanCid = cascadeId.trim()
-        val params = mutableListOf<String>()
-        val path = if (cleanCid.startsWith("cx_")) {
-            val tid = cleanCid.removePrefix("cx_").trim()
-            if (tid.isNotEmpty()) params.add("thread=${URLEncoder.encode(tid, "UTF-8")}")
-            "/chatgpt"
-        } else {
-            if (cleanCid.isNotEmpty()) params.add("cascade=${URLEncoder.encode(cleanCid, "UTF-8")}")
-            "/desktop"
-        }
-        nodeId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            params.add("node=${URLEncoder.encode(it, "UTF-8")}")
-        }
-        gatewayId?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            params.add("gw=${URLEncoder.encode(it, "UTF-8")}")
-        }
-        return if (params.isEmpty()) path else "$path?${params.joinToString("&")}"
-    }
-
     private fun notificationGatewayId(gatewayId: String?, hint: String?): String? {
         val ids = mutableSetOf<String>()
         gatewayId?.trim()?.takeIf { it.isNotEmpty() }?.let(ids::add)
@@ -1460,7 +1490,7 @@ class GatewayStore(context: Context) {
                 pendingPairCode = null,
                 expectedPairGatewayId = null,
                 pendingProfileUpdate = null,
-                pendingDeepLinkPath = makeNotificationDeepLinkPath(
+                pendingDeepLinkPath = current.makeNotificationDeepLinkPath(
                     cascadeId = cascadeId,
                     nodeId = nodeId,
                     gatewayId = effectiveGw.ifEmpty { null }
@@ -1487,15 +1517,9 @@ class GatewayStore(context: Context) {
                 return true
             }
             if (host == "session" || host == "cascade") {
-                val id = uri.path.orEmpty().trim('/')
-                if (id.isNotEmpty() && _state.value.activeProfile != null) {
-                    val current = _state.value
-                    _state.value = current.copy(
-                        pendingDeepLinkPath = "/?cascade=$id",
-                        reloadNonce = current.reloadNonce + 1
-                    )
-                    return true
-                }
+                val updated = _state.value.openingSession(uri) ?: return false
+                _state.value = updated
+                return true
             }
             return false
         }

@@ -2,15 +2,16 @@ package proxy
 
 import (
 	"bytes"
-	_ "embed"
 	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"antigravity-mobile/web"
 )
 
-//go:embed desktop_attachment_reorder.js
-var desktopAttachmentReorderScriptRaw string
+// desktopAttachmentReorderScriptRaw reuses the single shared source in web/js/attachment-reorder.js.
+var desktopAttachmentReorderScriptRaw = web.AttachmentReorderJS()
 
 type desktopAttachmentReorderPatch struct {
 	name string

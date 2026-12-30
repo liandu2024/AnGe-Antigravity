@@ -86,22 +86,8 @@ func (m *linuxManager) Install(ctx context.Context, cfg InstallConfig) (InstallR
 		return InstallResult{}, fmt.Errorf("install systemd unit: %w", err)
 	}
 
-	if out, err := runSystemctl(ctx, "daemon-reload"); err != nil {
-		return InstallResult{}, fmt.Errorf("systemctl --user daemon-reload failed: %w (%s)", err, strings.TrimSpace(out))
-	}
-
-	started := false
-	if norm.NoStart {
-		if out, err := runSystemctl(ctx, "enable", DefaultLinuxUnit); err != nil {
-			return InstallResult{}, fmt.Errorf("systemctl --user enable failed: %w (%s)", err, strings.TrimSpace(out))
-		}
-	} else {
-		if out, err := runSystemctl(ctx, "enable", "--now", DefaultLinuxUnit); err != nil {
-			return InstallResult{}, fmt.Errorf("systemctl --user enable --now failed: %w (%s)", err, strings.TrimSpace(out))
-		}
-		// Ensure updated flags/binary take effect even if unit was already active.
-		_, _ = runSystemctl(ctx, "restart", DefaultLinuxUnit)
-		started = true
+	if err := activateLinuxUnit(ctx, norm.NoStart, runSystemctl); err != nil {
+		return InstallResult{}, err
 	}
 
 	note := ""
@@ -119,7 +105,7 @@ func (m *linuxManager) Install(ctx context.Context, cfg InstallConfig) (InstallR
 		LogPath:    norm.LogPath,
 		BinaryPath: norm.BinaryPath,
 		Args:       args,
-		Started:    started,
+		Started:    !norm.NoStart,
 		Note:       note,
 	}, nil
 }

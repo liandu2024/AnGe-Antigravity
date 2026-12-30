@@ -1030,8 +1030,14 @@ func (p *Proxy) HandleAIAssistPrefs(w http.ResponseWriter, r *http.Request) {
 		} else if prev.TitleTranslateEnabled && !updated.TitleTranslateEnabled {
 			p.onTitleTranslateDisabled()
 		}
+		engineChanged := prev.EngineMode != updated.EngineMode ||
+			prev.CustomBaseURL != updated.CustomBaseURL ||
+			prev.CustomModel != updated.CustomModel ||
+			prevKey != updatedKey
+
 		// If next-prompt suggestions were disabled or their engine changed, clear cached suggestions.
-		nextPromptEngineChanged := prev.NextPromptEngineMode != updated.NextPromptEngineMode ||
+		nextPromptEngineChanged := (engineChanged && normalizeNextPromptEngineMode(updated.NextPromptEngineMode) == "") ||
+			prev.NextPromptEngineMode != updated.NextPromptEngineMode ||
 			prev.NextPromptCustomBaseURL != updated.NextPromptCustomBaseURL ||
 			prev.NextPromptCustomModel != updated.NextPromptCustomModel ||
 			patch.NextPromptCustomAPIKey != nil
@@ -1050,11 +1056,6 @@ func (p *Proxy) HandleAIAssistPrefs(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-
-		engineChanged := prev.EngineMode != updated.EngineMode ||
-			prev.CustomBaseURL != updated.CustomBaseURL ||
-			prev.CustomModel != updated.CustomModel ||
-			prevKey != updatedKey
 
 		status := p.buildAIAssistStatus(r)
 		testPassed := true

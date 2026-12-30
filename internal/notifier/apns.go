@@ -483,7 +483,12 @@ func (c *APNsRelayClient) postRelay(ctx context.Context, path string, body any, 
 
 	endpoint := c.relayURL + path
 	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	attempts := 2
+	if isTerminalDelivery(ctx) {
+		// Terminal retries are owned by deliverChannelOnce, per device.
+		attempts = 1
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():

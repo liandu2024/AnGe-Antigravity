@@ -472,13 +472,15 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		payloadHead   []byte
 		preSnap       PreSendDraftSnapshot
 		preserveDraft bool
+		stagedPayload map[string]interface{}
 	}
 	var (
+		clientWriteMu  sync.Mutex
 		pendingSendMu  sync.Mutex
 		pendingSendSeq uint64
 		pendingSends   []wsPendingSend
 	)
-	enqueuePendingSend := func(streamID, cid string, head []byte) uint64 {
+	enqueuePendingSend := func(streamID, cid string, head []byte, staged map[string]interface{}) uint64 {
 		if cid == "" {
 			return 0
 		}
@@ -512,14 +514,16 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				excl, rev, baseRevRaw != "" && err == nil, originWriter)
 			if hasWSHeaderCI(env.Headers, HeaderMgyDraftSentAttachments) {
 				rawSentAtts := extractWSHeaderValue(env.Headers, HeaderMgyDraftSentAttachments)
-				var ids []string
-				for _, part := range strings.Split(rawSentAtts, ",") {
-					if id := strings.ToLower(strings.TrimSpace(part)); id != "" {
-						ids = append(ids, id)
-					}
-				}
-				preSnap.SentAttachmentIDs = ids
+				preSnap.SentAttachmentIDs = ParseSentAttachmentIDsHeader(rawSentAtts)
 				preSnap.HasSentAttachmentIDs = true
+			}
+			if syncedHash := strings.ToLower(strings.TrimSpace(extractWSHeaderValue(env.Headers, HeaderMgyDraftSyncedTextHash))); syncedHash != "" {
+				preSnap.SyncedTextHash = syncedHash
+			}
+			if preSeqRaw := extractWSHeaderValue(env.Headers, HeaderMgyDraftPreSubmitSeq); preSeqRaw != "" {
+				if parsedSeq, seqErr := strconv.ParseUint(preSeqRaw, 10, 64); seqErr == nil && parsedSeq > 0 {
+					preSnap.PreSubmitMaxClientSeq = parsedSeq
+				}
 			}
 			headCopy = env.Payload
 		}
@@ -536,6 +540,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			payloadHead:   headCopy,
 			preSnap:       preSnap,
 			preserveDraft: preserve,
+			stagedPayload: staged,
 		})
 		pendingSendMu.Unlock()
 		return seq
@@ -544,14 +549,19 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		if seq == 0 {
 			return
 		}
+		var droppedStaged map[string]interface{}
 		pendingSendMu.Lock()
 		for i, ps := range pendingSends {
 			if ps.seq == seq {
+				droppedStaged = ps.stagedPayload
 				pendingSends = append(pendingSends[:i], pendingSends[i+1:]...)
 				break
 			}
 		}
 		pendingSendMu.Unlock()
+		if droppedStaged != nil {
+			cleanupStagedMediaPaths(droppedStaged)
+		}
 	}
 	confirmOrAbortPendingSend := func(msgType int, respHead []byte) {
 		info := inspectUpstreamWSFrame(msgType, respHead)
@@ -626,6 +636,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		pendingSendMu.Unlock()
 
 		if info.isErr {
+			if ps.stagedPayload != nil {
+				cleanupStagedMediaPaths(ps.stagedPayload)
+			}
 			slog.Warn("[WS] SendUserCascadeMessage received upstream error frame; preserving draft", "cascadeId", shortCascadeID(ps.cascadeID))
 			return
 		}
@@ -642,17 +655,30 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		defer closeBoth()
 		const initialMethodScanBytes = 4096
 		const maxHeaderStripPrefixBytes = 65536
+		const maxWSAttachmentRewriteBytes = 32 << 20
 		for {
 			msgType, r, err := clientConn.NextReader()
 			if err != nil {
 				break
 			}
 			clientConn.SetReadDeadline(time.Now().Add(wsTimeout))
-			upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-			w, err := upstreamConn.NextWriter(msgType)
-			if err != nil {
-				break
+
+			var w io.WriteCloser
+			ensureUpstreamWriter := func() error {
+				if w != nil {
+					return nil
+				}
+				_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+				var wErr error
+				w, wErr = upstreamConn.NextWriter(msgType)
+				return wErr
 			}
+			if msgType != websocket.TextMessage {
+				if err := ensureUpstreamWriter(); err != nil {
+					break
+				}
+			}
+
 			buf := GetLargeBuffer()
 			rawBuf := buf.Bytes()[:cap(buf.Bytes())]
 			var scanBuf []byte
@@ -662,10 +688,52 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			isSendMsg := false
 			var sentCascadeID string
 			var copyErr error
+			rewriteAttachmentsMode := false
+			rewriteTooLarge := false
+			var fullRewriteBuf []byte
+
 			for {
 				n, readErr := r.Read(rawBuf)
 				if n > 0 {
 					chunk := rawBuf[:n]
+					if rewriteAttachmentsMode {
+						if len(fullRewriteBuf)+len(chunk) <= maxWSAttachmentRewriteBytes {
+							fullRewriteBuf = append(fullRewriteBuf, chunk...)
+						} else {
+							// Compression can expand past the wire limit. Never strip an explicit
+							// upload request and then deliver only its text to the language server.
+							if containsFoldASCII(fullRewriteBuf, HeaderMgyDraftAttachIDs) {
+								rewriteTooLarge = true
+								break
+							}
+							// Legacy envelopes without a gateway upload keep streaming passthrough.
+							rewriteAttachmentsMode = false
+							cleaned := stripPrivateMgyWSHeaders(fullRewriteBuf)
+							fullRewriteBuf = nil
+							if wErr := ensureUpstreamWriter(); wErr != nil {
+								copyErr = wErr
+								break
+							}
+							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+							if _, wErr := w.Write(cleaned); wErr != nil {
+								copyErr = wErr
+								break
+							}
+							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+							if _, wErr := w.Write(chunk); wErr != nil {
+								copyErr = wErr
+								break
+							}
+							prefixFlushed = true
+						}
+						if readErr != nil {
+							if readErr != io.EOF {
+								copyErr = readErr
+							}
+							break
+						}
+						continue
+					}
 					if !isSendMsg && len(scanBuf) < initialMethodScanBytes {
 						room := initialMethodScanBytes - len(scanBuf)
 						take := n
@@ -717,7 +785,37 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 						if len(chunk) <= room {
 							outPrefixBuf = append(outPrefixBuf, chunk...)
 							if len(outPrefixBuf) == maxHeaderStripPrefixBytes {
+								if isSendMsg && wsPrefixNeedsAttachmentRewrite(outPrefixBuf) {
+									rewriteAttachmentsMode = true
+									fullRewriteBuf = outPrefixBuf
+									outPrefixBuf = nil
+								} else {
+									cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+									if wErr := ensureUpstreamWriter(); wErr != nil {
+										copyErr = wErr
+										break
+									}
+									_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+									if _, wErr := w.Write(cleaned); wErr != nil {
+										copyErr = wErr
+										break
+									}
+									prefixFlushed = true
+									outPrefixBuf = nil
+								}
+							}
+						} else {
+							outPrefixBuf = append(outPrefixBuf, chunk[:room]...)
+							if isSendMsg && wsPrefixNeedsAttachmentRewrite(outPrefixBuf) && len(outPrefixBuf)+len(chunk[room:]) <= maxWSAttachmentRewriteBytes {
+								rewriteAttachmentsMode = true
+								fullRewriteBuf = append(outPrefixBuf, chunk[room:]...)
+								outPrefixBuf = nil
+							} else {
 								cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+								if wErr := ensureUpstreamWriter(); wErr != nil {
+									copyErr = wErr
+									break
+								}
 								_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 								if _, wErr := w.Write(cleaned); wErr != nil {
 									copyErr = wErr
@@ -725,24 +823,18 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 								}
 								prefixFlushed = true
 								outPrefixBuf = nil
-							}
-						} else {
-							outPrefixBuf = append(outPrefixBuf, chunk[:room]...)
-							cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
-							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-							if _, wErr := w.Write(cleaned); wErr != nil {
-								copyErr = wErr
-								break
-							}
-							prefixFlushed = true
-							outPrefixBuf = nil
-							_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-							if _, wErr := w.Write(chunk[room:]); wErr != nil {
-								copyErr = wErr
-								break
+								_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+								if _, wErr := w.Write(chunk[room:]); wErr != nil {
+									copyErr = wErr
+									break
+								}
 							}
 						}
 					} else {
+						if wErr := ensureUpstreamWriter(); wErr != nil {
+							copyErr = wErr
+							break
+						}
 						_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 						if _, wErr := w.Write(chunk); wErr != nil {
 							copyErr = wErr
@@ -758,8 +850,80 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			PutLargeBuffer(buf)
-			if copyErr == nil && !prefixFlushed && len(outPrefixBuf) > 0 {
+
+			if copyErr == nil && !rewriteAttachmentsMode && !prefixFlushed && len(outPrefixBuf) > 0 && isSendMsg && wsPrefixNeedsAttachmentRewrite(outPrefixBuf) {
+				rewriteAttachmentsMode = true
+				fullRewriteBuf = outPrefixBuf
+				outPrefixBuf = nil
+			}
+
+			var stagedPayloadForCleanup map[string]interface{}
+			var rewrittenScanPayload []byte
+			if copyErr == nil && rewriteAttachmentsMode && len(fullRewriteBuf) > 0 {
+				var rewritten, scanPayload []byte
+				var stagedMap map[string]any
+				var rwStreamID, rwCascadeID string
+				var attCount int
+				var rwErr error
+				if rewriteTooLarge {
+					rwStreamID = extractJSONStringField(fullRewriteBuf, "streamId")
+					rwErr = fmt.Errorf("含附件的消息超过 32 MiB，请拆分后重试")
+				} else {
+					rewritten, scanPayload, stagedMap, rwStreamID, rwCascadeID, attCount, rwErr = rewriteWSFrameAttachments(fullRewriteBuf)
+				}
+				if rwErr != nil {
+					slog.Warn("[WS] SendUserCascadeMessage attachment expansion failed",
+						"cascadeId", shortCascadeID(firstNonEmpty(rwCascadeID, sentCascadeID)),
+						"err", rwErr)
+					if rwStreamID != "" {
+						errFrame, _ := json.Marshal(map[string]interface{}{
+							"streamId": rwStreamID,
+							"type":     "end",
+							"status":   http.StatusBadRequest,
+							"error": map[string]interface{}{
+								"code":    "invalid_argument",
+								"message": rwErr.Error(),
+							},
+						})
+						clientWriteMu.Lock()
+						_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+						writeErr := clientConn.WriteMessage(websocket.TextMessage, errFrame)
+						clientWriteMu.Unlock()
+						if writeErr != nil {
+							break
+						}
+					} else {
+						// No stream to notify. A silent drop leaves the caller waiting forever.
+						break
+					}
+					continue
+				}
+				if attCount > 0 {
+					slog.Info("[WS] Expanded gateway attachments for SendUserCascadeMessage",
+						"cascadeId", shortCascadeID(firstNonEmpty(rwCascadeID, sentCascadeID)),
+						"attachments", attCount)
+				}
+				if rwCascadeID != "" {
+					sentCascadeID = rwCascadeID
+				}
+				stagedPayloadForCleanup = stagedMap
+				rewrittenScanPayload = scanPayload
+				if wErr := ensureUpstreamWriter(); wErr != nil {
+					if stagedPayloadForCleanup != nil {
+						cleanupStagedMediaPaths(stagedPayloadForCleanup)
+					}
+					break
+				}
+				_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+				if _, wErr := w.Write(rewritten); wErr != nil {
+					copyErr = wErr
+				}
+				prefixFlushed = true
+			} else if copyErr == nil && !prefixFlushed && len(outPrefixBuf) > 0 {
 				cleaned := stripPrivateMgyWSHeaders(outPrefixBuf)
+				if wErr := ensureUpstreamWriter(); wErr != nil {
+					break
+				}
 				_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 				if _, wErr := w.Write(cleaned); wErr != nil {
 					copyErr = wErr
@@ -770,7 +934,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			var queuedSeq uint64
 			if copyErr == nil && isSendMsg {
 				effectiveScan := scanBuf
-				if jsonScrubber != nil && !jsonScrubber.truncated && len(jsonScrubber.Bytes()) > 0 {
+				if len(rewrittenScanPayload) > 0 {
+					effectiveScan = rewrittenScanPayload
+				} else if jsonScrubber != nil && !jsonScrubber.truncated && len(jsonScrubber.Bytes()) > 0 {
 					effectiveScan = jsonScrubber.Bytes()
 				}
 				if sentCascadeID == "" {
@@ -780,12 +946,22 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				if sentCascadeID != "" {
 					// Enqueue BEFORE w.Close() flushes the final WebSocket frame upstream so a fast
 					// loopback response frame can never arrive before pendingSends records the streamId.
-					queuedSeq = enqueuePendingSend(sentStreamID, sentCascadeID, effectiveScan)
+					queuedSeq = enqueuePendingSend(sentStreamID, sentCascadeID, effectiveScan, stagedPayloadForCleanup)
 				}
 			}
-			_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-			if closeErr := w.Close(); closeErr != nil || copyErr != nil {
-				discardPendingSend(queuedSeq)
+			if w != nil {
+				_ = upstreamConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
+				if closeErr := w.Close(); closeErr != nil || copyErr != nil {
+					discardPendingSend(queuedSeq)
+					if queuedSeq == 0 && stagedPayloadForCleanup != nil {
+						cleanupStagedMediaPaths(stagedPayloadForCleanup)
+					}
+					break
+				}
+			} else if copyErr != nil {
+				if stagedPayloadForCleanup != nil {
+					cleanupStagedMediaPaths(stagedPayloadForCleanup)
+				}
 				break
 			}
 		}
@@ -805,12 +981,14 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			upstreamConn.SetReadDeadline(time.Now().Add(wsTimeout))
-			clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 
 			// Fast path for non-text/binary control messages (if any)
 			if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
+				clientWriteMu.Lock()
+				_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 				w, err := clientConn.NextWriter(msgType)
 				if err != nil {
+					clientWriteMu.Unlock()
 					break
 				}
 				buf := GetLargeBuffer()
@@ -818,7 +996,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				_, copyErr := io.CopyBuffer(dw, r, buf.Bytes()[:cap(buf.Bytes())])
 				PutLargeBuffer(buf)
 				_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
-				if closeErr := w.Close(); closeErr != nil || copyErr != nil {
+				closeErr := w.Close()
+				clientWriteMu.Unlock()
+				if closeErr != nil || copyErr != nil {
 					break
 				}
 				continue
@@ -837,17 +1017,21 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				confirmOrAbortPendingSend(msgType, peekBuf.Bytes())
 				// Entire message fit within 128KB — check for FILE_TYPE_ enum strings
 				raw := peekBuf.Bytes()
+				clientWriteMu.Lock()
 				_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 				if bytes.Contains(raw, []byte("FILE_TYPE_")) {
 					norm := normalizeFileTypes(raw)
 					PutLargeBuffer(peekBuf)
-					if writeErr := clientConn.WriteMessage(msgType, norm); writeErr != nil {
+					writeErr := clientConn.WriteMessage(msgType, norm)
+					clientWriteMu.Unlock()
+					if writeErr != nil {
 						break
 					}
 					continue
 				}
 				// Small message without FILE_TYPE_ — send directly
 				writeErr := clientConn.WriteMessage(msgType, raw)
+				clientWriteMu.Unlock()
 				PutLargeBuffer(peekBuf)
 				if writeErr != nil {
 					break
@@ -858,9 +1042,11 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			// Message is larger than 128KB: capture up to maxWSJSONInspectBytes when pendingSends exist
 			// so oversized JSON terminal frames (>128KB) with trailing error fields are parsed completely.
 			streamStart := time.Now()
+			clientWriteMu.Lock()
 			_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 			w, err := clientConn.NextWriter(msgType)
 			if err != nil {
+				clientWriteMu.Unlock()
 				PutLargeBuffer(peekBuf)
 				break
 			}
@@ -879,6 +1065,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if _, writeErr := dw.Write(peekBuf.Bytes()); writeErr != nil {
 				PutLargeBuffer(peekBuf)
 				w.Close()
+				clientWriteMu.Unlock()
 				break
 			}
 			PutLargeBuffer(peekBuf)
@@ -895,6 +1082,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 			totalBytes := int64(prefixLen) + streamedBytes
 			_ = clientConn.SetWriteDeadline(time.Now().Add(wsWriteChunkTimeout))
 			closeErr := w.Close()
+			clientWriteMu.Unlock()
 			if needFullInspect && closeErr == nil && copyErr == nil {
 				confirmOrAbortPendingSend(msgType, inspectCap.Bytes())
 			}
@@ -968,6 +1156,186 @@ func containsFoldASCII(haystack []byte, lowerNeedle string) bool {
 		}
 	}
 	return false
+}
+
+func wsPrefixNeedsAttachmentRewrite(prefix []byte) bool {
+	if len(prefix) == 0 {
+		return false
+	}
+	trimmed := bytes.TrimLeft(prefix, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	return containsFoldASCII(prefix, HeaderMgyDraftAttachIDs) || bytes.Contains(prefix, []byte(`"attachments"`))
+}
+
+// rewriteWSFrameAttachments parses a Connect-WebSocket SendUserCascadeMessage JSON frame,
+// strips gateway-private X-Mgy-Draft-* headers, expands payload.attachments / X-Mgy-Draft-Attach-Ids
+// via applyAttachmentsToMessage into staged native media[] URIs + host absolute-path blocks,
+// and returns both the clean upstream frame and a scrubbed scan copy preserving original proof headers.
+func rewriteWSFrameAttachments(raw []byte) (
+	rewritten []byte,
+	scanPayload []byte,
+	stagedPayload map[string]interface{},
+	streamID string,
+	cascadeID string,
+	attachedCount int,
+	err error,
+) {
+	var frame map[string]json.RawMessage
+	if uErr := json.Unmarshal(raw, &frame); uErr != nil {
+		return stripPrivateMgyWSHeaders(raw), raw, nil, extractJSONStringField(raw, "streamId"), extractCascadeIDFromBinaryBody(raw), 0, nil
+	}
+	if rawSID, ok := frame["streamId"]; ok {
+		_ = json.Unmarshal(rawSID, &streamID)
+		streamID = strings.TrimSpace(streamID)
+	}
+
+	var origHeadersRaw json.RawMessage
+	var headerAttachIDs []string
+	strictHeaderAttach := false
+	if rawHdrs, ok := frame["headers"]; ok {
+		origHeadersRaw = append(json.RawMessage(nil), rawHdrs...)
+		var hdrMap map[string]json.RawMessage
+		if json.Unmarshal(rawHdrs, &hdrMap) == nil {
+			if rawIDs := extractWSHeaderValue(hdrMap, HeaderMgyDraftAttachIDs); rawIDs != "" {
+				strictHeaderAttach = true
+				seen := map[string]bool{}
+				for _, part := range strings.Split(rawIDs, ",") {
+					id := strings.ToLower(strings.TrimSpace(part))
+					if id != "" && !seen[id] {
+						seen[id] = true
+						headerAttachIDs = append(headerAttachIDs, id)
+					}
+				}
+			}
+			removed := false
+			for hk := range hdrMap {
+				low := strings.ToLower(strings.TrimSpace(hk))
+				if strings.HasPrefix(low, "x-mgy-draft-") || low == "x-mgy-preserve-draft" {
+					delete(hdrMap, hk)
+					removed = true
+				}
+			}
+			if removed {
+				if cleanHdrs, mErr := json.Marshal(hdrMap); mErr == nil {
+					frame["headers"] = cleanHdrs
+				}
+			}
+		}
+	}
+
+	var payloadMap map[string]interface{}
+	var origPayloadRaw json.RawMessage
+	if rawPayload, ok := frame["payload"]; ok && len(rawPayload) > 0 {
+		origPayloadRaw = append(json.RawMessage(nil), rawPayload...)
+		dec := json.NewDecoder(bytes.NewReader(rawPayload))
+		dec.UseNumber()
+		if dec.Decode(&payloadMap) != nil {
+			payloadMap = nil
+		}
+	}
+	if payloadMap != nil {
+		if cid, ok := payloadMap["cascadeId"].(string); ok {
+			cascadeID = strings.TrimSpace(cid)
+		}
+		if cascadeID == "" {
+			if cid, ok := payloadMap["cascade_id"].(string); ok {
+				cascadeID = strings.TrimSpace(cid)
+			}
+		}
+	}
+
+	hasPayloadAttachments := false
+	if payloadMap != nil {
+		if list, ok := payloadMap["attachments"].([]interface{}); ok && len(list) > 0 {
+			hasPayloadAttachments = true
+		}
+	}
+	if strictHeaderAttach && (payloadMap == nil || len(headerAttachIDs) == 0) {
+		return nil, nil, nil, streamID, cascadeID, 0, fmt.Errorf("附件消息缺少有效内容")
+	}
+	if strictHeaderAttach && hasPayloadAttachments {
+		// Native attachments may precede the injected ones. All explicitly
+		// requested IDs must still be represented after client-side merging.
+		present := make(map[string]bool)
+		for _, item := range payloadMap["attachments"].([]any) {
+			id, _ := item.(string)
+			if obj, ok := item.(map[string]any); ok {
+				id, _ = obj["id"].(string)
+			}
+			present[strings.ToLower(strings.TrimSpace(id))] = true
+		}
+		for _, id := range headerAttachIDs {
+			if !present[id] {
+				return nil, nil, nil, streamID, cascadeID, 0, fmt.Errorf("消息附件列表不完整，请重试")
+			}
+		}
+	}
+	if payloadMap != nil && !hasPayloadAttachments && len(headerAttachIDs) > 0 {
+		attObjs := make([]interface{}, 0, len(headerAttachIDs))
+		for _, id := range headerAttachIDs {
+			attObjs = append(attObjs, map[string]interface{}{"id": id})
+		}
+		payloadMap["attachments"] = attObjs
+		hasPayloadAttachments = true
+		if withAttsRaw, mErr := json.Marshal(payloadMap); mErr == nil {
+			origPayloadRaw = withAttsRaw
+		}
+	}
+
+	if payloadMap != nil && hasPayloadAttachments {
+		if list, ok := payloadMap["attachments"].([]interface{}); ok {
+			attachedCount = len(list)
+		}
+		_, attErr := applyAttachmentsToMessage(payloadMap)
+		if attErr != nil {
+			cleanupStagedMediaPaths(payloadMap)
+			if strictHeaderAttach {
+				return nil, nil, nil, streamID, cascadeID, 0, attErr
+			}
+			// Legacy/test frame without X-Mgy-Draft-Attach-Ids: fall back to header-stripped passthrough.
+			slog.Warn("[WS] Skipping unresolved legacy payload.attachments", "cascadeId", shortCascadeID(cascadeID), "err", attErr)
+			attachedCount = 0
+		} else {
+			stagedPayload = payloadMap
+			if newPayloadRaw, mErr := json.Marshal(payloadMap); mErr == nil {
+				frame["payload"] = newPayloadRaw
+			}
+		}
+	}
+
+	rewritten, mErr := json.Marshal(frame)
+	if mErr != nil {
+		if stagedPayload != nil {
+			cleanupStagedMediaPaths(stagedPayload)
+		}
+		return stripPrivateMgyWSHeaders(raw), raw, nil, streamID, cascadeID, 0, nil
+	}
+
+	// Build a compact scan envelope preserving original X-Mgy-Draft-* proof headers
+	// alongside the pre-expansion payload (original text + attachments[] IDs, large inlineData scrubbed)
+	// so sentPayloadMatchesDraftWithSnapshot verifies exact textHash + attachment ID set.
+	scanFrame := map[string]json.RawMessage{}
+	if rawSID, ok := frame["streamId"]; ok {
+		scanFrame["streamId"] = rawSID
+	}
+	if len(origHeadersRaw) > 0 {
+		scanFrame["headers"] = origHeadersRaw
+	}
+	if len(origPayloadRaw) > 0 {
+		scanFrame["payload"] = origPayloadRaw
+	} else if rawPayload, ok := frame["payload"]; ok {
+		scanFrame["payload"] = rawPayload
+	}
+	if scanRaw, sErr := json.Marshal(scanFrame); sErr == nil {
+		scrubber := newWSInlineMediaStreamScrubber(maxBinaryCascadeIDScanBytes)
+		scrubber.Write(scanRaw)
+		scanPayload = scrubber.Bytes()
+	} else {
+		scanPayload = raw
+	}
+	return rewritten, scanPayload, stagedPayload, streamID, cascadeID, attachedCount, nil
 }
 
 // stripPrivateMgyWSHeaders removes gateway-private X-Mgy-Draft-* and X-Mgy-Preserve-Draft

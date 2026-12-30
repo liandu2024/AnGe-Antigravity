@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1767,5 +1768,82 @@ func TestHandleCreateProjectPureCodexOfflineLoop(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected newly created pure-Codex project %q in /gateway/projects, got %+v", wantPath, listed)
+	}
+}
+
+func TestProjectsInvalidationDuringRead(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "ALLOWED_WORKSPACE_ROOTS"} {
+		t.Setenv(key, home)
+	}
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", filepath.Join(home, ".gemini", "antigravity"))
+	t.Setenv("MULTIGRAVITY_DATA_DIR", filepath.Join(home, ".multigravity"))
+	t.Setenv("MGY_INCLUDE_WORKSPACE_CACHE", "")
+	invalidateGeminiConfigCaches()
+	t.Cleanup(invalidateGeminiConfigCaches)
+	dataDir := filepath.Join(home, "Antigravity")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "app_storage.json"), []byte(`{"projectsOrder":"[\"project\"]"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var firstRead atomic.Bool
+	started, release := make(chan struct{}), make(chan struct{})
+	uri := filePathToURI(home)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/ReadProjects") {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		name := "new"
+		if firstRead.CompareAndSwap(false, true) {
+			close(started)
+			name = "old"
+			<-release
+		}
+		_, _ = fmt.Fprintf(w, `{"projects":[{"id":"project","name":%q,"projectResources":{"resources":[{"folderUri":%q}]}}]}`, name, uri)
+	}))
+	defer upstream.Close()
+	p := NewProxy(inspector.NewInspector(5 * time.Second))
+	p.activePort = upstream.Listener.Addr().(*net.TCPAddr).Port
+	read := func() string {
+		list, err := p.GetProjects()
+		if err == nil && len(list) == 1 {
+			return list[0].Name
+		}
+		return fmt.Sprintf("unexpected projects %v, err %v", list, err)
+	}
+	oldDone := make(chan string, 1)
+	go func() { oldDone <- read() }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatalf("initial read failed to reach ReadProjects: %s", <-oldDone)
+	}
+	p.invalidateProjectsCache()
+	newDone := make(chan string, 1)
+	go func() { newDone <- read() }()
+	select {
+	case fresh := <-newDone:
+		if fresh != "new" {
+			close(release)
+			<-oldDone
+			t.Fatalf("overlapping read got %q", fresh)
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-oldDone
+		<-newDone
+		t.Fatal("post-mutation read blocked behind stale request")
+	}
+	close(release)
+	if old := <-oldDone; old != "old" {
+		t.Fatalf("first caller got %q", old)
+	}
+	if fresh := read(); fresh != "new" {
+		t.Fatalf("read after invalidation got %q", fresh)
 	}
 }

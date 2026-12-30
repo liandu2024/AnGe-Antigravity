@@ -174,9 +174,62 @@
       "  overflow-y: auto;",
       "  overflow-x: hidden;",
       "  -webkit-overflow-scrolling: touch;",
+      "  scrollbar-width: thin !important;",
+      "  scrollbar-color: rgba(24, 24, 27, 0.22) transparent !important;",
       "  display: flex;",
       "  flex-direction: column;",
       "  gap: 2px;",
+      "}",
+      ":root:has(> body.dark) .mgy-sc-select-options,",
+      "html.dark .mgy-sc-select-options,",
+      "html.dark-theme .mgy-sc-select-options,",
+      "html.theme-dark .mgy-sc-select-options,",
+      "body.dark .mgy-sc-select-options,",
+      "body.dark-theme .mgy-sc-select-options,",
+      "body.theme-dark .mgy-sc-select-options,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-options,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-options,",
+      "[data-theme=\"dark\"] .mgy-sc-select-options {",
+      "  scrollbar-color: rgba(148, 179, 218, 0.28) transparent !important;",
+      "}",
+      ".mgy-sc-select-options::-webkit-scrollbar {",
+      "  display: block;",
+      "  width: 6px;",
+      "  height: 6px;",
+      "}",
+      ".mgy-sc-select-options::-webkit-scrollbar-track {",
+      "  background: transparent;",
+      "}",
+      ".mgy-sc-select-options::-webkit-scrollbar-thumb {",
+      "  background-color: rgba(24, 24, 27, 0.22);",
+      "  border-radius: 9999px;",
+      "}",
+      ".mgy-sc-select-options::-webkit-scrollbar-thumb:hover {",
+      "  background-color: rgba(24, 24, 27, 0.36);",
+      "}",
+      ":root:has(> body.dark) .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "html.dark .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "html.dark-theme .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "html.theme-dark .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "body.dark .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "body.dark-theme .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "body.theme-dark .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb,",
+      "[data-theme=\"dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb {",
+      "  background-color: rgba(148, 179, 218, 0.28);",
+      "}",
+      ":root:has(> body.dark) .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "html.dark .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "html.dark-theme .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "html.theme-dark .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "body.dark .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "body.dark-theme .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "body.theme-dark .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb:hover,",
+      "[data-theme=\"dark\"] .mgy-sc-select-options::-webkit-scrollbar-thumb:hover {",
+      "  background-color: rgba(148, 179, 218, 0.44);",
       "}",
       ".mgy-sc-select-search {",
       "  flex: 0 0 auto;",
@@ -191,13 +244,16 @@
       "  flex: 0 0 auto;",
       "  color: var(--muted-foreground, #5c5c66);",
       "}",
+      "#mgy-sc-select-popover .mgy-sc-select-search-input,",
       ".mgy-sc-select-search-input {",
       "  appearance: none;",
       "  -webkit-appearance: none;",
-      "  border: none;",
-      "  outline: none;",
-      "  box-shadow: none;",
-      "  background: transparent;",
+      "  border: 0 !important;",
+      "  outline: 0 !important;",
+      "  outline-width: 0 !important;",
+      "  outline-color: transparent !important;",
+      "  box-shadow: none !important;",
+      "  background: transparent !important;",
       "  color: inherit;",
       "  font-family: inherit;",
       "  font-size: 13px;",
@@ -211,10 +267,15 @@
       "  color: var(--muted-foreground, #71717a);",
       "  opacity: 0.88;",
       "}",
-      ".mgy-sc-select-search-input:focus {",
-      "  outline: none;",
-      "  box-shadow: none;",
-      "  border: none;",
+      "#mgy-sc-select-popover .mgy-sc-select-search-input:focus,",
+      "#mgy-sc-select-popover .mgy-sc-select-search-input:focus-visible,",
+      ".mgy-sc-select-search-input:focus,",
+      ".mgy-sc-select-search-input:focus-visible {",
+      "  outline: 0 !important;",
+      "  outline-width: 0 !important;",
+      "  outline-color: transparent !important;",
+      "  box-shadow: none !important;",
+      "  border: 0 !important;",
       "}",
       "@media (pointer: coarse) {",
       "  .mgy-sc-select-panel .mgy-sc-select-search-input {",
@@ -278,6 +339,9 @@
       "  font-size: 12px;",
       "  font-weight: 600;",
       "  color: var(--foreground, #18181b);",
+      "}",
+      ".mgy-sc-select-header-title.is-muted {",
+      "  color: var(--muted-foreground, #5c5c66);",
       "}",
       ".mgy-sc-select-group {",
       "  padding: 6px 10px 2px;",
@@ -488,6 +552,15 @@
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-option.is-active:not(:disabled),",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-option.is-submenu-open:not(:disabled),",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-footer-btn:hover,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-option:hover:not(:disabled),",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-option:focus-visible:not(:disabled),",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-active:not(:disabled),",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-submenu-open:not(:disabled),",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn:hover,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn:focus-visible,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-option:hover:not(:disabled),",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-active:not(:disabled),",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn:hover,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-option:hover:not(:disabled),",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-option:focus-visible:not(:disabled),",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-active:not(:disabled),",
@@ -503,6 +576,10 @@
       "body.dark .mgy-sc-select-panel .mgy-sc-select-footer-btn.is-selected,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-option.is-selected,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-footer-btn.is-selected,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-selected,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn.is-selected,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-selected,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn.is-selected,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-option.is-selected,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn.is-selected {",
       "  background: rgba(74, 93, 128, 0.38);",
@@ -511,6 +588,8 @@
       "html.dark .mgy-sc-select-panel .mgy-sc-select-footer-btn,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-footer-btn,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-footer-btn,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-btn {",
       "  color: #cbd5e1;",
       "}",
@@ -523,6 +602,12 @@
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-header,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-search,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-footer,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-header,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-search,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-header,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-search,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-footer,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-header,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-search,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-footer {",
@@ -531,12 +616,16 @@
       "html.dark .mgy-sc-select-panel .mgy-sc-select-footer-divider,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-footer-divider,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-footer-divider,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-divider,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-divider,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-footer-divider {",
       "  background: rgba(148, 179, 218, 0.24);",
       "}",
       "html.dark .mgy-sc-select-panel .mgy-sc-select-badge,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-badge,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-badge,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-badge,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-badge,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-badge {",
       "  background: rgba(45, 212, 191, 0.16);",
       "  color: #2dd4bf;",
@@ -544,6 +633,8 @@
       "html.dark .mgy-sc-select-panel .mgy-sc-select-back-btn,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-back-btn,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-back-btn,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn {",
       "  color: #cbd5e1;",
       "}",
@@ -551,6 +642,9 @@
       "html.dark .mgy-sc-select-panel .mgy-sc-select-back-btn:focus-visible,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-back-btn:hover,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-back-btn:hover,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn:hover,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn:focus-visible,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn:hover,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn:hover,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-back-btn:focus-visible {",
       "  background: rgba(148, 179, 218, 0.10);",
@@ -559,10 +653,18 @@
       "html.dark .mgy-sc-select-panel .mgy-sc-select-header-title,",
       "body.dark .mgy-sc-select-panel .mgy-sc-select-header-title,",
       "body.theme-dark .mgy-sc-select-panel .mgy-sc-select-header-title,",
+      "html[style*=\"color-scheme: dark\"] .mgy-sc-select-panel .mgy-sc-select-header-title,",
+      "html[style*=\"color-scheme:dark\"] .mgy-sc-select-panel .mgy-sc-select-header-title,",
       "[data-theme=\"dark\"] .mgy-sc-select-panel .mgy-sc-select-header-title {",
       "  color: #edf2f7;",
       "}",
       "@media (prefers-color-scheme: dark) {",
+      "  html:not([data-theme=\"light\"]):not([style*=\"color-scheme: light\"]) .mgy-sc-select-options {",
+      "    scrollbar-color: rgba(148, 179, 218, 0.28) transparent !important;",
+      "  }",
+      "  html:not([data-theme=\"light\"]):not([style*=\"color-scheme: light\"]) .mgy-sc-select-options::-webkit-scrollbar-thumb {",
+      "    background-color: rgba(148, 179, 218, 0.28);",
+      "  }",
       "  html:not([data-theme=\"light\"]):not([style*=\"color-scheme: light\"]) .mgy-sc-select-panel {",
       "    background: var(--popover, #2b3b52);",
       "    color: var(--popover-foreground, #edf2f7);",
@@ -618,6 +720,13 @@
       depth++;
     }
     return false;
+  }
+
+  function scrollTargetAffectsTrigger(target, trigger, doc, win) {
+    if (!trigger) return true;
+    if (!target || target === win || target === doc) return true;
+    if (doc && (target === doc.documentElement || target === doc.body)) return true;
+    return nodeContains(target, trigger);
   }
 
   function normalizeItem(raw) {
@@ -1035,9 +1144,23 @@
           hTitle.textContent = cfg.header.title;
           hRow.appendChild(hTitle);
         }
+        if (cfg.header.trailing && typeof cfg.header.trailing === "object" && cfg.header.trailing.nodeType) {
+          hRow.appendChild(cfg.header.trailing);
+        }
         headerEl.appendChild(hRow);
       } else if (cfg.header && typeof cfg.header.title === "string") {
-        headerEl.textContent = cfg.header.title;
+        if (cfg.header.trailing && typeof cfg.header.trailing === "object" && cfg.header.trailing.nodeType) {
+          var tRow = doc.createElement("div");
+          tRow.className = "mgy-sc-select-header-row";
+          var tTitle = doc.createElement("span");
+          tTitle.className = "mgy-sc-select-header-title is-muted";
+          tTitle.textContent = cfg.header.title;
+          tRow.appendChild(tTitle);
+          tRow.appendChild(cfg.header.trailing);
+          headerEl.appendChild(tRow);
+        } else {
+          headerEl.textContent = cfg.header.title;
+        }
       }
       pop.appendChild(headerEl);
     }
@@ -1069,6 +1192,7 @@
 
     var optionsBox = doc.createElement("div");
     optionsBox.className = "mgy-sc-select-options";
+    optionsBox.setAttribute("data-native-scrollbar", "");
     pop.appendChild(optionsBox);
 
     var optionButtons = [];
@@ -1807,7 +1931,15 @@
 
     var onWinScroll = function (ev) {
       var t = ev && ev.target;
-      if (t && (nodeContains(pop, t) || (subPopover && nodeContains(subPopover, t)))) return;
+      if (
+        t &&
+        (nodeContains(pop, t) ||
+          (subPopover && nodeContains(subPopover, t)) ||
+          (hoverBridge && nodeContains(hoverBridge, t)))
+      ) {
+        return;
+      }
+      if (!scrollTargetAffectsTrigger(t, trigger, doc, global)) return;
       close({ restoreFocus: false });
     };
 

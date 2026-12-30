@@ -101,6 +101,10 @@ type ThreadDetail struct {
 	Preview             string             `json:"preview,omitempty"`
 	Path                string             `json:"path,omitempty"`
 	Cwd                 string             `json:"cwd,omitempty"`
+	ProjectID           string             `json:"projectId,omitempty"`
+	ProjectPath         string             `json:"projectPath,omitempty"`
+	ProjectName         string             `json:"projectName,omitempty"`
+	Projectless         bool               `json:"projectless,omitempty"`
 	GitInfo             json.RawMessage    `json:"gitInfo,omitempty"`
 	Model               string             `json:"model,omitempty"`
 	ModelProvider       string             `json:"modelProvider,omitempty"`
@@ -256,6 +260,7 @@ type TurnSnapshot struct {
 	ClientSubmissionID  string             `json:"clientSubmissionId,omitempty"`
 	Status              string             `json:"status,omitempty"`
 	Items               []TurnItemSnapshot `json:"items,omitempty"`
+	PendingSteers       []TurnItemSnapshot `json:"pendingSteers,omitempty"`
 	Diff                string             `json:"diff,omitempty"`
 	Plan                json.RawMessage    `json:"plan,omitempty"`
 	Error               json.RawMessage    `json:"error,omitempty"`
@@ -279,6 +284,36 @@ type CommandActionSnapshot struct {
 	Query   string `json:"query,omitempty"`
 }
 
+// UserMentionSnapshot represents a structured @mention (plugin/file/directory) or /skill
+// reference attached to a Codex userMessage item.
+type UserMentionSnapshot struct {
+	Type string `json:"type"` // "mention" | "skill"
+	Name string `json:"name,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+func appendUniqueUserMention(dst []UserMentionSnapshot, typ, name, path string) []UserMentionSnapshot {
+	t := strings.ToLower(strings.TrimSpace(typ))
+	if t != "mention" && t != "skill" {
+		return dst
+	}
+	cleanName := strings.TrimSpace(name)
+	cleanPath := strings.TrimSpace(path)
+	if cleanName == "" && cleanPath == "" {
+		return dst
+	}
+	for _, existing := range dst {
+		if existing.Type == t && existing.Path == cleanPath && (cleanPath != "" || existing.Name == cleanName) {
+			return dst
+		}
+	}
+	return append(dst, UserMentionSnapshot{
+		Type: t,
+		Name: cleanName,
+		Path: cleanPath,
+	})
+}
+
 // TurnItemSnapshot represents one item inside a Turn (userMessage, agentMessage, reasoning, commandExecution, fileChange, etc.).
 type TurnItemSnapshot struct {
 	submissionConflict  bool
@@ -289,6 +324,7 @@ type TurnItemSnapshot struct {
 	Text                string                  `json:"text,omitempty"`
 	TextBytes           int64                   `json:"textBytes,omitempty"`
 	Images              []string                `json:"images,omitempty"`
+	Mentions            []UserMentionSnapshot   `json:"mentions,omitempty"`
 	Summary             []string                `json:"summary,omitempty"`
 	SummaryBytes        []int64                 `json:"summaryBytes,omitempty"`
 	Content             []string                `json:"content,omitempty"`
@@ -298,6 +334,7 @@ type TurnItemSnapshot struct {
 	CommandActions      []CommandActionSnapshot `json:"commandActions,omitempty"`
 	Cwd                 string                  `json:"cwd,omitempty"`
 	Status              string                  `json:"status,omitempty"`
+	CreatedAtMs         int64                   `json:"createdAtMs,omitempty"`
 	ExitCode            *int                    `json:"exitCode,omitempty"`
 	DurationMs          *int64                  `json:"durationMs,omitempty"`
 	AggregatedOutput    string                  `json:"aggregatedOutput,omitempty"`
@@ -410,10 +447,13 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 		ClientSubmissionID    string                 `json:"clientSubmissionId,omitempty"`
 		ClientUserMessageID   string                 `json:"clientUserMessageId,omitempty"`
 		SubmissionID          string                 `json:"submissionId,omitempty"`
+		ClientIDSnake         string                 `json:"client_id,omitempty"`
+		ClientIDCamel         string                 `json:"clientId,omitempty"`
 		Phase                 string                 `json:"phase,omitempty"`
 		Text                  string                 `json:"text,omitempty"`
 		TextBytes             int64                  `json:"textBytes,omitempty"`
 		Images                []string               `json:"images,omitempty"`
+		Mentions              []UserMentionSnapshot  `json:"mentions,omitempty"`
 		SummaryRaw            json.RawMessage        `json:"summary,omitempty"`
 		SummaryBytes          []int64                `json:"summaryBytes,omitempty"`
 		ContentRaw            json.RawMessage        `json:"content,omitempty"`
@@ -426,6 +466,9 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 		ParsedCmd             []rawCommandActionWire `json:"parsed_cmd,omitempty"`
 		Cwd                   string                 `json:"cwd,omitempty"`
 		Status                string                 `json:"status,omitempty"`
+		CreatedAtMs           int64                  `json:"createdAtMs,omitempty"`
+		StartedAtMs           int64                  `json:"startedAtMs,omitempty"`
+		StartedAtSnake        int64                  `json:"started_at_ms,omitempty"`
 		ExitCode              *int                   `json:"exitCode,omitempty"`
 		DurationMs            *int64                 `json:"durationMs,omitempty"`
 		DurationRaw           json.RawMessage        `json:"duration,omitempty"`
@@ -447,12 +490,16 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 	}
 	t.ID = a.ID
 	t.Type = a.Type
-	t.ClientSubmissionID = firstNonEmptyStr(a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID)
-	t.submissionConflict = !consistentSubmissionIDs(t.ClientSubmissionID, a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID)
+	t.ClientSubmissionID = firstNonEmptyStr(a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID, a.ClientIDSnake, a.ClientIDCamel)
+	t.submissionConflict = !consistentSubmissionIDs(t.ClientSubmissionID, a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID, a.ClientIDSnake, a.ClientIDCamel)
 	t.Phase = strings.TrimSpace(a.Phase)
 	t.Text = a.Text
 	t.TextBytes = a.TextBytes
 	t.Images = a.Images
+	t.Mentions = nil
+	for _, m := range a.Mentions {
+		t.Mentions = appendUniqueUserMention(t.Mentions, m.Type, m.Name, m.Path)
+	}
 	t.Summary = nil
 	if len(a.SummaryRaw) > 0 && string(a.SummaryRaw) != "null" {
 		var strSummary []string
@@ -481,6 +528,16 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 	t.CommandActions = normalizeCommandActions(a.CommandActions, a.ParsedCmd)
 	t.Cwd = a.Cwd
 	t.Status = a.Status
+	t.CreatedAtMs = a.CreatedAtMs
+	if t.CreatedAtMs <= 0 {
+		if a.StartedAtMs > 0 {
+			t.CreatedAtMs = a.StartedAtMs
+		} else if a.StartedAtSnake > 0 {
+			t.CreatedAtMs = a.StartedAtSnake
+		} else if ts := uuidV7TimestampMs(t.ID); ts > 0 {
+			t.CreatedAtMs = ts
+		}
+	}
 	t.ExitCode = a.ExitCode
 	t.DurationMs = nil
 	if a.DurationMs != nil {
@@ -557,16 +614,19 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 			var inputItems []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
+				Name string `json:"name"`
 				Path string `json:"path"`
 			}
 			if err := json.Unmarshal(a.ContentRaw, &inputItems); err == nil {
 				var textParts []string
 				for _, it := range inputItems {
-					switch it.Type {
-					case "localImage", "image":
+					switch strings.ToLower(strings.TrimSpace(it.Type)) {
+					case "localimage", "local_image", "image":
 						if p := strings.TrimSpace(it.Path); p != "" {
 							t.Images = append(t.Images, p)
 						}
+					case "mention", "skill":
+						t.Mentions = appendUniqueUserMention(t.Mentions, it.Type, it.Name, it.Path)
 					default:
 						if it.Text != "" {
 							textParts = append(textParts, it.Text)
@@ -749,4 +809,14 @@ func compactOversizedItemRaw(typ string, data []byte, maxBytes int) json.RawMess
 		return nil
 	}
 	return json.RawMessage(b)
+}
+
+func turnItemChronoTimeMs(it TurnItemSnapshot) (int64, bool) {
+	if it.CreatedAtMs > 0 {
+		return it.CreatedAtMs, true
+	}
+	if ts := uuidV7TimestampMs(it.ID); ts > 0 {
+		return ts, true
+	}
+	return 0, false
 }

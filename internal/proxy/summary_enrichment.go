@@ -35,6 +35,7 @@ type SummaryEnrichment struct {
 	HasPendingInteract  bool                `json:"hasPendingInteract,omitempty"`
 	RunningTaskCount    int                 `json:"runningTaskCount,omitempty"`
 	HasRunningTasks     bool                `json:"hasRunningTasks,omitempty"`
+	HasActiveStep       bool                `json:"hasActiveStep,omitempty"`
 	HasRunningSubagents bool                `json:"hasRunningSubagents,omitempty"`
 	FallbackTitle       string              `json:"fallbackTitle,omitempty"`
 	BranchOrigin        *SideQuestionOrigin `json:"branchOrigin,omitempty"`
@@ -51,6 +52,7 @@ func (e SummaryEnrichment) listSignalsEqual(other SummaryEnrichment, wasUntitled
 		e.DerivedStatus != other.DerivedStatus ||
 		e.RunningTaskCount != other.RunningTaskCount ||
 		e.HasRunningTasks != other.HasRunningTasks ||
+		e.HasActiveStep != other.HasActiveStep ||
 		e.HasRunningSubagents != other.HasRunningSubagents {
 		return false
 	}
@@ -73,7 +75,7 @@ func (e SummaryEnrichment) listSignalsEqual(other SummaryEnrichment, wasUntitled
 
 func (e SummaryEnrichment) hasListVisibleSignal(wasUntitled bool) bool {
 	if e.HasError || e.NeedsInput || e.HasPendingInteract || e.CanProceed ||
-		e.RunningTaskCount > 0 || e.HasRunningTasks || e.HasRunningSubagents || e.BranchOrigin != nil {
+		e.RunningTaskCount > 0 || e.HasRunningTasks || e.HasActiveStep || e.HasRunningSubagents || e.BranchOrigin != nil {
 		return true
 	}
 	if wasUntitled && e.FallbackTitle != "" {
@@ -315,6 +317,7 @@ func buildSummaryEnrichment(
 		}
 	}
 	hasRunningTasks := len(details.RunningTasks) > 0 && HasActiveNonDaemonTasks(details.RunningTasks)
+	hasActiveStep := hasActiveInProgressStep(details.Steps)
 	needsInput := details.PendingInteraction != nil || (details.CanProceed && !details.ProceedDismissed)
 	now := time.Now()
 	var originCopy *SideQuestionOrigin
@@ -335,6 +338,7 @@ func buildSummaryEnrichment(
 		HasPendingInteract:  details.PendingInteraction != nil,
 		RunningTaskCount:    len(details.RunningTasks),
 		HasRunningTasks:     hasRunningTasks,
+		HasActiveStep:       hasActiveStep,
 		HasRunningSubagents: details.HasRunningSubagents,
 		FallbackTitle:       fallbackTitle,
 		BranchOrigin:        originCopy,
@@ -456,23 +460,51 @@ func ApplySummaryEnrichmentToMap(s map[string]interface{}, entry SummaryEnrichme
 		s["hasError"] = true
 		s["status"] = "CASCADE_RUN_STATUS_ERROR"
 		s["errorMessage"] = entry.ErrorMessage
-	} else if s["status"] == "CASCADE_RUN_STATUS_ERROR" && !isSummaryExecutorError(s) {
-		s["hasError"] = false
-		if entry.DerivedStatus != "" {
-			s["status"] = entry.DerivedStatus
+	} else {
+		curStatus, _ := s["status"].(string)
+		if curStatus == "CASCADE_RUN_STATUS_ERROR" && !isSummaryExecutorError(s) {
+			s["hasError"] = false
+			if entry.DerivedStatus != "" {
+				s["status"] = entry.DerivedStatus
+			}
+			delete(s, "errorMessage")
 		}
-		delete(s, "errorMessage")
-	}
-	if entry.RunningTaskCount > 0 {
-		s["runningTaskCount"] = entry.RunningTaskCount
-		if entry.HasRunningTasks {
-			s["hasRunningTasks"] = true
+		wasRunningStatus := isRunningCascadeStatus(curStatus)
+		if entry.RunningTaskCount > 0 {
+			s["runningTaskCount"] = entry.RunningTaskCount
+			if entry.HasRunningTasks {
+				s["hasRunningTasks"] = true
+				s["status"] = "CASCADE_RUN_STATUS_RUNNING"
+			}
+		}
+		hasRunningSub := entry.HasRunningSubagents
+		if existingSub, _ := s["hasRunningSubagents"].(bool); existingSub {
+			hasRunningSub = true
+		}
+		if hasRunningSub {
+			s["hasRunningSubagents"] = true
 			s["status"] = "CASCADE_RUN_STATUS_RUNNING"
 		}
-	}
-	if entry.HasRunningSubagents {
-		s["hasRunningSubagents"] = true
-		s["status"] = "CASCADE_RUN_STATUS_RUNNING"
+		derivedRunning := isRunningCascadeStatus(entry.DerivedStatus)
+		if derivedRunning || entry.HasActiveStep {
+			s["status"] = "CASCADE_RUN_STATUS_RUNNING"
+		} else if wasRunningStatus && !entry.HasRunningTasks && !hasRunningSub &&
+			!effectiveNeedsInput && summaryStepCount(s["swarmWorkingCount"]) == 0 &&
+			entry.DerivedStatus != "" && !isWaitingCascadeStatus(entry.DerivedStatus) {
+			s["status"] = entry.DerivedStatus
+			delete(s, "hasRunningTasks")
+			if summaryStepCount(s["backgroundTaskCount"]) <= entry.RunningTaskCount {
+				delete(s, "notFullyIdle")
+				delete(s, "backgroundTaskCount")
+			}
+		}
+		updatedStatus, _ := s["status"].(string)
+		if !derivedRunning && !entry.HasRunningTasks && !entry.HasActiveStep && !hasRunningSub &&
+			!isRunningCascadeStatus(updatedStatus) && summaryStepCount(s["swarmWorkingCount"]) == 0 &&
+			entry.RunningTaskCount > 0 {
+			delete(s, "notFullyIdle")
+			delete(s, "backgroundTaskCount")
+		}
 	}
 	if entry.BranchOrigin != nil {
 		if entry.BranchOrigin.IsSideQuestion {

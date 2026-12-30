@@ -11,6 +11,7 @@ struct WebThemeUpdate: Equatable, Sendable {
 
 struct WebQRDelivery: Equatable, Sendable {
     let id = UUID()
+    let attempt: UUID
     let code: String?
     let errorMessage: String?
 }
@@ -25,6 +26,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
     let onThemeChanged: (WebThemeUpdate) -> Void
     let onProgressChanged: (Double) -> Void
     let onLoadingChanged: (Bool) -> Void
+    let onLoadSucceeded: () -> Void
     let onLoadFailed: (String) -> Void
     let onOpenHostManager: () -> Void
     let onOpenQRScanner: () -> Void
@@ -86,6 +88,9 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.detach()
+        uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
+        uiView.stopLoading()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "agyNative")
     }
 
@@ -988,6 +993,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             inFlightCascadeEventID = nil
             parent.onLoadingChanged(false)
             parent.onProgressChanged(1.0)
+            parent.onLoadSucceeded()
             syncPushTokenIfPossible()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 self?.syncPushTokenIfPossible()

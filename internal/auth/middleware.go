@@ -546,7 +546,14 @@ func MaxBytesMiddlewareFunc(limitForRequest func(*http.Request) int64, next http
 		if r.Body != nil {
 			limit := defaultLimit
 			if limitForRequest != nil {
-				if v := limitForRequest(r); v > 0 {
+				v := limitForRequest(r)
+				if v < 0 {
+					// Explicit negative limit signals an unlimited direct streaming endpoint
+					// (downstream handler enforces dynamic user-configured limits and disk quota).
+					next.ServeHTTP(w, r)
+					return
+				}
+				if v > 0 {
 					limit = v
 				}
 			}

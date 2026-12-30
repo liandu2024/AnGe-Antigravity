@@ -244,6 +244,7 @@ type Proxy struct {
 	mobileStickyDuration      time.Duration
 
 	projectsCacheMu      sync.RWMutex
+	projectsGeneration   uint64
 	lastReadProjectsResp []byte
 	cachedProjectsKey    string
 	cachedProjectsList   []ProjectItem
@@ -298,6 +299,7 @@ type Proxy struct {
 	slashDescTranslator  slashDescTranslatorState
 	translationLogs      translationLogStore
 	nextPrompt           nextPromptEngine
+	activitySummary      activitySummaryEngine
 	lsModelResponseHook  func(ctx context.Context, prompt, modelEnum string) (string, error)
 	titleWriteHook       func(ctx context.Context, cascadeID, title string) error
 	enginesStatusFn      func() *GatewayEnginesStatus
@@ -1285,6 +1287,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.HandleCreateProject(w, r)
 		return
 	}
+	if r.URL.Path == "/gateway/projects/update" {
+		p.HandleUpdateProject(w, r)
+		return
+	}
+	if r.URL.Path == "/gateway/projects/delete" {
+		p.HandleDeleteProject(w, r)
+		return
+	}
 	if r.URL.Path == "/gateway/projects" {
 		p.HandleProjects(w, r)
 		return
@@ -1560,6 +1570,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.URL.Path == "/gateway/ai-assist/logs":
 		p.HandleAIAssistLogs(w, r)
+		return
+	case r.URL.Path == "/gateway/ai-assist/next-prompt":
+		p.HandleAIAssistNextPrompt(w, r)
+		return
+	case r.URL.Path == "/gateway/ai-assist/activity-summary":
+		p.HandleAIAssistActivitySummary(w, r)
 		return
 	case r.URL.Path == "/gateway/conversation-order":
 		p.HandleConversationOrder(w, r)

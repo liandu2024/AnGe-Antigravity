@@ -137,10 +137,18 @@ else
 		HAD_PREV_FILE=1; \
 	fi; \
 	if [ "$$IS_DARWIN" -eq 1 ]; then \
+		[ ! -d "$$TARGET_BIN" ] || { echo "Invalid CLI target directory: $$TARGET_BIN" >&2; exit 1; }; \
+		CLI_STAGE="$$(mktemp -d "$$INSTALL_BIN_DIR/.aggy-link.XXXXXX")"; \
+		trap 'rm -rf "$$STAGE_APP" "$$CLI_STAGE"' EXIT; \
+		ln -s "$$APP_BIN" "$$CLI_STAGE/aggy"; \
 		rm -rf "$$BACKUP_APP"; \
 		if [ -d "$$APP_DIR" ]; then mv "$$APP_DIR" "$$BACKUP_APP"; HAD_PREV_APP=1; fi; \
-		mv "$$STAGE_APP" "$$APP_DIR"; \
-		ln -sfn "$$APP_BIN" "$$TARGET_BIN"; \
+		if ! mv "$$STAGE_APP" "$$APP_DIR" || ! mv -f "$$CLI_STAGE/aggy" "$$TARGET_BIN"; then \
+			if [ ! -d "$$STAGE_APP" ]; then rm -rf "$$APP_DIR"; fi; \
+			if [ "$$HAD_PREV_APP" -eq 1 ]; then mv "$$BACKUP_APP" "$$APP_DIR"; fi; \
+			if [ "$$HAD_PREV_FILE" -eq 1 ]; then rm -f "$$BACKUP_BIN"; fi; \
+			echo "ERROR: could not replace macOS application or CLI" >&2; exit 1; \
+		fi; \
 		LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"; \
 		if [ -x "$$LSREG" ] && [ -f "$$APP_DIR/Contents/Resources/AppIcon.icns" ]; then "$$LSREG" -f "$$APP_DIR" >/dev/null 2>&1 || true; fi; \
 	else \

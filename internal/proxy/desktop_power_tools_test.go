@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -129,8 +130,19 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 	if strings.Contains(pt, "maxH = Math.min(560,") {
 		t.Fatalf("unexpected hardcoded 560px maxHeight cap on #mgy-ctx-popover")
 	}
-	if strings.Contains(pt, "scrollbar-width: thin") {
-		t.Fatalf("unexpected visible thin scrollbar rule remaining in desktop_power_tools.js")
+	// Native project dropdowns follow AgySelect and use a thin scrollbar.
+	// Check the actual popover rules independently of those dropdowns.
+	for _, selector := range []string{"#mgy-ctx-popover", "#mgy-outline-popover [data-ol-list]", ".mgy-sc-body", ".mgy-sc-sidebar"} {
+		rule := regexp.MustCompile(regexp.QuoteMeta(selector) + `(?:\s*,[^{}]*)?\s*\{[^{}]*scrollbar-width:\s*([\w-]+)`)
+		matches := rule.FindAllStringSubmatch(pt, -1)
+		if len(matches) == 0 {
+			t.Errorf("missing scrollbar rule for %s", selector)
+		}
+		for _, match := range matches {
+			if match[1] != "none" {
+				t.Errorf("unexpected scrollbar-width %q for %s", match[1], selector)
+			}
+		}
 	}
 
 	// 7. Cross-device drafts popover also hides scrollbars, inherits system font scale, and uses custom tooltips
@@ -401,20 +413,31 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		}
 	}
 
-	// Suggested reply chips: single click inserts into composer without submitting, return icon sits on the right
+	// Suggested reply chips: delegate rendering to shared AgyNextPromptBar, insert into composer without auto-sending,
+	// and never chain execCommand("insertText") with ClipboardEvent("paste") (which caused Lexical double-insertion).
 	sugStart := strings.Index(pt, "function renderNextPromptBar()")
 	sugEnd := strings.Index(pt, "function syncConversationWidgets()")
 	if sugStart < 0 || sugEnd <= sugStart {
 		t.Fatalf("desktop_power_tools.js missing renderNextPromptBar()")
 	}
 	sugBlock := pt[sugStart:sugEnd]
-	textIdx := strings.Index(sugBlock, "${esc(s)}</span>")
-	replyIdx := strings.Index(sugBlock, "${ICONS.reply}")
-	if textIdx < 0 || replyIdx < 0 || replyIdx < textIdx {
-		t.Fatalf("desktop_power_tools.js must render return icon to the right of suggested reply text")
+	if !strings.Contains(sugBlock, "window.AgyNextPromptBar.render") {
+		t.Fatalf("desktop_power_tools.js renderNextPromptBar() must delegate to shared window.AgyNextPromptBar.render")
 	}
 	if !strings.Contains(sugBlock, "fillComposerText(s, false)") {
 		t.Fatalf("desktop_power_tools.js must insert suggested reply into composer without auto-sending")
+	}
+	fillStart := strings.Index(pt, "function fillComposerText(")
+	fillEnd := strings.Index(pt, "const sessionState = {")
+	if fillStart < 0 || fillEnd <= fillStart {
+		t.Fatalf("desktop_power_tools.js missing fillComposerText()")
+	}
+	fillBlock := pt[fillStart:fillEnd]
+	if !strings.Contains(fillBlock, "AgyNextPromptBar.applyToContentEditable") {
+		t.Fatalf("desktop_power_tools.js fillComposerText() must reuse shared AgyNextPromptBar.applyToContentEditable")
+	}
+	if strings.Contains(fillBlock, `new ClipboardEvent("paste"`) {
+		t.Fatalf("desktop_power_tools.js fillComposerText() must not chain ClipboardEvent paste fallback after execCommand insertText")
 	}
 
 	// Appearance & Tasks moved out of Antigravity cockpit nav into unified AI Gateway Settings (/admin#appearance),

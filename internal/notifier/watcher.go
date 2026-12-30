@@ -391,6 +391,25 @@ type watcherDetailResult struct {
 	err     error
 }
 
+// Treat transitional active states like RUNNING so the watcher retains the
+// previous turn until the first confirmed idle or terminal snapshot.
+func watcherRunStatus(status string) string {
+	switch status {
+	case "CASCADE_RUN_STATUS_BUSY", "CASCADE_RUN_STATUS_CANCELING":
+		return "CASCADE_RUN_STATUS_RUNNING"
+	}
+	return status
+}
+
+func watcherTerminalStatus(status string) bool {
+	switch status {
+	case "CASCADE_RUN_STATUS_COMPLETED", "CASCADE_RUN_STATUS_IDLE",
+		"CASCADE_RUN_STATUS_FAILED", "CASCADE_RUN_STATUS_ERROR":
+		return true
+	}
+	return isCanceledRunStatus(status)
+}
+
 func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 	port, _ := w.proxy.ActiveUpstream()
 	if port == 0 {
@@ -407,14 +426,18 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 	summaries := snap.Summaries
 	runningSubagents := snap.RunningSubagents
 	swarmStates := snap.SwarmStates
-	if len(summaries) == 0 {
-		w.notifyActivity(false)
-		return 0
-	}
 
 	// 1. Initial baseline synchronization:
 	// Record already-completed historical sessions so we don't spam notifications on startup.
 	w.mu.Lock()
+	for id, prev := range w.knownSessions {
+		if _, present := summaries[id]; !present && proxy.IsDeletedCascade(id) {
+			if prev.lastStatus == "CASCADE_RUN_STATUS_RUNNING" || prev.waitingForBackground {
+				w.lastActivityAt = now
+			}
+			delete(w.knownSessions, id)
+		}
+	}
 	if !w.hasInitialSync {
 		var deferred []func()
 		for id, s := range summaries {
@@ -426,6 +449,10 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 			summaryBgTaskCount := extractStepCount(s["backgroundTaskCount"])
 			hasActiveChild := runningSubagents[id] || extractSummaryBool(s, "hasRunningSubagents") || (sw != nil && sw.IsActivelyWorking())
 			isArchived := proxy.IsCascadeArchived(id, s)
+			status = watcherRunStatus(status)
+			if isArchived {
+				status = "CASCADE_RUN_STATUS_IDLE"
+			}
 
 			stEntry := &sessionTrackingState{
 				lastStatus:  status,
@@ -529,6 +556,7 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 		summaryBgTaskCount := extractStepCount(s["backgroundTaskCount"])
 		hasSubagent := runningSubagents[id] || extractSummaryBool(s, "hasRunningSubagents") || (sw != nil && sw.IsActivelyWorking())
 
+		status = watcherRunStatus(status)
 		if proxy.IsCascadeArchived(id, s) {
 			w.mu.Lock()
 			prev, exists := w.knownSessions[id]
@@ -541,6 +569,10 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 				}
 				w.knownSessions[id] = prev
 			}
+			if prev.lastStatus == "CASCADE_RUN_STATUS_RUNNING" || prev.waitingForBackground {
+				activitySeen = true
+				prev.lastUpdated = now
+			}
 			prevPendingKey := prev.pendingApprovalKey
 			prev.pendingApprovalKey = ""
 			prev.pendingApprovalSince = time.Time{}
@@ -548,7 +580,7 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 			prev.wasWaitingSwarm = false
 			prev.swarmIdleSince = time.Time{}
 			prev.swarmLastModNano = 0
-			prev.lastStatus = status
+			prev.lastStatus = "CASCADE_RUN_STATUS_IDLE"
 			prev.lastSteps = steps
 			if title != "" && title != MsgUntitledSession {
 				prev.title = title
@@ -597,9 +629,7 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 		lastProgressAt := prev.lastProgressAt
 		lastProgressSig := prev.lastProgressSig
 
-		if status == "CASCADE_RUN_STATUS_RUNNING" ||
-			(exists && steps > prevSteps) ||
-			(prevStatus == "CASCADE_RUN_STATUS_RUNNING" && status != "CASCADE_RUN_STATUS_RUNNING") ||
+		if (exists && steps > prevSteps) || prevStatus == "CASCADE_RUN_STATUS_RUNNING" ||
 			wasWaitingBg || hasSubagent {
 			activitySeen = true
 		}
@@ -614,7 +644,8 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 				watchPendingApproval)
 
 		if !needsDetail {
-			if status == "CASCADE_RUN_STATUS_RUNNING" {
+			prev.waitingForBackground = hasSubagent && status != "CASCADE_RUN_STATUS_RUNNING"
+			if status == "CASCADE_RUN_STATUS_RUNNING" || prev.waitingForBackground {
 				runningCount++
 			}
 			if !exists || prevStatus != status || prevSteps != steps || status == "CASCADE_RUN_STATUS_RUNNING" {
@@ -715,6 +746,32 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 			SummaryNotFullyIdle: job.summaryNotFullyIdle,
 			SummaryBgTaskCount:  job.summaryBgTaskCount,
 			SwarmState:          job.swarmState,
+		}
+		transitionFromRunning := job.prevStatus == "CASCADE_RUN_STATUS_RUNNING"
+		if transitionFromRunning && status == "CASCADE_RUN_STATUS_IDLE" && fetchErr == nil && details != nil &&
+			watcherRunStatus(details.Status) == "CASCADE_RUN_STATUS_RUNNING" {
+			// A cached RUNNING detail can briefly outlive the summary. Poll again
+			// before committing IDLE, otherwise the final detail is never fetched.
+			status = "CASCADE_RUN_STATUS_RUNNING"
+		}
+		if status == "CASCADE_RUN_STATUS_RUNNING" && fetchErr == nil && details != nil &&
+			watcherTerminalStatus(details.Status) && details.TotalSteps >= steps {
+			// Authoritative GetCascadeTrajectory already left RUNNING (e.g. Jetbox summary
+			// lagged or dropped the final RUNNING -> IDLE flip). Reconcile status so completion
+			// fires cleanly instead of hanging in RUNNING and emitting a false stall alert.
+			status = details.Status
+			if details.TotalSteps > steps {
+				steps = details.TotalSteps
+			}
+			// A fast turn can finish between summary and detail fetches. Only
+			// promote a previously idle session if its step count advanced.
+			if job.existed && steps > job.prevSteps && !job.wasWaitingBg {
+				transitionFromRunning = true
+				activitySeen = true
+			}
+			if progressSignals.SummaryBgTaskCount <= countKnownDaemonTasks(details) {
+				progressSignals.SummaryNotFullyIdle = false
+			}
 		}
 		evalCompletionHold := func(d *proxy.TrajectoryDetails) (bool, string) {
 			if inProg, reason := IsCascadeInProgressWithSignals(d, progressSignals); inProg {
@@ -864,7 +921,7 @@ func (w *Watcher) scanOnceWithMaxAge(summaryMaxAge time.Duration) int {
 		} else {
 			nextProgressAt = time.Time{}
 			nextProgressSig = ""
-			if job.prevStatus == "CASCADE_RUN_STATUS_RUNNING" && status != "CASCADE_RUN_STATUS_RUNNING" {
+			if transitionFromRunning {
 			// Transition: Running -> Finished / Waiting / Idle
 			if fetchErr != nil || details == nil {
 				nextRetries++

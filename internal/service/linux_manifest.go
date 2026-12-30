@@ -1,10 +1,27 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 )
+
+func activateLinuxUnit(ctx context.Context, noStart bool, run func(context.Context, ...string) (string, error)) error {
+	actions := [][]string{{"daemon-reload"}, {"enable", DefaultLinuxUnit}}
+	if !noStart {
+		// Ensure updated flags/binary take effect even if unit was already active.
+		// Restart starts an inactive unit too. Using enable --now first would
+		// start the new gateway twice on a fresh installation.
+		actions = append(actions, []string{"restart", DefaultLinuxUnit})
+	}
+	for _, args := range actions {
+		if out, err := run(ctx, args...); err != nil {
+			return fmt.Errorf("systemctl --user %s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(out))
+		}
+	}
+	return nil
+}
 
 // LinuxUnitPath returns ~/.config/systemd/user/agy.service.
 func LinuxUnitPath(homeDir string) string {

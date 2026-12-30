@@ -3,10 +3,39 @@ package updater
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestCacheFutureTimestampDoesNotSuppressChecks(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := RepoFromEnv()
+	for _, background := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "update_check.json")
+		saveUpdateCheckCache(path, updateCheckCache{Repo: repo, LatestTag: "v1.7.0", CheckedAt: now.Add(24 * time.Hour)})
+		// A stale temporary path from another writer cannot block our refresh.
+		if err := os.Mkdir(path+".tmp", 0700); err != nil {
+			t.Fatal(err)
+		}
+		fetch := func(context.Context) (string, error) { return "v1.8.0", nil }
+		if background {
+			tag, updated := checkForUpdateWithCache(context.Background(), "1.7.0", path, now, fetch)
+			if tag != "v1.8.0" || !updated {
+				t.Fatalf("background tag=%q, updated=%v", tag, updated)
+			}
+		} else {
+			tag, _, err := checkLatestWithCache(context.Background(), "1.7.0", repo, path, now, time.Minute, false, fetch)
+			if tag != "v1.8.0" || err != nil {
+				t.Fatalf("interactive tag=%q, err=%v", tag, err)
+			}
+		}
+		if got := readUpdateCheckCache(path, repo); got.LatestTag != "v1.8.0" || !got.CheckedAt.Equal(now) {
+			t.Fatalf("cache not refreshed: %+v", got)
+		}
+	}
+}
 
 func TestCheckLatestWithCache_TTLForceAndOfflineFallback(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "update_check.json")

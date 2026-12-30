@@ -2,6 +2,7 @@ package codex
 
 import (
 	"compress/flate"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -36,7 +37,73 @@ var codexWSUpgrader = websocket.Upgrader{
 
 // Handler serves all HTTP REST and WebSocket endpoints under `/gateway/codex/`.
 type Handler struct {
-	svc *Service
+	svc    *Service
+	readMu sync.Mutex
+	reads  map[detailReadKey]*detailReadFlight
+}
+
+type detailReadKey struct {
+	threadID  string
+	conn      *rpcConn
+	watermark ThreadReadWatermark
+}
+
+type detailReadFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	detail  *ThreadDetail
+	err     error
+}
+
+// readThreadForHTTP coalesces only overlapping reads of the same live state.
+// A new notification, connection or completed request forces a fresh read.
+// Callers only serialize the shared detail. One client leaving must not abort
+// another tab's request, but the last client leaving cancels the RPC.
+func (h *Handler) readThreadForHTTP(ctx context.Context, threadID string) (*ThreadDetail, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := h.svc.activeConn()
+	if err != nil {
+		return nil, err
+	}
+	key := detailReadKey{threadID, conn, h.svc.state.CaptureThreadReadWatermark(threadID)}
+	h.readMu.Lock()
+	flight := h.reads[key]
+	if flight == nil {
+		if h.reads == nil {
+			h.reads = make(map[detailReadKey]*detailReadFlight)
+		}
+		readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		flight = &detailReadFlight{done: make(chan struct{}), cancel: cancel}
+		h.reads[key] = flight
+		go func() {
+			defer cancel()
+			flight.detail, flight.err = h.svc.ReadThread(readCtx, threadID)
+			h.readMu.Lock()
+			if h.reads[key] == flight {
+				delete(h.reads, key)
+			}
+			close(flight.done)
+			h.readMu.Unlock()
+		}()
+	}
+	flight.waiters++
+	h.readMu.Unlock()
+	select {
+	case <-flight.done:
+		return flight.detail, flight.err
+	case <-ctx.Done():
+		h.readMu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 && h.reads[key] == flight {
+			delete(h.reads, key)
+			flight.cancel()
+		}
+		h.readMu.Unlock()
+		return nil, ctx.Err()
+	}
 }
 
 func NewHandler(svc *Service) *Handler {
@@ -193,6 +260,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/gateway/codex/models":
 		h.handleModels(w, r)
+	case path == "/gateway/codex/projects" || strings.HasPrefix(path, "/gateway/codex/projects/"):
+		h.handleProjects(w, r)
 	case path == "/gateway/codex/catalog":
 		h.handleCatalog(w, r)
 	case path == "/gateway/codex/plugins" || strings.HasPrefix(path, "/gateway/codex/plugins/"):
@@ -207,6 +276,85 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleThreadSubroute(w, r)
 	case strings.HasPrefix(path, "/gateway/codex/approvals/"):
 		h.handleApprovalSubmit(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if path == "/gateway/codex/projects" {
+		if r.Method != http.MethodGet {
+			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+			return
+		}
+		snap := h.svc.ListNativeProjects(r.Context())
+		writeCodexJSON(w, http.StatusOK, snap)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
+		return
+	}
+	if isGuestLANRequest(r) {
+		writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), "局域网免配对访客无权修改本地项目")
+		return
+	}
+
+	switch path {
+	case "/gateway/codex/projects/create":
+		var req struct {
+			Name      string   `json:"name"`
+			Path      string   `json:"path"`
+			RootPaths []string `json:"rootPaths"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		roots := req.RootPaths
+		if len(roots) == 0 && strings.TrimSpace(req.Path) != "" {
+			roots = []string{req.Path}
+		}
+		res, err := h.svc.CreateNativeProject(r.Context(), req.Name, roots)
+		if err != nil {
+			writeCodexError(w, http.StatusBadRequest, "project_create_failed", err.Error())
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, res)
+	case "/gateway/codex/projects/update":
+		var req struct {
+			ID        string   `json:"id"`
+			Path      string   `json:"path"`
+			Name      string   `json:"name"`
+			RootPaths []string `json:"rootPaths"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		res, err := h.svc.UpdateNativeProject(r.Context(), req.ID, req.Path, req.Name, req.RootPaths)
+		if err != nil {
+			writeCodexError(w, http.StatusBadRequest, "project_update_failed", err.Error())
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, res)
+	case "/gateway/codex/projects/delete":
+		var req struct {
+			ID   string `json:"id"`
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
+			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+			return
+		}
+		res, err := h.svc.DeleteNativeProject(r.Context(), req.ID, req.Path)
+		if err != nil {
+			writeCodexError(w, http.StatusBadRequest, "project_delete_failed", err.Error())
+			return
+		}
+		writeCodexJSON(w, http.StatusOK, res)
 	default:
 		http.NotFound(w, r)
 	}
@@ -281,8 +429,14 @@ func (h *Handler) handleThreadsRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
+		startAt := time.Now()
 		td, firstTurn, err := h.svc.StartThread(r.Context(), req, isGuestLANRequest(r))
 		if err != nil {
+			slog.Warn("[CodexHTTP] POST /gateway/codex/threads failed",
+				"engine", EngineName,
+				"duration_ms", time.Since(startAt).Milliseconds(),
+				"err", err,
+			)
 			if errors.Is(err, ErrGuestSessionForbidden) {
 				writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), err.Error())
 				return
@@ -377,7 +531,7 @@ func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		td, err := h.svc.ReadThread(r.Context(), threadID)
+		td, err := h.readThreadForHTTP(r.Context(), threadID)
 		if isAuthoritativeThreadNotFoundError(err) {
 			writeCodexError(w, http.StatusNotFound, "thread_not_found", "会话不存在")
 			return
@@ -451,8 +605,15 @@ func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
 		}
 		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
 		req.ThreadID = threadID
+		startAt := time.Now()
 		turn, err := h.svc.StartTurn(r.Context(), req, isGuestLANRequest(r))
 		if err != nil {
+			slog.Warn("[CodexHTTP] POST /gateway/codex/threads/{id}/turns failed",
+				"engine", EngineName,
+				"thread_id", threadID,
+				"duration_ms", time.Since(startAt).Milliseconds(),
+				"err", err,
+			)
 			if errors.Is(err, ErrGuestSessionForbidden) {
 				writeCodexError(w, http.StatusForbidden, ErrGuestSessionForbidden.Error(), err.Error())
 				return
@@ -484,7 +645,15 @@ func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
 			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
 			return
 		}
+		startAt := time.Now()
 		if err := h.svc.SteerTurn(r.Context(), threadID, req.ExpectedTurnID, req.Prompt, req.Input, req.ClientUserMessageID); err != nil {
+			slog.Warn("[CodexHTTP] POST /gateway/codex/threads/{id}/steer failed",
+				"engine", EngineName,
+				"thread_id", threadID,
+				"expected_turn_id", strings.TrimSpace(req.ExpectedTurnID),
+				"duration_ms", time.Since(startAt).Milliseconds(),
+				"err", err,
+			)
 			if errors.Is(err, ErrTurnAlreadyCompleted) {
 				writeCodexJSON(w, http.StatusConflict, map[string]any{
 					"error": ErrTurnAlreadyCompleted.Error(),

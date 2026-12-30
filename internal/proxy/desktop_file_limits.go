@@ -9,10 +9,11 @@ import (
 )
 
 type desktopFileLimitPatch struct {
-	name     string
-	sentinel *regexp.Regexp
-	re       *regexp.Regexp
-	repl     string
+	name       string
+	sentinel   *regexp.Regexp
+	re         *regexp.Regexp
+	repl       string
+	replaceAll bool
 }
 
 // desktopFileLimitPatches replaces Antigravity Desktop's hardcoded 20MB / 200MB in-memory
@@ -35,6 +36,7 @@ var desktopFileLimitPatches = []desktopFileLimitPatch{
 			`if\(([a-zA-Z0-9_$]+)&&[a-zA-Z0-9_$]+\.size>([a-zA-Z0-9_$]+)\)return\{type:"error",error:(?:` +
 				"`File exceeds the \\$\\{[a-zA-Z0-9_$]+/\\s*1048576\\}MB display limit \\(\\$\\{Math\\.ceil\\([a-zA-Z0-9_$]+\\.size/\\s*1048576\\)\\}MB\\), so it can't be opened or downloaded here\\.`" +
 				`|"File exceeds the "\+\s*String\([a-zA-Z0-9_$]+/\s*1048576\)\+\s*"MB display limit \("\+\s*String\(Math\.ceil\([a-zA-Z0-9_$]+\.size/\s*1048576\)\)\+\s*"MB\), so it can't be opened or downloaded here\."` +
+				`|chrome\.i18n\.getMessage\("\d+",\[\s*String\(Math\.ceil\([a-zA-Z0-9_$]+\.size/\s*1048576\)\),\s*String\([a-zA-Z0-9_$]+/\s*1048576\)\s*\]\)` +
 				`)\};`,
 		),
 		repl: "if(${1}&&${1}.size>${2})return{type:\"error\",error:window.__mgyPreviewBlockedMsg?window.__mgyPreviewBlockedMsg(${1}.size,${2}):`File exceeds the $${Math.round(${2}/1048576)}MB preview limit ($${Math.ceil(${1}.size/1048576)}MB). Inline preview is disabled; use Direct Download below.`,mgyDownloadUri:a.toString(),mgyFileSize:${1}.size,mgyConvId:c?.conversationId};var _mgyDirectUrl=window.__mgyResolveDirectMediaUrl?await window.__mgyResolveDirectMediaUrl(a,c?.conversationId,${1}):null;if(_mgyDirectUrl)return ${1}?.mtime?{type:\"exists\",data:{kind:\"binary\",blobUrl:_mgyDirectUrl},version:{mtime:${1}.mtime,size:${1}.size}}:{type:\"exists\",data:{kind:\"binary\",blobUrl:_mgyDirectUrl}};",
@@ -63,28 +65,68 @@ var desktopFileLimitPatches = []desktopFileLimitPatch{
 		re:       regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)&&[a-zA-Z0-9_$]+\.type==="exists"&&([a-zA-Z0-9_$]+)\)\{(var [a-zA-Z0-9_$]+=\s*[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\)\);if\([a-zA-Z0-9_$]+\.data\.kind==="text"\)[a-zA-Z0-9_$]+\(await [a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+\.downloadText\([a-zA-Z0-9_$]+\.data\.contents,[a-zA-Z0-9_$]+\)\)\);else\{)`),
 		repl:     `if(${1}&&${1}.type==="exists"&&${2}){${3}if(window.__mgyTriggerDirectDownload&&window.__mgyTriggerDirectDownload(${2},void 0,${1}?.version?.size))return;`,
 	},
+	{
+		name:       "upload_single_file_limit",
+		sentinel:   regexp.MustCompile(`window\.__mgyHandleOversizeUpload\([a-zA-Z0-9_$]+,"single"\)`),
+		re:         regexp.MustCompile(`if\(([a-zA-Z0-9_$]+)\.size>(1048576|10485760|20971520)\)\{([^{}]{0,260}\{kind:"file_size",maxBytes:(?:1048576|10485760|20971520)\}[^{}]{0,220})\}`),
+		repl:       `if(${1}.size>${2}){if(window.__mgyHandleOversizeUpload&&window.__mgyHandleOversizeUpload(${1},"single"))return;${3}}`,
+		replaceAll: true,
+	},
+	{
+		name:     "upload_inline_video_limit",
+		sentinel: regexp.MustCompile(`window\.__mgyHandleOversizeUpload\([a-zA-Z0-9_$]+,"video"\)`),
+		re:       regexp.MustCompile(`else if\(([a-zA-Z0-9_$]+)\.includes\(([a-zA-Z0-9_$]+)\.type\.toLowerCase\(\)\)\)\{(if\(![a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\.type\.toLowerCase\(\)\)\)try\{let \{blob:)`),
+		repl:     `else if(${1}.includes(${2}.type.toLowerCase())){if(${2}.size>20971520&&window.__mgyHandleOversizeUpload&&window.__mgyHandleOversizeUpload(${2},"video"))return;${3}`,
+	},
+	{
+		name:     "upload_total_size_fn",
+		sentinel: regexp.MustCompile(`,0\)>\(window\.__mgyUploadLimitBytes`),
+		re:       regexp.MustCompile(`function ([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\)\{return ([a-zA-Z0-9_$]+)\.reduce\(\(([a-zA-Z0-9_$]+),([a-zA-Z0-9_$]+)\)=>[a-zA-Z0-9_$]+\+([a-zA-Z0-9_$]+)\([a-zA-Z0-9_$]+\),0\)>20971520\}`),
+		repl:     `function ${1}(${2}){return ${3}.reduce((${4},${5})=>${4}+${6}(${5}),0)>(window.__mgyUploadLimitBytes?window.__mgyUploadLimitBytes():20971520)}`,
+	},
+	{
+		name:     "upload_total_size_modal",
+		sentinel: regexp.MustCompile(`kind:"total_size",maxBytes:\(window\.__mgyUploadLimitBytes`),
+		re:       regexp.MustCompile(`([a-zA-Z0-9_$]+)\(([a-zA-Z0-9_$]+)\)&&([a-zA-Z0-9_$]+)\(\{kind:"total_size",maxBytes:20971520\}\)`),
+		repl:     `${1}(${2})&&${3}({kind:"total_size",maxBytes:(window.__mgyUploadLimitBytes?window.__mgyUploadLimitBytes():20971520)})`,
+	},
 }
 
 func patchDesktopFileLimits(raw []byte) []byte {
-	pairs := make([]string, 0, len(desktopFileLimitPatches)*2)
+	out := raw
+	changed := false
 	var missed []string
 	for _, p := range desktopFileLimitPatches {
-		if p.sentinel != nil && p.sentinel.Match(raw) {
+		if p.sentinel != nil && p.sentinel.Match(out) {
 			continue
 		}
-		matches := p.re.FindAllSubmatchIndex(raw, 2)
+		if p.replaceAll {
+			if !p.re.Match(out) {
+				missed = append(missed, p.name+"(count=0)")
+				continue
+			}
+			out = p.re.ReplaceAll(out, []byte(p.repl))
+			changed = true
+			continue
+		}
+		matches := p.re.FindAllSubmatchIndex(out, 2)
 		if len(matches) != 1 {
 			missed = append(missed, p.name+"(count="+strconv.Itoa(len(matches))+")")
 			continue
 		}
 		loc := matches[0]
-		oldSnippet := string(raw[loc[0]:loc[1]])
-		if bytes.Count(raw, []byte(oldSnippet)) != 1 {
+		oldSnippet := out[loc[0]:loc[1]]
+		if bytes.Count(out, oldSnippet) != 1 {
 			missed = append(missed, p.name+"(ambiguous)")
 			continue
 		}
-		expanded := string(p.re.Expand(nil, []byte(p.repl), raw, loc))
-		pairs = append(pairs, oldSnippet, expanded)
+		expanded := p.re.Expand(nil, []byte(p.repl), out, loc)
+		next := make([]byte, 0, len(out)-len(oldSnippet)+len(expanded))
+		next = append(next, out[:loc[0]]...)
+		next = append(next, expanded...)
+		next = append(next, out[loc[1]:]...)
+		out = next
+		changed = true
 	}
 	if len(missed) > 0 {
 		slog.Warn("[DesktopFileLimits] One or more bundle patches did not match cleanly",
@@ -93,8 +135,8 @@ func patchDesktopFileLimits(raw []byte) []byte {
 			"missed", strings.Join(missed, ", "),
 		)
 	}
-	if len(pairs) == 0 {
+	if !changed {
 		return raw
 	}
-	return []byte(strings.NewReplacer(pairs...).Replace(string(raw)))
+	return out
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -787,6 +788,13 @@ func clearDeviceCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func writeDeviceStoreError(w http.ResponseWriter, err error) {
+	auditError("UNPAIR_ERROR", "err", err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to save device changes"})
+}
+
 // HandleLogout handles POST /api/v1/auth/logout (SEC-08).
 // It expires the HttpOnly session cookie and, if the session belongs to a paired device,
 // revokes that device's credential in AuthStore.
@@ -808,7 +816,11 @@ func (h *AuthHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	if token := ExtractToken(r); token != "" {
 		if dev, ok := h.store.ValidateToken(token); ok && dev != nil {
 			removedID = dev.DeviceID
-			_ = h.store.RemoveDevice(dev.DeviceID)
+			if err := h.store.RemoveDevice(dev.DeviceID); err != nil && !errors.Is(err, errDeviceNotFound) {
+				clearDeviceCookie(w, r)
+				writeDeviceStoreError(w, err)
+				return
+			}
 			auditInfo("LOGOUT_UNPAIR_SUCCESS", "device_id", dev.DeviceID, "ip", CleanIP(r.RemoteAddr))
 		}
 	}
@@ -855,7 +867,10 @@ func (h *AuthHandler) HandleUnpair(w http.ResponseWriter, r *http.Request) {
 	// 1. Admin path
 	if h.isAuthorizedAdmin(r) {
 		if targetID != "" {
-			_ = h.store.RemoveDevice(targetID)
+			if err := h.store.RemoveDevice(targetID); err != nil && !errors.Is(err, errDeviceNotFound) {
+				writeDeviceStoreError(w, err)
+				return
+			}
 			auditInfo("UNPAIR_SUCCESS", "by", "admin", "device_id", targetID, "ip", CleanIP(r.RemoteAddr))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -915,11 +930,11 @@ func (h *AuthHandler) HandleUnpair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceIDToRemove := device.DeviceID
-	if err := h.store.RemoveDevice(deviceIDToRemove); err != nil {
-		auditError("UNPAIR_ERROR", "device_id", deviceIDToRemove, "err", err)
-	} else {
-		auditInfo("UNPAIR_SUCCESS", "device_id", deviceIDToRemove, "ip", CleanIP(r.RemoteAddr))
+	if err := h.store.RemoveDevice(deviceIDToRemove); err != nil && !errors.Is(err, errDeviceNotFound) {
+		writeDeviceStoreError(w, err)
+		return
 	}
+	auditInfo("UNPAIR_SUCCESS", "device_id", deviceIDToRemove, "ip", CleanIP(r.RemoteAddr))
 
 	// Clear session cookie if set
 	clearDeviceCookie(w, r)
@@ -962,9 +977,7 @@ func (h *AuthHandler) HandleDevices(w http.ResponseWriter, r *http.Request) {
 		if targetID == "all" || r.URL.Query().Get("all") == "true" {
 			count, err := h.store.ClearAll()
 			if err != nil {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				writeDeviceStoreError(w, err)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -983,6 +996,10 @@ func (h *AuthHandler) HandleDevices(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err := h.store.RemoveDevice(targetID); err != nil {
+			if !errors.Is(err, errDeviceNotFound) {
+				writeDeviceStoreError(w, err)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})

@@ -1,4 +1,4 @@
-const CACHE_NAME = "ange-gravity-v49";
+const CACHE_NAME = "ange-gravity-v67";
 const ASSETS = [
   "/js/e2ee.js?v=6",
   "/manifest.json?v=7",
@@ -259,22 +259,26 @@ self.addEventListener("message", (event) => {
   event.waitUntil(idbSetCreds(swCredsCache));
 });
 
+async function openAssetCache() {
+  try { return await caches.open(CACHE_NAME); } catch (_) { return null; }
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
-  );
-  self.skipWaiting();
+  event.waitUntil(Promise.all([
+    openAssetCache().then(cache => cache?.addAll(ASSETS)).catch(() => {}),
+    self.skipWaiting(),
+  ]));
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
-      )
-    )
-  );
-  self.clients.claim();
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(key => /^ange-gravity-v[0-9]+$/.test(key) && key !== CACHE_NAME)
+        .map(key => caches.delete(key)));
+    } catch (_) {}
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
@@ -358,81 +362,62 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for PWA manifests so brand name & icon URL updates propagate immediately
-  if (url.pathname.startsWith("/manifest") && url.pathname.endsWith(".json")) {
-    event.respondWith(
-      fetch(event.request)
-        .then(async (networkResponse) => {
-          if (networkResponse && networkResponse.ok) {
-            const cache = await caches.open(CACHE_NAME);
-            await cache.put(event.request, networkResponse.clone());
-          }
-          return networkResponse;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = await cache.match(event.request, { ignoreSearch: true });
-          return cached || new Response("Manifest not found", { status: 504 });
-        })
-    );
-    return;
-  }
+  // The Cache API does not support partial responses and can return a full
+  // cached body for a Range request. Let the network honor the requested range.
+  if (event.request.headers.has("range")) return;
 
   const isJsonAsset = url.pathname.endsWith(".json");
   const isCacheableResponse = (resp) => {
-    if (!resp || !resp.ok) return false;
-    if (isJsonAsset) {
-      const ct = (resp.headers.get("content-type") || "").toLowerCase();
-      if (!ct.includes("application/json") && !ct.includes("+json")) return false;
-    }
+    if (!resp || !resp.ok || resp.status === 206 || resp.redirected) return false;
+    if (/\bno-store\b/i.test(resp.headers.get("cache-control") || "")) return false;
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    if (isJsonAsset && !ct.includes("application/json") && !ct.includes("+json")) return false;
+    if (ct.includes("text/html") && /\.(js|css|svg|png|ico)$/i.test(url.pathname)) return false;
     return true;
   };
 
+  // Storage can be unavailable, evicted, or full. Cache failures must never
+  // discard a successful network response, including on a first visit.
+  const cache = openAssetCache();
+  const read = async (ignoreSearch = false) => {
+    try {
+      const response = await (await cache)?.match(event.request, { ignoreSearch });
+      return isCacheableResponse(response) ? response : null;
+    } catch (_) {
+      return null;
+    }
+  };
+  const refresh = async () => {
+    const response = await fetch(event.request);
+    if (isCacheableResponse(response)) {
+      try {
+        const copy = response.clone();
+        event.waitUntil(cache.then(store => store?.put(event.request, copy)).catch(() => {}));
+      } catch (_) {}
+    }
+    return response;
+  };
+
+  // Network-first for PWA manifests so brand name & icon URL updates propagate immediately
+  if (url.pathname.startsWith("/manifest") && isJsonAsset) {
+    event.respondWith(refresh().catch(async () =>
+      (await read(true)) || new Response("Manifest not found", { status: 504 })));
+    return;
+  }
+
   // Immutable versioned assets (?v=...) use pure Cache-First: zero redundant background SWR fetches
   // on startup, while on-demand heavy assets (e.g. mermaid.min.js?v=1, jsQR.js, /i18n/<locale>.json?v=...) lazy-cache on first use.
-  const hasVersionParam = url.searchParams.has("v");
-  if (hasVersionParam) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cachedResponse = await cache.match(event.request);
-        if (cachedResponse && isCacheableResponse(cachedResponse)) return cachedResponse;
-        try {
-          const networkResponse = await fetch(event.request);
-          if (isCacheableResponse(networkResponse)) {
-            await cache.put(event.request, networkResponse.clone());
-          }
-          return networkResponse;
-        } catch (_) {
-          const fallback = await cache.match(event.request, { ignoreSearch: true });
-          if (fallback && isCacheableResponse(fallback)) return fallback;
-          return new Response("Asset not found", { status: 504 });
-        }
-      })
-    );
+  if (url.searchParams.has("v")) {
+    event.respondWith(read().then(cached => cached || refresh().catch(async () =>
+      (await read(true)) || new Response("Asset not found", { status: 504 }))));
     return;
   }
 
   // Unversioned same-origin shell assets: stale-while-revalidate with offline fallback
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cachedRaw = await cache.match(event.request, { ignoreSearch: true });
-      const cachedResponse = cachedRaw && isCacheableResponse(cachedRaw) ? cachedRaw : null;
-      const networkFetch = fetch(event.request)
-        .then(async (networkResponse) => {
-          if (isCacheableResponse(networkResponse)) {
-            await cache.put(event.request, networkResponse.clone());
-          }
-          return networkResponse;
-        })
-        .catch(async () => {
-          if (cachedResponse) return cachedResponse;
-          return new Response("Asset not found", { status: 504 });
-        });
-
-      event.waitUntil(networkFetch.catch(() => {}));
-      return cachedResponse || networkFetch;
-    })
-  );
+  const cached = read();
+  const network = refresh().catch(() => new Response("Asset not found", { status: 504 }));
+  event.waitUntil(network);
+  event.respondWith(cached.then(response => response || network));
 });
 
 // ---- Standard Web Push (RFC 8030 + VAPID) Lock-Screen Notifications ----

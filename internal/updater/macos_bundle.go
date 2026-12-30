@@ -74,7 +74,7 @@ func replaceMacBundle(ctx context.Context, source, root, version string, opts Op
 		}
 	}
 	if !opts.SkipVerifyExec {
-		if err := verifyBinaryExecutable(ctx, exe); err != nil {
+		if err := verifyBinaryExecutable(ctx, exe, version); err != nil {
 			return err
 		}
 	}

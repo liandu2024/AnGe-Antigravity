@@ -205,3 +205,39 @@ func TestBumpRejectsPartialVersionCodeExpressions(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseTagMatchesCheckedOutVersions(t *testing.T) {
+	fx := setupIsolatedBumpRepo(t, "1.8.0", "v1.7.0")
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "check-release.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(fx.dir, "scripts", "check-release.sh")
+	if err := os.WriteFile(path, script, 0755); err != nil {
+		t.Fatal(err)
+	}
+	check := func(tag string, wantOK bool) {
+		t.Helper()
+		cmd := exec.Command("bash", path, tag)
+		cmd.Dir = fx.dir
+		if out, err := cmd.CombinedOutput(); (err == nil) != wantOK {
+			t.Fatalf("tag %s expected success=%t, err=%v, output=%s", tag, wantOK, err, out)
+		}
+	}
+	check("v1.8.0", true)
+	check("v1.8.0-rc.2", true)
+	check("v1.8.1", false)
+	check("v1.8.0-rc..2", false)
+	cmd := exec.Command("git", "tag", "v1.8.0")
+	cmd.Dir = fx.dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture tag failed: %v, %s", err, out)
+	}
+	check("v1.8.0-rc.3", false)
+	check("v1.8.0", true)
+	fx.assertUnchanged(t)
+	if err := os.WriteFile(filepath.Join(fx.dir, "android/app/build.gradle.kts"), []byte("versionCode = 42\nversionName = \"1.7.0\"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	check("v1.8.0", false)
+}

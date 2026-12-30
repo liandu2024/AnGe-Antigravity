@@ -455,6 +455,12 @@ enum PairingLinkParser {
         }
     }
 
+    // Bare QR codes also parse as single-label hostnames. Only interpret them
+    // as codes in the scanner flow. Manual address entry still supports hosts.
+    nonisolated static func isBareScanCode(_ raw: String) -> Bool {
+        raw.lowercased() != "localhost" && raw.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+    }
+
     /// Parses pairing URIs, full http(s) URLs, or bare `host[:port]` (including bare IPv6)
     /// into a normalized gateway configuration. Recognized pairing schemes fail closed without
     /// falling back to direct host synthesis.
@@ -1333,6 +1339,7 @@ final class GatewayStore: ObservableObject {
     private var expectedPairGatewayID: String?
     private var pendingProfileUpdate: GatewayProfile?
     private var completedPairAttempt: UUID?
+    private var failedEndpoints = Set<String>()
     @Published var pendingDeepLinkPath: String?
     @Published var reloadToken = UUID()
 
@@ -1417,7 +1424,7 @@ final class GatewayStore: ObservableObject {
         pendingDeepLinkPath = nil
         sortProfiles()
         save()
-        reloadToken = UUID()
+        triggerReload()
     }
 
     @discardableResult
@@ -1456,7 +1463,7 @@ final class GatewayStore: ObservableObject {
         pendingDeepLinkPath = nil
         sortProfiles()
         save()
-        reloadToken = UUID()
+        triggerReload()
     }
 
     private static func makeNotificationDeepLinkPath(
@@ -1537,7 +1544,7 @@ final class GatewayStore: ObservableObject {
             )
             sortProfiles()
             save()
-            reloadToken = UUID()
+            triggerReload()
             return true
         }
 
@@ -1553,14 +1560,32 @@ final class GatewayStore: ObservableObject {
             pendingProfileUpdate = nil
             expectedPairGatewayID = nil
             pendingDeepLinkPath = nil
-            reloadToken = UUID()
+            triggerReload()
         }
         save()
     }
 
     func switchEndpoint(to urlString: String) {
         activeEndpointOverride = urlString
+        triggerReload()
+    }
+
+    // A failed page may report more than once or after another WebView has taken over.
+    func tryAutomaticFallback(attempt: UUID) -> Bool {
+        guard attempt == reloadToken, let current = currentBaseURLString, let profile = activeProfile else {
+            return false
+        }
+        failedEndpoints.insert(current)
+        guard let next = profile.allCandidateURLs.first(where: { !failedEndpoints.contains($0) }) else {
+            return false
+        }
+        activeEndpointOverride = next
         reloadToken = UUID()
+        return true
+    }
+
+    func recordLoadSuccess(attempt: UUID) {
+        if attempt == reloadToken { failedEndpoints.removeAll() }
     }
 
     func nextFallbackEndpoint() -> String? {
@@ -1576,6 +1601,7 @@ final class GatewayStore: ObservableObject {
     }
 
     func triggerReload() {
+        failedEndpoints.removeAll()
         reloadToken = UUID()
     }
 
@@ -1620,12 +1646,28 @@ final class GatewayStore: ObservableObject {
                 return true
             }
             if host == "session" || host == "cascade" {
-                let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                if !id.isEmpty, activeProfile != nil {
-                    pendingDeepLinkPath = "/?cascade=\(id)"
-                    reloadToken = UUID()
-                    return true
+                guard let profile = activeProfile,
+                      let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+                let id = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+                guard !id.isEmpty, id != "cx_" else { return false }
+                var nodes = Set<String>()
+                for item in components.queryItems ?? [] {
+                    let value = (item.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    switch item.name.lowercased() {
+                    case "gw", "gateway_id", "gatewayid":
+                        guard !value.isEmpty, value == profile.verifiedGatewayID else { return false }
+                    case "node", "node_id", "nodeid", "mgy_node", "sourcenodeid", "source_node_id":
+                        guard !value.isEmpty else { return false }
+                        nodes.insert(value)
+                    default: break
+                    }
                 }
+                guard nodes.count <= 1 else { return false }
+                pendingDeepLinkPath = Self.makeNotificationDeepLinkPath(
+                    cascadeID: id, nodeID: nodes.first, gatewayID: profile.verifiedGatewayID
+                )
+                triggerReload()
+                return true
             }
             return false
         }

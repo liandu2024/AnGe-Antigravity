@@ -10,8 +10,8 @@ struct ContentView: View {
     @State private var loadProgress: Double = 0
     @State private var isLoading = false
     @State private var loadError: String?
-    @State private var didAttemptAutoFallback = false
     @State private var showQRPhotoPicker = false
+    @State private var webScanAttempt: UUID?
     @State private var qrDelivery: WebQRDelivery?
     @State private var toast: NativeTopToastItem?
 
@@ -30,41 +30,43 @@ struct ContentView: View {
             backdropColor.ignoresSafeArea()
 
             if let launchURL = store.buildLaunchURL() {
+                let attempt = store.reloadToken
                 DesktopWorkbenchWebView(
                     url: launchURL,
-                    reloadToken: store.reloadToken,
+                    reloadToken: attempt,
                     verifiedGatewayID: store.activeProfile?.verifiedGatewayID,
                     allowedHosts: store.currentAllowedHosts,
                     hasLoadError: loadError != nil,
-                    qrDelivery: qrDelivery,
+                    qrDelivery: qrDelivery?.attempt == attempt ? qrDelivery : nil,
                     onThemeChanged: { update in
                         webTheme = update
                     },
                     onProgressChanged: { progress in
+                        guard store.reloadToken == attempt else { return }
                         loadProgress = progress
                     },
                     onLoadingChanged: { loading in
+                        guard store.reloadToken == attempt else { return }
                         isLoading = loading
                         if loading {
                             loadError = nil
                         }
                     },
+                    onLoadSucceeded: { store.recordLoadSuccess(attempt: attempt) },
                     onLoadFailed: { message in
-                        if !didAttemptAutoFallback, let fallback = store.nextFallbackEndpoint() {
-                            didAttemptAutoFallback = true
-                            store.switchEndpoint(to: fallback)
-                        } else {
-                            loadError = message
-                            toast = NativeTopToastItem(message: message, isError: true)
-                        }
+                        guard store.reloadToken == attempt, !store.tryAutomaticFallback(attempt: attempt) else { return }
+                        loadError = message
+                        toast = NativeTopToastItem(message: message, isError: true)
                     },
                     onOpenHostManager: {
                         showHostManager = true
                     },
                     onOpenQRScanner: {
+                        webScanAttempt = attempt
                         showQRScanner = true
                     },
                     onPickQRPhoto: {
+                        webScanAttempt = attempt
                         showQRPhotoPicker = true
                     },
                     onPairCodeConsumed: { attempt, pageURL, gatewayID in
@@ -79,13 +81,9 @@ struct ContentView: View {
                         toast = NativeTopToastItem(message: message, isError: true)
                     }
                 )
-                .id(store.reloadToken)
+                .id(attempt)
                 .ignoresSafeArea(.container)
                 .onChange(of: store.reloadToken) { _, _ in
-                    loadError = nil
-                }
-                .onChange(of: store.activeProfileID) { _, _ in
-                    didAttemptAutoFallback = false
                     loadError = nil
                 }
 
@@ -143,20 +141,20 @@ struct ContentView: View {
             )
             .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(isPresented: $showQRScanner) {
-            QRScannerSheet { scanned in
-                handleScannedQR(scanned)
+        .fullScreenCover(isPresented: $showQRScanner, onDismiss: { webScanAttempt = nil }) {
+            QRScannerSheet { [webScanAttempt] scanned in
+                handleScannedQR(scanned, attempt: webScanAttempt)
             }
         }
-        .sheet(isPresented: $showQRPhotoPicker) {
-            QRPhotoPickerSheet { result in
+        .sheet(isPresented: $showQRPhotoPicker, onDismiss: { webScanAttempt = nil }) {
+            QRPhotoPickerSheet { [webScanAttempt] result in
                 switch result {
                 case .success(let scanned):
-                    handleScannedQR(scanned)
+                    handleScannedQR(scanned, attempt: webScanAttempt)
                 case .failure(let error):
                     let msg = error.localizedDescription
-                    if store.activeProfile != nil {
-                        qrDelivery = WebQRDelivery(code: nil, errorMessage: msg)
+                    if webScanAttempt == store.reloadToken, store.activeProfile != nil {
+                        qrDelivery = WebQRDelivery(attempt: store.reloadToken, code: nil, errorMessage: msg)
                     } else {
                         toast = NativeTopToastItem(message: msg, isError: true)
                     }
@@ -165,20 +163,21 @@ struct ContentView: View {
         }
     }
 
-    private func handleScannedQR(_ raw: String) {
+    private func handleScannedQR(_ raw: String, attempt: UUID?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if let attempt, attempt != store.reloadToken { return }
 
-        if let parsed = PairingLinkParser.parse(trimmed) {
+        let isCode = PairingLinkParser.isBareScanCode(trimmed)
+        if !isCode, let parsed = PairingLinkParser.parse(trimmed) {
             // A complete URI starts its own pairing attempt even if two
             // gateways share a hostname or this endpoint is a fallback.
             qrDelivery = nil
-            didAttemptAutoFallback = false
             loadError = nil
             store.connect(parsed: parsed)
-        } else if store.activeProfile != nil, trimmed.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
+        } else if isCode, attempt != nil, store.activeProfile != nil {
             // Bare pairing code scanned while already on a gateway pairing page.
-            qrDelivery = WebQRDelivery(code: trimmed, errorMessage: nil)
+            qrDelivery = WebQRDelivery(attempt: store.reloadToken, code: trimmed, errorMessage: nil)
         } else {
             toast = NativeTopToastItem(message: "无法识别该配对二维码，请扫描电脑端 aggy pair 生成的二维码", isError: true)
         }
@@ -212,7 +211,6 @@ struct ContentView: View {
 
                 VStack(spacing: 10) {
                     Button {
-                        didAttemptAutoFallback = false
                         loadError = nil
                         store.triggerReload()
                     } label: {

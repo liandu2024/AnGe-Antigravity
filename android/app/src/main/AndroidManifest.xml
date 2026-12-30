@@ -38,7 +38,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- DeepLink for agy://pair & multigravity://pair -->
+            <!-- Register every pairing scheme accepted by PairingLinkParser. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -49,6 +49,9 @@
                 <data
                     android:host="pair"
                     android:scheme="agy" />
+                <data
+                    android:host="pair"
+                    android:scheme="antigravity" />
             </intent-filter>
 
             <!-- DeepLink for antigravity://session/{id} & multigravity://session/{id} -->
@@ -62,9 +65,12 @@
                 <data
                     android:host="session"
                     android:scheme="antigravity" />
+                <data
+                    android:host="session"
+                    android:scheme="agy" />
             </intent-filter>
 
-            <!-- DeepLink for antigravity://cascade/{id} & quota -->
+            <!-- Keep quota separate so the new agy scheme only claims supported routes. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -75,6 +81,14 @@
                 <data
                     android:host="cascade"
                     android:scheme="antigravity" />
+                <data
+                    android:host="cascade"
+                    android:scheme="agy" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="quota"
                     android:scheme="multigravity" />

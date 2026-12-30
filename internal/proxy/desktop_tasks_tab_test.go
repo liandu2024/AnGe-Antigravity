@@ -803,6 +803,11 @@ global.setInterval = () => 1;
     "completed tab must list only completed tasks sorted newest-to-oldest by completion time"
   );
   assert.strictEqual(panel.querySelectorAll(".mgy-task-section").length, 0, "completed tab must render flat list without redundant section header");
+  // 所有无状态圆点的已完成项必须统一带 .is-no-dot 留出前面圆点空档，确保文字与带未读圆点行严格对齐
+  for (const row of completedTabRows) {
+    const hasDot = Boolean(row.querySelector(".mgy-task-dot"));
+    assert.strictEqual(row.classList.contains("is-no-dot"), !hasDot, "row without status dot must carry .is-no-dot for uniform left alignment");
+  }
 
   // 点击历史已读项 done-read 正常跳转，且切回「任务」页签后绝不复活到「任务」页签
   completedTabRows[2].click();
@@ -2123,7 +2128,25 @@ global.window.fetch = global.fetch;
   assert.strictEqual(branchBtn.textContent, "feat/context-bar", "branch trigger must update immediately after checkout");
   assert.strictEqual(document.getElementById("mgy-convo-context-popover"), null, "branch popover must close after checkout");
 
-  // 4. Project popover: move to Beta Alias -> immediate label update + clear Git cache + refresh branch to develop
+  // 4. Project popover: verifies AgySelect reuse when mounted, plus fallback path
+  let agySelectOpenCalls = [];
+  let agySelectOpen = false;
+  window.AgySelect = {
+    open(cfg) { agySelectOpenCalls.push(cfg); agySelectOpen = true; },
+    isOpenFor() { return agySelectOpen; },
+    close() { agySelectOpen = false; }
+  };
+  projBtn.click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(agySelectOpenCalls.length >= 1, "project popover must delegate directly to shared window.AgySelect.open");
+  const lastSelCfg = agySelectOpenCalls[agySelectOpenCalls.length - 1];
+  assert.strictEqual(lastSelCfg.searchable, true, "shared AgySelect project picker must enable searchable top bar");
+  assert.ok(Array.isArray(lastSelCfg.footer) && lastSelCfg.footer.some(f => f.testId === "mgy-convo-project-new-option"), "shared AgySelect footer must expose 新建项目");
+  assert.ok(lastSelCfg.footer.some(f => f.testId === "mgy-convo-project-outside-option"), "shared AgySelect footer must expose 移出项目");
+  window.AgySelect.close();
+  delete window.AgySelect;
+
+  // Fallback path (when AgySelect is absent in minimal environments)
   projBtn.click();
   await new Promise(r => setTimeout(r, 25));
   const prjPop = document.getElementById("mgy-convo-context-popover");
@@ -2133,10 +2156,21 @@ global.window.fetch = global.fetch;
   assert.strictEqual(prjOpts[0].disabled, true, "current project must be disabled with checkmark");
   assert.strictEqual(prjOpts[0].querySelectorAll("svg").length, 2);
   assert.strictEqual(prjOpts[1].disabled, false);
-  assert.ok(prjPop.querySelector('[data-testid="mgy-convo-project-outside-option"]'), "outside-of-project option must appear");
+  const newPrjOpt = prjPop.querySelector('[data-testid="mgy-convo-project-new-option"]');
+  assert.ok(newPrjOpt, "new-project option must appear in composer project popover");
+  let openedNewProjectOpts = null;
+  window.__mgyOpenNewProjectModal = (opts) => { openedNewProjectOpts = opts; };
+  newPrjOpt.click();
+  assert.ok(openedNewProjectOpts && openedNewProjectOpts.cascadeId === "conv-git", "clicking new-project option must invoke __mgyOpenNewProjectModal");
+  assert.strictEqual(document.getElementById("mgy-convo-context-popover"), null, "project popover must close when opening new-project modal");
+  projBtn.click();
+  await new Promise(r => setTimeout(r, 25));
+  const prjPopAfterNew = document.getElementById("mgy-convo-context-popover");
+  const prjOptsAfterNew = prjPopAfterNew.querySelectorAll('[data-testid="mgy-convo-project-option"]');
+  assert.ok(prjPopAfterNew.querySelector('[data-testid="mgy-convo-project-outside-option"]'), "outside-of-project option must appear");
 
   const prevGitCalls = gitStatusCalls.length;
-  prjOpts[1].click();
+  prjOptsAfterNew[1].click();
   await new Promise(r => setTimeout(r, 40));
   assert.strictEqual(moveCalls.length, 1);
   assert.strictEqual(moveCalls[0].projectId, "proj-beta");

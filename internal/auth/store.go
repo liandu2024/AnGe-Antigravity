@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,15 +19,16 @@ import (
 )
 
 var (
-	saltOnce   sync.Once
-	cachedSalt string
+	errDeviceNotFound = errors.New("device not found")
+	saltOnce          sync.Once
+	cachedSalt        string
 )
 
 // PairedDevice represents an authorized device paired with the gateway.
 type PairedDevice struct {
 	DeviceID   string    `json:"device_id"`
 	DeviceName string    `json:"device_name"`
-	Platform   string    `json:"platform"` // ios / pwa / macos / other
+	Platform   string    `json:"platform"`             // ios / pwa / macos / other
 	TokenHash  string    `json:"token_hash,omitempty"` // SEC-AUDIT L-4: omitempty hides empty hash from API listings
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
@@ -55,8 +58,9 @@ type AuthStore struct {
 	filePath string
 
 	// saveMu serializes disk writes outside mu so slow filesystem I/O never blocks ValidateToken RLock.
-	saveMu       sync.Mutex
-	lastSavedSeq uint64
+	saveMu        sync.Mutex
+	lastSavedSeq  uint64
+	savedLastSeen map[string]time.Time // protected by saveMu, independent of the in-memory debounce
 
 	// P5: channel-based worker for UpdateLastSeen, avoiding per-request goroutine spawns.
 	lastSeenCh chan lastSeenUpdate
@@ -256,7 +260,9 @@ func (s *AuthStore) Close() {
 		return
 	}
 	s.closeOnce.Do(func() {
+		s.mu.Lock()
 		close(s.stopCh)
+		s.mu.Unlock()
 		<-s.workerDone
 		s.bgWG.Wait()
 		if s.wsTickets != nil {
@@ -392,8 +398,10 @@ func (s *AuthStore) load() error {
 
 	s.devices = make(map[string]PairedDevice, len(list))
 	s.tokenMap = make(map[string]string, len(list))
+	s.savedLastSeen = make(map[string]time.Time, len(list))
 	for _, dev := range list {
 		s.devices[dev.DeviceID] = dev
+		s.savedLastSeen[dev.DeviceID] = dev.LastSeenAt
 		if dev.TokenHash != "" {
 			s.tokenMap[dev.TokenHash] = dev.DeviceID
 		}
@@ -420,6 +428,10 @@ func (s *AuthStore) persistSnapshot(list []PairedDevice, seq uint64) error {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 
+	return s.persistSnapshotLocked(list, seq)
+}
+
+func (s *AuthStore) persistSnapshotLocked(list []PairedDevice, seq uint64) error {
 	if seq < s.lastSavedSeq {
 		return nil
 	}
@@ -444,25 +456,51 @@ func (s *AuthStore) persistSnapshot(list []PairedDevice, seq uint64) error {
 		return err
 	}
 	s.lastSavedSeq = seq
+	s.savedLastSeen = make(map[string]time.Time, len(list))
+	for _, dev := range list {
+		s.savedLastSeen[dev.DeviceID] = dev.LastSeenAt
+	}
+	return nil
+}
+
+// editDevices publishes a new device list only after an atomic save succeeds.
+// Readers keep seeing the previous list during I/O. All writers take saveMu
+// before mu so a concurrent last-seen update cannot persist a failed edit.
+func (s *AuthStore) editDevices(edit func(map[string]PairedDevice) error) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	s.mu.Lock()
+	next := maps.Clone(s.devices)
+	s.saveSeq++
+	seq := s.saveSeq
+	s.mu.Unlock()
+	if err := edit(next); err != nil {
+		return err
+	}
+	// If updating an existing device, remove its previous token to prevent orphaned active credentials
+	list := make([]PairedDevice, 0, len(next))
+	tokens := make(map[string]string, len(next))
+	for id, dev := range next {
+		list = append(list, dev)
+		if dev.TokenHash != "" {
+			tokens[dev.TokenHash] = id
+		}
+	}
+	if err := s.persistSnapshotLocked(list, seq); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.devices, s.tokenMap = next, tokens
+	s.mu.Unlock()
 	return nil
 }
 
 // AddDevice adds or updates a paired device.
 func (s *AuthStore) AddDevice(dev PairedDevice) error {
-	s.mu.Lock()
-	// If updating an existing device, remove its previous token to prevent orphaned active credentials
-	if oldDev, exists := s.devices[dev.DeviceID]; exists && oldDev.TokenHash != "" {
-		delete(s.tokenMap, oldDev.TokenHash)
-	}
-
-	s.devices[dev.DeviceID] = dev
-	if dev.TokenHash != "" {
-		s.tokenMap[dev.TokenHash] = dev.DeviceID
-	}
-	snap, seq := s.snapshotLocked()
-	s.mu.Unlock()
-
-	return s.persistSnapshot(snap, seq)
+	return s.editDevices(func(devices map[string]PairedDevice) error {
+		devices[dev.DeviceID] = dev
+		return nil
+	})
 }
 
 // FindByDeviceKey returns the paired device registered with the given client device key.
@@ -516,31 +554,33 @@ func (s *AuthStore) ValidateToken(rawToken string) (*PairedDevice, bool) {
 	// for the same DeviceKey is never overwritten by a stale migration (LOW-01).
 	if isLegacy && hash != "" {
 		expectedLegacy := LegacyHashToken(rawToken)
-		auditInfo("TOKEN_MIGRATION", "device_id", deviceID, "detail", "legacy unsalted hash upgraded to salted hash")
+		// Register work before Close can start waiting for the last migration.
+		s.mu.Lock()
 		if s.stopCh != nil {
 			select {
 			case <-s.stopCh:
+				s.mu.Unlock()
 				devCopy := dev
 				return &devCopy, true
 			default:
 			}
 		}
 		s.bgWG.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.bgWG.Done()
-			s.mu.Lock()
-			d, ok := s.devices[deviceID]
-			if !ok || d.TokenHash != expectedLegacy {
-				s.mu.Unlock()
-				return
+			err := s.editDevices(func(devices map[string]PairedDevice) error {
+				d, ok := devices[deviceID]
+				if !ok || d.TokenHash != expectedLegacy {
+					return fmt.Errorf("device changed during migration")
+				}
+				d.TokenHash = hash
+				devices[deviceID] = d
+				return nil
+			})
+			if err == nil {
+				auditInfo("TOKEN_MIGRATION", "device_id", deviceID, "detail", "legacy unsalted hash upgraded to salted hash")
 			}
-			delete(s.tokenMap, expectedLegacy)
-			d.TokenHash = hash
-			s.devices[deviceID] = d
-			s.tokenMap[hash] = deviceID
-			snap, seq := s.snapshotLocked()
-			s.mu.Unlock()
-			_ = s.persistSnapshot(snap, seq)
 		}()
 	}
 
@@ -572,15 +612,17 @@ func (s *AuthStore) UpdateLastSeen(deviceID, remoteAddr string) {
 	}
 	s.mu.RUnlock()
 
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	dev, ok = s.devices[deviceID]
-	if !ok {
+	if !ok || now.Before(dev.LastSeenAt) || (now.Sub(dev.LastSeenAt) < 30*time.Second && dev.LastSeenIP == cleanIP) {
 		s.mu.Unlock()
 		return
 	}
 
 	// Throttle disk writes: only save to disk if last saved was more than 1 minute ago or IP changed
-	shouldSave := now.Sub(dev.LastSeenAt) > 1*time.Minute || dev.LastSeenIP != cleanIP
+	shouldSave := now.Sub(s.savedLastSeen[deviceID]) >= time.Minute || dev.LastSeenIP != cleanIP
 
 	dev.LastSeenAt = now
 	dev.LastSeenIP = cleanIP
@@ -594,7 +636,7 @@ func (s *AuthStore) UpdateLastSeen(deviceID, remoteAddr string) {
 	s.mu.Unlock()
 
 	if shouldSave {
-		_ = s.persistSnapshot(snap, seq)
+		_ = s.persistSnapshotLocked(snap, seq)
 	}
 }
 
@@ -618,18 +660,16 @@ func (s *AuthStore) SetDeviceE2EEKey(deviceID string, key []byte) error {
 	if len(key) != 32 {
 		return fmt.Errorf("invalid E2EE key length: %d", len(key))
 	}
-	s.mu.Lock()
-	dev, ok := s.devices[deviceID]
-	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("device not found: %s", deviceID)
-	}
-	dev.E2EEKeyB64 = base64.RawURLEncoding.EncodeToString(key)
-	dev.E2EEReady = true
-	s.devices[deviceID] = dev
-	snap, seq := s.snapshotLocked()
-	s.mu.Unlock()
-	return s.persistSnapshot(snap, seq)
+	return s.editDevices(func(devices map[string]PairedDevice) error {
+		dev, ok := devices[deviceID]
+		if !ok {
+			return fmt.Errorf("%w: %s", errDeviceNotFound, deviceID)
+		}
+		dev.E2EEKeyB64 = base64.RawURLEncoding.EncodeToString(key)
+		dev.E2EEReady = true
+		devices[deviceID] = dev
+		return nil
+	})
 }
 
 // GetDeviceE2EEKey returns a copy of the 32-byte AES-256-GCM key for deviceID, if configured.
@@ -693,20 +733,16 @@ func (s *AuthStore) hasLegacyNonE2EEDevicesAt(now time.Time) bool {
 
 // RemoveDevice removes a device by device_id.
 func (s *AuthStore) RemoveDevice(deviceID string) error {
-	s.mu.Lock()
-	dev, ok := s.devices[deviceID]
-	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("device not found: %s", deviceID)
-	}
-
-	delete(s.devices, deviceID)
-	delete(s.tokenMap, dev.TokenHash)
-	snap, seq := s.snapshotLocked()
+	err := s.editDevices(func(devices map[string]PairedDevice) error {
+		if _, ok := devices[deviceID]; !ok {
+			return fmt.Errorf("%w: %s", errDeviceNotFound, deviceID)
+		}
+		delete(devices, deviceID)
+		return nil
+	})
+	s.mu.RLock()
 	cb := s.onDeviceRemoved
-	s.mu.Unlock()
-
-	err := s.persistSnapshot(snap, seq)
+	s.mu.RUnlock()
 	if err == nil && cb != nil {
 		cb(deviceID)
 	}
@@ -715,17 +751,17 @@ func (s *AuthStore) RemoveDevice(deviceID string) error {
 
 // ClearAll removes all paired devices. Returns the number of removed devices.
 func (s *AuthStore) ClearAll() (int, error) {
-	s.mu.Lock()
-	count := len(s.devices)
-	s.devices = make(map[string]PairedDevice)
-	s.tokenMap = make(map[string]string)
-	snap, seq := s.snapshotLocked()
-	cb := s.onClearAll
-	s.mu.Unlock()
-
-	if err := s.persistSnapshot(snap, seq); err != nil {
+	var count int
+	if err := s.editDevices(func(devices map[string]PairedDevice) error {
+		count = len(devices)
+		clear(devices)
+		return nil
+	}); err != nil {
 		return 0, err
 	}
+	s.mu.RLock()
+	cb := s.onClearAll
+	s.mu.RUnlock()
 	if cb != nil {
 		cb()
 	}

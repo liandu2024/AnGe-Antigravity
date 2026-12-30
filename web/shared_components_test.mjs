@@ -10,6 +10,7 @@ const uiPrefsSrc = fs.readFileSync(path.join(__dirname, "js", "ui-prefs.js"), "u
 const tooltipSrc = fs.readFileSync(path.join(__dirname, "js", "tooltip.js"), "utf8");
 const customSelectSrc = fs.readFileSync(path.join(__dirname, "js", "custom-select.js"), "utf8");
 const lightboxSrc = fs.readFileSync(path.join(__dirname, "js", "lightbox.js"), "utf8");
+const nextPromptBarSrc = fs.readFileSync(path.join(__dirname, "js", "next-prompt-bar.js"), "utf8");
 
 function createDOMSandbox(opts = {}) {
   const storageMap = opts.storage || new Map();
@@ -1017,11 +1018,11 @@ test("/admin topbar tabs (#console-nav-tabs: 常用 | 已配对设备), compact 
   const idxToast = adminHTML.indexOf('/js/toast.js?v=2');
   const idxPrefs = adminHTML.indexOf('/js/ui-prefs.js?v=6');
   const idxTip = adminHTML.indexOf('/js/tooltip.js?v=2');
-  const idxSelect = adminHTML.indexOf('/js/custom-select.js?v=5');
-  const idxAdmin = adminHTML.indexOf('/admin.js?v=11');
+  const idxSelect = adminHTML.indexOf('/js/custom-select.js?v=10');
+  const idxAdmin = adminHTML.indexOf('/admin.js?v=13');
   assert.ok(
     idxE2EE > 0 && idxToast > idxE2EE && idxPrefs > idxToast && idxTip > idxPrefs && idxSelect > idxTip && idxAdmin > idxSelect,
-    "admin.html must load e2ee.js?v=6 -> toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=5 -> admin.js?v=11"
+    "admin.html must load e2ee.js?v=6 -> toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=10 -> admin.js?v=13"
   );
   assert.ok(adminHTML.includes('href="/admin.css?v=13"'), "admin.html must load /admin.css?v=13");
   assert.ok(
@@ -1607,6 +1608,226 @@ test("AgySelect Batch5: dynamic viewport maxHeight eliminates spurious 9-model/7
   assert.ok(suffixSpan, "must render .cx-model-effort-suffix child span");
   assert.equal(labelNode.textContent, "<img src=x onerror=alert(1)> <b>Extra High</b>");
   ctrl.destroy();
+});
+
+test("AgySelect scroll hygiene & header trailing: unrelated container scroll keeps popover + cascading submenu open, ancestor or document scroll closes it, and header.trailing mounts cleanly", () => {
+  const h = createDOMSandbox({ innerWidth: 1280, innerHeight: 800 });
+  vm.runInNewContext(customSelectSrc, h.win);
+  const { AgySelect } = h.win;
+
+  const streamViewport = h.makeElement("div");
+  streamViewport.id = "cx-stream-viewport";
+  const streamChild = h.makeElement("div");
+  streamViewport.appendChild(streamChild);
+  h.doc.body.appendChild(streamViewport);
+
+  const composerDock = h.makeElement("div");
+  composerDock.id = "cx-composer-dock";
+  const trigger = h.makeElement("button");
+  trigger.setRect({ left: 320, top: 720, right: 480, bottom: 752, width: 160, height: 32 });
+  composerDock.appendChild(trigger);
+  h.doc.body.appendChild(composerDock);
+
+  const headerAction = h.makeElement("button");
+  headerAction.setAttribute("data-testid", "header-fast-toggle");
+  headerAction.textContent = "1.5x";
+
+  const openMenu = () =>
+    AgySelect.open({
+      trigger,
+      preferPlacement: "top",
+      minWidth: 252,
+      value: "gpt-6.3-astra",
+      header: { title: "选择模型", trailing: headerAction },
+      items: [
+        {
+          value: "gpt-6.3-astra",
+          label: "GPT-6.3-Astra",
+          keepOpen: true,
+          submenu: {
+            header: "推理强度",
+            value: "ultra",
+            items: [
+              { value: "high", label: "High" },
+              { value: "ultra", label: "Ultra" },
+            ],
+          },
+        },
+      ],
+    });
+
+  assert.ok(openMenu(), "popover must open");
+  const pop = h.doc.getElementById("mgy-sc-select-popover");
+  const subPop = h.doc.getElementById("mgy-sc-select-subpopover");
+  assert.ok(pop && subPop, "desktop cascading popover + subpopover must both be mounted");
+  assert.ok(pop.querySelector('[data-testid="header-fast-toggle"]'), "header.trailing node must render inside popover header");
+
+  // 1) Scrolling an unrelated sibling container (e.g. chat stream auto-scroll on new GPT output) must NOT close popover or submenu
+  h.win.dispatchWinEvent("scroll", { target: streamViewport });
+  assert.equal(AgySelect.isOpen(), true, "unrelated stream container scroll must keep AgySelect open");
+  assert.ok(h.doc.getElementById("mgy-sc-select-subpopover"), "unrelated stream scroll must also keep cascading subpopover open");
+
+  h.win.dispatchWinEvent("scroll", { target: streamChild });
+  assert.equal(AgySelect.isOpen(), true, "descendant scroll inside unrelated container must keep AgySelect open");
+
+  // 2) Scrolling inside popover or subpopover itself must NOT close
+  h.win.dispatchWinEvent("scroll", { target: pop });
+  h.win.dispatchWinEvent("scroll", { target: subPop });
+  assert.equal(AgySelect.isOpen(), true, "internal popover/subpopover scroll must keep AgySelect open");
+
+  // 3) Scrolling an ancestor container of trigger MUST close popover
+  h.win.dispatchWinEvent("scroll", { target: composerDock });
+  assert.equal(AgySelect.isOpen(), false, "scrolling trigger ancestor container must close AgySelect");
+
+  // 4) Document/window root scroll MUST close popover
+  assert.ok(openMenu());
+  assert.equal(AgySelect.isOpen(), true);
+  h.win.dispatchWinEvent("scroll", { target: h.doc });
+  assert.equal(AgySelect.isOpen(), false, "document root scroll must close AgySelect");
+});
+
+test("AgyNextPromptBar: shared suggestion strip renders reply icon on right, prevents Lexical double-insertion, and idempotently avoids duplicate repeats on repeated clicks", () => {
+  const h = createDOMSandbox();
+  let pasteCalls = 0;
+  let beforeInputCalls = 0;
+  let execCalls = 0;
+  let asyncPending = null;
+
+  // Simulate Lexical editor behavior:
+  // document.execCommand("insertText", false, text) fires a beforeinput event that Lexical intercepts
+  // (preventDefault + async state update), so execCommand returns FALSE and editor.textContent is STILL "" synchronously!
+  const editor = h.doc.createElement("div");
+  editor.setAttribute("contenteditable", "true");
+  editor.focus = () => {};
+  editor.textContent = "";
+
+  const origDispatch = editor.dispatchEvent.bind(editor);
+  editor.dispatchEvent = (ev) => {
+    if (ev && ev.type === "paste") {
+      pasteCalls++;
+      const txt = ev.clipboardData && ev.clipboardData.getData ? ev.clipboardData.getData("text/plain") : "";
+      editor.textContent += txt;
+    }
+    if (ev && ev.type === "beforeinput") {
+      beforeInputCalls++;
+      const txt = ev.data || "";
+      // Simulate Lexical async insertion (like real React/Lexical)
+      asyncPending = () => {
+        editor.textContent += txt;
+      };
+    }
+    return origDispatch(ev);
+  };
+
+  h.doc.execCommand = (cmd, _ui, val) => {
+    if (cmd === "insertText") {
+      execCalls++;
+      editor.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: val });
+      // Lexical calls preventDefault() -> Chrome execCommand returns false synchronously!
+      return false;
+    }
+    if (cmd === "delete") {
+      editor.textContent = "";
+      return true;
+    }
+    return true;
+  };
+  h.win.DataTransfer = class {
+    constructor() { this.m = new Map(); }
+    setData(k, v) { this.m.set(k, v); }
+    getData(k) { return this.m.get(k) || ""; }
+  };
+  h.win.ClipboardEvent = class {
+    constructor(type, init) { this.type = type; this.clipboardData = init && init.clipboardData; }
+  };
+  h.win.InputEvent = class {
+    constructor(type, init) { this.type = type; this.inputType = init && init.inputType; this.data = init && init.data; }
+  };
+
+  vm.runInNewContext(nextPromptBarSrc, h.win);
+  const AgyNextPromptBar = h.win.AgyNextPromptBar;
+  assert.ok(AgyNextPromptBar && typeof AgyNextPromptBar.render === "function");
+
+  const mountParent = h.doc.createElement("div");
+  mountParent.insertBefore = (child, ref) => {
+    const oldIdx = mountParent.children.indexOf(child);
+    if (oldIdx >= 0) mountParent.children.splice(oldIdx, 1);
+    const idx = ref ? mountParent.children.indexOf(ref) : -1;
+    if (idx >= 0) mountParent.children.splice(idx, 0, child);
+    else mountParent.children.push(child);
+    child.parentElement = mountParent;
+    child.parentNode = mountParent;
+    return child;
+  };
+  const composerCard = h.doc.createElement("div");
+  mountParent.appendChild(composerCard);
+  h.doc.body.appendChild(mountParent);
+
+  let dismissedKey = "";
+  const renderBar = () =>
+    AgyNextPromptBar.render({
+      mountParent,
+      insertBefore: composerCard,
+      barId: "mgy-next-prompt-bar",
+      suggestions: ["音频可以，开始拍吧", "音频可以，开始拍吧", "补充字幕样式"],
+      visible: true,
+      scopeKey: "cid-1",
+      dismissedKey,
+      lang: "zh-Hans",
+      onSelect: (txt) => AgyNextPromptBar.applyToContentEditable(editor, txt),
+      onDismiss: (k) => {
+        dismissedKey = k;
+        renderBar();
+      },
+    });
+
+  const bar = renderBar();
+  assert.ok(bar, "shared bar must mount");
+  assert.equal(mountParent.children[0], bar, "bar must mount directly above composer card");
+  // Deduplicated suggestions: 2 unique chips instead of 3
+  const btns = bar.querySelectorAll("[data-sug-insert]");
+  assert.equal(btns.length, 2, "duplicate suggestions must be deduplicated");
+  assert.equal(bar.querySelector(".mgy-next-prompt-label").textContent, "建议下一步");
+  assert.equal(btns[0].children[0].className, "mgy-sug-text");
+  assert.equal(btns[0].children[0].textContent, "音频可以，开始拍吧");
+  assert.equal(btns[0].children[1].className, "mgy-sug-ico");
+  assert.ok(btns[0].children[1].innerHTML.includes("<svg "), "return icon SVG must render to the right of suggestion text");
+
+  // 1) First click on Lexical editor: must trigger exactly ONE beforeinput and ZERO paste fallback!
+  btns[0].click();
+  if (asyncPending) { asyncPending(); asyncPending = null; }
+  assert.equal(execCalls, 1, "must invoke execCommand('insertText') once");
+  assert.equal(beforeInputCalls, 1, "must NOT dispatch duplicate second beforeinput when execCommand already emitted beforeinput");
+  assert.equal(pasteCalls, 0, "must NEVER chain ClipboardEvent('paste') after execCommand('insertText')");
+  assert.equal(editor.textContent, "音频可以，开始拍吧", "editor must hold exactly one copy, never duplicated");
+
+  // 2) Clicking the same suggestion again (even bypassing 250ms debounce via direct applyToContentEditable): idempotent no-op!
+  AgyNextPromptBar.applyToContentEditable(editor, "音频可以，开始拍吧");
+  if (asyncPending) { asyncPending(); asyncPending = null; }
+  assert.equal(editor.textContent, "音频可以，开始拍吧", "re-applying identical suggestion must NEVER duplicate text");
+  assert.equal(beforeInputCalls, 1, "identical content guard must skip extra insert completely");
+
+  // 3) Switching to another suggestion cleanly replaces existing content instead of appending
+  AgyNextPromptBar.applyToContentEditable(editor, "补充字幕样式");
+  if (asyncPending) { asyncPending(); asyncPending = null; }
+  assert.equal(editor.textContent, "补充字幕样式", "selecting a different suggestion must replace previous content");
+
+  // 4) Textarea helper (used by ChatGPT workbench) is equally idempotent and never duplicates
+  const ta = h.doc.createElement("textarea");
+  ta.value = "";
+  ta.focus = () => {};
+  let taInputs = 0;
+  ta.addEventListener("input", () => { taInputs++; });
+  AgyNextPromptBar.applyToTextarea(ta, "音频可以，开始拍吧");
+  AgyNextPromptBar.applyToTextarea(ta, "音频可以，开始拍吧");
+  assert.equal(ta.value, "音频可以，开始拍吧", "repeated applyToTextarea must never duplicate text");
+  assert.equal(taInputs, 1, "second identical applyToTextarea must be a focus-only no-op");
+  AgyNextPromptBar.applyToTextarea(ta, "补充字幕样式");
+  assert.equal(ta.value, "补充字幕样式", "different suggestion must cleanly replace textarea value");
+
+  // 5) Dismiss button hides bar cleanly
+  bar.querySelector("[data-sug-dismiss]").click();
+  assert.equal(bar.style.display, "none", "dismiss must hide shared bar");
 });
 
 

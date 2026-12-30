@@ -185,3 +185,68 @@ func TestProbeRunningGatewayVersionIPv6Only(t *testing.T) {
 		t.Fatalf("version=%q ok=%t", ver, ok)
 	}
 }
+
+func TestUpdateChecksExecutableVersionAndCancellationBeforeSwap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test executable uses a POSIX shell")
+	}
+	for _, tc := range []struct {
+		name, output        string
+		cancel, wantUpdated bool
+	}{
+		{"wrong release", "AnGe-Gravity (aggy) 1.8.10", false, false},
+		{"brand only", "AnGe-Gravity", false, false},
+		{"cancel at replacement", "AnGe-Gravity (aggy) 1.8.1", true, false},
+		{"matching tag", "AnGe-Gravity (aggy) v1.8.1", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "aggy")
+			if err := os.WriteFile(target, []byte("previous"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			asset := "multigravity-linux-amd64.tar.gz"
+			payload := "#!/bin/sh\necho '" + tc.output + "'\n"
+			archive := makeTarGz(t, "aggy", []byte(payload))
+			srv := newInMemoryTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/org/repo/releases/download/v1.8.1/checksums.txt":
+					fmt.Fprintf(w, "%s  %s\n", sha256Hex(archive), asset)
+				case "/org/repo/releases/download/v1.8.1/" + asset:
+					_, _ = w.Write(archive)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			res, err := Run(ctx, Options{
+				CurrentVersion: "1.8.0", TargetVersion: "v1.8.1", Repo: "org/repo", GOOS: "linux", GOARCH: "amd64",
+				TargetPath: target, Out: io.Discard, GitHubBaseURL: srv.URL, APIBaseURL: srv.URL, MirrorPrefixes: []string{},
+				HTTPClientFactory: func(_ string, _ time.Duration) *http.Client { return srv.Client() },
+				OnProgress: func(stage, _ string) {
+					if tc.cancel && stage == "replacing" {
+						cancel()
+					}
+				},
+			})
+			if (err == nil) != tc.wantUpdated || (res != nil && res.Updated) != tc.wantUpdated {
+				t.Errorf("result=%+v err=%v", res, err)
+			}
+			if tc.cancel && err != context.Canceled {
+				t.Errorf("canceled update err=%v", err)
+			}
+			want := "previous"
+			if tc.wantUpdated {
+				want = payload
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != want {
+				t.Errorf("target=%q want %q err=%v", got, want, err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging files left behind: %v (%v)", entries, err)
+			}
+		})
+	}
+}

@@ -599,6 +599,9 @@ func TestMaxBytesMiddlewareFunc(t *testing.T) {
 		if r.URL.Path == "/api/v1/attachments" {
 			return 250
 		}
+		if r.URL.Path == "/api/v1/unlimited" {
+			return -1
+		}
 		return 100
 	}, next)
 
@@ -624,6 +627,14 @@ func TestMaxBytesMiddlewareFunc(t *testing.T) {
 	handler.ServeHTTP(rr3, req3)
 	if rr3.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized attachment route status = %d, want 413", rr3.Code)
+	}
+
+	// Negative limit skips MaxBytesReader for streaming unlimited direct uploads
+	req4 := httptest.NewRequest(http.MethodPost, "/api/v1/unlimited", strings.NewReader(strings.Repeat("B", 1024)))
+	rr4 := httptest.NewRecorder()
+	handler.ServeHTTP(rr4, req4)
+	if rr4.Code != http.StatusOK {
+		t.Errorf("unlimited route status = %d, want 200", rr4.Code)
 	}
 }
 

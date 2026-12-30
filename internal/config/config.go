@@ -1,7 +1,7 @@
 package config
 
 import (
-	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -130,20 +130,19 @@ func parseEnvFile(filename string) {
 		}
 	}
 
-	reader := bufio.NewReader(file)
-	for {
-		rawLine, readErr := reader.ReadString('\n')
-		if len(rawLine) > 0 {
-			// Skip binary files containing NUL bytes so corrupted files do not pollute env.
-			if strings.IndexByte(rawLine, 0) >= 0 {
-				return
-			}
-			if key, val, ok := parseEnvSetting(rawLine); ok && os.Getenv(key) == "" {
-				_ = os.Setenv(key, val)
-			}
-		}
-		if readErr != nil {
-			break
+	// Skip binary files containing NUL bytes so corrupted files do not pollute env.
+	// Validate the entire input before publishing any settings, including on read errors.
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return
+	}
+	lines, err := splitEnvLinesLossless(data)
+	if err != nil {
+		return
+	}
+	for _, line := range lines {
+		if key, val, ok := parseEnvSetting(line); ok && os.Getenv(key) == "" {
+			_ = os.Setenv(key, val)
 		}
 	}
 }

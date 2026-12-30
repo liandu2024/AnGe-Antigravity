@@ -213,6 +213,113 @@ func TestSubagentNotifications_RolloutFallbackAfterReconnect(t *testing.T) {
 	}
 }
 
+func TestSubagentReverseInteraction_NeverPoisonsRootThreadTurnCompletionBroadcast(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		alerts []recordedAlert
+	)
+	store := NewStateStore(StateCallbacks{
+		OnAlertDedup: func(kind, rawThreadID, threadTitle, summary string, stepCount int, isHighRisk bool, dedupKey string) {
+			mu.Lock()
+			alerts = append(alerts, recordedAlert{kind: kind, threadID: rawThreadID, summary: summary})
+			mu.Unlock()
+		},
+	})
+	defer store.Close()
+
+	rootID := "01a2747a-91e1-7602-9920-b9be2b1fb35e"
+	childID := "01a2b666-02e7-7733-963c-cd3a650ba793"
+
+	// 1) Root thread starts a turn (even without prior thread/started, e.g. resumed thread).
+	store.HandleNotification("turn/started", json.RawMessage(`{
+		"threadId": "`+rootID+`",
+		"turn": {"id": "root_turn_live", "status": "inProgress"}
+	}`))
+	// Root spawns child subagent.
+	store.HandleNotification("item/completed", json.RawMessage(`{
+		"threadId": "`+rootID+`",
+		"turnId": "root_turn_live",
+		"item": {"id": "act_spawn", "type": "subAgentActivity", "kind": "started", "agentThreadId": "`+childID+`", "agentPath": "/root/auditor"}
+	}`))
+
+	// 2) Child subagent reports back to parent "/root" via both subAgentActivity & collabAgentToolCall!
+	store.HandleNotification("turn/started", json.RawMessage(`{
+		"threadId": "`+childID+`",
+		"turn": {"id": "child_turn_1", "status": "inProgress"}
+	}`))
+	store.HandleNotification("item/completed", json.RawMessage(`{
+		"threadId": "`+childID+`",
+		"turnId": "child_turn_1",
+		"item": {
+			"id": "call_report_root",
+			"type": "subAgentActivity",
+			"kind": "interacted",
+			"agentThreadId": "`+rootID+`",
+			"agentPath": "/root"
+		}
+	}`))
+	store.HandleNotification("item/completed", json.RawMessage(`{
+		"threadId": "`+childID+`",
+		"turnId": "child_turn_1",
+		"item": {
+			"id": "call_collab_back",
+			"type": "collabAgentToolCall",
+			"senderThreadId": "`+childID+`",
+			"receiverThreadIds": ["`+rootID+`"],
+			"agentsStates": {"`+rootID+`": {"status": "running"}}
+		}
+	}`))
+	store.HandleNotification("turn/completed", json.RawMessage(`{
+		"threadId": "`+childID+`",
+		"turn": {"id": "child_turn_1", "status": "completed"}
+	}`))
+
+	if store.IsSubagentThread(rootID) {
+		t.Fatalf("root thread %s MUST NEVER be poisoned into subagentThreads by child reverse interaction", rootID)
+	}
+	if !store.IsSubagentThread(childID) {
+		t.Fatalf("child thread %s must remain marked as subagent", childID)
+	}
+
+	// 3) Root thread finishes -> MUST broadcast turn_updated(completed), threads_changed, AND fire done alert!
+	sub, unsub := store.Subscribe()
+	defer unsub()
+
+	store.HandleNotification("item/completed", json.RawMessage(`{
+		"threadId": "`+rootID+`",
+		"turnId": "root_turn_live",
+		"item": {"id": "msg_done", "type": "agentMessage", "phase": "final_answer", "text": "全部修复验证完成。"}
+	}`))
+	store.HandleNotification("turn/completed", json.RawMessage(`{
+		"threadId": "`+rootID+`",
+		"turn": {"id": "root_turn_live", "status": "completed"}
+	}`))
+
+	var gotTurnCompleted, gotThreadsChanged bool
+	for _, ev := range sub.Drain() {
+		if ev.Type == "turn_updated" && ev.ThreadID == rootID && ev.Turn != nil && ev.Turn.ID == "root_turn_live" && ev.Turn.Status == "completed" {
+			gotTurnCompleted = true
+		}
+		if ev.Type == "threads_changed" && ev.ThreadID == rootID {
+			gotThreadsChanged = true
+		}
+	}
+	if !gotTurnCompleted || !gotThreadsChanged {
+		t.Fatalf("root thread completion must broadcast turn_updated(completed) & threads_changed; got turn=%v threads=%v", gotTurnCompleted, gotThreadsChanged)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := store.FlushAlerts(ctx); err != nil {
+		t.Fatalf("FlushAlerts failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(alerts) != 1 || alerts[0].threadID != rootID || alerts[0].kind != "done" {
+		t.Fatalf("expected 1 done alert for root thread, got %+v", alerts)
+	}
+}
+
 func TestCodexCatalogFilesSearchCompactAndStructuredInputs(t *testing.T) {
 	// Verify normalizeTurnInputs keeps skill & mention alongside text & localImage.
 	normalized := normalizeTurnInputs("请帮我分析", []TurnInputItem{

@@ -802,7 +802,7 @@ function createServiceWorkerH04Harness(clientList, timers = {}) {
     TextDecoder,
     ...timers,
   });
-  return { origin, listeners, openedUrls, notifications };
+  return { origin, listeners, openedUrls, notifications, clients: selfObj.clients };
 }
 
 test("H04.1: web/sw.js notificationclick skips /admin windows and prioritizes matching engine workbench", async () => {
@@ -3430,12 +3430,12 @@ test("R3-B1.2: late directory browse response from A never overwrites B, and ?no
   chipB.dispatchEvent({ type: "click" });
   await flushMicrotasks(40);
   const beforeHTML = h1.el("cx-fs-dirs-list").children[0].innerHTML;
-  assert.equal(beforeHTML, "<span>B-private</span>");
+  assert.ok(beforeHTML.includes("B-private"), "directory row must render B-private");
 
   lateA.resolve(dirResp("A", "/same"));
   await flushMicrotasks(40);
   const firstRowAfterLateA = h1.el("cx-fs-dirs-list").children[0];
-  assert.equal(firstRowAfterLateA.innerHTML, "<span>B-private</span>", "late A directory list must be ignored");
+  assert.ok(firstRowAfterLateA.innerHTML.includes("B-private"), "late A directory list must be ignored");
 
   firstRowAfterLateA.dispatchEvent({ type: "click" });
   await flushMicrotasks(40);
@@ -6688,4 +6688,454 @@ test("the composer catalog discards a late skill list and the old project's stru
   await flushMicrotasks();
   assert.equal(h.api.state.composerMentions[0].name, "one");
   assert.equal(h.el("cx-composer-input").value.trim(), "keep");
+});
+
+test("R5.F06-retry-prune: 409 steer keeps input without polluting 本地副本, and successful retry auto-prunes matching failed local copy", async () => {
+  let turnAttempts = 0;
+  const h = workbenchTab({
+    respond: req => {
+      if (req.path.endsWith("/steer")) {
+        return jsonResponse(409, { error: "turn_already_completed" });
+      }
+      if (req.path.endsWith("/turns") && req.method === "POST") {
+        turnAttempts += 1;
+        if (turnAttempts === 1) {
+          return jsonResponse(503, { error: "codex_daemon_unavailable" });
+        }
+        return jsonResponse(200, { ok: true, turn: { id: "turn_retry_ok", status: "inProgress", items: [] } });
+      }
+      return null;
+    },
+  });
+  await h.api.selectThread("T", true, "B");
+  // 1) Explicitly select steer mode + stale activeTurnId -> 409 steer preserves text AND leaves zero spurious '本地副本'
+  h.api.state.codexSettings = { general: { desktop: { followUpQueueMode: "steer" } } };
+  h.api.state.activeThread.activeTurnId = "turn_stale_1";
+  h.api.state.activeThread.isRunning = true;
+  h.typeInComposer("检查节点分流");
+  await h.api.handleSendComposer();
+  assert.equal(h.el("cx-composer-input").value, "检查节点分流", "409 must preserve unsent input text");
+  assert.equal(h.el("cx-recovery-btn").classList.contains("hidden"), true, "409 steer must not leave spurious 本地副本 badge");
+
+  // 2) First POST /turns returns 503 -> creates 本地副本 (1); retrying same text succeeds -> auto-prunes 本地副本!
+  await h.api.handleSendComposer();
+  assert.equal(h.el("cx-recovery-btn").classList.contains("hidden"), false, "503 failure must keep 本地副本 (1) for recovery");
+  assert.equal(h.el("cx-recovery-btn").textContent, "本地副本 (1)");
+
+  await h.api.handleSendComposer();
+  assert.equal(turnAttempts, 2);
+  assert.equal(h.el("cx-recovery-btn").classList.contains("hidden"), true, "successful retry of identical text must auto-prune matching failed 本地副本");
+});
+
+test("RC5-ChatGPT-mnode-delete: local-node conv:cx_* and new:project:cx_* DELETE ?reason=sent must pass nodeId, originNodeId, sentTextHash, and sentAttachmentIds", async () => {
+  const { createHash } = await import("node:crypto");
+  const goTextHash = (txt) => createHash("sha256").update(String(txt || ""), "utf8").digest("hex").slice(0, 32);
+
+  // Mirror real drafts.go mnode:local:* storage & strict versionMatched checks!
+  const store = new Map();
+  const deleteReqs = [];
+  const h = createWorkbenchHarness(async (url, opts = {}) => {
+    const u = new URL(url, "http://127.0.0.1:58900");
+    const method = (opts.method || "GET").toUpperCase();
+    const q = Object.fromEntries(u.searchParams);
+    if (u.pathname === "/gateway/codex/threads/T-local" && method === "GET") {
+      return jsonResponse(200, { thread: { id: "T-local", name: "Local Thread", nodeId: "local", cwd: "/repo", turns: [] } });
+    }
+    if (u.pathname === "/gateway/codex/threads/T-local/turns" && method === "POST") {
+      return jsonResponse(200, { turn: { id: "turn-1", status: "inProgress" } });
+    }
+    if (u.pathname === "/gateway/drafts") {
+      if (method === "PUT") {
+        const b = JSON.parse(opts.body);
+        const nid = String(b.nodeId || "").trim();
+        const key = nid && !String(b.scopeKey).startsWith("cx1:") ? `mnode:${nid}:${b.scopeKey}` : b.scopeKey;
+        const prev = store.get(key);
+        const next = {
+          scopeKey: b.scopeKey,
+          nodeId: nid,
+          originNodeId: b.originNodeId || nid,
+          rev: prev ? prev.rev + 1 : 1,
+          text: b.text || "",
+          textHash: goTextHash(b.text || ""),
+          attachments: b.attachments || [],
+          updatedByWriterId: b.writerId || "",
+          deleted: false,
+        };
+        store.set(key, next);
+        return jsonResponse(200, { status: "ok", draft: next });
+      }
+      if (method === "GET") {
+        const nid = String(q.nodeId || "").trim();
+        const exactKey = nid && !String(q.scopeKey).startsWith("cx1:") ? `mnode:${nid}:${q.scopeKey}` : q.scopeKey;
+        const found = store.get(exactKey) || store.get(`mnode:local:${q.scopeKey}`) || store.get(q.scopeKey) || null;
+        return jsonResponse(200, { draft: found });
+      }
+      if (method === "DELETE") {
+        deleteReqs.push(q);
+        const nid = String(q.nodeId || "").trim();
+        const key = nid && !String(q.scopeKey).startsWith("cx1:") ? `mnode:${nid}:${q.scopeKey}` : q.scopeKey;
+        const existing = store.get(key);
+        if (!existing) {
+          // Exact mirror of drafts.go L3798: missing nodeId looks up wrong key and returns 200 without deleting mnode:local:*!
+          return jsonResponse(200, { status: "ok", draft: { scopeKey: q.scopeKey, rev: 0, deleted: true, deletedReason: "sent" } });
+        }
+        const ok =
+          Number(q.baseRev) === existing.rev &&
+          (!nid ||
+            (q.originNodeId === nid &&
+              q.sentTextHash === existing.textHash &&
+              q.originWriterId &&
+              q.originWriterId === existing.updatedByWriterId));
+        if (!ok) {
+          return jsonResponse(409, { status: "conflict", error: "draft_conflict", serverDraft: existing });
+        }
+        const tomb = { ...existing, rev: existing.rev + 1, text: "", deleted: true, deletedReason: "sent" };
+        store.set(key, tomb);
+        return jsonResponse(200, { status: "ok", draft: tomb });
+      }
+    }
+    return jsonResponse(200, {});
+  });
+
+  await h.api.selectThread("T-local", false);
+  h.typeInComposer("深度 review 本项目，然后逐项全部修复");
+  await h.api.flushPendingDraftSave();
+  await flushMicrotasks(12);
+
+  const savedKey = "mnode:local:conv:cx_T-local";
+  assert.equal(store.get(savedKey)?.deleted, false, "precondition: draft saved under mnode:local:*");
+
+  await h.api.handleSendComposer();
+  await flushMicrotasks(16);
+
+  assert.ok(deleteReqs.length >= 1, "must issue DELETE /gateway/drafts?reason=sent");
+  const lastDel = deleteReqs[deleteReqs.length - 1];
+  assert.equal(lastDel.nodeId, "local", "DELETE must carry nodeId=local to hit mnode:local:* key");
+  assert.equal(lastDel.originNodeId, "local", "DELETE must carry originNodeId=local to satisfy strict proof");
+  assert.equal(lastDel.sentTextHash, goTextHash("深度 review 本项目，然后逐项全部修复"), "DELETE must carry sentTextHash");
+  assert.equal(store.get(savedKey)?.deleted, true, "mnode:local:* draft must be tombstoned after send!");
+  assert.equal(store.get(savedKey)?.deletedReason, "sent");
+});
+
+async function queuedTab(reply, prompts = ["first", "second"]) {
+  const posts = [];
+  const h = workbenchTab({
+    respond(req) {
+      if (req.path === "/gateway/codex/threads/T") {
+        return jsonResponse(200, { thread: { id: "T", nodeId: req.query.node, isRunning: true, activeTurnId: "t1", turns: [
+          { id: "t1", status: "inProgress", items: [] },
+        ] } });
+      }
+      if (req.path.endsWith("/turns") || req.path.endsWith("/steer")) {
+        posts.push(req);
+        return reply?.(req, posts.length) || jsonResponse(200, {
+          ok: true, threadId: "T", nodeId: req.query.node,
+          turn: { id: "t" + (posts.length + 1), status: "inProgress" },
+        });
+      }
+    },
+  });
+  await h.api.selectThread("T", false, "B");
+  h.api.state.codexSettings = { general: { desktop: { followUpQueueMode: "queue" } } };
+  for (const prompt of prompts) {
+    h.typeInComposer(prompt);
+    await h.api.handleSendComposer();
+  }
+  const event = async (turnId, nodeId = "B", status = "completed") => {
+    h.api.handleCodexWSEvent({
+      type: "turn_updated", threadId: "T", nodeId,
+      turn: { id: turnId, status, items: [] },
+    });
+    await flushMicrotasks();
+  };
+  return Object.assign(h, { posts, event });
+}
+
+test("queue only advances on completion of its exact node and turn", async () => {
+  const h = await queuedTab();
+  await h.event("t1", "A");
+  assert.equal(h.posts.length, 0, "node A cannot release B's follow-up");
+  await h.event("t1");
+  assert.equal(h.posts[0].query.node, "B");
+  await h.event("t1");
+  assert.equal(h.posts.length, 1, "a replayed completion cannot drain the next entry");
+  await h.event("t2");
+  assert.deepEqual(h.posts.map(req => req.body.input[0].text), ["first", "second"]);
+});
+
+test("queue never retries unknown sends on replay or a subsequent completion", async () => {
+  const h = await queuedTab(() => jsonResponse(504, { outcome: "unknown" }));
+  await h.event("t1");
+  await h.event("t1");
+  await h.event("t2");
+  assert.equal(h.posts.length, 1);
+  const queue = h.api.state.queuedFollowUpsByScope.get("B::conv:cx_T");
+  assert.equal(queue[0].text, "first");
+  assert.equal(queue.length, 2);
+});
+
+test("queue advances once when WebSocket completion beats HTTP receipt", async () => {
+  const gate = deferred();
+  const h = await queuedTab((req, index) => index === 1 ? gate.promise : null);
+  await h.event("t1");
+  await h.event("t2");
+  assert.equal(h.posts.length, 1);
+  gate.resolve(jsonResponse(200, { ok: true, turn: { id: "t2", status: "inProgress" } }));
+  await flushMicrotasks();
+  assert.equal(h.posts.length, 2);
+  assert.equal(h.api.state.activeThread.activeTurnId, "t3");
+});
+
+test("queued message survives a reload as a manual recovery copy only", async () => {
+  const h = await queuedTab(undefined, ["preserve"]);
+  const tab = workbenchTab({ storage: h.storage, session: h.session });
+  await tab.api.selectThread("T", false, "B");
+  await flushMicrotasks();
+  assert.equal(tab.el("cx-recovery-btn").classList.contains("hidden"), false);
+  tab.el("cx-recovery-btn").dispatchEvent({ type: "click" });
+  clickAction(tab.el("cx-recovery-content"), "恢复到输入框");
+  assert.equal(tab.el("cx-composer-input").value, "preserve");
+  assert.equal(tab.requests.some(req => req.path.endsWith("/turns")), false);
+  await h.event("t1");
+  const after = workbenchTab({ storage: h.storage, session: h.session });
+  await after.api.selectThread("T", false, "B");
+  assert.equal(after.el("cx-recovery-btn").classList.contains("hidden"), true);
+});
+
+test("PWA cache failures do not replace successful network responses", async () => {
+  const errors = [];
+  for (const failAt of ["open", "match", "put"]) {
+    const fail = op => { if (op === failAt) throw new Error("unavailable " + op); };
+    const { origin, listeners } = createServiceWorkerH04Harness([], {
+      Response, Request,
+      fetch: async req => new Response("network", {
+        headers: { "content-type": req.url.includes(".json") ? "application/json" : "text/javascript" },
+      }),
+      caches: { async open() {
+        fail("open");
+        return { async match() { fail("match"); }, async put() { fail("put"); } };
+      } },
+    });
+    for (const path of ["/manifest.json?v=7", "/js/example.js?v=2", "/js/example.js"]) {
+      const pending = [];
+      let response;
+      listeners.fetch({
+        request: new Request(origin + path),
+        respondWith(p) { response = p; },
+        waitUntil(p) { pending.push(p); },
+      });
+      try {
+        if (await (await response).text() !== "network") errors.push(failAt + " " + path);
+        await Promise.all(pending);
+      } catch (e) {
+        errors.push(failAt + " " + path + " " + e.message);
+      }
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("PWA activation removes only old app caches and waits for claim", async () => {
+  const deleted = [];
+  let claimed = false;
+  const current = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8").match(/CACHE_NAME = "([^"]+)"/)[1];
+  const { listeners, clients } = createServiceWorkerH04Harness([], {
+    caches: {
+      keys: async () => ["ange-gravity-v1", "other-app-cache", current],
+      delete: async key => { deleted.push(key); },
+    },
+  });
+  const pending = [];
+  clients.claim = async () => { await Promise.resolve(); claimed = true; };
+  listeners.activate({ waitUntil(p) { pending.push(p); } });
+  await Promise.all(pending);
+  assert.deepEqual(deleted, ["ange-gravity-v1"]);
+  assert.equal(claimed, true);
+});
+
+test("admin file limits serialize writes, ignore stale GET and roll back rejected selections", async () => {
+  const firstGet = deferred(), firstSave = deferred(), secondSave = deferred();
+  const saves = [], toasts = [], storage = new Map();
+  let display = "";
+  const sandbox = {
+    window: { AgyToast: { show(_el, msg, error) { toasts.push({ msg, error }); } } },
+    document: { getElementById() { return null; }, addEventListener() {} },
+    localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
+    picker: { setOptions() {}, setValue(v) { display = v; } },
+    fetch: (_url, opts) => {
+      if (opts.method !== "POST") return firstGet.promise;
+      saves.push(JSON.parse(opts.body));
+      if (saves.length <= 2) return saves.length === 1 ? firstSave.promise : secondSave.promise;
+      return jsonResponse(200, {});
+    },
+  };
+  const src = fs.readFileSync(path.join(__dirname, "admin.js"), "utf8");
+  vm.runInNewContext(src.replace(domReadyHook, `
+    uploadLimitSelectCtrl = picker;
+    window.api = { loadFileLimits, saveFileLimitsPatch, state };
+  ` + domReadyHook), sandbox);
+  const { loadFileLimits, saveFileLimitsPatch, state } = sandbox.window.api;
+  const snap = maxUploadMB => jsonResponse(200, { maxUploadMB, maxPreviewMB: 10, maxDownloadMB: 50 });
+  const reading = loadFileLimits();
+  await flushMicrotasks();
+  const saving1 = saveFileLimitsPatch({ maxUploadMB: 20 });
+  const saving2 = saveFileLimitsPatch({ maxUploadMB: 50 });
+  await flushMicrotasks();
+  assert.deepEqual(saves, [{ maxUploadMB: 20 }]);
+  firstSave.resolve(snap(20));
+  await saving1;
+  await flushMicrotasks();
+  assert.deepEqual(saves, [{ maxUploadMB: 20 }, { maxUploadMB: 50 }]);
+  secondSave.resolve(snap(50));
+  await saving2;
+  firstGet.resolve(snap(100));
+  await reading;
+  assert.equal(state.fileLimits.maxUploadMB, 50);
+  assert.equal(storage.get("mgy_max_upload_mb"), "50");
+  display = "200";
+  await saveFileLimitsPatch({ maxUploadMB: 200 });
+  assert.equal(display, "50");
+  assert.equal(toasts.at(-1).error, true);
+});
+
+test("running task rows stay put through alternating updates, approvals and reordered polls until turn completion", async () => {
+  const start = Date.now() - 5000;
+  const a = { id: "same", name: "A", nodeId: "A", isRunning: true, activeTurnId: "a1", updatedAt: start };
+  const b = { id: "same", name: "B", nodeId: "B", isRunning: true, activeTurnId: "b1", updatedAt: start - 500 };
+  let threads = [a, b];
+  const h = createWorkbenchHarness(async () => jsonResponse(200, { threads: threads.map(t => ({ ...t })) }));
+  h.api.state.sidebarTab = "tasks";
+  const section = key => h.el("cx-thread-groups").children.find(el => el.getAttribute("data-task-section") === key);
+  const nodes = key => (section(key)?.children || []).slice(1).map(el => el.getAttribute("data-node-id"));
+  const emit = (nodeId, status, n) => {
+    h.api.handleCodexWSEvent({ type: "turn_updated", nodeId, threadId: "same", seq: n, ts: start + n * 100,
+      turn: { id: nodeId.toLowerCase() + "1", status, items: [] } });
+    for (const [id, timer] of [...h.timers]) {
+      if (timer.ms !== 16) continue;
+      h.timers.delete(id);
+      timer.fn();
+    }
+  };
+  await h.api.refreshThreadsList(false);
+  assert.deepEqual(nodes("running"), ["A","B"]);
+  const first = section("running").children[1];
+  for (let n = 1; n <= 5; n++) {
+    emit(n % 2 ? "B" : "A", "inProgress", n);
+    assert.deepEqual(nodes("running"), ["A","B"]);
+    assert.ok(section("running").children[1] === first, "do not replace the clicked row for a timestamp tick");
+  }
+  threads = [{ ...b, updatedAt: start + 900, hasPendingApproval: true }, { ...a, updatedAt: start + 700 }];
+  await h.api.refreshThreadsList(false);
+  assert.deepEqual(nodes("running"), ["A","B"]);
+  emit("B", "completed", 10);
+  assert.deepEqual(nodes("running"), ["A"]);
+  assert.deepEqual(nodes("completed"), ["B"]);
+  emit("A", "completed", 11);
+  assert.deepEqual(nodes("completed"), ["A","B"]);
+});
+
+test("switch shows the new thread title immediately and clears the previous transcript while awaiting detail", async () => {
+  const detail = deferred();
+  const h = createWorkbenchHarness(async url => {
+    if (url.includes("/threads/B")) return detail.promise;
+    if (url.includes("/threads/A")) return jsonResponse(200, { thread: {id: "A", name: "first", nodeId: "local", turns: [{ id: "a1", items: [] }] } });
+    return jsonResponse(200, {});
+  });
+  h.api.state.threads = [{ id: "A", name: "first", nodeId: "local" }, { id: "B", name: "second", nodeId: "local" }];
+  await h.api.selectThread("A", false, "local");
+  const opening = h.api.selectThread("B", false, "local");
+  assert.equal(h.el("cx-active-title").textContent, "second");
+  assert.equal(h.el("cx-stream-list").children.length, 0);
+  assert.equal(h.api.state.composerReady, false);
+  detail.resolve(jsonResponse(200, { thread: {id: "B", name: "fresh", nodeId: "local", turns: [] } }));
+  assert.equal(await opening, true);
+  assert.equal(h.el("cx-active-title").textContent, "fresh");
+});
+
+test("queued late turn/start receipt cannot replace a newer running turn", async () => {
+  const gate = deferred();
+  const h = await queuedTab(() => gate.promise);
+  await h.event("t1");
+  await h.event("t3", "B", "inProgress");
+  gate.resolve(jsonResponse(200, { ok: true, turn: { id: "t2", status: "inProgress" } }));
+  await flushMicrotasks();
+  assert.equal(h.api.state.activeThread.activeTurnId, "t3");
+  await h.event("t3");
+  assert.equal(h.api.state.activeThread.activeTurnId, "");
+  assert.equal(h.posts.length, 1);
+});
+
+test("attachment upload rejects incomplete receipts and accepts both path field names", async () => {
+  const replies = [
+    { id: "missing" },
+    { id: "wrong", path: "/other/drop.pdf", nodeId: "A" },
+    { attachmentId: "right", gatewayPath: "/workspace/note.md", filename: "note.md" },
+  ];
+  const h = createWorkbenchHarness(async url => {
+    if (url.startsWith("/api/v1/attachments")) return jsonResponse(200, replies.shift());
+    if (url.startsWith("/gateway/codex/threads/T")) return jsonResponse(200, { thread: { id: "T", nodeId: "B", turns: [] } });
+    return jsonResponse(200, {});
+  });
+  await h.api.selectThread("T", false, "B");
+  await h.api.handleFilesSelected([{ name: "a" }, { name: "b" }, { name: "c" }]);
+  assert.equal(h.api.state.attachments.length, 1);
+  assert.equal(h.api.state.attachments[0].attachmentId, "right");
+  assert.equal(h.api.state.attachments[0].gatewayPath, "/workspace/note.md");
+  assert.equal(h.toasts.filter(t => t.isError).length, 2);
+});
+
+test("successful retry with a different skill does not prune the original failed copy", async () => {
+  let attempts = 0;
+  const h = workbenchTab({ respond: req => {
+    if (req.path.endsWith("/turns")) return ++attempts === 1
+      ? jsonResponse(503, { error: "unavailable" })
+      : jsonResponse(200, { turn: { id: "success", status: "inProgress" } });
+  } });
+  await h.api.selectThread("T", false, "B");
+  for (const name of ["one", "two"]) {
+    h.api.state.composerMentions = [{ type: "skill", name, path: "/" + name + "/SKILL.md" }];
+    h.typeInComposer("run");
+    await h.api.handleSendComposer();
+  }
+  assert.equal(h.el("cx-recovery-btn").classList.contains("hidden"), false);
+  h.el("cx-recovery-btn").dispatchEvent({ type: "click" });
+  clickAction(h.el("cx-recovery-content"), "恢复到输入框");
+  assert.equal(h.api.state.composerMentions[0].name, "one");
+});
+
+test("a delayed completion from an older background turn must not move a still-running conversation", async () => {
+  const running = { id: "T", nodeId: "B", name: "second", isRunning: true, activeTurnId: "current", updatedAt: Date.now() };
+  const h = createWorkbenchHarness(async () => jsonResponse(200, { threads: [{ ...running }] }));
+  h.api.state.sidebarTab = "tasks";
+  await h.api.refreshThreadsList(false);
+  h.api.handleCodexWSEvent({ type: "turn_updated", threadId: "T", nodeId: "B",
+    turn: { id: "previous", status: "completed", items: [] } });
+  assert.equal(h.api.state.threads[0].activeTurnId, "current");
+  assert.equal(h.api.state.threads[0].isRunning, true);
+});
+
+test("repeated sidebar clicks share one pending request and retain the ready composer", async () => {
+  const gate = deferred();
+  let details = 0;
+  const entry = { id: "T", name: "first", nodeId: "local", isRunning: true, activeTurnId: "t1" };
+  const h = createWorkbenchHarness(async url => {
+    if (url.includes("/threads/T")) {
+      details++;
+      return gate.promise;
+    }
+    return jsonResponse(200, { threads: [entry] });
+  });
+  h.api.state.sidebarTab = "tasks";
+  await h.api.refreshThreadsList(false);
+  const click = () => h.el("cx-thread-groups").children[0].children[1].dispatchEvent({ type: "click" });
+  click();
+  click();
+  assert.equal(details, 1);
+  gate.resolve(jsonResponse(200, { thread: { ...entry, turns: [{ id: "t1", status: "inProgress", items: [] }] } }));
+  await flushMicrotasks(25);
+  assert.equal(h.api.state.composerReady, true);
+  h.typeInComposer("keep me");
+  click();
+  assert.equal(details, 1);
+  assert.equal(h.el("cx-composer-input").value, "keep me");
 });

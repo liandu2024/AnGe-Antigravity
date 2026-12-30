@@ -65,6 +65,8 @@ class MainActivity : ComponentActivity() {
     private var isVideoFullscreen by mutableStateOf(false)
     private var activeWebView: WebView? = null
     private var loadedPageNonce: Long? = null
+    private var webScanNonce: Long? = null
+    private var webPhotoNonce: Long? = null
     private var toast by mutableStateOf<NativeFloatingToastData?>(null)
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
@@ -75,14 +77,18 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val attempt = webScanNonce
+        webScanNonce = null
         val raw = result.contents?.trim() ?: return@registerForActivityResult
-        handleScannedQrPayload(raw)
+        handleScannedQrPayload(raw, attempt)
     }
 
     private val qrPhotoPickerLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            val attempt = webPhotoNonce
+            webPhotoNonce = null
             if (uri == null) return@registerForActivityResult
-            decodeQrFromUriAsync(uri)
+            decodeQrFromUriAsync(uri, attempt)
         }
 
     private val fileChooserLauncher =
@@ -185,8 +191,8 @@ class MainActivity : ComponentActivity() {
                             onThemeChanged = { update -> webTheme = update },
                             onFullscreenChanged = { fs -> isVideoFullscreen = fs },
                             onOpenHostManager = { showHostManager = true },
-                            onOpenQrScanner = { launchQrScanner() },
-                            onPickQrPhoto = { launchQrPhotoPicker() },
+                            onOpenQrScanner = { launchQrScanner(state.reloadNonce) },
+                            onPickQrPhoto = { launchQrPhotoPicker(state.reloadNonce) },
                             verifiedGatewayId = state.activeProfile?.verifiedGatewayId,
                             onPairCodeConsumed = store.consumePairCode(),
                             onCascadeNavAck = { eid ->
@@ -357,7 +363,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchQrScanner() {
+    private fun launchQrScanner(attempt: Long? = null) {
+        webScanNonce = attempt
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
             setPrompt("扫描电脑端 aggy pair 配对二维码")
@@ -367,7 +374,8 @@ class MainActivity : ComponentActivity() {
         qrLauncher.launch(options)
     }
 
-    private fun launchQrPhotoPicker() {
+    private fun launchQrPhotoPicker(attempt: Long? = null) {
+        webPhotoNonce = attempt
         runCatching {
             qrPhotoPickerLauncher.launch("image/*")
         }.onFailure {
@@ -375,12 +383,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handleScannedQrPayload(raw: String) {
+    private fun handleScannedQrPayload(raw: String, attempt: Long?) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
 
-        val parsed = PairingLinkParser.parse(trimmed)
         val currentState = store.state.value
+        if (attempt != null && attempt != currentState.reloadNonce) return
+        val isCode = PairingLinkParser.isBareScanCode(trimmed)
+        val parsed = if (isCode) null else PairingLinkParser.parse(trimmed)
         val wv = activeWebView
 
         if (parsed != null) {
@@ -391,7 +401,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (currentState.activeProfile != null && wv != null && !showHostManager &&
-            trimmed.matches(Regex("[A-Za-z0-9_-]+"))
+            isCode && attempt != null && attempt == loadedPageNonce
         ) {
             deliverQrToWebView(wv, trimmed)
         } else {
@@ -407,9 +417,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun deliverQrErrorToWebView(message: String) {
+    private fun deliverQrErrorToWebView(message: String, attempt: Long?) {
         val wv = activeWebView
-        if (wv != null && store.state.value.activeProfile != null && !showHostManager) {
+        if (wv != null && attempt != null && attempt == loadedPageNonce && !showHostManager) {
             val quoted = JSONObject.quote(message)
             wv.evaluateJavascript(
                 "(function(){try{if(window.__agyReceiveQRError){window.__agyReceiveQRError($quoted);}}catch(_){}})();",
@@ -420,7 +430,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun decodeQrFromUriAsync(uri: Uri) {
+    private fun decodeQrFromUriAsync(uri: Uri, attempt: Long?) {
         Thread {
             val decoded = runCatching {
                 val bmp = decodeScaledBitmap(uri, 1600) ?: return@runCatching null
@@ -442,10 +452,13 @@ class MainActivity : ComponentActivity() {
             }.getOrNull()
 
             runOnUiThread {
+                if (isFinishing || isDestroyed || (attempt != null && attempt != store.state.value.reloadNonce)) {
+                    return@runOnUiThread
+                }
                 if (!decoded.isNullOrEmpty()) {
-                    handleScannedQrPayload(decoded)
+                    handleScannedQrPayload(decoded, attempt)
                 } else {
-                    deliverQrErrorToWebView("未在图片中识别到有效配对二维码")
+                    deliverQrErrorToWebView("未在图片中识别到有效配对二维码", attempt)
                 }
             }
         }.start()

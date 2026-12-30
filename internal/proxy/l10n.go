@@ -76,6 +76,19 @@ var reDesktopMediaModalDef = regexp.MustCompile(`(?:var|let|const|,)\s*([A-Za-z0
 var reDesktopRootMediaModalHost = regexp.MustCompile(`settingsSyncedState:([A-Za-z0-9_$]+)\.settingsSyncedState\},\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\.createElement\(([A-Za-z0-9_$]+),null\),\s*([A-Za-z0-9_$]+)\)`)
 var reDesktopRootMediaModalHostV2 = regexp.MustCompile(`(settingsSyncedState:[A-Za-z0-9_$]+\.settingsSyncedState(?:,[^{}]*)?\},\s*(?:([A-Za-z0-9_$]+)\.createElement\([A-Za-z0-9_$]+,null\),\s*)+)([A-Za-z0-9_$]+)\)`)
 
+// 9. Honor the user's "Queue" (WHEN_IDLE) preference for both Cmd+Enter and Option+Enter:
+// upstream Antigravity flips WHEN_IDLE -> NEXT_INVOCATION whenever triggerEvent.altKey is true
+// (Option+Enter / Cmd+Option+Enter / Alt+Click send button) and also force-promotes the head
+// queued message on empty-composer Option+Enter. Keep Option+Enter / Cmd+Enter strictly queued
+// whenever WHEN_IDLE is selected, while preserving Option+Enter temporary queueing when the user
+// chooses "Send immediately" (NEXT_INVOCATION) and preserving explicit menu/queue "Send now".
+var reQueuedAltKeyFlip = regexp.MustCompile(`([A-Za-z_$][\w$]*)\.triggerEvent\?\.altKey&&\(([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)===([A-Za-z_$][\w$]*)\.MessageDeliveryStrategy\.WHEN_IDLE\?([A-Za-z_$][\w$]*)\.MessageDeliveryStrategy\.NEXT_INVOCATION:([A-Za-z_$][\w$]*)\.MessageDeliveryStrategy\.WHEN_IDLE\)`)
+var reQueuedPrefFnDef = regexp.MustCompile(`function ([A-Za-z_$][\w$]*)\(\)\{var [A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\.QUEUED_MESSAGE_DELIVERY_STRATEGY\)`)
+var reQueuedSendButtonTooltip = regexp.MustCompile(`(var ([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*===[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.NEXT_INVOCATION,([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*;return [A-Za-z_$][\w$]*\.createElement\("div",\{className:"flex flex-col gap-0\.5 text-sm text-left max-w-\[320px\]"\},[A-Za-z_$][\w$]*\.createElement\("div",null,[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*," ",[A-Za-z_$][\w$]*\),)([A-Za-z_$][\w$]*\.createElement\("div",\{className:"opacity-75"\},[A-Za-z_$][\w$]*," \(",[A-Za-z_$][\w$]*,"\)"\))(\)\})`)
+var reQueuedSendSecondary = regexp.MustCompile(`(var ([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*===[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.NEXT_INVOCATION,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.NEXT_INVOCATION:[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.WHEN_IDLE,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.WHEN_IDLE:[A-Za-z_$][\w$]*\.MessageDeliveryStrategy\.NEXT_INVOCATION;[\s\S]{0,400}?id:"send-secondary",label:[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*,accelerator:)"Alt\+Enter"`)
+var reQueuedSendButtonOnClick = regexp.MustCompile(`("data-testid":"send-button",onClick:([A-Za-z_$][\w$]*)=>\{!([A-Za-z_$][\w$]*)\|\|!)([A-Za-z_$][\w$]*\.altKey\|\|[A-Za-z_$][\w$]*\.ctrlKey\|\|[A-Za-z_$][\w$]*\.metaKey\|\|[A-Za-z_$][\w$]*\.shiftKey\?[A-Za-z_$][\w$]*\(\):[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\})`)
+var reQueuedEmptyAltPromote = regexp.MustCompile(`(var [A-Za-z_$][\w$]*=\(0,([A-Za-z_$][\w$]*)\.useCallback\)\(async\(([A-Za-z_$][\w$]*),[A-Za-z_$][\w$]*\)=>\{[\s\S]{0,180}?[A-Za-z_$][\w$]*=)([A-Za-z_$][\w$]*\.altKey&&![A-Za-z_$][\w$]*\.shiftKey&&![A-Za-z_$][\w$]*\.metaKey&&![A-Za-z_$][\w$]*\.ctrlKey&&[A-Za-z_$][\w$]*&&[A-Za-z_$][\w$]*\.length>0&&[A-Za-z_$][\w$]*\(\))`)
+
 // l10nMaxLiteral bounds how far we look for a literal's closing quote.
 const l10nMaxLiteral = 600
 
@@ -518,6 +531,95 @@ func PatchMainJS(data []byte) []byte {
 			}
 		}
 	}
+	data = patchQueuedDeliveryAltOverride(data)
+	return data
+}
+
+func patchQueuedDeliveryAltOverride(data []byte) []byte {
+	enumNS := ""
+	if bytes.Contains(data, []byte(".MessageDeliveryStrategy.WHEN_IDLE")) {
+		data = reQueuedAltKeyFlip.ReplaceAllFunc(data, func(match []byte) []byte {
+			sub := reQueuedAltKeyFlip.FindSubmatch(match)
+			if len(sub) < 7 {
+				return match
+			}
+			if !bytes.Equal(sub[2], sub[3]) || !bytes.Equal(sub[4], sub[5]) || !bytes.Equal(sub[4], sub[6]) {
+				return match
+			}
+			argIdent := string(sub[1])
+			stratIdent := string(sub[2])
+			ns := string(sub[4])
+			enumNS = ns
+			return []byte(argIdent + ".triggerEvent?.altKey&&" + stratIdent + "!==" + ns + ".MessageDeliveryStrategy.WHEN_IDLE&&(" + stratIdent + "=" + ns + ".MessageDeliveryStrategy.WHEN_IDLE)")
+		})
+	}
+
+	if bytes.Contains(data, []byte(`"send-secondary"`)) && bytes.Contains(data, []byte(`"data-testid":"send-button"`)) {
+		if loc := reQueuedSendSecondary.FindSubmatchIndex(data); len(loc) >= 6 {
+			isImmIdent := string(data[loc[4]:loc[5]])
+			secEnd := loc[1]
+			winEnd := secEnd + 3200
+			if winEnd > len(data) {
+				winEnd = len(data)
+			}
+			if btnLoc := reQueuedSendButtonOnClick.FindSubmatchIndex(data[secEnd:winEnd]); len(btnLoc) >= 10 {
+				evIdent := string(data[secEnd+btnLoc[4] : secEnd+btnLoc[5]])
+				altTail := data[secEnd+btnLoc[8] : secEnd+btnLoc[9]]
+				if bytes.HasPrefix(altTail, []byte(evIdent+".altKey")) {
+					out := make([]byte, 0, len(data)+len(isImmIdent)*2+24)
+					out = append(out, data[:loc[3]]...)
+					out = append(out, []byte(isImmIdent+`?"Alt+Enter":void 0`)...)
+					out = append(out, data[secEnd:secEnd+btnLoc[3]]...)
+					out = append(out, []byte(isImmIdent+"||!")...)
+					out = append(out, data[secEnd+btnLoc[8]:]...)
+					data = out
+				}
+			}
+		}
+	}
+
+	if bytes.Contains(data, []byte("flex flex-col gap-0.5 text-sm text-left max-w-[320px]")) {
+		data = reQueuedSendButtonTooltip.ReplaceAllFunc(data, func(match []byte) []byte {
+			sub := reQueuedSendButtonTooltip.FindSubmatch(match)
+			if len(sub) < 6 {
+				return match
+			}
+			isImmIdent := string(sub[2])
+			out := make([]byte, 0, len(match)+len(isImmIdent)+8)
+			out = append(out, sub[1]...)
+			out = append(out, []byte(isImmIdent+"?")...)
+			out = append(out, sub[4]...)
+			out = append(out, []byte(":null")...)
+			out = append(out, sub[5]...)
+			return out
+		})
+	}
+
+	if enumNS != "" && !bytes.Contains(data, []byte("_mgyQPrefRef")) && bytes.Contains(data, []byte("QUEUED_MESSAGE_DELIVERY_STRATEGY")) {
+		if prefSub := reQueuedPrefFnDef.FindSubmatch(data); len(prefSub) >= 2 {
+			prefFn := string(prefSub[1])
+			data = reQueuedEmptyAltPromote.ReplaceAllFunc(data, func(match []byte) []byte {
+				sub := reQueuedEmptyAltPromote.FindSubmatch(match)
+				if len(sub) < 5 {
+					return match
+				}
+				reactIdent := string(sub[2])
+				evIdent := string(sub[3])
+				if !bytes.HasPrefix(sub[4], []byte(evIdent+".altKey&&")) {
+					return match
+				}
+				prefix := "var _mgyQPrefRef=(0," + reactIdent + ".useRef)(void 0);_mgyQPrefRef.current=" + prefFn + "();"
+				guard := "_mgyQPrefRef.current!==" + enumNS + ".MessageDeliveryStrategy.WHEN_IDLE&&"
+				out := make([]byte, 0, len(prefix)+len(match)+len(guard))
+				out = append(out, []byte(prefix)...)
+				out = append(out, sub[1]...)
+				out = append(out, []byte(guard)...)
+				out = append(out, sub[4]...)
+				return out
+			})
+		}
+	}
+
 	return data
 }
 

@@ -35,29 +35,29 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 	if err := json.Unmarshal(w1.Body.Bytes(), &prefs); err != nil {
 		t.Fatal(err)
 	}
-	if prefs.MaxPreviewMB != 0 || prefs.MaxDownloadMB != 0 {
+	if prefs.MaxUploadMB != 0 || prefs.MaxPreviewMB != 0 || prefs.MaxDownloadMB != 0 {
 		t.Fatalf("unexpected default prefs: %+v", prefs)
 	}
 
-	// 2. Update limits via POST and verify preview clamps <= download when download > 0
-	postBody := []byte(`{"maxPreviewMB":100,"maxDownloadMB":32}`)
+	// 2. Update limits via POST and verify maxUploadMB persistence + preview clamps <= download when download > 0
+	postBody := []byte(`{"maxUploadMB":500,"maxPreviewMB":100,"maxDownloadMB":32}`)
 	w2 := httptest.NewRecorder()
 	p.HandleFileLimits(w2, httptest.NewRequest(http.MethodPost, "/gateway/file-limits", bytes.NewReader(postBody)))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("POST /gateway/file-limits status = %d: %s", w2.Code, w2.Body.String())
 	}
-	if got := GetActiveFileTransferPrefs(); got.MaxPreviewMB != 32 || got.MaxDownloadMB != 32 {
-		t.Fatalf("clamped prefs = %+v, want 32 / 32", got)
+	if got := GetActiveFileTransferPrefs(); got.MaxUploadMB != 500 || got.MaxPreviewMB != 32 || got.MaxDownloadMB != 32 {
+		t.Fatalf("clamped prefs = %+v, want 500 / 32 / 32", got)
 	}
 
-	postBody2 := []byte(`{"maxPreviewMB":20,"maxDownloadMB":200}`)
+	postBody2 := []byte(`{"maxUploadMB":0,"maxPreviewMB":20,"maxDownloadMB":200}`)
 	w2b := httptest.NewRecorder()
 	p.HandleFileLimits(w2b, httptest.NewRequest(http.MethodPost, "/gateway/file-limits", bytes.NewReader(postBody2)))
 	if w2b.Code != http.StatusOK {
 		t.Fatalf("POST /gateway/file-limits status = %d: %s", w2b.Code, w2b.Body.String())
 	}
-	if got := GetActiveFileTransferPrefs(); got.MaxPreviewMB != 20 || got.MaxDownloadMB != 200 {
-		t.Fatalf("updated prefs = %+v, want 20 / 200", got)
+	if got := GetActiveFileTransferPrefs(); got.MaxUploadMB != 0 || got.MaxPreviewMB != 20 || got.MaxDownloadMB != 200 {
+		t.Fatalf("updated prefs = %+v, want 0 / 20 / 200", got)
 	}
 
 	// 3. Verify patchDesktopFileLimits replaces all 5 real Antigravity 2.37.0 signatures cleanly
@@ -108,6 +108,37 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 	// Strict idempotency on second pass
 	if again := string(patchDesktopFileLimits([]byte(patchedConcat))); again != patchedConcat {
 		t.Fatalf("patchDesktopFileLimits is not idempotent:\nfirst:  %s\nsecond: %s", patchedConcat, again)
+	}
+
+	// 3c. Verify Antigravity 2.42 i18n error_blocked_msg + all 6 single-file upload limits + inline video >20MB + total_size 20MB patches
+	real242UploadSnippets := strings.Join([]string{
+		"if(k&&k.size>d)return{type:\"error\",error:chrome.i18n.getMessage(\"4945442819310020669\",[String(Math.ceil(k.size/\n1048576)),String(d/1048576)])};",
+		`if(r.size>10485760){let B=chrome.i18n.getMessage("610967531784482389",["10"]);` + "\n" + `d?.(B);k?.({kind:"file_size",maxBytes:10485760});l(ch.VALIDATION_CHECK_FAILED,Error("PDF file size exceeds 10MB limit"))}`,
+		`if(r.size>10485760){let B=chrome.i18n.getMessage("991299085971887970",["10"]);d?.(B);k?.({kind:"file_size",maxBytes:10485760});l(ch.VALIDATION_CHECK_FAILED,Error("Document file size exceeds 10MB limit"))}`,
+		`if(r.size>20971520){let B=chrome.i18n.getMessage("5767043745073513726",["20"]);d?.(B);k?.({kind:"file_size",maxBytes:20971520});l(ch.VALIDATION_CHECK_FAILED,Error("Zip file size exceeds 20MB limit"))}`,
+		`if(r.size>1048576){let B=chrome.i18n.getMessage("3872005962243715210",["1"]);d?.(B);k?.({kind:"file_size",maxBytes:1048576});` + "\n" + `l(ch.VALIDATION_CHECK_FAILED,Error("Text file size exceeds 1MB limit"))}`,
+		`else if(C.includes(r.type.toLowerCase())){if(!m(r,r.type.toLowerCase()))try{let {blob:B,durationSeconds:D}=u(await t(z3a(r)))}catch(B){}}`,
+		`if(r.size>20971520){let B=chrome.i18n.getMessage("389552619918299204",["20"]);d?.(B);k?.({kind:"file_size",maxBytes:20971520});l(ch.VALIDATION_CHECK_FAILED,Error("Audio file size exceeds 20MB limit"))}`,
+		`if(r.size>20971520){let D=chrome.i18n.getMessage("7501041895565946202",["20"]);d?.(D);k?.({kind:"file_size",maxBytes:20971520});l(ch.VALIDATION_CHECK_FAILED,Error("File size exceeds 20MB limit"))}`,
+		`function J3a(a){return a.reduce((b,c)=>b+G3a(c),0)>20971520}`,
+		`J3a(Tc)&&Ab({kind:"total_size",maxBytes:20971520})`,
+	}, "\n")
+	patched242 := string(patchDesktopFileLimits([]byte(real242UploadSnippets)))
+	if got := strings.Count(patched242, `window.__mgyHandleOversizeUpload(r,"single")`); got != 6 {
+		t.Fatalf("expected all 6 single-file upload limit branches patched, got %d:\n%s", got, patched242)
+	}
+	for _, want := range []string{
+		"window.__mgyPreviewBlockedMsg(k.size,d)",
+		`window.__mgyHandleOversizeUpload(r,"video")`,
+		`function J3a(a){return a.reduce((b,c)=>b+G3a(c),0)>(window.__mgyUploadLimitBytes?window.__mgyUploadLimitBytes():20971520)}`,
+		`J3a(Tc)&&Ab({kind:"total_size",maxBytes:(window.__mgyUploadLimitBytes?window.__mgyUploadLimitBytes():20971520)})`,
+	} {
+		if !strings.Contains(patched242, want) {
+			t.Fatalf("expected %q in patched 2.42 upload bundle, got:\n%s", want, patched242)
+		}
+	}
+	if again242 := string(patchDesktopFileLimits([]byte(patched242))); again242 != patched242 {
+		t.Fatalf("2.42 upload patch is not idempotent:\nfirst:  %s\nsecond: %s", patched242, again242)
 	}
 
 	// 4. Verify HandleFileRaw ?download=1 forces attachment disposition & X-File-Size
@@ -247,6 +278,7 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   const protocol = opts.protocol || (isRelay ? "https:" : "http:");
   const headOk = opts.headOk !== false;
   const store = new Map();
+  if (opts.maxUploadMB != null) store.set("mgy_max_upload_mb", String(opts.maxUploadMB));
   if (maxPreviewMB != null) store.set("mgy_max_preview_mb", String(maxPreviewMB));
   if (maxDownloadMB != null) store.set("mgy_max_download_mb", String(maxDownloadMB));
   const headUrls = [];
@@ -397,6 +429,21 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   assert.strictEqual(dLocal.clickedAnchors.length, 2);
   assert.ok(dLocal.clickedAnchors[1].href.includes("%2FC%3A%2FUsers%2Fdemo%2Frelease.zip"));
 
+  // 8. Upload limit tiers (__mgyUploadLimitBytes / __mgyUploadLimitMB)
+  assert.strictEqual(dLocal.win.__mgyUploadLimitMB(), 0);
+  assert.strictEqual(dLocal.win.__mgyUploadLimitBytes(), Number.MAX_SAFE_INTEGER);
+  assert.strictEqual(dRelay.win.__mgyUploadLimitMB(), 64);
+  assert.strictEqual(dRelay.win.__mgyUploadLimitBytes(), 64 * 1048576);
+  const up500Lan = runWith(0, 0, { maxUploadMB: 500 });
+  assert.strictEqual(up500Lan.win.__mgyUploadLimitMB(), 500);
+  assert.strictEqual(up500Lan.win.__mgyUploadLimitBytes(), 500 * 1048576);
+  const up500Relay = runWith(0, 0, { maxUploadMB: 500, isRelay: true });
+  assert.strictEqual(up500Relay.win.__mgyUploadLimitMB(), 64);
+  assert.strictEqual(up500Relay.win.__mgyUploadLimitBytes(), 64 * 1048576);
+  const up20Relay = runWith(0, 0, { maxUploadMB: 20, isRelay: true });
+  assert.strictEqual(up20Relay.win.__mgyUploadLimitMB(), 20);
+  assert.strictEqual(up20Relay.win.__mgyUploadLimitBytes(), 20 * 1048576);
+
   process.stdout.write("OK");
 })().catch((e) => { console.error(e); process.exit(1); });
 `
@@ -404,5 +451,26 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "OK" {
 		t.Fatalf("TestDesktopMediaPreviewLimitTiersInNode failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestPreviewOnlyPatchKeepsInheritedUploadLimitAfterRestart(t *testing.T) {
+	setupInbox(t)
+	t.Setenv("MGY_MAX_UPLOAD_MB", "2")
+	p := &Proxy{}
+	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxDownloadMB: intPtr(50)}); err != nil {
+		t.Fatal(err)
+	}
+	ResetFileTransferPrefsCache()
+	t.Setenv("MGY_MAX_UPLOAD_MB", "3")
+	if got := GetActiveFileTransferPrefs().MaxUploadMB; got != 3 {
+		t.Fatalf("preview/download-only change lost env fallback after restart, got %d", got)
+	}
+	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(0)}); err != nil {
+		t.Fatal(err)
+	}
+	ResetFileTransferPrefsCache()
+	if got := GetActiveFileTransferPrefs().MaxUploadMB; got != 0 {
+		t.Fatalf("explicit unlimited setting lost after restart, got %d", got)
 	}
 }

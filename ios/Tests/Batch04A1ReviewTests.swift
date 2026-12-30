@@ -917,6 +917,53 @@ private func testVerifiedPairingAndNotificationRoute() {
     expectEqual(ctx.evaluateScript(CascadeNavigationTracker.buildDispatchScript(for: nav))?.toString(), "PENDING", "R5.noImplicitAck")
 }
 
+private func testFallbackAndSessionLinks() {
+    for raw in ["123456", "manual-code", "ab_CD-12"] {
+        expectTrue(PairingLinkParser.isBareScanCode(raw), "scan.bareCode")
+    }
+    for raw in ["localhost", "host.local", pubDomain, agyPair("host=box.local&code=123456")] {
+        expectFalse(PairingLinkParser.isBareScanCode(raw), "scan.gateway")
+    }
+    expectEqual(PairingLinkParser.parse("myhost")?.primaryURL, httpsU("myhost"), "scan.manualHostStillValid")
+    MainActor.assumeIsolated {
+        let suite = "agy.mobile.route.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = GatewayStore(defaults: defaults)
+        let parsed = PairingLinkParser.parse(agyPair("host=\(pubDomain)&code=first&lan=box.local&relay=relay.\(pubDomain)"))!
+        store.connect(parsed: parsed)
+        let primary = store.reloadToken
+        expectTrue(store.tryAutomaticFallback(attempt: primary), "fallback.first")
+        expectEqual(store.currentBaseURLString, parsed.fallbackURL, "fallback.lan")
+        expectFalse(store.tryAutomaticFallback(attempt: primary), "fallback.ignoreOldFailure")
+        store.recordLoadSuccess(attempt: primary)
+        expectTrue(store.tryAutomaticFallback(attempt: store.reloadToken), "fallback.second")
+        expectEqual(store.currentBaseURLString, parsed.extraURLs.first, "fallback.relay")
+        expectFalse(store.tryAutomaticFallback(attempt: store.reloadToken), "fallback.noLoop")
+        expectEqual(store.pendingPairCode, "first", "fallback.keepCode")
+        store.triggerReload()
+        expectTrue(store.tryAutomaticFallback(attempt: store.reloadToken), "fallback.manualRetry")
+        expectEqual(store.currentBaseURLString, parsed.primaryURL, "fallback.retryPrimary")
+        store.recordLoadSuccess(attempt: store.reloadToken)
+        expectTrue(store.tryAutomaticFallback(attempt: store.reloadToken), "fallback.resetAfterSuccess")
+        store.recordLoadSuccess(attempt: store.reloadToken)
+        expectTrue(store.tryAutomaticFallback(attempt: store.reloadToken), "fallback.reuseRecoveredPrimary")
+        expectEqual(store.currentBaseURLString, parsed.primaryURL, "fallback.recoveredPrimary")
+
+        expectTrue(store.completePairing(attempt: store.reloadToken, pageURL: store.buildLaunchURL()!, gatewayID: "GA"), "session.paired")
+        let session = URL(string: "agy" + sep + "session/cx_task?gw=GA&node=node-A")!
+        expectTrue(store.handleIncomingURL(session), "session.open")
+        expectEqual(store.buildLaunchURL()?.absoluteString, httpsU(pubDomain) + "/chatgpt?thread=task&node=node-A&gw=GA", "session.codexRoute")
+        let wrong = URL(string: "antigravity" + sep + "cascade/cas?gw=GB")!
+        expectFalse(store.handleIncomingURL(wrong), "session.rejectOtherGateway")
+        let conflict = URL(string: "agy" + sep + "cascade/cas?node=A&node_id=B")!
+        expectFalse(store.handleIncomingURL(conflict), "session.rejectConflictingNodes")
+        let legacy = URL(string: "antigravity" + sep + "cascade/cas%26more?action=review")!
+        expectTrue(store.handleIncomingURL(legacy), "session.legacy")
+        expectEqual(store.buildLaunchURL()?.absoluteString, httpsU(pubDomain) + "/desktop?cascade=cas%26more&gw=GA", "session.escapedRoute")
+    }
+}
+
 @main
 enum Batch04A1ReviewTestsRunner {
     static func main() {
@@ -928,6 +975,7 @@ enum Batch04A1ReviewTestsRunner {
         testBatch5AM01M02M07M08Regressions()
         testFourthReviewM01M02M03M07Regressions()
         testVerifiedPairingAndNotificationRoute()
+        testFallbackAndSessionLinks()
 
         if failures.isEmpty {
             print("PASS: All Swift & JavaScriptCore Batch04A1 tests passed.")

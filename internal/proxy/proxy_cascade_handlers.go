@@ -1251,6 +1251,15 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 	draftScopeKey := strings.TrimSpace(r.Header.Get(HeaderMgyDraftScope))
 	draftExclusiveScope := strings.TrimSpace(r.Header.Get(HeaderMgyDraftExclusiveScope)) == "1"
 	draftOriginWriter := strings.TrimSpace(r.Header.Get(HeaderMgyDraftOriginWriter))
+	draftSyncedTextHash := strings.ToLower(strings.TrimSpace(r.Header.Get(HeaderMgyDraftSyncedTextHash)))
+	_, hasDraftSentAttachments := r.Header[http.CanonicalHeaderKey(HeaderMgyDraftSentAttachments)]
+	draftSentAttachmentIDs := ParseSentAttachmentIDsHeader(r.Header.Get(HeaderMgyDraftSentAttachments))
+	var draftPreSubmitSeq uint64
+	if rawPreSeq := strings.TrimSpace(r.Header.Get(HeaderMgyDraftPreSubmitSeq)); rawPreSeq != "" {
+		if parsedSeq, seqErr := strconv.ParseUint(rawPreSeq, 10, 64); seqErr == nil && parsedSeq > 0 {
+			draftPreSubmitSeq = parsedSeq
+		}
+	}
 	var draftBaseRev uint64
 	hasDraftBaseRev := false
 	if rawBaseRev := strings.TrimSpace(r.Header.Get(HeaderMgyDraftBaseRev)); rawBaseRev != "" {
@@ -1263,6 +1272,10 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 	r.Header.Del(HeaderMgyDraftExclusiveScope)
 	r.Header.Del(HeaderMgyDraftBaseRev)
 	r.Header.Del(HeaderMgyDraftOriginWriter)
+	r.Header.Del(HeaderMgyDraftSentAttachments)
+	r.Header.Del(HeaderMgyDraftSyncedTextHash)
+	r.Header.Del(HeaderMgyDraftPreSubmitSeq)
+	r.Header.Del(HeaderMgyDraftAttachIDs)
 	if isJSON {
 		if trimmedBodyCID := strings.TrimSpace(bodyCID); trimmedBodyCID != "" {
 			if clientMsgID != "" && clientMsgID != trimmedBodyCID {
@@ -1675,6 +1688,10 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 	upstreamReq.Header.Del(HeaderMgyDraftExclusiveScope)
 	upstreamReq.Header.Del(HeaderMgyDraftBaseRev)
 	upstreamReq.Header.Del(HeaderMgyDraftOriginWriter)
+	upstreamReq.Header.Del(HeaderMgyDraftSentAttachments)
+	upstreamReq.Header.Del(HeaderMgyDraftSyncedTextHash)
+	upstreamReq.Header.Del(HeaderMgyDraftPreSubmitSeq)
+	upstreamReq.Header.Del(HeaderMgyDraftAttachIDs)
 	newTrackedBody := func() io.ReadCloser {
 		return &sendBodyReadTracker{
 			r:       bytes.NewReader(bodyBytes),
@@ -1695,6 +1712,16 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 		p.ProtectDraftForPreservedToolOp(cascadeID, draftScopeKey, time.Now().UnixMilli())
 	} else if !preserveDraft && (cascadeID != "" || draftScopeKey != "") {
 		preSendDraftSnap = p.CapturePreSendDraftSnapshotForNode(nodeScope, cascadeID, draftScopeKey, draftExclusiveScope, draftBaseRev, hasDraftBaseRev, draftOriginWriter)
+		if hasDraftSentAttachments {
+			preSendDraftSnap.SentAttachmentIDs = draftSentAttachmentIDs
+			preSendDraftSnap.HasSentAttachmentIDs = true
+		}
+		if draftSyncedTextHash != "" {
+			preSendDraftSnap.SyncedTextHash = draftSyncedTextHash
+		}
+		if draftPreSubmitSeq > 0 {
+			preSendDraftSnap.PreSubmitMaxClientSeq = draftPreSubmitSeq
+		}
 	}
 
 	rw := newBufferedResponseWriter()

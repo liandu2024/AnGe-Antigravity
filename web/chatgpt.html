@@ -116,14 +116,16 @@
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/_chatgpt/assets/app.css?v=44" />
+  <link rel="stylesheet" href="/_chatgpt/assets/app.css?v=55" />
   <script src="/js/e2ee.js?v=6"></script>
   <script src="/js/toast.js?v=2"></script>
   <script src="/js/ui-prefs.js?v=6"></script>
   <script src="/js/tooltip.js?v=2"></script>
-  <script src="/js/custom-select.js?v=5"></script>
-  <script src="/js/lightbox.js?v=9"></script>
-  <script src="/_chatgpt/assets/app.js?v=48" defer></script>
+  <script src="/js/custom-select.js?v=10"></script>
+  <script src="/js/lightbox.js?v=10"></script>
+  <script src="/js/next-prompt-bar.js?v=1"></script>
+  <script src="/js/attachment-reorder.js?v=1"></script>
+  <script src="/_chatgpt/assets/app.js?v=66" defer></script>
 </head>
 <body>
   <div id="cx-toast-container" class="cx-toast-container" aria-live="polite"></div>
@@ -199,7 +201,18 @@
           <span id="cx-active-cwd-text">选择工作区目录…</span>
         </button>
         <span class="cx-crumb-sep" aria-hidden="true">/</span>
-        <h1 id="cx-active-title" class="cx-thread-title">新建本地项目任务</h1>
+        <div id="cx-active-title-wrap" class="cx-thread-title-wrap">
+          <h1 id="cx-active-title" class="cx-thread-title">新建本地项目任务</h1>
+          <input
+            id="cx-active-title-input"
+            class="cx-thread-title-input hidden"
+            type="text"
+            maxlength="200"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="编辑对话标题"
+          />
+        </div>
       </div>
     </div>
 
@@ -442,6 +455,7 @@
 
           <!-- Inverted Zero-Select Antigravity 3-Tier Composer Dock -->
           <footer class="cx-composer-wrap">
+            <div id="cx-queued-bar" class="cx-queued-bar hidden" aria-label="排队待发指令"></div>
             <div id="cx-composer-dock" class="cx-composer-dock">
               <!-- Native Slash (/) & Mention (@) Command Palette -->
               <div id="cx-composer-palette" class="cx-composer-palette hidden" role="listbox" aria-label="快捷命令与上下文引用"></div>
@@ -531,6 +545,13 @@
                     <svg class="mgy-sc-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M6 9l6 6 6-6"/>
                     </svg>
+                  </button>
+
+                  <button id="cx-fast-mode-btn" type="button" class="cx-picker-trigger" data-fast-mode="off" data-mgy-tip="1.5x 加速 · 点击开启快速模式" aria-label="1.5x 加速模式" aria-pressed="false">
+                    <svg class="cx-fast-bolt-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                    </svg>
+                    <span class="cx-fast-mode-label">1.5x</span>
                   </button>
 
                   <button id="cx-effort-select" type="button" class="cx-picker-trigger hidden" data-value="high" aria-label="推理强度" aria-hidden="true" tabindex="-1">
@@ -1268,13 +1289,13 @@
     </div>
   </div>
 
-  <!-- Workspace Picker & Create New Project Modal -->
+  <!-- Workspace Picker & Create New Project Modal (Unified Stitch Redesign) -->
   <div id="cx-workspace-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-ws-modal-title">
-    <div class="cx-modal-card cx-modal-wide">
-      <div class="cx-modal-head">
+    <div class="cx-modal-card cx-modal-project-create">
+      <div class="cx-modal-head cx-modal-head-clean">
         <div>
-          <h2 id="cx-ws-modal-title" data-i18n="wsModalTitle">选择本地项目工作区</h2>
-          <p id="cx-ws-modal-sub" class="cx-modal-sub" data-i18n="wsModalSub">可直接选用最近项目、浏览宿主机目录或手动填写路径</p>
+          <h2 id="cx-ws-modal-title" data-i18n="wsCreateModalTitle">新建项目</h2>
+          <p id="cx-ws-modal-sub" class="cx-modal-sub" data-i18n="wsCreateModalSub">创建新的本地目录或导入已有目录作为项目</p>
         </div>
         <button id="cx-close-ws-modal-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
@@ -1285,41 +1306,119 @@
 
       <div class="cx-ws-modal-body">
         <div id="cx-ws-mode-seg" class="mgy-seg-group cx-ws-mode-seg" role="tablist" aria-label="项目操作模式">
-          <button id="cx-ws-mode-create-btn" type="button" class="mgy-seg-btn" role="tab" aria-selected="false" data-ws-mode="create" data-i18n="wsModeCreate">新建项目文件夹</button>
-          <button id="cx-ws-mode-existing-btn" type="button" class="mgy-seg-btn is-active" role="tab" aria-selected="true" data-ws-mode="existing" data-i18n="wsModeExisting">选择已有目录</button>
+          <button id="cx-ws-mode-create-btn" type="button" class="mgy-seg-btn is-active" role="tab" aria-selected="true" data-ws-mode="create" data-i18n="wsModeCreate">新建文件夹</button>
+          <button id="cx-ws-mode-existing-btn" type="button" class="mgy-seg-btn" role="tab" aria-selected="false" data-ws-mode="existing" data-i18n="wsModeExisting">选择已有目录</button>
         </div>
 
-        <div id="cx-new-project-name-group" class="cx-field-group hidden">
+        <div id="cx-new-project-name-group" class="cx-field-group">
           <label for="cx-new-project-name-input" data-i18n="newProjectNameLabel">项目名称</label>
-          <input id="cx-new-project-name-input" type="text" class="cx-text-input" data-i18n-placeholder="newProjectNamePlaceholder" placeholder="例如：my-new-project" maxlength="120" autocomplete="off" />
-          <div id="cx-new-project-preview" class="cx-fs-path-label"></div>
+          <div class="cx-combo-input">
+            <span class="cx-combo-prefix" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+            </span>
+            <input id="cx-new-project-name-input" type="text" class="cx-combo-field" data-i18n-placeholder="newProjectNamePlaceholder" placeholder="例如：my-new-project" maxlength="120" autocomplete="off" />
+          </div>
+          <div id="cx-new-project-preview" class="cx-fs-path-label cx-project-target-preview"></div>
         </div>
 
         <div class="cx-field-group">
-          <label id="cx-manual-cwd-label" for="cx-manual-cwd-input" data-i18n="hostProjectPath">宿主机项目路径</label>
-          <div class="cx-input-row">
-            <input id="cx-manual-cwd-input" type="text" class="cx-mono-input" placeholder="/Users/username/Code/MyProject" autocomplete="off" />
-            <button id="cx-browse-cwd-btn" type="button" class="cx-secondary-btn" data-i18n="browsePath">浏览此路径</button>
+          <label id="cx-manual-cwd-label" for="cx-manual-cwd-input" data-i18n="parentProjectDir">存放位置</label>
+          <div class="cx-dir-browser-card">
+            <div class="cx-dir-browser-head">
+              <div class="cx-dir-path-row">
+                <div class="cx-dir-path-input-wrap">
+                  <svg class="cx-dir-path-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                  </svg>
+                  <input id="cx-manual-cwd-input" type="text" class="cx-dir-path-input" placeholder="~/Code" autocomplete="off" />
+                </div>
+                <button id="cx-browse-cwd-btn" type="button" class="cx-secondary-btn cx-dir-nav-btn hidden" data-i18n="browsePath">前往</button>
+                <button id="cx-fs-up-btn" type="button" class="cx-secondary-btn cx-dir-nav-btn" data-i18n="parentDir">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+                  </svg>
+                  <span data-i18n="parentDir">上一级</span>
+                </button>
+              </div>
+              <div id="cx-recent-projects-section" class="cx-dir-quick-bar">
+                <span id="cx-recent-projects-title" class="sr-only" data-i18n="recommendedParentDirs">推荐存放位置</span>
+                <div id="cx-recent-projects-list" class="cx-ws-chips"></div>
+              </div>
+              <span id="cx-fs-current-path" class="sr-only">/</span>
+            </div>
+            <div id="cx-fs-dirs-list" class="cx-fs-dirs-list"></div>
           </div>
-        </div>
-
-        <div id="cx-recent-projects-section" class="cx-ws-section">
-          <div id="cx-recent-projects-title" class="cx-ws-section-title" data-i18n="recentWorkspaces">最近工作区</div>
-          <div id="cx-recent-projects-list" class="cx-ws-chips"></div>
-        </div>
-
-        <div class="cx-ws-section">
-          <div class="cx-ws-browser-bar">
-            <span id="cx-fs-current-path" class="cx-fs-path-label">/</span>
-            <button id="cx-fs-up-btn" type="button" class="cx-link-btn" data-i18n="parentDir">上一级</button>
-          </div>
-          <div id="cx-fs-dirs-list" class="cx-fs-dirs-list"></div>
         </div>
       </div>
 
       <div class="cx-modal-foot">
         <button id="cx-cancel-ws-modal-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
-        <button id="cx-confirm-ws-modal-btn" type="button" class="cx-primary-btn" data-i18n="newTaskInFolder">在此目录新建任务</button>
+        <button id="cx-confirm-ws-modal-btn" type="button" class="cx-primary-btn" data-i18n="createProjectBtn">创建项目</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightweight Edit Project Modal (Unified Stitch Redesign) -->
+  <div id="cx-project-edit-modal" class="cx-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cx-proj-edit-title">
+    <div class="cx-modal-card cx-modal-project-edit">
+      <div class="cx-modal-head cx-modal-head-clean">
+        <h2 id="cx-proj-edit-title" data-i18n="editProjectTitle">编辑项目</h2>
+        <button id="cx-close-proj-edit-btn" type="button" class="cx-icon-btn" aria-label="关闭弹窗" data-i18n-aria="closeDialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="cx-ws-modal-body">
+        <div class="cx-combo-input">
+          <span class="cx-combo-prefix" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+          </span>
+          <input id="cx-proj-edit-name-input" type="text" class="cx-combo-field" data-i18n-placeholder="editProjectNamePlaceholder" placeholder="请输入项目名称" maxlength="120" autocomplete="off" />
+        </div>
+
+        <div class="cx-field-group">
+          <label data-i18n="sourceFoldersLabel">源文件夹</label>
+          <div class="cx-source-folder-card">
+            <div id="cx-proj-edit-folders-list" class="cx-source-folder-list"></div>
+            <button id="cx-proj-edit-add-folder-btn" type="button" class="cx-source-folder-add-row">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                <line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>
+              </svg>
+              <span data-i18n="addSourceFolder">添加文件夹</span>
+            </button>
+            <div id="cx-proj-edit-folder-picker" class="cx-inline-folder-picker hidden">
+              <div class="cx-dir-browser-head">
+                <div class="cx-dir-path-row">
+                  <div class="cx-dir-path-input-wrap">
+                    <svg class="cx-dir-path-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <input id="cx-proj-edit-picker-input" type="text" class="cx-dir-path-input" placeholder="~/Code" autocomplete="off" />
+                  </div>
+                  <button id="cx-proj-edit-picker-up-btn" type="button" class="cx-secondary-btn cx-dir-nav-btn" data-i18n="parentDir">上一级</button>
+                  <button id="cx-proj-edit-picker-add-current-btn" type="button" class="cx-primary-btn cx-dir-nav-btn" data-i18n="addCurrentFolder">添加当前</button>
+                </div>
+                <div id="cx-proj-edit-picker-chips" class="cx-ws-chips"></div>
+              </div>
+              <div id="cx-proj-edit-picker-dirs" class="cx-fs-dirs-list cx-fs-dirs-list-compact"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cx-modal-foot cx-modal-foot-split">
+        <button id="cx-proj-edit-delete-btn" type="button" class="cx-danger-soft-btn" data-i18n="removeLocalProject">移除本地项目</button>
+        <div class="cx-modal-foot-right">
+          <button id="cx-cancel-proj-edit-btn" type="button" class="cx-secondary-btn" data-i18n="cancel">取消</button>
+          <button id="cx-save-proj-edit-btn" type="button" class="cx-primary-btn" data-i18n="save">保存</button>
+        </div>
       </div>
     </div>
   </div>

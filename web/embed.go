@@ -20,8 +20,17 @@ import (
 	"time"
 )
 
-//go:embed js/e2ee.js js/toast.js js/ui-prefs.js js/tooltip.js js/custom-select.js js/lightbox.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js chatgpt.html _chatgpt
+//go:embed js/e2ee.js js/toast.js js/ui-prefs.js js/tooltip.js js/custom-select.js js/lightbox.js js/next-prompt-bar.js js/attachment-reorder.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js chatgpt.html _chatgpt
 var staticFiles embed.FS
+
+//go:embed js/attachment-reorder.js
+var attachmentReorderJS string
+
+// AttachmentReorderJS returns the shared attachment drag-and-drop reordering script
+// so AntiGravity Desktop Web and ChatGPT Workbench always execute the exact same source.
+func AttachmentReorderJS() string {
+	return attachmentReorderJS
+}
 
 var gzipPool = sync.Pool{
 	New: func() interface{} {
@@ -310,6 +319,30 @@ func (a *staticAsset) gzipped() []byte {
 	return a.gzipBody
 }
 
+// AcceptsGzip reports whether a client explicitly accepts gzip. Match whole,
+// case-insensitive codings so an exclusion such as gzip;q=0 stays effective
+// even if another coding or a wildcard is also present.
+func AcceptsGzip(r *http.Request) bool {
+	for _, field := range r.Header.Values("Accept-Encoding") {
+		for item := range strings.SplitSeq(field, ",") {
+			coding, weight, weighted := strings.Cut(item, ";")
+			if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+				continue
+			}
+			if !weighted {
+				return true
+			}
+			name, value, ok := strings.Cut(weight, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(name), "q") {
+				return false
+			}
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			return err == nil && q > 0 && q <= 1
+		}
+	}
+	return false
+}
+
 func serveAsset(w http.ResponseWriter, r *http.Request, a *staticAsset) {
 	h := w.Header()
 	h.Set("ETag", a.etag)
@@ -318,7 +351,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, a *staticAsset) {
 
 	body := a.raw
 	// Range requests address the identity representation, so only use gzip for full-body GETs.
-	if r.Header.Get("Range") == "" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if r.Header.Get("Range") == "" && AcceptsGzip(r) {
 		if gz := a.gzipped(); gz != nil {
 			body = gz
 			h.Set("Content-Encoding", "gzip")
@@ -376,7 +409,7 @@ func Handler() http.Handler {
 func GzipHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead ||
-			!strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") ||
+			!AcceptsGzip(r) ||
 			r.Header.Get("Range") != "" || // a compressed body would not match the requested byte range
 			strings.Contains(strings.ToLower(r.Header.Get("Upgrade")), "websocket") ||
 			r.Header.Get("Sec-WebSocket-Key") != "" ||

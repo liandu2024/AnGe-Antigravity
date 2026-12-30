@@ -695,6 +695,10 @@ func (h *Hub) handleCodexHubRoute(w http.ResponseWriter, r *http.Request, local 
 		h.handleCodexStatusRoute(w, r, local, explicitNodeID, cleanQuery)
 		return
 
+	case path == "/gateway/codex/projects" && r.Method == http.MethodGet && explicitNodeID == "" && h.isMultiNode():
+		h.handleCodexProjectsList(w, r, local, cleanQuery)
+		return
+
 	case path == "/gateway/codex/threads" && r.Method == http.MethodGet:
 		h.handleCodexThreadsListRoute(w, r, local, explicitNodeID, cleanQuery)
 		return
@@ -2022,8 +2026,9 @@ func (h *Hub) handleCodexDefaultRoute(
 		writeJSONError(w, http.StatusForbidden, "guest_session_forbidden")
 		return
 	}
-	if (strings.HasPrefix(r.URL.Path, "/gateway/codex/plugins") || strings.HasPrefix(r.URL.Path, "/gateway/codex/automations")) &&
-		r.Method != http.MethodGet && isHubGuestLANRequest(r) {
+	nodeScopedWrite := r.Method != http.MethodGet && (strings.HasPrefix(r.URL.Path, "/gateway/codex/plugins") ||
+		strings.HasPrefix(r.URL.Path, "/gateway/codex/automations") || strings.HasPrefix(r.URL.Path, "/gateway/codex/projects/"))
+	if nodeScopedWrite && isHubGuestLANRequest(r) {
 		writeJSONError(w, http.StatusForbidden, "guest_session_forbidden")
 		return
 	}
@@ -2048,8 +2053,7 @@ func (h *Hub) handleCodexDefaultRoute(
 			writeJSONError(w, http.StatusConflict, "target node must be specified explicitly for /gateway/codex/settings write in multi-node Hub mode")
 			return
 		}
-		if (strings.HasPrefix(r.URL.Path, "/gateway/codex/plugins") || strings.HasPrefix(r.URL.Path, "/gateway/codex/automations")) &&
-			r.Method != http.MethodGet && h.isMultiNode() {
+		if nodeScopedWrite && h.isMultiNode() {
 			writeJSONError(w, http.StatusConflict, "target node must be specified explicitly for write in multi-node Hub mode")
 			return
 		}

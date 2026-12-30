@@ -453,16 +453,30 @@ func TestBtwStartAndReplyContextItemsAndImageValidation(t *testing.T) {
 
 func TestLargeMedia200MBLimitsAndAMR(t *testing.T) {
 	setupInbox(t)
-	// Without explicit MGY_MAX_UPLOAD_MB override, audio/video allows 200 MB while docs stay 50 MB.
+	// Without explicit MGY_MAX_UPLOAD_MB or Gateway Settings override, direct uploads are unlimited (0).
 	t.Setenv("MGY_MAX_UPLOAD_MB", "")
+	if got := maxUploadBytesForKind("audio"); got != 0 {
+		t.Fatalf("default audio maxUploadBytes = %d, want 0 (unlimited)", got)
+	}
+	if got := maxUploadBytesForKind("video"); got != 0 {
+		t.Fatalf("default video maxUploadBytes = %d, want 0 (unlimited)", got)
+	}
+	if got := maxUploadBytesForKind("document"); got != 0 {
+		t.Fatalf("default document maxUploadBytes = %d, want 0 (unlimited)", got)
+	}
+
+	// Explicit Gateway Settings cap applies uniformly across direct uploads.
+	if _, err := (&Proxy{}).ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(200)}); err != nil {
+		t.Fatal(err)
+	}
 	if got := maxUploadBytesForKind("audio"); got != 200*1024*1024 {
-		t.Fatalf("audio maxUploadBytes = %d, want 200MB", got)
+		t.Fatalf("configured 200MB audio maxUploadBytes = %d, want 200MB", got)
 	}
 	if got := maxUploadBytesForKind("video"); got != 200*1024*1024 {
-		t.Fatalf("video maxUploadBytes = %d, want 200MB", got)
+		t.Fatalf("configured 200MB video maxUploadBytes = %d, want 200MB", got)
 	}
-	if got := maxUploadBytesForKind("document"); got != 50*1024*1024 {
-		t.Fatalf("document maxUploadBytes = %d, want 50MB", got)
+	if got := maxUploadBytesForKind("document"); got != 200*1024*1024 {
+		t.Fatalf("configured 200MB document maxUploadBytes = %d, want 200MB", got)
 	}
 
 	if !supportsNativeAttachment(Attachment{Kind: "audio", Size: 180 * 1024 * 1024}) {

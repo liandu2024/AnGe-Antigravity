@@ -70,7 +70,7 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		t.Fatalf("sw.js code=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	} else {
 		swBody := rec.Body.String()
-		if !containsAll(swBody, `ange-gravity-v49`, `/js/e2ee.js?v=6`, `application/json`, `Response.redirect(resp.url, 302)`) {
+		if !containsAll(swBody, `ange-gravity-v67`, `/js/e2ee.js?v=6`, `application/json`, `Response.redirect(resp.url, 302)`) {
 			t.Fatalf("sw.js must bump cache version to v11, cache e2ee.js?v=6, normalize redirected navigation responses, and guard JSON assets against poisoned HTML caching")
 		}
 	}
@@ -94,6 +94,8 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		"/js/tooltip.js",
 		"/js/custom-select.js",
 		"/js/lightbox.js",
+		"/js/next-prompt-bar.js",
+		"/js/attachment-reorder.js",
 		"/favicon.ico",
 		"/icons/icon-192.png",
 		"/admin.html",
@@ -143,10 +145,11 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`安全与密码`,
 		`id="card-appearance"`,
 		`/admin.css?v=13`,
-		`/admin.js?v=11`,
+		`/admin.js?v=13`,
+		`id="sys-upload-limit-select"`,
 		`/js/e2ee.js?v=6`,
 		`/js/ui-prefs.js?v=6`,
-		`/js/custom-select.js?v=5`,
+		`/js/custom-select.js?v=10`,
 		`<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />`,
 		`<meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />`,
 		`默认打开平台`,
@@ -212,6 +215,8 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`<script src="/js/tooltip.js`,
 		`<script src="/js/custom-select.js`,
 		`<script src="/js/lightbox.js`,
+		`<script src="/js/next-prompt-bar.js`,
+		`<script src="/js/attachment-reorder.js`,
 		`/_chatgpt/assets/app.js`,
 	}
 	prevScriptIdx := -1
@@ -224,9 +229,14 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 	}
 	if !containsAll(
 		chatgptHTML,
-		`/_chatgpt/assets/app.css?v=44`,
-		`/_chatgpt/assets/app.js?v=48`,
-		`/js/lightbox.js?v=9`,
+		`/_chatgpt/assets/app.css?v=55`,
+		`/_chatgpt/assets/app.js?v=66`,
+		`/js/lightbox.js?v=10`,
+		`/js/next-prompt-bar.js?v=1`,
+		`/js/attachment-reorder.js?v=1`,
+		`id="cx-active-title-input"`,
+		`id="cx-queued-bar"`,
+		`id="cx-fast-mode-btn"`,
 		`id="cx-turn-outline-btn"`,
 		`id="cx-outline-popover"`,
 		`id="cx-projects-expand-toggle"`,
@@ -246,7 +256,7 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`data-sc-val="danger-full-access"`,
 		`/js/e2ee.js?v=6`,
 		`/js/ui-prefs.js?v=6`,
-		`/js/custom-select.js?v=5`,
+		`/js/custom-select.js?v=10`,
 		`<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />`,
 		`<meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />`,
 		`class="cx-empty-icon"`,

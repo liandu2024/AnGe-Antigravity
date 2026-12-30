@@ -152,3 +152,31 @@ func TestGzipHandlerSmartBufferingWithoutContentLength(t *testing.T) {
 		}
 	})
 }
+
+func TestGzipNegotiation(t *testing.T) {
+	dynamic := GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte(strings.Repeat("test", 1000)))
+	}))
+	for name, handler := range map[string]http.Handler{"static": Handler(), "dynamic": dynamic} {
+		for _, tc := range []struct {
+			accept string
+			want   bool
+		}{
+			{"gzip;q=0, br", false},
+			{"gzip ; q=0.000, *;q=1", false},
+			{"notgzip", false},
+			{"gzip;q=invalid", false},
+			{"gzip;q=1.5", false},
+			{"br, GZip; q=0.5", true},
+			{"gzip", true},
+		} {
+			t.Run(name+"/"+tc.accept, func(t *testing.T) {
+				rec := get(t, handler, "/js/e2ee.js", map[string]string{"Accept-Encoding": tc.accept})
+				if actual := rec.Header().Get("Content-Encoding") == "gzip"; actual != tc.want {
+					t.Fatalf("gzip = %v, want %v for %q", actual, tc.want, tc.accept)
+				}
+			})
+		}
+	}
+}

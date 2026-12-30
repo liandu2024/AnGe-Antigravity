@@ -22,6 +22,19 @@ class ReviewM04M05M06Test {
     private fun httpU(hostPort: String) = "http$sep$hostPort"
     private fun httpsU(hostPort: String) = "https$sep$hostPort"
 
+    @Test
+    fun taskNotificationIdentityDoesNotDependOnJavaHashCodeOrDelimiters() {
+        // Aa and BB are distinct IDs with exactly the same hashCode.
+        assertEquals("GA|local|Aa".hashCode(), "GA|local|BB".hashCode())
+        val first = taskNotificationKey("GA", "local", "Aa")
+        assertTrue(first != taskNotificationKey("GA", "local", "BB"))
+        assertTrue(first != taskNotificationKey("GB", "local", "Aa"))
+        assertTrue(first != taskNotificationKey("GA", "other", "Aa"))
+        assertEquals(first, taskNotificationKey("GA", "local", "Aa"))
+        assertTrue(taskNotificationKey("A|B", "C", "D") != taskNotificationKey("A", "B|C", "D"))
+        assertTrue(taskNotificationKey("GA", "local", "") != taskNotificationKey("GA", "local", ""))
+    }
+
     private class FakeUrlStore(var saved: String? = null) : PersistedUrlStore {
         override fun getLastUrl(): String? = saved
         override fun setLastUrl(url: String?) {

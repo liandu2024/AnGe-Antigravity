@@ -13,11 +13,13 @@ import (
 )
 
 type rolloutTurnTiming struct {
+	sawStart      bool
 	startedAtMs   int64
 	completedAtMs int64
 }
 
 type rolloutTimingCacheEntry struct {
+	complete    bool
 	size        int64
 	modTimeNano int64
 	byTurnID    map[string]rolloutTurnTiming
@@ -44,35 +46,67 @@ func defaultCodexSessionsDir() string {
 }
 
 func resolveRolloutPathForThread(threadID, hintPath string) string {
+	return resolveRolloutInSessions(defaultCodexSessionsDir(), threadID, hintPath)
+}
+
+func (s *Service) rolloutPath(threadID, hintPath string) string {
+	home := s.codexHome()
+	if home == "" {
+		return ""
+	}
+	// The list response usually contains the exact rollout path. Opening a
+	// conversation should not have to enumerate years of session directories.
+	if hintPath == "" {
+		s.listMu.Lock()
+		for i := range s.threadsCacheData {
+			if RawThreadID(s.threadsCacheData[i].ID) == threadID {
+				hintPath = s.threadsCacheData[i].Path
+				break
+			}
+		}
+		s.listMu.Unlock()
+	}
+	return resolveRolloutInSessions(filepath.Join(home, "sessions"), threadID, hintPath)
+}
+
+func resolveRolloutInSessions(sessionsDir, threadID, hintPath string) string {
 	if p := strings.TrimSpace(hintPath); p != "" {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			return p
 		}
 	}
 	rawID := RawThreadID(threadID)
-	if rawID == "" {
+	if rawID == "" || sessionsDir == "" || strings.ContainsAny(rawID, `/\*?[]`) {
 		return ""
 	}
+	cacheKey := sessionsDir + "\x00" + rawID
 	rolloutTimingMu.RLock()
-	cachedPath := rolloutPathByThread[rawID]
+	cachedPath := rolloutPathByThread[cacheKey]
 	rolloutTimingMu.RUnlock()
 	if cachedPath != "" {
-		if fi, err := os.Stat(cachedPath); err == nil && !fi.IsDir() {
+		if fi, err := os.Stat(cachedPath); err == nil && fi.Mode().IsRegular() {
 			return cachedPath
 		}
 	}
-	sessionsDir := defaultCodexSessionsDir()
-	if sessionsDir == "" {
-		return ""
-	}
-	pattern := filepath.Join(sessionsDir, "*", "*", "*", "*-"+rawID+".jsonl")
-	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
-		// Fallback to shallow search if directory nesting differs
-		alt, _ := filepath.Glob(filepath.Join(sessionsDir, "*-"+rawID+".jsonl"))
-		if len(alt) > 0 {
-			matches = alt
+	// Native UUIDv7 IDs encode the creation time. Prefer the local day and
+	// neighbours before using the legacy search for imported or older sessions.
+	suffix := "*-" + rawID + ".jsonl"
+	var matches []string
+	if ts := uuidV7TimestampMs(rawID); ts > 0 {
+		at := time.UnixMilli(ts)
+		for _, delta := range []int{0, -1, 1} {
+			day := at.AddDate(0, 0, delta).Format("2006/01/02")
+			matches, _ = filepath.Glob(filepath.Join(sessionsDir, day, suffix))
+			if len(matches) > 0 {
+				break
+			}
 		}
+	}
+	if len(matches) == 0 {
+		matches, _ = filepath.Glob(filepath.Join(sessionsDir, "*", "*", "*", suffix))
+	}
+	if len(matches) == 0 {
+		matches, _ = filepath.Glob(filepath.Join(sessionsDir, suffix))
 	}
 	if len(matches) == 0 {
 		return ""
@@ -82,15 +116,15 @@ func resolveRolloutPathForThread(threadID, hintPath string) string {
 	if len(rolloutPathByThread) >= maxRolloutTimingCacheEntries*2 {
 		rolloutPathByThread = make(map[string]string)
 	}
-	rolloutPathByThread[rawID] = found
+	rolloutPathByThread[cacheKey] = found
 	rolloutTimingMu.Unlock()
 	return found
 }
 
 // rolloutFileSizeBytes returns the on-disk rollout file size in bytes for threadID using os.Stat only.
 // Returns 0 when no rollout file is found or cannot be stated.
-func rolloutFileSizeBytes(threadID string) int64 {
-	p := resolveRolloutPathForThread(threadID, "")
+func (s *Service) rolloutFileSizeBytes(threadID string) int64 {
+	p := s.rolloutPath(threadID, "")
 	if p == "" {
 		return 0
 	}
@@ -115,7 +149,18 @@ func parseRolloutISOToMs(raw string) int64 {
 	return 0
 }
 
-func loadRolloutTurnTimings(rolloutPath string) (map[string]rolloutTurnTiming, []rolloutTurnTiming) {
+// A tail scan is complete for a requested turn only when its real start is
+// present. A later user steer or commentary cannot stand in for that start.
+func timingCoversTargets(byID map[string]rolloutTurnTiming, targets map[string]bool) bool {
+	for id := range targets {
+		if !byID[id].sawStart {
+			return false
+		}
+	}
+	return true
+}
+
+func loadRolloutTurnTimings(rolloutPath string, targets map[string]bool) (map[string]rolloutTurnTiming, []rolloutTurnTiming) {
 	if strings.TrimSpace(rolloutPath) == "" {
 		return nil, nil
 	}
@@ -127,7 +172,7 @@ func loadRolloutTurnTimings(rolloutPath string) (map[string]rolloutTurnTiming, [
 	modNano := fi.ModTime().UnixNano()
 
 	rolloutTimingMu.RLock()
-	if entry, ok := rolloutTimingCache[rolloutPath]; ok && entry.size == size && entry.modTimeNano == modNano {
+	if entry, ok := rolloutTimingCache[rolloutPath]; ok && entry.size == size && entry.modTimeNano == modNano && (entry.complete || timingCoversTargets(entry.byTurnID, targets)) {
 		rolloutTimingMu.RUnlock()
 		return entry.byTurnID, entry.ordered
 	}
@@ -139,71 +184,112 @@ func loadRolloutTurnTimings(rolloutPath string) (map[string]rolloutTurnTiming, [
 	}
 	defer f.Close()
 
+	// A single appended delta used to force a full scan even for a short page
+	// at EOF. Grow the window only when a requested start is outside the tail.
+	window := int64(1 << 20)
+	var byID map[string]rolloutTurnTiming
+	var ordered []rolloutTurnTiming
+	var complete bool
+	for {
+		start := max(size-window, 0)
+		byID, ordered = scanRolloutTimings(io.NewSectionReader(f, start, size-start), start > 0)
+		complete = start == 0
+		if complete || timingCoversTargets(byID, targets) {
+			break
+		}
+		window *= 8
+	}
+	if !complete {
+		// Positional matching is valid only for a complete history.
+		ordered = nil
+	}
+
+	rolloutTimingMu.Lock()
+	if len(rolloutTimingCache) >= maxRolloutTimingCacheEntries {
+		rolloutTimingCache = make(map[string]rolloutTimingCacheEntry)
+	}
+	rolloutTimingCache[rolloutPath] = rolloutTimingCacheEntry{
+		complete:    complete,
+		size:        size,
+		modTimeNano: modNano,
+		byTurnID:    byID,
+		ordered:     ordered,
+	}
+	rolloutTimingMu.Unlock()
+	return byID, ordered
+}
+
+func scanRolloutTimings(f io.Reader, skipPartial bool) (map[string]rolloutTurnTiming, []rolloutTurnTiming) {
 	byID := make(map[string]rolloutTurnTiming)
 	orderIDs := make([]string, 0, 16)
 	seenOrder := make(map[string]bool)
 	var activeTurnID string
 
-	reader := bufio.NewReaderSize(f, 64*1024)
+	reader := bufio.NewReaderSize(f, 128*1024)
+	if skipPartial {
+		_, _, _, _ = readRolloutLineFiltered(reader, 0, func([]byte) bool { return false })
+	}
+	isTimingChunk := func(chunk []byte) bool {
+		return bytes.Contains(chunk, []byte(`"task_started"`)) ||
+			bytes.Contains(chunk, []byte(`"task_complete"`)) ||
+			bytes.Contains(chunk, []byte(`"turn_aborted"`)) ||
+			bytes.Contains(chunk, []byte(`"turn_context"`)) ||
+			bytes.Contains(chunk, []byte(`"agent_message"`)) ||
+			bytes.Contains(chunk, []byte(`"user_message"`))
+	}
 	for {
-		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			// Fast prefilter before JSON decoding (skips 98%+ tool/diff/image payload lines)
-			isInteresting := bytes.Contains(line, []byte(`"task_started"`)) ||
-				bytes.Contains(line, []byte(`"task_complete"`)) ||
-				bytes.Contains(line, []byte(`"turn_aborted"`)) ||
-				bytes.Contains(line, []byte(`"turn_context"`)) ||
-				bytes.Contains(line, []byte(`"agent_message"`)) ||
-				bytes.Contains(line, []byte(`"user_message"`))
-			if isInteresting {
-				var env struct {
-					Timestamp string `json:"timestamp"`
-					Type      string `json:"type"`
-					Payload   struct {
-						Type   string `json:"type"`
-						TurnID string `json:"turn_id"`
-					} `json:"payload"`
-				}
-				if json.Unmarshal(line, &env) == nil {
-					tsMs := parseRolloutISOToMs(env.Timestamp)
-					if tsMs > 0 {
-						tid := strings.TrimSpace(env.Payload.TurnID)
-						pt := env.Payload.Type
-						if tid != "" {
-							activeTurnID = tid
-							if !seenOrder[tid] {
-								seenOrder[tid] = true
-								orderIDs = append(orderIDs, tid)
+		line, _, keep, readErr := readRolloutLineFiltered(reader, maxRolloutCandidateLineBytes, isTimingChunk)
+		if keep && len(line) > 0 {
+			var env struct {
+				Timestamp string `json:"timestamp"`
+				Type      string `json:"type"`
+				Payload   struct {
+					Type   string `json:"type"`
+					TurnID string `json:"turn_id"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &env) == nil {
+				tsMs := parseRolloutISOToMs(env.Timestamp)
+				if tsMs > 0 {
+					tid := strings.TrimSpace(env.Payload.TurnID)
+					pt := env.Payload.Type
+					if tid != "" {
+						activeTurnID = tid
+						if !seenOrder[tid] {
+							seenOrder[tid] = true
+							orderIDs = append(orderIDs, tid)
+						}
+					}
+					targetID := tid
+					if targetID == "" {
+						targetID = activeTurnID
+					}
+					if targetID != "" {
+						cur := byID[targetID]
+						if pt == "task_started" {
+							cur.sawStart = true
+						}
+						switch {
+						case pt == "task_started" || pt == "user_message" || env.Type == "turn_context":
+							if cur.startedAtMs <= 0 || tsMs < cur.startedAtMs {
+								cur.startedAtMs = tsMs
+							}
+						case pt == "task_complete" || pt == "turn_aborted":
+							if tsMs > cur.completedAtMs {
+								cur.completedAtMs = tsMs
+							}
+							if cur.startedAtMs <= 0 {
+								cur.startedAtMs = tsMs
+							}
+						case pt == "agent_message":
+							if tsMs > cur.completedAtMs {
+								cur.completedAtMs = tsMs
+							}
+							if cur.startedAtMs <= 0 {
+								cur.startedAtMs = tsMs
 							}
 						}
-						targetID := tid
-						if targetID == "" {
-							targetID = activeTurnID
-						}
-						if targetID != "" {
-							cur := byID[targetID]
-							switch {
-							case pt == "task_started" || pt == "user_message" || env.Type == "turn_context":
-								if cur.startedAtMs <= 0 || tsMs < cur.startedAtMs {
-									cur.startedAtMs = tsMs
-								}
-							case pt == "task_complete" || pt == "turn_aborted":
-								if tsMs > cur.completedAtMs {
-									cur.completedAtMs = tsMs
-								}
-								if cur.startedAtMs <= 0 {
-									cur.startedAtMs = tsMs
-								}
-							case pt == "agent_message":
-								if tsMs > cur.completedAtMs {
-									cur.completedAtMs = tsMs
-								}
-								if cur.startedAtMs <= 0 {
-									cur.startedAtMs = tsMs
-								}
-							}
-							byID[targetID] = cur
-						}
+						byID[targetID] = cur
 					}
 				}
 			}
@@ -221,17 +307,6 @@ func loadRolloutTurnTimings(rolloutPath string) (map[string]rolloutTurnTiming, [
 		ordered = append(ordered, byID[id])
 	}
 
-	rolloutTimingMu.Lock()
-	if len(rolloutTimingCache) >= maxRolloutTimingCacheEntries {
-		rolloutTimingCache = make(map[string]rolloutTimingCacheEntry)
-	}
-	rolloutTimingCache[rolloutPath] = rolloutTimingCacheEntry{
-		size:        size,
-		modTimeNano: modNano,
-		byTurnID:    byID,
-		ordered:     ordered,
-	}
-	rolloutTimingMu.Unlock()
 	return byID, ordered
 }
 
@@ -239,24 +314,23 @@ func enrichTurnSnapshotsFromRollout(threadID, rolloutHint string, turns []TurnSn
 	if len(turns) == 0 {
 		return
 	}
-	needsEnrich := false
+	targets := make(map[string]bool)
 	for i := range turns {
 		if turns[i].ID == "" || turns[i].ID == "history_truncated_notice" || turns[i].ID == "history_paginated_notice" {
 			continue
 		}
 		if turns[i].StartedAtMs <= 0 || (isTurnStatusTerminal(turns[i].Status) && turns[i].CompletedAtMs <= 0) {
-			needsEnrich = true
-			break
+			targets[turns[i].ID] = true
 		}
 	}
-	if !needsEnrich {
+	if len(targets) == 0 {
 		return
 	}
 	rolloutPath := resolveRolloutPathForThread(threadID, rolloutHint)
 	if rolloutPath == "" {
 		return
 	}
-	byID, ordered := loadRolloutTurnTimings(rolloutPath)
+	byID, ordered := loadRolloutTurnTimings(rolloutPath, targets)
 	if len(byID) == 0 && len(ordered) == 0 {
 		return
 	}
@@ -282,6 +356,14 @@ func enrichTurnSnapshotsFromRollout(threadID, rolloutHint string, turns []TurnSn
 			} else if timing.startedAtMs > 0 {
 				tr.CompletedAtMs = timing.startedAtMs
 			}
+		}
+	}
+}
+
+func (s *Service) enrichRolloutTiming(threadID, hint string, turns []TurnSnapshot) {
+	if len(turns) > 0 {
+		if path := s.rolloutPath(threadID, hint); path != "" {
+			enrichTurnSnapshotsFromRollout(threadID, path, turns)
 		}
 	}
 }

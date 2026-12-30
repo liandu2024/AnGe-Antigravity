@@ -2380,3 +2380,275 @@ func TestTitleTranslator_AutoTargetRespectsAppLanguageAndGuardsFallback(t *testi
 	}
 	mu.Unlock()
 }
+
+func TestHandleAIAssistNextPrompt_ExternalChatGPT(t *testing.T) {
+	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	p := NewProxy(inspector.NewInspector(time.Second))
+	var calls int
+	var mu sync.Mutex
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return "音频可以，开始拍吧", nil
+	}
+
+	makePayload := func(status, lastActivity string) string {
+		return fmt.Sprintf(`{
+			"sessionId":"cx:local:thr_video_1",
+			"turnKey":"turn_1:completed:2:40",
+			"status":%q,
+			"lastActivityAt":%q,
+			"messages":[
+				{"role":"user","text":"帮我试听一下这段旁白音频"},
+				{"role":"assistant","text":"音频节奏和响度都正常，确认没问题就可以开始录制画面。"}
+			]
+		}`, status, lastActivity)
+	}
+
+	// 1. Method guard (GET -> 405)
+	recMethod := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recMethod, httptest.NewRequest(http.MethodGet, "/gateway/ai-assist/next-prompt", nil))
+	if recMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET, got %d", recMethod.Code)
+	}
+
+	// 2. Disabled by default -> returns enabled=false without calling LLM
+	recOff := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recOff, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/next-prompt",
+		strings.NewReader(makePayload("idle", time.Now().UTC().Format(time.RFC3339)))))
+	if recOff.Code != http.StatusOK {
+		t.Fatalf("expected 200 when disabled, got %d", recOff.Code)
+	}
+	var offResp aiAssistNextPromptResp
+	if err := json.Unmarshal(recOff.Body.Bytes(), &offResp); err != nil {
+		t.Fatalf("decode offResp: %v", err)
+	}
+	if offResp.Enabled || offResp.Status != "disabled" || len(offResp.Suggestions) != 0 || calls != 0 {
+		t.Fatalf("unexpected disabled response: %+v calls=%d", offResp, calls)
+	}
+
+	// 3. Enable nextPromptEnabled + builtin engine via prefs
+	recPref := httptest.NewRecorder()
+	p.HandleAIAssistPrefs(recPref, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/prefs",
+		strings.NewReader(`{"engineMode":"builtin","nextPromptEnabled":true}`)))
+	if recPref.Code != http.StatusOK {
+		t.Fatalf("enable nextPromptEnabled failed: %d %s", recPref.Code, recPref.Body.String())
+	}
+
+	// 4. Running status -> skipped without calling LLM
+	recRun := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recRun, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/next-prompt",
+		strings.NewReader(makePayload("running", time.Now().UTC().Format(time.RFC3339)))))
+	var runResp aiAssistNextPromptResp
+	_ = json.Unmarshal(recRun.Body.Bytes(), &runResp)
+	if runResp.Status != "skipped" || runResp.Reason != "running" || calls != 0 {
+		t.Fatalf("expected running skip, got %+v calls=%d", runResp, calls)
+	}
+
+	// 5. Stale historical session (>30m) without cache -> skipped without spending LLM calls
+	staleAt := time.Now().Add(-(nextPromptStaleCutoff + 10*time.Minute)).UTC().Format(time.RFC3339)
+	recStale := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recStale, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/next-prompt",
+		strings.NewReader(makePayload("idle", staleAt))))
+	var staleResp aiAssistNextPromptResp
+	_ = json.Unmarshal(recStale.Body.Bytes(), &staleResp)
+	if staleResp.Status != "skipped" || staleResp.Reason != "stale_session" || calls != 0 {
+		t.Fatalf("expected stale skip, got %+v calls=%d", staleResp, calls)
+	}
+
+	// 6. Active idle session -> runs prediction once, returns suggestion
+	freshAt := time.Now().UTC().Format(time.RFC3339)
+	recOK := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recOK, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/next-prompt",
+		strings.NewReader(makePayload("idle", freshAt))))
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", recOK.Code, recOK.Body.String())
+	}
+	var okResp aiAssistNextPromptResp
+	if err := json.Unmarshal(recOK.Body.Bytes(), &okResp); err != nil {
+		t.Fatalf("decode okResp: %v", err)
+	}
+	if !okResp.Enabled || okResp.Status != "ready" || okResp.Source != SuggestionSourcePredicted ||
+		len(okResp.Suggestions) != 1 || okResp.Suggestions[0] != "音频可以，开始拍吧" {
+		t.Fatalf("unexpected prediction response: %+v", okResp)
+	}
+
+	// 7. Second identical request (even with stale timestamp) hits cache without another LLM call
+	recCached := httptest.NewRecorder()
+	p.HandleAIAssistNextPrompt(recCached, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/next-prompt",
+		strings.NewReader(makePayload("idle", staleAt))))
+	var cachedResp aiAssistNextPromptResp
+	_ = json.Unmarshal(recCached.Body.Bytes(), &cachedResp)
+	mu.Lock()
+	totalCalls := calls
+	mu.Unlock()
+	if totalCalls != 1 || cachedResp.Status != "ready" || len(cachedResp.Suggestions) != 1 || cachedResp.Suggestions[0] != "音频可以，开始拍吧" {
+		t.Fatalf("expected single-call cache hit, got calls=%d resp=%+v", totalCalls, cachedResp)
+	}
+}
+
+func TestHandleAIAssistActivitySummary(t *testing.T) {
+	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MGY_AI_TITLE_TRANSLATE", "")
+	t.Setenv("MGY_AI_NEXT_PROMPT", "")
+
+	p := NewProxy(inspector.NewInspector(time.Second))
+
+	var mu sync.Mutex
+	calls := 0
+	var lastPrompt string
+	releaseFlight := make(chan struct{})
+	flightEntered := make(chan struct{}, 2)
+
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		mu.Lock()
+		calls++
+		callNum := calls
+		lastPrompt = prompt
+		mu.Unlock()
+
+		if strings.Contains(prompt, "flight-marker") {
+			flightEntered <- struct{}{}
+			<-releaseFlight
+			return "同步「今天」天气图标", nil
+		}
+		if strings.Contains(prompt, "refusal-marker") {
+			return "抱歉，无法判断当前步骤", nil
+		}
+		if strings.Contains(prompt, "fake-edit-marker") {
+			return "已优化天气面板布局与视觉样式", nil
+		}
+		if callNum == 1 {
+			return "**排查天气数据与图标样式。**", nil
+		}
+		return "同步「今天」天气图标", nil
+	}
+
+	// 1. Before AI Assist is configured/available -> available: false and 0 model calls
+	recOff := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recOff, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg1","phase":"done","lang":"zh","contextText":"核对天气数据","actions":"Commands: rg weather"}`)))
+	if recOff.Code != http.StatusOK {
+		t.Fatalf("expected 200 when unavailable, got %d", recOff.Code)
+	}
+	var offResp aiAssistActivitySummaryResp
+	if err := json.Unmarshal(recOff.Body.Bytes(), &offResp); err != nil {
+		t.Fatalf("decode offResp: %v", err)
+	}
+	if offResp.Available || offResp.Title != "" || calls != 0 {
+		t.Fatalf("expected unavailable response with 0 calls, got resp=%+v calls=%d", offResp, calls)
+	}
+
+	// 2. Enable builtin AI Assist engine
+	recPref := httptest.NewRecorder()
+	p.HandleAIAssistPrefs(recPref, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/prefs",
+		strings.NewReader(`{"engineMode":"builtin","titleTranslateEnabled":true}`)))
+	if recPref.Code != http.StatusOK {
+		t.Fatalf("enable builtin engine failed: %d %s", recPref.Code, recPref.Body.String())
+	}
+
+	// 3. Done phase in zh: strips markdown/punctuation, prepends "已", and redacts secrets from prompt
+	recDone := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recDone, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg1","phase":"done","lang":"zh","contextText":"图里顶栏是晴天，我会核对实时天气和七天图标样式","actions":"Commands: rg weather; API_KEY=sk-secret1234567890abcdef"}`)))
+	if recDone.Code != http.StatusOK {
+		t.Fatalf("expected 200 for done summary, got %d", recDone.Code)
+	}
+	var doneResp aiAssistActivitySummaryResp
+	if err := json.Unmarshal(recDone.Body.Bytes(), &doneResp); err != nil {
+		t.Fatalf("decode doneResp: %v", err)
+	}
+	if !doneResp.Available || doneResp.Cached || doneResp.Title != "已排查天气数据与图标样式" {
+		t.Fatalf("unexpected doneResp: %+v", doneResp)
+	}
+	mu.Lock()
+	capturedPrompt := lastPrompt
+	mu.Unlock()
+	if strings.Contains(capturedPrompt, "sk-secret1234567890abcdef") {
+		t.Fatalf("prompt must redact sensitive API key, got: %s", capturedPrompt)
+	}
+
+	// 4. Repeat same key hits in-memory cache without another model call
+	recCached := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recCached, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg1","phase":"done","lang":"zh","contextText":"核对天气","actions":"Commands: rg weather"}`)))
+	var cachedResp aiAssistActivitySummaryResp
+	_ = json.Unmarshal(recCached.Body.Bytes(), &cachedResp)
+	if !cachedResp.Available || !cachedResp.Cached || cachedResp.Title != "已排查天气数据与图标样式" {
+		t.Fatalf("expected cached hit, got %+v", cachedResp)
+	}
+	mu.Lock()
+	callsAfterCache := calls
+	mu.Unlock()
+	if callsAfterCache != 1 {
+		t.Fatalf("expected 1 total model call after cache hit, got %d", callsAfterCache)
+	}
+
+	// 5. Concurrent single-flight live phase in zh: 2 concurrent requests invoke model once and do not prepend "已"
+	var wg sync.WaitGroup
+	resps := make([]aiAssistActivitySummaryResp, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			rec := httptest.NewRecorder()
+			p.HandleAIAssistActivitySummary(rec, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+				strings.NewReader(`{"cacheKey":"t1:turn1:wg2:b0","phase":"live","lang":"zh","contextText":"flight-marker 我会让今天跟顶栏同步","actions":"Edited files: WeatherCard.jsx"}`)))
+			_ = json.Unmarshal(rec.Body.Bytes(), &resps[idx])
+		}(i)
+	}
+	select {
+	case <-flightEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for single-flight model entry")
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(releaseFlight)
+	wg.Wait()
+
+	mu.Lock()
+	callsAfterFlight := calls
+	mu.Unlock()
+	if callsAfterFlight != 2 {
+		t.Fatalf("expected single-flight to deduplicate concurrent requests (total calls=2), got %d", callsAfterFlight)
+	}
+	for i, resp := range resps {
+		if !resp.Available || resp.Title != "同步「今天」天气图标" {
+			t.Fatalf("flight resp[%d] = %+v, want 同步「今天」天气图标", i, resp)
+		}
+	}
+
+	// 6. Refusal phrasing is sanitized to empty string
+	recRefuse := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recRefuse, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg3","phase":"done","lang":"zh","contextText":"refusal-marker","actions":"Commands: ls"}`)))
+	var refuseResp aiAssistActivitySummaryResp
+	_ = json.Unmarshal(recRefuse.Body.Bytes(), &refuseResp)
+	if !refuseResp.Available || refuseResp.Title != "" {
+		t.Fatalf("expected refusal title sanitized to empty, got %+v", refuseResp)
+	}
+
+	// 7. Read-only command segment (hasEdits=false) MUST reject fabricated edit verbs like "已优化...",
+	//    while an actual edit segment (hasEdits=true) accepts it cleanly.
+	recFakeRO := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recFakeRO, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg4","phase":"done","lang":"zh","hasEdits":false,"contextText":"fake-edit-marker","actions":"Commands: rg weather; ls"}`)))
+	var fakeROResp aiAssistActivitySummaryResp
+	_ = json.Unmarshal(recFakeRO.Body.Bytes(), &fakeROResp)
+	if !fakeROResp.Available || fakeROResp.Title != "" {
+		t.Fatalf("expected read-only segment to reject fabricated edit title, got %+v", fakeROResp)
+	}
+
+	recRealEdit := httptest.NewRecorder()
+	p.HandleAIAssistActivitySummary(recRealEdit, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/activity-summary",
+		strings.NewReader(`{"cacheKey":"t1:turn1:wg4","phase":"done","lang":"zh","hasEdits":true,"contextText":"fake-edit-marker","actions":"Edited files: WeatherCard.jsx"}`)))
+	var realEditResp aiAssistActivitySummaryResp
+	_ = json.Unmarshal(recRealEdit.Body.Bytes(), &realEditResp)
+	if !realEditResp.Available || realEditResp.Title != "已优化天气面板布局与视觉样式" {
+		t.Fatalf("expected edit segment to keep edit title, got %+v", realEditResp)
+	}
+}

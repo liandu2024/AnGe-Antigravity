@@ -26,6 +26,20 @@ type updateCheckCache struct {
 	Repo      string    `json:"repo,omitempty"`
 }
 
+func readUpdateCheckCache(path, repo string) updateCheckCache {
+	var cached updateCheckCache
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &cached) != nil || (repo != "" && cached.Repo != repo) {
+		return updateCheckCache{}
+	}
+	return cached
+}
+
+func (c updateCheckCache) fresh(now time.Time, ttl time.Duration) bool {
+	// Clocks can jump backwards after boot or a manual time correction.
+	return c.LatestTag != "" && !c.CheckedAt.IsZero() && !c.CheckedAt.After(now) && now.Sub(c.CheckedAt) < ttl
+}
+
 // CheckLatestCached returns the latest release tag using a short-lived local cache (15m)
 // unless force is true. If a live refresh fails, any previously cached tag is still returned
 // alongside the error so callers can degrade gracefully offline.
@@ -64,15 +78,8 @@ func checkLatestWithCache(
 	force bool,
 	fetchFn func(context.Context) (string, error),
 ) (string, time.Time, error) {
-	var cached updateCheckCache
-	if data, err := os.ReadFile(cachePath); err == nil {
-		_ = json.Unmarshal(data, &cached)
-	}
-	repoMatches := repo == "" || cached.Repo == repo
-	if !repoMatches {
-		cached = updateCheckCache{}
-	}
-	if !force && cached.LatestTag != "" && !cached.CheckedAt.IsZero() && now.Sub(cached.CheckedAt) < ttl {
+	cached := readUpdateCheckCache(cachePath, repo)
+	if !force && cached.fresh(now, ttl) {
 		return cached.LatestTag, cached.CheckedAt, nil
 	}
 	if ctx.Err() != nil {
@@ -150,14 +157,9 @@ func checkForUpdateWithCache(
 	now time.Time,
 	fetchFn func(context.Context) (string, error),
 ) (string, bool) {
-	var cached updateCheckCache
 	curRepo := RepoFromEnv()
-	if data, err := os.ReadFile(cachePath); err == nil {
-		if err := json.Unmarshal(data, &cached); err == nil {
-			if cached.Repo == curRepo && cached.LatestTag != "" && !cached.CheckedAt.IsZero() && now.Sub(cached.CheckedAt) < backgroundCheckInterval {
-				return cached.LatestTag, IsNewer(cached.LatestTag, currentVersion)
-			}
-		}
+	if cached := readUpdateCheckCache(cachePath, curRepo); cached.fresh(now, backgroundCheckInterval) {
+		return cached.LatestTag, IsNewer(cached.LatestTag, currentVersion)
 	}
 
 	if ctx.Err() != nil {
@@ -188,11 +190,16 @@ func saveUpdateCheckCache(cachePath string, c updateCheckCache) {
 	if err != nil {
 		return
 	}
-	tmp := cachePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	// Background and interactive checks can finish concurrently, including
+	// in separate processes. Each writer needs its own file until rename.
+	tmp, err := os.CreateTemp(filepath.Dir(cachePath), ".update-check-*")
+	if err != nil {
 		return
 	}
-	if err := os.Rename(tmp, cachePath); err != nil {
-		_ = os.Remove(tmp)
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(data)
+	if err := tmp.Close(); err != nil || writeErr != nil {
+		return
 	}
+	_ = os.Rename(tmp.Name(), cachePath)
 }

@@ -347,3 +347,70 @@ func TestCodexSettingsUnsafePatchKeepsBothFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexSettingsOfficialDesktopCamelAndKebabKeysRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, "config.toml")
+	initial := strings.Join([]string{
+		`[desktop]`,
+		`followUpQueueMode = "steer"`,
+		`conversationDetailMode = "STEPS_COMMANDS"`,
+		`preventSleepWhileRunning = true`,
+		`show-context-window-usage = false`,
+		`ambient-suggestions-enabled = false`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(ServiceConfig{CodexHome: home})
+	snap, err := s.GetCodexSettings()
+	if err != nil {
+		t.Fatalf("GetCodexSettings failed: %v", err)
+	}
+	if snap.General.Desktop.FollowUpQueueMode != "steer" {
+		t.Fatalf("expected followUpQueueMode=steer, got %q", snap.General.Desktop.FollowUpQueueMode)
+	}
+	if snap.General.Desktop.ConversationDetailMode != "default" {
+		t.Fatalf("expected STEPS_COMMANDS -> default, got %q", snap.General.Desktop.ConversationDetailMode)
+	}
+	if !snap.General.Desktop.PreventSleepWhileRunning || snap.General.Desktop.ShowContextWindowUsage || snap.General.Desktop.AmbientSuggestionsEnabled {
+		t.Fatalf("unexpected desktop bools from official keys: %+v", snap.General.Desktop)
+	}
+
+	nextQueue := "queue"
+	nextDetail := "detailed"
+	showCtx := true
+	updated, err := s.UpdateCodexSettings(CodexSettingsPatch{
+		General: &CodexGeneralSettingsPatch{
+			Desktop: &CodexDesktopSettingsPatch{
+				FollowUpQueueMode:      &nextQueue,
+				ConversationDetailMode: &nextDetail,
+				ShowContextWindowUsage: &showCtx,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateCodexSettings failed: %v", err)
+	}
+	if updated.General.Desktop.FollowUpQueueMode != "queue" || updated.General.Desktop.ConversationDetailMode != "detailed" || !updated.General.Desktop.ShowContextWindowUsage {
+		t.Fatalf("unexpected updated desktop settings: %+v", updated.General.Desktop)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := string(raw)
+	for _, want := range []string{
+		`followUpQueueMode = "queue"`,
+		`conversationDetailMode = "STEPS_EXECUTION"`,
+		`show-context-window-usage = true`,
+	} {
+		if !strings.Contains(after, want) {
+			t.Fatalf("expected %q in patched config.toml:\n%s", want, after)
+		}
+	}
+	if strings.Contains(after, "follow_up_queue_mode") {
+		t.Fatalf("should update existing official followUpQueueMode in place without duplicating key:\n%s", after)
+	}
+}

@@ -807,18 +807,39 @@ func isDarwinServiceLoaded(ctx context.Context, e MigrationEnv, label string) bo
 	return true
 }
 
-func bootoutDarwinService(ctx context.Context, e MigrationEnv, plistPath, label string) {
+func bootoutDarwinService(ctx context.Context, e MigrationEnv, plistPath, label string) error {
 	if e.RunCmd == nil {
-		return
+		return nil
 	}
 	targetLabel := strings.TrimSpace(label)
 	if targetLabel == "" {
 		targetLabel = DefaultDarwinLabel
 	}
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "bootout", fmt.Sprintf("gui/%d", e.UID), plistPath)
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "bootout", fmt.Sprintf("gui/%d/%s", e.UID, targetLabel))
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "bootout", fmt.Sprintf("user/%d", e.UID), plistPath)
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "unload", "-w", plistPath)
+	domain := fmt.Sprintf("gui/%d", e.UID)
+	target := domain + "/" + targetLabel
+	var stopErr error
+	for _, args := range [][]string{
+		{"bootout", domain, plistPath},
+		{"bootout", target},
+		{"bootout", fmt.Sprintf("user/%d", e.UID), plistPath},
+		{"unload", plistPath},
+	} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := e.RunCmd(ctx, 8*time.Second, "launchctl", args...); err == nil {
+			return nil
+		} else {
+			stopErr = err
+		}
+	}
+	// A stopped service is already absent. Permission failures and timeouts
+	// must not be mistaken for a successful stop before deleting its plist.
+	out, err := e.RunCmd(ctx, 5*time.Second, "launchctl", "print", target)
+	if err != nil && strings.Contains(strings.ToLower(out), "could not find service") {
+		return nil
+	}
+	return fmt.Errorf("launchctl could not stop %s: %w", target, stopErr)
 }
 
 func bootstrapDarwinPlistForLabel(ctx context.Context, e MigrationEnv, plistPath, label string) error {
@@ -853,8 +874,10 @@ func rollbackDarwinAfterFailure(ctx context.Context, e MigrationEnv, st *darwinR
 	if st == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
 	if unloadDest {
-		bootoutDarwinService(ctx, e, st.destPath, DefaultDarwinLabel)
+		_ = bootoutDarwinService(ctx, e, st.destPath, DefaultDarwinLabel)
 	}
 	if st.isLegacyPath && st.destPath != st.origPath {
 		_ = os.Remove(st.destPath)
@@ -932,7 +955,9 @@ func migrateDarwinInternal(ctx context.Context, env MigrationEnv) (MigrationRepo
 	}
 
 	// Preparation succeeded; now stop the running launchd definition and atomically replace the manifest.
-	bootoutDarwinService(ctx, e, srcPath, info.label)
+	if err := bootoutDarwinService(ctx, e, srcPath, info.label); err != nil {
+		return MigrationReport{ManifestPath: srcPath, BackupPath: bakPath}, nil, err
+	}
 
 	if err := e.WriteManifest(destPath, []byte(rewritten), 0600); err != nil {
 		rollbackDarwinAfterFailure(ctx, e, rbState, false)
@@ -1034,9 +1059,9 @@ func RestartDarwinWithMigration(ctx context.Context, env MigrationEnv) (Migratio
 		}
 		return rep, nil
 	}
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "bootout", fmt.Sprintf("gui/%d", e.UID), plistPath)
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "bootout", serviceTarget)
-	_, _ = e.RunCmd(ctx, 8*time.Second, "launchctl", "unload", "-w", plistPath)
+	if err := bootoutDarwinService(ctx, e, plistPath, DefaultDarwinLabel); err != nil {
+		return rep, err
+	}
 	if err := bootstrapDarwinPlist(ctx, e, plistPath); err != nil {
 		return rep, err
 	}
@@ -1445,6 +1470,8 @@ func migrateLinuxInternal(ctx context.Context, env MigrationEnv) (MigrationRepor
 				}
 				restoreManifestBytes(srcPath, origBytes, 0600)
 				restoreBinaryBackupIfConfigured(e)
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				defer cancel()
 				if wasEnabled {
 					_, _ = e.RunCmd(ctx, 8*time.Second, "systemctl", "--user", "enable", srcUnitName)
 				}
@@ -1792,6 +1819,8 @@ func rollbackWindowsTaskAfterFailure(ctx context.Context, e MigrationEnv, st *wi
 	if st == nil || e.RunCmd == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
 	_, _ = e.RunCmd(ctx, 8*time.Second, "schtasks.exe", "/end", "/tn", DefaultWindowsTaskName)
 	if st.isLegacyName && !strings.EqualFold(st.origTaskName, DefaultWindowsTaskName) {
 		_, _ = e.RunCmd(ctx, 8*time.Second, "schtasks.exe", "/delete", "/tn", DefaultWindowsTaskName, "/f")
@@ -1927,6 +1956,8 @@ func migrateWindowsTaskInternal(ctx context.Context, env MigrationEnv) (Migratio
 	}
 
 	if err := registerWindowsTaskBytes(ctx, e.RunCmd, DefaultWindowsTaskName, newXMLBytes); err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		restoreBinaryBackupIfConfigured(e)
 		if bakData, rErr := os.ReadFile(bakPath); rErr == nil {
 			_ = registerWindowsTaskBytes(ctx, e.RunCmd, taskName, bakData)

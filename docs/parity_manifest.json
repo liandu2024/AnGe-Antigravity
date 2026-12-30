@@ -302,6 +302,14 @@
       "android": "planned",
       "note": "Antigravity 2.38.0+ BYOK Gemini API key status/configuration bridge (GetGeminiApiKeyStatus/SetGeminiApiKey); Desktop Web uses native Antigravity Settings UI, while mobile/PWA UI entry is intentionally deferred pending explicit UX design."
     },
+    "/gateway/ai-assist/activity-summary": {
+      "category": "ai_assist",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "The shared ChatGPT workbench requests summaries for activity groups."
+    },
     "/gateway/ai-assist/logs": {
       "category": "ai_assist",
       "desktop_web": "supported",
@@ -310,6 +318,13 @@
       "android": "supported"
     },
     "/gateway/ai-assist/models": {
+      "category": "ai_assist",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported"
+    },
+    "/gateway/ai-assist/next-prompt": {
       "category": "ai_assist",
       "desktop_web": "supported",
       "web_pwa": "supported",
@@ -1004,6 +1019,14 @@
       "android": "supported",
       "note": "Desktop Web has native open-folder flow."
     },
+    "/gateway/projects/delete": {
+      "category": "workspace",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "The shared Antigravity workbench removes a project from the workspace list without deleting its directory."
+    },
     "/gateway/projects/trust": {
       "category": "workspace",
       "desktop_web": "native_upstream",
@@ -1011,6 +1034,14 @@
       "ios": "supported",
       "android": "supported",
       "note": "Desktop Web has native Workspace Trust prompt."
+    },
+    "/gateway/projects/update": {
+      "category": "workspace",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "The shared Antigravity project editor updates the selected workspace by ID."
     },
     "/gateway/prompt-cache/ping": {
       "category": "context",
@@ -1314,6 +1345,14 @@
       "ios": "supported",
       "android": "supported",
       "note": "ChatGPT · Codex shared app-server engine REST prefix (models, status, takeover, approvals, turns, steer, interrupt) served across /chatgpt workbench on Desktop Web, Web PWA, iOS, and Android."
+    },
+    "/gateway/codex/projects": {
+      "category": "codex_engine",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "The ChatGPT workbench lists native projects and directs changes to the selected node."
     },
     "/gateway/codex/threads": {
       "category": "codex_engine",

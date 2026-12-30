@@ -142,6 +142,8 @@
     notifSteps: (n) => `${n} steps`,
     notifTestBody: "Browser alert chime, system notification, and tab title indicator are working.",
     copiedToast: "Copied to clipboard",
+    fileUploadTitle: "Max single-file upload limit",
+    fileUploadDesc: "Unlimited by default on direct connections (localhost / LAN / public IP reverse proxy), lifting native 20 MB limits; E2EE relay is capped at 64 MB.",
     filePreviewTitle: "Inline preview size limit",
     filePreviewDesc: "Unlimited by default on direct connections (localhost / LAN / public IP reverse proxy) with zero-RAM media streaming; E2EE relay is capped at 64 MB.",
     fileDownloadTitle: "Max single-file download limit",
@@ -149,6 +151,8 @@
     fileUnlimited: "Unlimited (Direct)",
     fileLanOnlyTag: "Direct only",
     fileRelayCapTag: "Relay cap",
+    uploadBlockedMsg: (sizeMB, capMB) => `File (${sizeMB} MB) exceeds your ${capMB} MB upload limit. Adjust it in Gateway Settings → Alerts & File Limits.`,
+    relayUploadBlockedMsg: (sizeMB) => `File (${sizeMB} MB) exceeds the 64 MB E2EE relay upload limit. Switch to direct LAN/reverse proxy to upload larger files.`,
     previewBlockedMsg: (sizeMB, capMB) => `File size (${sizeMB} MB) exceeds the ${capMB} MB inline preview limit. Preview is disabled; please download directly below.`,
     downloadBlockedMsg: (sizeMB, capMB) => `File (${sizeMB} MB) exceeds your ${capMB} MB download limit. You can adjust it in AnGe-Gravity Settings Center.`,
     relayDownloadBlockedMsg: (sizeMB) => `File (${sizeMB} MB) exceeds the 64 MB relay single-file limit. Please switch to direct LAN to preview or download.`,
@@ -273,6 +277,8 @@
     notifSteps: (n) => `${n} adım`,
     notifTestBody: "Tarayıcı uyarı sesi, sistem bildirimi ve sekme göstergesi çalışıyor.",
     copiedToast: "Panoya kopyalandı",
+    fileUploadTitle: "Tek dosya maksimum yükleme sınırı",
+    fileUploadDesc: "Doğrudan bağlantılarda varsayılan olarak sınırsızdır (yerel 20 MB sınırını aşar); E2EE Relay 64 MB ile sınırlıdır.",
     filePreviewTitle: "Çevrimiçi önizleme boyut sınırı",
     filePreviewDesc: "Doğrudan bağlantılarda (yerel / LAN / genel IP ters proxy) sıfır RAM medya akışıyla varsayılan olarak sınırsızdır; E2EE Relay 64 MB ile sınırlıdır.",
     fileDownloadTitle: "Tek dosya maksimum indirme sınırı",
@@ -280,6 +286,8 @@
     fileUnlimited: "Sınırsız (Doğrudan)",
     fileLanOnlyTag: "Doğrudan",
     fileRelayCapTag: "Relay sınırı",
+    uploadBlockedMsg: (sizeMB, capMB) => `Dosya (${sizeMB} MB), ${capMB} MB yükleme sınırınızı aşıyor. Ağ Geçidi Ayarları → Uyarılar ve Dosya Sınırları bölümünden değiştirebilirsiniz.`,
+    relayUploadBlockedMsg: (sizeMB) => `Dosya (${sizeMB} MB), 64 MB E2EE Relay yükleme sınırını aşıyor. Daha büyük dosyalar için doğrudan LAN'a geçin.`,
     previewBlockedMsg: (sizeMB, capMB) => `Dosya boyutu (${sizeMB} MB), ${capMB} MB çevrimiçi önizleme sınırını aşıyor. Önizleme devre dışı; lütfen aşağıdan doğrudan indirin.`,
     downloadBlockedMsg: (sizeMB, capMB) => `Dosya (${sizeMB} MB), ${capMB} MB indirme sınırınızı aşıyor. AnGe-Gravity Ayar Merkezi'nden değiştirebilirsiniz.`,
     relayDownloadBlockedMsg: (sizeMB) => `Dosya (${sizeMB} MB), 64 MB Relay tek dosya sınırını aşıyor. Önizlemek veya indirmek için doğrudan LAN'a geçin.`,
@@ -404,6 +412,8 @@
     notifSteps: (n) => `${n} ステップ`,
     notifTestBody: "システム通知・サウンド・タブ点滅は正常に動作しています。",
     copiedToast: "クリップボードにコピーしました",
+    fileUploadTitle: "単一ファイルの最大アップロード上限",
+    fileUploadDesc: "直結（ローカル / LAN / リバースプロキシ）ではデフォルト無制限で 20 MB 制限を解除。E2EEリレーのみ 64 MB 上限です。",
     filePreviewTitle: "オンラインプレビュー上限サイズ",
     filePreviewDesc: "直結（ローカル / LAN / グローバルIPリバースプロキシ）ではデフォルト無制限・ゼロメモリ動画ストリーミング対応。E2EEリレーのみ 64 MB 上限です。",
     fileDownloadTitle: "単一ファイルの最大ダウンロード上限",
@@ -411,6 +421,8 @@
     fileUnlimited: "無制限（直結）",
     fileLanOnlyTag: "直結のみ",
     fileRelayCapTag: "リレー上限",
+    uploadBlockedMsg: (sizeMB, capMB) => `ファイル（${sizeMB} MB）がアップロード上限（${capMB} MB）を超えています。ゲートウェイ設定で変更できます。`,
+    relayUploadBlockedMsg: (sizeMB) => `ファイル（${sizeMB} MB）がE2EEリレーのアップロード上限（64 MB）を超えています。LAN直結に切り替えてください。`,
     previewBlockedMsg: (sizeMB, capMB) => `ファイルサイズ（${sizeMB} MB）がプレビュー上限（${capMB} MB）を超えているためプレビューできません。下のボタンから直接ダウンロードしてください。`,
     downloadBlockedMsg: (sizeMB, capMB) => `ファイル（${sizeMB} MB）がダウンロード上限（${capMB} MB）を超えています。AnGe-Gravity 設定センターで変更できます。`,
     relayDownloadBlockedMsg: (sizeMB) => `ファイル（${sizeMB} MB）がリレー単一ファイル上限（64 MB）を超えています。LAN 直結に切り替えてください。`,
@@ -535,6 +547,8 @@
     notifSteps: (n) => `${n} 步`,
     notifTestBody: "提示音、系統通知與標籤頁提醒均運作正常。",
     copiedToast: "已複製到剪貼簿",
+    fileUploadTitle: "單一檔案最大上傳上限",
+    fileUploadDesc: "本機 / 區網 / 公網反代直連預設不限制，突破原生 20 MB 限制；僅 E2EE 中繼受 64 MB 約束。",
     filePreviewTitle: "線上預覽大小上限",
     filePreviewDesc: "本機 / 區網 / 公網反代直連預設不限制，音影片走零記憶體串流直出；僅 E2EE 中繼強制封頂 64 MB。",
     fileDownloadTitle: "單一檔案最大下載上限",
@@ -542,6 +556,8 @@
     fileUnlimited: "不限制（直連）",
     fileLanOnlyTag: "僅直連",
     fileRelayCapTag: "中繼上限",
+    uploadBlockedMsg: (sizeMB, capMB) => `檔案（${sizeMB} MB）超過目前單檔上傳上限（${capMB} MB），可在「閘道設定 → 提醒與檔案限制」調整。`,
+    relayUploadBlockedMsg: (sizeMB) => `檔案（${sizeMB} MB）超過中繼 64 MB 單檔上傳上限，請切換區網/反代直連後上傳。`,
     previewBlockedMsg: (sizeMB, capMB) => `檔案大小（${sizeMB} MB）超過目前線上預覽上限（${capMB} MB），已禁止預覽，請點擊下方按鈕直接下載。`,
     downloadBlockedMsg: (sizeMB, capMB) => `檔案（${sizeMB} MB）超過目前設定的單檔下載上限（${capMB} MB），可在 AnGe-Gravity 設定中心調整。`,
     relayDownloadBlockedMsg: (sizeMB) => `檔案（${sizeMB} MB）超過中繼 64 MB 單檔傳輸上限，請切換區域網路直連後預覽或下載。`,
@@ -666,6 +682,8 @@
     notifSteps: (n) => `${n} 步`,
     notifTestBody: "提示音、系统通知与标签页提醒均工作正常。",
     copiedToast: "已复制到剪贴板",
+    fileUploadTitle: "单文件上传上限",
+    fileUploadDesc: "本机 / 局域网 / 公网反代直连默认不限制，突破原生 20 MB 限制；仅 E2EE 中继受 64 MB 约束。",
     filePreviewTitle: "文件在线预览大小上限",
     filePreviewDesc: "本机 / 局域网 / 公网反代直连默认不限制，音视频走零内存流式直出；仅 E2EE 中继强制封顶 64 MB。",
     fileDownloadTitle: "单文件最大下载上限",
@@ -673,6 +691,8 @@
     fileUnlimited: "不限制（直连）",
     fileLanOnlyTag: "仅直连",
     fileRelayCapTag: "中继上限",
+    uploadBlockedMsg: (sizeMB, capMB) => `文件（${sizeMB} MB）超过当前单文件上传上限（${capMB} MB），可在「网关设置 → 提醒与文件限制」调整。`,
+    relayUploadBlockedMsg: (sizeMB) => `文件（${sizeMB} MB）超过 E2EE 中继 64 MB 单文件上传上限，请切换局域网/反代直连后上传。`,
     previewBlockedMsg: (sizeMB, capMB) => `文件大小（${sizeMB} MB）超过当前在线预览上限（${capMB} MB），已禁止在线预览，请点击下方按钮直接下载。`,
     downloadBlockedMsg: (sizeMB, capMB) => `文件（${sizeMB} MB）超过当前设置的单文件下载上限（${capMB} MB），可在 AnGe-Gravity 设置中心调整。`,
     relayDownloadBlockedMsg: (sizeMB) => `文件（${sizeMB} MB）超过中继 64 MB 单文件传输上限，请切换局域网直连后预览或下载。`,
@@ -1507,9 +1527,10 @@
       }
       [data-testid="media-modal"] [data-testid="mgy-media-modal-reset-default"] {
         pointer-events: auto;
-        height: 40px;
-        padding: 0 14px;
-        border-radius: 9999px;
+        box-sizing: border-box;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: var(--agy-radius-field, 18px);
         background: var(--card, #ffffff);
         border: 1px solid var(--border, #e4e4e7);
         color: var(--foreground, #18181b);
@@ -1517,19 +1538,22 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        flex: 0 0 auto;
         font-family: inherit;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 500;
+        line-height: 1;
         white-space: nowrap;
         cursor: pointer;
         touch-action: manipulation;
         transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
       }
-      #mgy-media-lightbox-root [data-testid="mgy-media-modal-reset-default"] {
-        height: 34px;
-        padding: 0 12px;
-        border-radius: var(--agy-radius-field, 18px);
-        font-size: 12px;
+      @media (max-width: 640px) {
+        [data-testid="media-modal"] [data-testid="mgy-media-modal-reset-default"] {
+          height: 40px;
+          padding: 0 14px;
+          font-size: 13px;
+        }
       }
       [data-testid="media-modal"] [data-testid="mgy-media-modal-reset-default"]:hover:not(:disabled) {
         background: #f4f4f5;
@@ -2698,57 +2722,7 @@
         color: var(--mgy-ink);
       }
 
-      /* Next-prompt suggestion strip */
-      #mgy-next-prompt-bar {
-        width: 100%;
-        display: none;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-        padding: 0 0 8px 0;
-        user-select: none;
-      }
-      .mgy-sug-chip {
-        display: inline-flex;
-        align-items: center;
-        max-width: 100%;
-        min-height: calc(26px * var(--app-font-scale, 1));
-        border-radius: var(--agy-radius-field, 18px);
-        border: 1px solid var(--mgy-border);
-        background: var(--mgy-surface);
-        color: var(--mgy-ink-2);
-        font-family: inherit;
-        font-size: var(--mgy-fs-sm);
-        overflow: hidden;
-        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-      }
-      .mgy-sug-chip:hover {
-        background: var(--mgy-surface-hover);
-        color: var(--mgy-ink);
-        border-color: color-mix(in srgb, var(--mgy-accent) 40%, transparent);
-      }
-      .mgy-sug-send {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        height: 100%;
-        padding: calc(3px * var(--app-font-scale, 1)) 10px;
-        background: transparent;
-        border: none;
-        color: inherit;
-        font-family: inherit;
-        font-size: var(--mgy-fs-sm);
-        cursor: pointer;
-        max-width: 310px;
-      }
-      .mgy-sug-send svg {
-        flex-shrink: 0;
-        opacity: 0.72;
-        transition: opacity 120ms ease;
-      }
-      .mgy-sug-chip:hover .mgy-sug-send svg {
-        opacity: 1;
-      }
+      /* Next-prompt suggestion strip styles are provided by shared /js/next-prompt-bar.js (window.AgyNextPromptBar) */
 
       /* Unified Multigravity Settings Center — Restrained Architectural Studio Modal */
       #mgy-pt-backdrop {
@@ -3683,7 +3657,7 @@
       .mgy-sc-select-trigger.is-open .mgy-sc-select-chevron {
         transform: rotate(180deg);
       }
-      #mgy-sc-select-popover {
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel) {
         position: fixed;
         z-index: 100010;
         box-sizing: border-box;
@@ -3720,7 +3694,7 @@
         border-color: rgba(148, 179, 218, 0.38);
         box-shadow: 0 24px 60px rgba(4, 10, 22, 0.72), 0 0 0 1px rgba(148, 179, 218, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       }
-      .mgy-sc-select-option {
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel) .mgy-sc-select-option {
         appearance: none;
         -webkit-appearance: none;
         border: none;
@@ -3744,12 +3718,12 @@
         gap: 8px;
         transition: background-color 120ms ease;
       }
-      .mgy-sc-select-option:hover,
-      .mgy-sc-select-option:focus-visible {
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel) .mgy-sc-select-option:hover,
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel) .mgy-sc-select-option:focus-visible {
         background: var(--sidebar-muted, var(--mgy-surface-hover));
         outline: none;
       }
-      .mgy-sc-select-option.is-selected {
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel) .mgy-sc-select-option.is-selected {
         background: var(--sidebar-secondary, var(--mgy-surface-active));
         color: var(--foreground, var(--mgy-ink));
         font-weight: 500;
@@ -3828,7 +3802,7 @@
       .mgy-sc-body,
       .mgy-sc-sidebar,
       #mgy-outline-popover [data-ol-list],
-      #mgy-sc-select-popover,
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel),
       #mgy-sidebar-filtered-view,
       .mgy-sc-chart-scroll,
       #mgy-toast-stack {
@@ -3842,7 +3816,7 @@
       .mgy-sc-body::-webkit-scrollbar,
       .mgy-sc-sidebar::-webkit-scrollbar,
       #mgy-outline-popover [data-ol-list]::-webkit-scrollbar,
-      #mgy-sc-select-popover::-webkit-scrollbar,
+      #mgy-sc-select-popover:not(.mgy-sc-select-panel)::-webkit-scrollbar,
       #mgy-sidebar-filtered-view::-webkit-scrollbar,
       .mgy-sc-chart-scroll::-webkit-scrollbar,
       #mgy-toast-stack::-webkit-scrollbar {
@@ -4543,6 +4517,585 @@
         transform: translateX(14px);
       }
 
+      /* Unified Project Edit & New Project Modals (1:1 Swiss Editorial Studio Stitch Parity) */
+      .mgy-proj-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483050;
+        background: rgba(15, 23, 42, 0.36);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        opacity: 0;
+        transition: opacity 180ms var(--mgy-ease, cubic-bezier(0.16, 1, 0.3, 1));
+      }
+      .mgy-proj-backdrop.is-open {
+        opacity: 1;
+      }
+      .mgy-proj-card {
+        width: 100%;
+        max-height: calc(100dvh - 32px);
+        overflow-y: auto;
+        background: var(--background, var(--mgy-surface, #ffffff));
+        color: var(--foreground, var(--mgy-ink, #18181b));
+        border: 1px solid var(--border, var(--mgy-line, #e4e4e7));
+        border-radius: var(--agy-radius-panel, 21px);
+        box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+        padding: 20px 22px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        font-family: var(--agy-font-sans, inherit);
+        transform: translateY(6px) scale(0.985);
+        transition: transform 200ms var(--mgy-ease, cubic-bezier(0.16, 1, 0.3, 1));
+      }
+      .mgy-proj-backdrop.is-open .mgy-proj-card {
+        transform: translateY(0) scale(1);
+      }
+      .mgy-proj-card.is-edit {
+        max-width: 480px;
+      }
+      .mgy-proj-card.is-create {
+        max-width: 520px;
+      }
+      .mgy-proj-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .mgy-proj-head.is-center {
+        align-items: center;
+      }
+      .mgy-proj-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-proj-sub {
+        margin: 3px 0 0;
+        font-size: 13px;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+      }
+      .mgy-proj-close {
+        width: 30px;
+        height: 30px;
+        border: none;
+        border-radius: var(--agy-radius-field, 18px);
+        background: transparent;
+        color: var(--muted-foreground, var(--mgy-ink-2));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: background-color 150ms ease, color 150ms ease;
+      }
+      .mgy-proj-close:hover {
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-proj-field {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mgy-proj-label {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+      }
+      .mgy-proj-combo {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        height: 40px;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--background, var(--mgy-surface));
+        overflow: hidden;
+        transition: border-color 160ms ease, box-shadow 160ms ease;
+      }
+      .mgy-proj-combo:focus-within {
+        border-color: var(--mgy-accent, #0f766e);
+        box-shadow: 0 0 0 3px var(--mgy-accent-soft, rgba(15, 118, 110, 0.1));
+      }
+      .mgy-proj-combo-prefix {
+        flex: 0 0 42px;
+        height: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        border-right: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-proj-combo-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        padding: 0 12px;
+        border: none;
+        background: transparent;
+        color: var(--foreground, var(--mgy-ink));
+        font-family: inherit;
+        font-size: 14px;
+      }
+      .mgy-proj-combo-input:focus {
+        outline: none;
+      }
+      .mgy-proj-preview {
+        font-family: var(--agy-font-mono, ui-monospace, monospace);
+        font-size: 12.5px;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding-left: 2px;
+      }
+      .mgy-proj-list-card {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-card, 19px);
+        background: var(--background, var(--mgy-surface));
+        overflow: hidden;
+      }
+      .mgy-proj-folder-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 12px 11px 14px;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-proj-folder-info {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .mgy-proj-folder-name {
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--foreground, var(--mgy-ink));
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mgy-proj-folder-path {
+        font-family: var(--agy-font-mono, ui-monospace, monospace);
+        font-size: 12.5px;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mgy-proj-folder-rm {
+        width: 28px;
+        height: 28px;
+        border: none;
+        border-radius: var(--agy-radius-field, 18px);
+        background: transparent;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: background-color 150ms ease, color 150ms ease;
+      }
+      .mgy-proj-folder-rm:hover:not(:disabled) {
+        background: var(--secondary, var(--mgy-surface-hover));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-proj-folder-rm:disabled {
+        opacity: 0.3;
+        cursor: not-allowed;
+      }
+      .mgy-proj-add-row {
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 14px;
+        border: none;
+        background: transparent;
+        color: var(--foreground, var(--mgy-ink));
+        font-family: inherit;
+        font-size: 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        text-align: left;
+        transition: background-color 150ms ease;
+      }
+      .mgy-proj-add-row:hover {
+        background: var(--secondary, var(--mgy-surface-hover));
+      }
+      .mgy-proj-add-row.is-open {
+        background: var(--muted, var(--mgy-surface-hover));
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-proj-browser-head {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px;
+        background: var(--muted, var(--mgy-surface-hover));
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+      }
+      .mgy-proj-path-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .mgy-proj-path-wrap {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--background, var(--mgy-surface));
+      }
+      .mgy-proj-path-wrap:focus-within {
+        border-color: var(--mgy-accent, #0f766e);
+        box-shadow: 0 0 0 2px var(--mgy-accent-soft, rgba(15, 118, 110, 0.1));
+      }
+      .mgy-proj-path-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        border: none;
+        background: transparent;
+        color: var(--foreground, var(--mgy-ink));
+        font-family: var(--agy-font-mono, ui-monospace, monospace);
+        font-size: 13px;
+      }
+      .mgy-proj-path-input:focus {
+        outline: none;
+      }
+      .mgy-proj-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .mgy-proj-chip {
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--background, var(--mgy-surface));
+        color: var(--secondary-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+      }
+      .mgy-proj-chip:hover,
+      .mgy-proj-chip.is-active {
+        border-color: var(--mgy-accent, #0f766e);
+        background: var(--mgy-accent-soft, rgba(15, 118, 110, 0.09));
+        color: var(--mgy-accent, #0f766e);
+      }
+      .mgy-proj-dirs-list {
+        max-height: 210px;
+        overflow-y: auto;
+        background: var(--background, var(--mgy-surface));
+      }
+      .mgy-proj-dirs-list.is-compact {
+        max-height: 164px;
+      }
+      .mgy-proj-dir-row {
+        width: 100%;
+        min-height: 40px;
+        padding: 6px 12px;
+        border: none;
+        border-bottom: 1px solid var(--border, var(--mgy-line));
+        background: transparent;
+        color: var(--foreground, var(--mgy-ink));
+        font-family: inherit;
+        font-size: 13.5px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        text-align: left;
+        transition: background-color 140ms ease;
+      }
+      .mgy-proj-dir-row:last-child {
+        border-bottom: none;
+      }
+      .mgy-proj-dir-row:hover {
+        background: var(--secondary, var(--mgy-surface-hover));
+      }
+      .mgy-proj-dir-main {
+        min-width: 0;
+        flex: 1 1 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .mgy-proj-dir-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mgy-proj-dir-meta {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .mgy-proj-dir-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        padding: 0 6px;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-micro, 10px);
+        background: var(--muted, var(--mgy-surface-hover));
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      .mgy-proj-dir-chev {
+        color: var(--muted-foreground, var(--mgy-ink-3));
+        opacity: 0;
+        transition: opacity 140ms ease;
+      }
+      .mgy-proj-dir-row:hover .mgy-proj-dir-chev {
+        opacity: 0.9;
+      }
+      .mgy-proj-dir-empty {
+        padding: 16px 12px;
+        text-align: center;
+        font-size: 13px;
+        color: var(--muted-foreground, var(--mgy-ink-3));
+      }
+      .mgy-proj-settings-link {
+        align-self: flex-start;
+        border: none;
+        background: transparent;
+        padding: 2px 0;
+        color: var(--muted-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+        transition: color 150ms ease;
+      }
+      .mgy-proj-settings-link:hover {
+        color: var(--mgy-accent, #0f766e);
+      }
+      .mgy-proj-foot {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding-top: 2px;
+      }
+      .mgy-proj-foot.is-split {
+        justify-content: space-between;
+      }
+      .mgy-proj-foot-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .mgy-proj-btn {
+        height: 38px;
+        padding: 0 16px;
+        border-radius: var(--agy-radius-field, 18px);
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease, opacity 150ms ease;
+      }
+      .mgy-proj-btn:active:not(:disabled) {
+        transform: scale(0.98);
+      }
+      .mgy-proj-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .mgy-proj-btn.is-compact {
+        height: 36px;
+        padding: 0 12px;
+        font-size: 13px;
+      }
+      .mgy-proj-btn-primary {
+        border: 1px solid transparent;
+        background: var(--foreground, var(--mgy-ink, #18181b));
+        color: var(--background, #ffffff);
+      }
+      .mgy-proj-btn-primary:hover:not(:disabled) {
+        opacity: 0.9;
+      }
+      .mgy-proj-btn-secondary {
+        border: 1px solid var(--border, var(--mgy-line));
+        background: var(--background, var(--mgy-surface));
+        color: var(--foreground, var(--mgy-ink));
+      }
+      .mgy-proj-btn-secondary:hover:not(:disabled) {
+        background: var(--secondary, var(--mgy-surface-hover));
+      }
+      .mgy-proj-btn-danger-soft {
+        border: 1px solid transparent;
+        background: rgba(185, 28, 28, 0.09);
+        color: #b91c1c;
+      }
+      .mgy-proj-btn-danger-soft:hover:not(:disabled) {
+        background: rgba(185, 28, 28, 0.15);
+      }
+      .mgy-proj-btn-danger-soft.is-confirming {
+        background: #b91c1c;
+        color: #ffffff;
+      }
+      html.dark .mgy-proj-btn-danger-soft,
+      body.dark .mgy-proj-btn-danger-soft,
+      body.theme-dark .mgy-proj-btn-danger-soft {
+        background: rgba(248, 113, 113, 0.14);
+        color: #f87171;
+      }
+      html.dark .mgy-proj-btn-danger-soft.is-confirming,
+      body.dark .mgy-proj-btn-danger-soft.is-confirming,
+      body.theme-dark .mgy-proj-btn-danger-soft.is-confirming {
+        background: #dc2626;
+        color: #ffffff;
+      }
+      .mgy-proj-seg {
+        display: flex;
+        width: 100%;
+        padding: 3px;
+        gap: 3px;
+        border: 1px solid var(--border, var(--mgy-line));
+        border-radius: var(--agy-radius-field, 18px);
+        background: var(--muted, var(--mgy-surface-hover));
+      }
+      .mgy-proj-seg-btn {
+        flex: 1 1 0%;
+        height: 34px;
+        border: none;
+        border-radius: max(0px, calc(var(--agy-radius-field, 18px) - 3px));
+        background: transparent;
+        color: var(--muted-foreground, var(--mgy-ink-2));
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+      }
+      .mgy-proj-seg-btn.is-active {
+        background: var(--background, var(--mgy-surface));
+        color: var(--foreground, var(--mgy-ink));
+        box-shadow: 0 1px 2px rgba(24, 24, 27, 0.08);
+      }
+      /* Global Top-Center 3000ms Floating Toast (Strict Green / Red) */
+      #mgy-global-action-toast {
+        position: fixed;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647;
+        padding: 9px 16px;
+        border-radius: var(--agy-radius-field, 18px);
+        font-family: var(--agy-font-sans, inherit);
+        font-size: 13.5px;
+        font-weight: 500;
+        color: #ffffff;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22);
+        cursor: pointer;
+        max-width: min(460px, calc(100vw - 32px));
+        text-align: center;
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      #mgy-global-action-toast.is-success {
+        background: #15803d;
+      }
+      #mgy-global-action-toast.is-error {
+        background: #b91c1c;
+      }
+
+      /* Match GPT AgySelect thin scrollbar on overflowing native project/dropdown menus */
+      [role="menu"] .overflow-y-auto.scrollbar-none,
+      [role="listbox"] .overflow-y-auto.scrollbar-none,
+      .agy-overlay .overflow-y-auto.scrollbar-none {
+        scrollbar-width: thin !important;
+        -ms-overflow-style: auto !important;
+        scrollbar-color: rgba(24, 24, 27, 0.24) transparent !important;
+      }
+      html.dark [role="menu"] .overflow-y-auto.scrollbar-none,
+      body.dark [role="menu"] .overflow-y-auto.scrollbar-none,
+      body.theme-dark [role="menu"] .overflow-y-auto.scrollbar-none,
+      html[style*="color-scheme: dark"] [role="menu"] .overflow-y-auto.scrollbar-none,
+      html.dark .agy-overlay .overflow-y-auto.scrollbar-none,
+      body.dark .agy-overlay .overflow-y-auto.scrollbar-none,
+      body.theme-dark .agy-overlay .overflow-y-auto.scrollbar-none,
+      html[style*="color-scheme: dark"] .agy-overlay .overflow-y-auto.scrollbar-none {
+        scrollbar-color: rgba(148, 179, 218, 0.34) transparent !important;
+      }
+      [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar,
+      [role="listbox"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar,
+      .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar {
+        display: block !important;
+        width: 8px !important;
+        height: 8px !important;
+      }
+      [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-track,
+      [role="listbox"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-track,
+      .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-track {
+        background: transparent !important;
+      }
+      [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      [role="listbox"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb {
+        background-color: rgba(24, 24, 27, 0.24) !important;
+        border-radius: 9999px !important;
+      }
+      [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      [role="listbox"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(24, 24, 27, 0.38) !important;
+      }
+      html.dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      body.dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      body.theme-dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      html[style*="color-scheme: dark"] [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      html.dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      body.dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      body.theme-dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb,
+      html[style*="color-scheme: dark"] .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb {
+        background-color: rgba(148, 179, 218, 0.34) !important;
+      }
+      html.dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      body.dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      body.theme-dark [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      html[style*="color-scheme: dark"] [role="menu"] .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      html.dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      body.dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      body.theme-dark .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover,
+      html[style*="color-scheme: dark"] .agy-overlay .overflow-y-auto.scrollbar-none::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(148, 179, 218, 0.5) !important;
+      }
+
       /* In-app floating toast notifications disabled */
       #mgy-toast-stack,
       .mgy-notif-toast {
@@ -5091,30 +5644,53 @@
     }
     const editor = findComposerEditor();
     if (!editor) return false;
-    editor.focus();
-    try {
-      const sel = window.getSelection();
-      if (sel) {
-        const range = document.createRange();
-        range.selectNodeContents(editor);
-        sel.removeAllRanges();
-        sel.addRange(range);
+    const desired = String(text == null ? "" : text).replace(/\u200b/g, "").replace(/\r\n/g, "\n").trim();
+    if (!desired) return false;
+
+    // Delegate to shared single-source writer (AgyNextPromptBar -> window.__mgySetComposerText -> single-path fallback)
+    // to prevent Lexical double insertion (execCommand + paste) and idempotently avoid duplicate repeats.
+    if (window.AgyNextPromptBar && typeof window.AgyNextPromptBar.applyToContentEditable === "function") {
+      window.AgyNextPromptBar.applyToContentEditable(editor, desired);
+    } else if (typeof window.__mgySetComposerText === "function") {
+      window.__mgySetComposerText(desired, { userInitiated: true, keepFocus: true, caretAtEnd: true });
+    } else {
+      const cur = String(editor.textContent || "").replace(/\u200b/g, "").replace(/\r\n/g, "\n").trim();
+      editor.focus();
+      if (cur !== desired) {
+        if (cur.length > 0) {
+          try {
+            const sel = window.getSelection();
+            if (sel) {
+              const range = document.createRange();
+              range.selectNodeContents(editor);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
+            document.execCommand("delete", false);
+          } catch (_) {}
+        }
+        let sawBeforeInput = false;
+        const onBI = () => { sawBeforeInput = true; };
+        editor.addEventListener("beforeinput", onBI, true);
+        let ok = false;
+        try {
+          ok = Boolean(document.execCommand("insertText", false, desired));
+        } catch (_) {
+        } finally {
+          editor.removeEventListener("beforeinput", onBI, true);
+        }
+        if (!ok && !sawBeforeInput && String(editor.textContent || "").replace(/\u200b/g, "").trim() !== desired) {
+          try {
+            editor.dispatchEvent(new InputEvent("beforeinput", {
+              inputType: "insertText",
+              data: desired,
+              bubbles: true,
+              cancelable: true
+            }));
+          } catch (_) {}
+        }
       }
-      let ok = false;
-      try {
-        ok = document.execCommand("insertText", false, text);
-      } catch (_) {}
-      if (!ok || (editor.textContent || "").trim() !== text.trim()) {
-        const dt = new DataTransfer();
-        dt.setData("text/plain", text);
-        const pasteEv = new ClipboardEvent("paste", {
-          clipboardData: dt,
-          bubbles: true,
-          cancelable: true
-        });
-        editor.dispatchEvent(pasteEv);
-      }
-    } catch (_) {}
+    }
 
     if (autoSend) {
       setTimeout(() => {
@@ -7032,63 +7608,39 @@
     ensureStyles();
 
     const mountParent = (inputBox && cardOuter.parentElement === inputBox) ? inputBox : cardOuter.parentElement;
-
-    let bar = document.getElementById("mgy-next-prompt-bar");
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = "mgy-next-prompt-bar";
-      bar.setAttribute("data-mgy-ai-ui", "1");
-      mountParent.insertBefore(bar, cardOuter);
-    } else if (bar.parentElement !== mountParent || bar.nextElementSibling !== cardOuter) {
-      mountParent.insertBefore(bar, cardOuter);
-    }
-
     const sugs = Array.isArray(sessionState.suggestedResponses)
       ? sessionState.suggestedResponses.map((s) => String(s || "").trim()).filter(Boolean)
       : [];
     const isIdle = !sessionState.status || sessionState.status.includes("IDLE");
-    const sugKey = sessionState.cascadeId + "::" + sugs.join("|");
 
-    if (!sugs.length || !isIdle || sessionState.dismissedSugKey === sugKey) {
-      if (bar.style.display !== "none" || bar.dataset.sugKey) {
-        bar.style.display = "none";
-        bar.textContent = "";
-        bar.dataset.sugKey = "";
-      }
+    if (window.AgyNextPromptBar && typeof window.AgyNextPromptBar.render === "function") {
+      window.AgyNextPromptBar.render({
+        mountParent,
+        insertBefore: cardOuter,
+        barId: "mgy-next-prompt-bar",
+        suggestions: sugs,
+        visible: isIdle,
+        scopeKey: sessionState.cascadeId || "",
+        dismissedKey: sessionState.dismissedSugKey || "",
+        labelText: T.nextSugLabel,
+        dismissTip: T.dismissTip,
+        onSelect: (s) => {
+          fillComposerText(s, false);
+        },
+        onDismiss: (sugKey) => {
+          sessionState.dismissedSugKey = sugKey;
+          renderNextPromptBar();
+        }
+      });
       return;
     }
 
-    if (bar.dataset.sugKey === sugKey && bar.style.display === "flex") return;
-    bar.dataset.sugKey = sugKey;
-    bar.style.display = "flex";
-    bar.innerHTML = `
-      <span style="font-size:var(--mgy-fs-xs);color:var(--mgy-ink-3);margin-right:2px;">${esc(T.nextSugLabel)}</span>
-      ${sugs.slice(0, 3).map((s, idx) => `
-        <span class="mgy-sug-chip">
-          <button data-sug-insert="${idx}" type="button" class="mgy-sug-send" data-mgy-tip="${esc(s)}" aria-label="${esc(s)}">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s)}</span>
-            ${ICONS.reply}
-          </button>
-        </span>
-      `).join("")}
-      <button data-sug-dismiss type="button" data-mgy-tip="${esc(T.dismissTip)}" aria-label="${esc(T.dismissTip)}" style="margin-left:auto;background:transparent;border:none;border-radius:var(--agy-radius-field, 18px);color:var(--mgy-ink-3);cursor:pointer;padding:3px;display:inline-flex;">${ICONS.closeSm}</button>
-    `;
-
-    bar.querySelectorAll("[data-sug-insert]").forEach((b) => {
-      b.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        const s = sugs[Number(b.getAttribute("data-sug-insert"))];
-        if (s) {
-          fillComposerText(s, false);
-        }
-      });
-    });
-    const dis = bar.querySelector("[data-sug-dismiss]");
-    if (dis) {
-      dis.addEventListener("click", () => {
-        sessionState.dismissedSugKey = sugKey;
-        renderNextPromptBar();
-      });
+    // Minimal fallback only if /js/next-prompt-bar.js failed to load
+    const bar = document.getElementById("mgy-next-prompt-bar");
+    if (bar && (!sugs.length || !isIdle)) {
+      bar.style.display = "none";
+      bar.textContent = "";
+      bar.dataset.sugKey = "";
     }
   }
 
@@ -7892,6 +8444,7 @@
 
   // ---- Feature 6: Configurable File Inline Preview Limit & Direct Disk-Streamed Download ----
 
+  const DEFAULT_MAX_UPLOAD_MB = 0;
   const DEFAULT_MAX_PREVIEW_MB = 0;
   const DEFAULT_MEDIA_PREVIEW_MB = 200;
   const RELAY_MAX_SINGLE_FILE_MB = 64;
@@ -7922,6 +8475,10 @@
   function syncFileLimitSelects() {
     const modal = document.getElementById("mgy-pt-modal");
     if (!modal) return;
+    const upSel = modal.querySelector('[data-fl-sel="maxUploadMB"]');
+    if (upSel && Array.from(upSel.options).some((o) => Number(o.value) === fileLimitPrefs.maxUploadMB)) {
+      upSel.value = String(fileLimitPrefs.maxUploadMB);
+    }
     const prevSel = modal.querySelector('[data-fl-sel="maxPreviewMB"]');
     if (prevSel && Array.from(prevSel.options).some((o) => Number(o.value) === fileLimitPrefs.maxPreviewMB)) {
       prevSel.value = String(fileLimitPrefs.maxPreviewMB);
@@ -7933,6 +8490,14 @@
   }
 
   const fileLimitPrefs = {
+    maxUploadMB: (() => {
+      try {
+        const raw = localStorage.getItem("mgy_max_upload_mb");
+        if (raw === null) return DEFAULT_MAX_UPLOAD_MB;
+        const v = Number(raw);
+        return Number.isFinite(v) && (v === 0 || v >= 5) ? v : DEFAULT_MAX_UPLOAD_MB;
+      } catch (_) { return DEFAULT_MAX_UPLOAD_MB; }
+    })(),
     maxPreviewMB: (() => {
       try {
         const raw = localStorage.getItem("mgy_max_preview_mb");
@@ -7954,6 +8519,11 @@
   function applyFileLimitStateFromServer(d) {
     if (!d || typeof d !== "object") return false;
     let changed = false;
+    if (typeof d.maxUploadMB === "number" && (d.maxUploadMB === 0 || d.maxUploadMB >= 5)) {
+      if (fileLimitPrefs.maxUploadMB !== d.maxUploadMB) changed = true;
+      fileLimitPrefs.maxUploadMB = d.maxUploadMB;
+      try { localStorage.setItem("mgy_max_upload_mb", String(d.maxUploadMB)); } catch (_) {}
+    }
     if (typeof d.maxPreviewMB === "number" && (d.maxPreviewMB === 0 || d.maxPreviewMB >= 5)) {
       if (fileLimitPrefs.maxPreviewMB !== d.maxPreviewMB) changed = true;
       fileLimitPrefs.maxPreviewMB = d.maxPreviewMB;
@@ -7983,6 +8553,10 @@
   }
 
   async function pushFileLimitsToGateway(patch) {
+    if (typeof patch.maxUploadMB === "number") {
+      fileLimitPrefs.maxUploadMB = patch.maxUploadMB;
+      try { localStorage.setItem("mgy_max_upload_mb", String(patch.maxUploadMB)); } catch (_) {}
+    }
     if (typeof patch.maxPreviewMB === "number") {
       fileLimitPrefs.maxPreviewMB = patch.maxPreviewMB;
       try { localStorage.setItem("mgy_max_preview_mb", String(patch.maxPreviewMB)); } catch (_) {}
@@ -8012,6 +8586,32 @@
       return false;
     }
   }
+
+  window.__mgyUploadLimitMB = function() {
+    const raw = Number(fileLimitPrefs.maxUploadMB);
+    const onRelay = isRelayOriginDesktop();
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return onRelay ? RELAY_MAX_SINGLE_FILE_MB : 0;
+    }
+    return onRelay ? Math.min(raw, RELAY_MAX_SINGLE_FILE_MB) : raw;
+  };
+
+  window.__mgyUploadLimitBytes = function() {
+    const mb = window.__mgyUploadLimitMB();
+    if (!Number.isFinite(mb) || mb <= 0) return Number.MAX_SAFE_INTEGER;
+    return mb * 1024 * 1024;
+  };
+
+  window.__mgyUploadBlockedMsg = function(sizeBytes, capBytes) {
+    const sizeMB = Math.max(1, Math.ceil((Number(sizeBytes) || 0) / 1048576));
+    const onRelay = isRelayOriginDesktop();
+    const raw = Number(fileLimitPrefs.maxUploadMB);
+    if (onRelay && (!Number.isFinite(raw) || raw <= 0 || raw > RELAY_MAX_SINGLE_FILE_MB) && Number(sizeBytes) > RELAY_MAX_SINGLE_FILE_MB * 1048576) {
+      return T.relayUploadBlockedMsg(sizeMB);
+    }
+    const capMB = Math.max(1, Math.round((Number(capBytes) || 20 * 1048576) / 1048576));
+    return T.uploadBlockedMsg(sizeMB, capMB);
+  };
 
   window.__mgyPreviewLimitBytes = function(isMedia) {
     const raw = Number(fileLimitPrefs.maxPreviewMB);
@@ -8416,7 +9016,14 @@
 
   function renderFileLimitsCardHtml() {
     const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
-    const secTitle = pick("文件预览与下载上限", "檔案預覽與下載上限", "File Preview & Download Limits", "ファイルプレビュー・ダウンロード上限", "Dosya Önizleme ve İndirme Sınırları");
+    const secTitle = pick("文件上传、预览与下载上限", "檔案上傳、預覽與下載上限", "File Upload, Preview & Download Limits", "ファイルアップロード・プレビュー・ダウンロード上限", "Dosya Yükleme, Önizleme ve İndirme Sınırları");
+    const upValues = [20, 50, 100, 200, 500, 1024, 2048, 0];
+    if (fileLimitPrefs.maxUploadMB > 0 && !upValues.includes(fileLimitPrefs.maxUploadMB)) {
+      upValues.splice(upValues.length - 1, 0, fileLimitPrefs.maxUploadMB);
+      const nonZeroUp = upValues.filter((v) => v > 0).sort((a, b) => a - b);
+      upValues.length = 0;
+      upValues.push(...nonZeroUp, 0);
+    }
     const prevOpts = [10, 20, 32, 50, 64, 100, 200, 0];
     if (fileLimitPrefs.maxPreviewMB > 0 && !prevOpts.includes(fileLimitPrefs.maxPreviewMB)) {
       prevOpts.splice(prevOpts.length - 1, 0, fileLimitPrefs.maxPreviewMB);
@@ -8435,6 +9042,15 @@
     return `
       <div class="mgy-sc-sec-title">${esc(secTitle)}</div>
       <div class="mgy-sc-card">
+        <div class="mgy-sc-row">
+          <div class="mgy-sc-row-main">
+            <div class="mgy-sc-row-title">${esc(T.fileUploadTitle)}</div>
+            <div class="mgy-sc-row-desc">${esc(T.fileUploadDesc)}</div>
+          </div>
+          <select class="mgy-sc-select" data-fl-sel="maxUploadMB">
+            ${upValues.map((v) => `<option value="${v}"${fileLimitPrefs.maxUploadMB === v ? " selected" : ""}>${esc(formatFileLimitOption(v, true))}</option>`).join("")}
+          </select>
+        </div>
         <div class="mgy-sc-row">
           <div class="mgy-sc-row-main">
             <div class="mgy-sc-row-title">${esc(T.filePreviewTitle)}</div>
@@ -8802,7 +9418,20 @@
       armDesktopDismissShield(ev, { ended: false });
     };
     const onScroll = (ev) => {
-      if (ev.target && pop.contains(ev.target)) return;
+      const t = ev && ev.target;
+      if (t && pop.contains(t)) return;
+      if (
+        t &&
+        t !== window &&
+        t !== document &&
+        t !== document.documentElement &&
+        t !== document.body &&
+        typeof t.contains === "function" &&
+        !t.contains(trigger) &&
+        !t.contains(anchorEl)
+      ) {
+        return;
+      }
       closeCustomSelectPopover();
     };
     const onKeyDown = (ev) => {
@@ -9424,6 +10053,15 @@
     if (opts && opts.autoSelect) {
       scrollEl.scrollTop = 0;
       if (scope === "projects") {
+        const wantProjectName = String(cockpitState.pendingProjectName || "").trim().toLowerCase();
+        if (wantProjectName && projectButtons.length > 0) {
+          const matchedBtn = projectButtons.find((b) => String(b.textContent || "").trim().toLowerCase() === wantProjectName);
+          if (matchedBtn) {
+            cockpitState.pendingProjectName = "";
+            try { matchedBtn.click(); } catch (_) {}
+            return;
+          }
+        }
         const hasActiveProject = projectButtons.some((b) => isNativeNavBtnSelected(b));
         if (!hasActiveProject && projectButtons.length > 0) {
           try { projectButtons[0].click(); } catch (_) {}
@@ -9990,6 +10628,7 @@
     cockpitState.gatewaySubTab = req.gatewaySubTab || "engines";
     cockpitState.tab = req.agTab || "accounts";
     cockpitState.agSubMode = req.agSubMode || "enhanced";
+    cockpitState.pendingProjectName = (initialArg && typeof initialArg === "object" && initialArg.projectName) ? String(initialArg.projectName).trim() : "";
     cockpitState.confirmSwitchId = "";
     cockpitState.loadedTabs = Object.create(null);
 
@@ -16187,8 +16826,9 @@
     const zoomControls = modal.querySelector('[data-testid="media-modal-zoom-controls"]');
     if (!zoomControls || !zoomControls.parentElement) return;
     const footerRow = zoomControls.parentElement;
-    if (footerRow.style && !footerRow.style.gap) {
-      footerRow.style.gap = "8px";
+    if (footerRow.style) {
+      if (!footerRow.style.gap) footerRow.style.gap = "8px";
+      footerRow.style.alignItems = "center";
     }
     const zoomResetEl = zoomControls.querySelector('[data-testid="media-modal-zoom-reset"]');
     const lblResetDefault = (T && T.previewResetDefault) || "恢复默认";
@@ -16234,7 +16874,19 @@
       const isDefault = Number.isFinite(pct) ? pct === 100 : Boolean(liveReset.disabled);
       resetBtn.disabled = isDefault;
     };
+    const syncResetHeight = () => {
+      if (!zoomControls || typeof zoomControls.getBoundingClientRect !== "function" || !resetBtn.style) return;
+      const rect = zoomControls.getBoundingClientRect();
+      const h = rect && Number(rect.height);
+      if (Number.isFinite(h) && h >= 24 && h <= 56) {
+        resetBtn.style.height = `${Math.round(h)}px`;
+      }
+    };
     syncDisabled();
+    syncResetHeight();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(syncResetHeight);
+    }
 
     if (zoomResetEl && zoomResetEl.getAttribute("data-mgy-reset-observed") !== "1" && typeof MutationObserver === "function") {
       disconnectNativeMediaResetObserver();
@@ -16410,11 +17062,934 @@
     });
   }
 
+  // ---- Unified Lightweight Edit Project & New Project Modals (AntiGravity) ----
+  const projModalState = {
+    lastHintName: "",
+    lastHintId: "",
+    lastHintAt: 0,
+    lastHintRoute: "",
+    allowNativeUntil: 0,
+    interceptPending: false,
+    cachedProjects: null,
+    cachedProjectsAt: 0,
+    cachedRoute: "",
+    listSeq: 0,
+    openSeq: 0,
+    toastTimer: null,
+  };
+
+  function showUnifiedActionToast(msg, isError) {
+    const text = String(msg || "").trim();
+    if (!text) return;
+    if (window.AgyToast && typeof window.AgyToast.show === "function") {
+      try {
+        window.AgyToast.show(text, isError ? "error" : "success");
+        return;
+      } catch (_) {}
+    }
+    ensureStyles();
+    if (projModalState.toastTimer) {
+      clearTimeout(projModalState.toastTimer);
+      projModalState.toastTimer = null;
+    }
+    let el = document.getElementById("mgy-global-action-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "mgy-global-action-toast";
+      el.setAttribute("data-mgy-ai-ui", "1");
+      el.setAttribute("role", "status");
+      el.addEventListener("click", () => {
+        if (projModalState.toastTimer) {
+          clearTimeout(projModalState.toastTimer);
+          projModalState.toastTimer = null;
+        }
+        el.remove();
+      });
+      document.body.appendChild(el);
+    }
+    el.className = isError ? "is-error" : "is-success";
+    el.textContent = text;
+    projModalState.toastTimer = setTimeout(() => {
+      projModalState.toastTimer = null;
+      if (el && el.isConnected) el.remove();
+    }, 3000);
+  }
+
+  function projText(zh, zht, en, ja, tr) {
+    return IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
+  }
+
+  function projShortenDisplayPath(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean) return "";
+    const m = clean.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+    return m ? ("~" + (m[1] || "")) : clean;
+  }
+
+  function projBaseName(raw) {
+    const clean = String(raw || "").trim().replace(/\/+$/, "");
+    if (!clean) return "";
+    const idx = clean.lastIndexOf("/");
+    return idx >= 0 ? clean.slice(idx + 1) : clean;
+  }
+
+  function projDirName(raw) {
+    const clean = String(raw || "").trim().replace(/\/+$/, "");
+    if (!clean || clean === "/") return clean || "";
+    const idx = clean.lastIndexOf("/");
+    return idx <= 0 ? "/" : clean.slice(0, idx);
+  }
+
+  function projJoinPath(parent, child) {
+    const p = String(parent || "").trim().replace(/\/+$/, "");
+    const c = String(child || "").trim().replace(/^\/+|\/+$/g, "");
+    if (!p) return c;
+    if (!c) return p;
+    return p + "/" + c;
+  }
+
+  const MGY_SVG_FOLDER = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+  const MGY_SVG_FOLDER_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>';
+  const MGY_SVG_CLOSE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  const MGY_SVG_CLOSE_SM = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  const MGY_SVG_UP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+  const MGY_SVG_CHEV_RIGHT = '<svg class="mgy-proj-dir-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+
+  function closeProjectOverlayModals() {
+    projModalState.openSeq++;
+    let closed = false;
+    ["mgy-project-edit-backdrop", "mgy-project-create-backdrop"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.remove();
+        closed = true;
+      }
+    });
+    return closed;
+  }
+
+  function currentProjectRouteKey() {
+    const { gw, node } = currentMetaRoute();
+    return JSON.stringify([gw, node]);
+  }
+
+  function requireProjectRoute(key) {
+    if (key !== currentProjectRouteKey()) {
+      throw new Error(projText("网关或节点已切换", "閘道或節點已切換", "Gateway or node changed", "ゲートウェイまたはノードが変更されました", "Ağ geçidi veya düğüm değişti"));
+    }
+  }
+
+  function cachedGatewayProjects() {
+    return projModalState.cachedRoute === currentProjectRouteKey() &&
+      Date.now() - projModalState.cachedProjectsAt < 5000 ? projModalState.cachedProjects : null;
+  }
+
+  window.addEventListener("mgy:projects-changed", () => {
+    projModalState.listSeq++;
+    projModalState.cachedProjects = null;
+    projModalState.cachedProjectsAt = 0;
+  });
+
+  async function fetchGatewayProjectsListSafe(force) {
+    const cached = !force && cachedGatewayProjects();
+    if (cached) return cached;
+    const route = currentProjectRouteKey();
+    const seq = ++projModalState.listSeq;
+    try {
+      const res = await fetch("/gateway/projects", { credentials: "same-origin" });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (seq !== projModalState.listSeq || currentProjectRouteKey() !== route) return [];
+      const list = Array.isArray(data) ? data : [];
+      projModalState.cachedProjects = list;
+      projModalState.cachedProjectsAt = Date.now();
+      projModalState.cachedRoute = route;
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function matchLocalProjectFromList(list, hintId, hintName) {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const id = String(hintId || "").trim();
+    if (id) {
+      return list.find((p) => p && String(p.id || "").trim() === id) || null;
+    }
+    const name = String(hintName || "").trim().toLowerCase();
+    if (name) {
+      const byName = list.filter((p) => p && (
+        String(p.name || "").trim().toLowerCase() === name ||
+        String(p.alias || "").trim().toLowerCase() === name
+      ));
+      if (byName.length === 1) return byName[0];
+    }
+    return null;
+  }
+
+  async function fetchGatewayDirsSafe(dirPath) {
+    const q = dirPath ? ("?path=" + encodeURIComponent(dirPath)) : "";
+    const res = await fetch("/gateway/fs/dirs" + q, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    return data;
+  }
+
+  function closeNativeSettingsSilently() {
+    const container = document.querySelector(".settings-modal-container");
+    if (!container) return;
+    const closeBtn = container.querySelector('button[data-autofocus="true"], button[aria-label*="Close"], button[aria-label*="关闭"], button[aria-label*="關閉"], button[aria-label*="閉じる"]');
+    if (closeBtn) {
+      try { closeBtn.click(); } catch (_) {}
+    } else {
+      try {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      } catch (_) {}
+    }
+  }
+
+  async function openAntigravityProjectEditModal(projectOrHint) {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    closeProjectOverlayModals();
+
+    const hintId = (projectOrHint && typeof projectOrHint === "object" && projectOrHint.id) ? String(projectOrHint.id).trim() : "";
+    const hintName = typeof projectOrHint === "string"
+      ? projectOrHint.trim()
+      : ((projectOrHint && typeof projectOrHint === "object" && projectOrHint.name) ? String(projectOrHint.name).trim() : "");
+
+    const openSeq = projModalState.openSeq;
+    const projectRoute = currentProjectRouteKey();
+    const allProjects = await fetchGatewayProjectsListSafe(true);
+    if (projModalState.openSeq !== openSeq || projectRoute !== currentProjectRouteKey()) return;
+    const project = matchLocalProjectFromList(allProjects, hintId, hintName);
+
+    if (!project || !project.id) {
+      showUnifiedActionToast(projText("未找到可编辑的本地项目", "未找到可編輯的本機專案", "Project not found", "プロジェクトが見つかりません"), true);
+      return;
+    }
+
+    const origName = String(project.name || projBaseName(project.path) || "").trim();
+    const origRoots = (Array.isArray(project.rootPaths) && project.rootPaths.length > 0)
+      ? project.rootPaths.map((r) => String(r || "").trim()).filter(Boolean)
+      : (project.path ? [String(project.path).trim()] : []);
+    const state = {
+      name: origName,
+      rootPaths: origRoots.slice(),
+      pickerOpen: false,
+      pickerPath: "",
+      pickerParent: "",
+      pickerCanGoUp: false,
+      pickerSeq: 0,
+      recommendedDirs: [],
+      confirmingDelete: false,
+      confirmTimer: null,
+      saving: false,
+    };
+
+    const bd = document.createElement("div");
+    bd.id = "mgy-project-edit-backdrop";
+    bd.className = "mgy-proj-backdrop";
+    bd.setAttribute("data-mgy-ai-ui", "1");
+    bd.setAttribute("role", "dialog");
+    bd.setAttribute("aria-modal", "true");
+    bd.innerHTML = `
+      <div class="mgy-proj-card is-edit" data-testid="mgy-project-edit-modal">
+        <div class="mgy-proj-head is-center">
+          <h2 class="mgy-proj-title">${esc(projText("编辑项目", "編輯專案", "Edit Project", "プロジェクトを編集", "Projeyi Düzenle"))}</h2>
+          <button type="button" class="mgy-proj-close" data-pe-close aria-label="${esc(projText("关闭弹窗", "關閉彈窗", "Close dialog", "閉じる", "Kapat"))}">${MGY_SVG_CLOSE}</button>
+        </div>
+
+        <div class="mgy-proj-combo">
+          <span class="mgy-proj-combo-prefix">${MGY_SVG_FOLDER}</span>
+          <input type="text" class="mgy-proj-combo-input" data-pe-name maxlength="120" autocomplete="off" placeholder="${esc(projText("请输入项目名称", "請輸入專案名稱", "Project name", "プロジェクト名", "Proje adı"))}" value="${esc(origName)}" />
+        </div>
+
+        <div class="mgy-proj-field">
+          <span class="mgy-proj-label">${esc(projText("源文件夹", "來源資料夾", "Source Folders", "ソースフォルダ", "Kaynak Klasörler"))}</span>
+          <div class="mgy-proj-list-card">
+            <div data-pe-folders></div>
+            <button type="button" class="mgy-proj-add-row" data-pe-add-toggle>
+              ${MGY_SVG_FOLDER_PLUS}
+              <span>${esc(projText("添加文件夹", "新增資料夾", "Add Folder", "フォルダを追加", "Klasör Ekle"))}</span>
+            </button>
+            <div data-pe-picker style="display:none;">
+              <div class="mgy-proj-browser-head">
+                <div class="mgy-proj-path-row">
+                  <div class="mgy-proj-path-wrap">
+                    ${MGY_SVG_FOLDER}
+                    <input type="text" class="mgy-proj-path-input" data-pe-picker-input placeholder="~/Code" autocomplete="off" />
+                  </div>
+                  <button type="button" class="mgy-proj-btn mgy-proj-btn-secondary is-compact" data-pe-picker-up>${MGY_SVG_UP}<span>${esc(projText("上一级", "上一層", "Up", "上へ", "Üst"))}</span></button>
+                  <button type="button" class="mgy-proj-btn mgy-proj-btn-primary is-compact" data-pe-picker-add-cur>${esc(projText("添加当前", "新增目前", "Add Here", "ここを追加", "Ekle"))}</button>
+                </div>
+                <div class="mgy-proj-chips" data-pe-picker-chips></div>
+              </div>
+              <div class="mgy-proj-dirs-list is-compact" data-pe-picker-dirs></div>
+            </div>
+          </div>
+          <button type="button" class="mgy-proj-settings-link" data-pe-open-settings>
+            <span>${esc(projText("在设置中心管理该项目插件与技能 →", "在設定中心管理此專案外掛與技能 →", "Manage project plugins & skills in Settings →", "設定センターでプラグインとスキルを管理 →", "Ayarlar'da eklenti ve becerileri yönet →"))}</span>
+          </button>
+        </div>
+
+        <div class="mgy-proj-foot is-split">
+          <button type="button" class="mgy-proj-btn mgy-proj-btn-danger-soft" data-pe-delete>${esc(projText("移除本地项目", "移除本機專案", "Remove Local Project", "ローカルプロジェクトを削除", "Yerel Projeyi Kaldır"))}</button>
+          <div class="mgy-proj-foot-right">
+            <button type="button" class="mgy-proj-btn mgy-proj-btn-secondary" data-pe-cancel>${esc(projText("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>
+            <button type="button" class="mgy-proj-btn mgy-proj-btn-primary" data-pe-save disabled>${esc(projText("保存", "儲存", "Save", "保存", "Kaydet"))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const nameInput = bd.querySelector("[data-pe-name]");
+    const foldersBox = bd.querySelector("[data-pe-folders]");
+    const addToggle = bd.querySelector("[data-pe-add-toggle]");
+    const pickerEl = bd.querySelector("[data-pe-picker]");
+    const pickerInput = bd.querySelector("[data-pe-picker-input]");
+    const pickerUp = bd.querySelector("[data-pe-picker-up]");
+    const pickerAddCur = bd.querySelector("[data-pe-picker-add-cur]");
+    const pickerChips = bd.querySelector("[data-pe-picker-chips]");
+    const pickerDirs = bd.querySelector("[data-pe-picker-dirs]");
+    const saveBtn = bd.querySelector("[data-pe-save]");
+    const delBtn = bd.querySelector("[data-pe-delete]");
+    const settingsLink = bd.querySelector("[data-pe-open-settings]");
+
+    const cleanup = () => {
+      if (state.confirmTimer) clearTimeout(state.confirmTimer);
+      bd.remove();
+    };
+
+    const syncSave = () => {
+      const n = String(nameInput.value || "").trim();
+      const sameName = n === origName;
+      const sameRoots = state.rootPaths.length === origRoots.length && state.rootPaths.every((p, i) => p === origRoots[i]);
+      saveBtn.disabled = state.saving || !n || state.rootPaths.length === 0 || (sameName && sameRoots);
+    };
+
+    const renderFolders = () => {
+      foldersBox.innerHTML = "";
+      const canRm = state.rootPaths.length > 1;
+      state.rootPaths.forEach((fp, idx) => {
+        const row = document.createElement("div");
+        row.className = "mgy-proj-folder-row";
+        row.innerHTML = `
+          <span style="color:var(--muted-foreground, var(--mgy-ink-3));display:inline-flex;">${MGY_SVG_FOLDER}</span>
+          <div class="mgy-proj-folder-info">
+            <div class="mgy-proj-folder-name">${esc(projBaseName(fp) || fp)}</div>
+            <div class="mgy-proj-folder-path">${esc(projShortenDisplayPath(fp))}</div>
+          </div>
+        `;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "mgy-proj-folder-rm";
+        rm.disabled = !canRm || state.saving;
+        rm.innerHTML = MGY_SVG_CLOSE_SM;
+        rm.addEventListener("click", () => {
+          if (state.rootPaths.length <= 1 || state.saving) return;
+          state.rootPaths.splice(idx, 1);
+          renderFolders();
+          syncSave();
+        });
+        row.appendChild(rm);
+        foldersBox.appendChild(row);
+      });
+    };
+
+    const browseInline = async (targetPath) => {
+      state.pickerSeq += 1;
+      const seq = state.pickerSeq;
+      try {
+        requireProjectRoute(projectRoute);
+        const data = await fetchGatewayDirsSafe(targetPath);
+        requireProjectRoute(projectRoute);
+        if (!bd.isConnected || state.pickerSeq !== seq) return;
+        if (Array.isArray(data.recommendedDirs) && data.recommendedDirs.length > 0) {
+          state.recommendedDirs = data.recommendedDirs;
+        }
+        state.pickerPath = String(data.currentPath || data.defaultDir || targetPath || "");
+        state.pickerParent = String(data.parentPath || "");
+        state.pickerCanGoUp = Boolean(data.canGoUp);
+        pickerInput.value = state.pickerPath;
+        pickerUp.disabled = !state.pickerCanGoUp;
+
+        pickerChips.innerHTML = "";
+        state.recommendedDirs.slice(0, 5).forEach((d) => {
+          if (!d || !d.path) return;
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "mgy-proj-chip" + (d.path === state.pickerPath ? " is-active" : "");
+          chip.textContent = d.label || d.name || projBaseName(d.path);
+          chip.addEventListener("click", () => browseInline(d.path));
+          pickerChips.appendChild(chip);
+        });
+
+        pickerDirs.innerHTML = "";
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (entries.length === 0) {
+          pickerDirs.innerHTML = `<div class="mgy-proj-dir-empty">${esc(projText("此目录下无子文件夹，可点击上方「添加当前」", "此目錄下無子資料夾，可點擊上方「新增目前」", "No subfolders — click Add Here above", "サブフォルダなし", "Alt klasör yok"))}</div>`;
+          return;
+        }
+        entries.forEach((ent) => {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "mgy-proj-dir-row";
+          const badge = ent.isGitRepo ? "Git" : (ent.isProject ? projText("项目", "專案", "Project", "プロジェクト", "Proje") : "");
+          row.innerHTML = `
+            <span class="mgy-proj-dir-main">
+              <span style="color:var(--muted-foreground, var(--mgy-ink-3));display:inline-flex;">${MGY_SVG_FOLDER}</span>
+              <span class="mgy-proj-dir-name">${esc(ent.name)}</span>
+            </span>
+            <span class="mgy-proj-dir-meta">
+              ${badge ? `<span class="mgy-proj-dir-badge">${esc(badge)}</span>` : ""}
+              ${MGY_SVG_CHEV_RIGHT}
+            </span>
+          `;
+          row.addEventListener("click", () => browseInline(ent.path));
+          pickerDirs.appendChild(row);
+        });
+      } catch (err) {
+        if (!bd.isConnected || state.pickerSeq !== seq) return;
+        showUnifiedActionToast(projText("无法读取目录：", "無法讀取目錄：", "Failed to read folder: ", "ディレクトリ読込失敗: ") + err.message, true);
+      }
+    };
+
+    const addFolder = (p) => {
+      const clean = String(p || "").trim();
+      if (!clean) return;
+      if (state.rootPaths.includes(clean)) {
+        showUnifiedActionToast(projText("该文件夹已在源文件夹列表中", "此資料夾已在來源資料夾清單中", "Folder already added", "すでに追加されています"), true);
+        return;
+      }
+      state.rootPaths.push(clean);
+      state.pickerOpen = false;
+      pickerEl.style.display = "none";
+      addToggle.classList.remove("is-open");
+      renderFolders();
+      syncSave();
+    };
+
+    addToggle.addEventListener("click", () => {
+      state.pickerOpen = !state.pickerOpen;
+      pickerEl.style.display = state.pickerOpen ? "block" : "none";
+      addToggle.classList.toggle("is-open", state.pickerOpen);
+      if (state.pickerOpen) {
+        const startDir = state.rootPaths[0] ? projDirName(state.rootPaths[0]) : "";
+        browseInline(startDir);
+      }
+    });
+    pickerInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        browseInline(pickerInput.value.trim());
+      }
+    });
+    pickerUp.addEventListener("click", () => {
+      if (state.pickerCanGoUp && state.pickerParent) browseInline(state.pickerParent);
+    });
+    pickerAddCur.addEventListener("click", () => addFolder(pickerInput.value.trim() || state.pickerPath));
+
+    settingsLink.addEventListener("click", () => {
+      projModalState.allowNativeUntil = Date.now() + 6000;
+      cleanup();
+      openCockpitModal({ topTab: "antigravity", agSubMode: "projects", projectName: origName });
+    });
+
+    nameInput.addEventListener("input", syncSave);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing && !saveBtn.disabled) {
+        e.preventDefault();
+        saveBtn.click();
+      }
+    });
+
+    saveBtn.addEventListener("click", async () => {
+      if (state.saving || saveBtn.disabled) return;
+      const nextName = String(nameInput.value || "").trim();
+      if (!nextName || state.rootPaths.length === 0) return;
+      state.saving = true;
+      syncSave();
+      try {
+        requireProjectRoute(projectRoute);
+        const res = await fetch("/gateway/projects/update", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: project.id, name: nextName, rootPaths: state.rootPaths }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) throw new Error(data.error || ("HTTP " + res.status));
+        cleanup();
+        window.dispatchEvent(new CustomEvent("mgy:projects-changed"));
+        showUnifiedActionToast(projText("项目已更新", "專案已更新", "Project updated", "プロジェクトを更新しました"), false);
+      } catch (err) {
+        state.saving = false;
+        syncSave();
+        showUnifiedActionToast(projText("保存项目失败：", "儲存專案失敗：", "Failed to save project: ", "保存失敗: ") + err.message, true);
+      }
+    });
+
+    delBtn.addEventListener("click", async () => {
+      if (state.saving) return;
+      if (!state.confirmingDelete) {
+        state.confirmingDelete = true;
+        delBtn.classList.add("is-confirming");
+        delBtn.textContent = projText("确认移除？(不删文件)", "確認移除？(不刪檔案)", "Confirm Remove? (Files Kept)", "削除を確認？(ファイル保持)", "Kaldırmayı Onayla?");
+        state.confirmTimer = setTimeout(() => {
+          state.confirmingDelete = false;
+          delBtn.classList.remove("is-confirming");
+          delBtn.textContent = projText("移除本地项目", "移除本機專案", "Remove Local Project", "ローカルプロジェクトを削除", "Yerel Projeyi Kaldır");
+        }, 3500);
+        return;
+      }
+      if (state.confirmTimer) clearTimeout(state.confirmTimer);
+      state.saving = true;
+      delBtn.disabled = true;
+      syncSave();
+      try {
+        requireProjectRoute(projectRoute);
+        const res = await fetch("/gateway/projects/delete", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: project.id }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) throw new Error(data.error || ("HTTP " + res.status));
+        cleanup();
+        window.dispatchEvent(new CustomEvent("mgy:projects-changed"));
+        showUnifiedActionToast(projText("已移除本地项目", "已移除本機專案", "Removed local project", "ローカルプロジェクトを削除しました"), false);
+      } catch (err) {
+        state.saving = false;
+        delBtn.disabled = false;
+        syncSave();
+        showUnifiedActionToast(projText("移除本地项目失败：", "移除本機專案失敗：", "Failed to remove project: ", "削除失敗: ") + err.message, true);
+      }
+    });
+
+    bd.querySelector("[data-pe-close]").addEventListener("click", cleanup);
+    bd.querySelector("[data-pe-cancel]").addEventListener("click", cleanup);
+    bd.addEventListener("click", (ev) => {
+      if (ev.target === bd) cleanup();
+    });
+
+    renderFolders();
+    syncSave();
+    document.body.appendChild(bd);
+    requestAnimationFrame(() => {
+      bd.classList.add("is-open");
+      try { nameInput.focus(); nameInput.select(); } catch (_) {}
+    });
+  }
+
+  function openAntigravityNewProjectModal(opts) {
+    ensureStyles();
+    ensureCornerRadiusVars();
+    closeProjectOverlayModals();
+
+    const projectRoute = currentProjectRouteKey();
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const state = {
+      mode: "create",
+      currentPath: "",
+      parentPath: "",
+      canGoUp: false,
+      recommendedDirs: [],
+      browseSeq: 0,
+      saving: false,
+    };
+
+    const bd = document.createElement("div");
+    bd.id = "mgy-project-create-backdrop";
+    bd.className = "mgy-proj-backdrop";
+    bd.setAttribute("data-mgy-ai-ui", "1");
+    bd.setAttribute("role", "dialog");
+    bd.setAttribute("aria-modal", "true");
+    bd.innerHTML = `
+      <div class="mgy-proj-card is-create" data-testid="mgy-project-create-modal">
+        <div class="mgy-proj-head">
+          <div>
+            <h2 class="mgy-proj-title">${esc(projText("新建项目", "新建專案", "New Project", "新規プロジェクト", "Yeni Proje"))}</h2>
+            <p class="mgy-proj-sub">${esc(projText("创建新的本地目录或导入已有目录作为项目", "建立新的本機目錄或匯入已有目錄作為專案", "Create a new local folder or import an existing directory as a project", "新しいローカルフォルダを作成または既存ディレクトリを追加", "Yeni klasör oluşturun veya mevcut klasörü ekleyin"))}</p>
+          </div>
+          <button type="button" class="mgy-proj-close" data-pc-close aria-label="${esc(projText("关闭弹窗", "關閉彈窗", "Close dialog", "閉じる", "Kapat"))}">${MGY_SVG_CLOSE}</button>
+        </div>
+
+        <div class="mgy-proj-seg" role="tablist">
+          <button type="button" class="mgy-proj-seg-btn is-active" data-pc-mode="create" role="tab" aria-selected="true">${esc(projText("新建文件夹", "新建資料夾", "Create Folder", "新規フォルダ", "Klasör Oluştur"))}</button>
+          <button type="button" class="mgy-proj-seg-btn" data-pc-mode="existing" role="tab" aria-selected="false">${esc(projText("选择已有目录", "選擇已有目錄", "Existing Folder", "既存ディレクトリ", "Mevcut Klasör"))}</button>
+        </div>
+
+        <div class="mgy-proj-field" data-pc-name-group>
+          <span class="mgy-proj-label">${esc(projText("项目名称", "專案名稱", "Project Name", "プロジェクト名", "Proje Adı"))}</span>
+          <div class="mgy-proj-combo">
+            <span class="mgy-proj-combo-prefix">${MGY_SVG_FOLDER}</span>
+            <input type="text" class="mgy-proj-combo-input" data-pc-name maxlength="120" autocomplete="off" placeholder="${esc(projText("例如：my-new-project", "例如：my-new-project", "e.g. my-new-project", "例: my-new-project", "örn. my-new-project"))}" />
+          </div>
+          <div class="mgy-proj-preview" data-pc-preview></div>
+        </div>
+
+        <div class="mgy-proj-field">
+          <span class="mgy-proj-label" data-pc-loc-label>${esc(projText("存放位置", "存放位置", "Location", "保存先", "Konum"))}</span>
+          <div class="mgy-proj-list-card">
+            <div class="mgy-proj-browser-head">
+              <div class="mgy-proj-path-row">
+                <div class="mgy-proj-path-wrap">
+                  <span style="color:var(--muted-foreground, var(--mgy-ink-3));display:inline-flex;">${MGY_SVG_FOLDER}</span>
+                  <input type="text" class="mgy-proj-path-input" data-pc-path-input placeholder="~/Code" autocomplete="off" />
+                </div>
+                <button type="button" class="mgy-proj-btn mgy-proj-btn-secondary is-compact" data-pc-up disabled>${MGY_SVG_UP}<span>${esc(projText("上一级", "上一層", "Up", "上へ", "Üst"))}</span></button>
+              </div>
+              <div class="mgy-proj-chips" data-pc-chips></div>
+            </div>
+            <div class="mgy-proj-dirs-list" data-pc-dirs></div>
+          </div>
+        </div>
+
+        <div class="mgy-proj-foot">
+          <button type="button" class="mgy-proj-btn mgy-proj-btn-secondary" data-pc-cancel>${esc(projText("取消", "取消", "Cancel", "キャンセル", "İptal"))}</button>
+          <button type="button" class="mgy-proj-btn mgy-proj-btn-primary" data-pc-confirm disabled>${esc(projText("创建项目", "建立專案", "Create Project", "プロジェクトを作成", "Proje Oluştur"))}</button>
+        </div>
+      </div>
+    `;
+
+    const nameGroup = bd.querySelector("[data-pc-name-group]");
+    const nameInput = bd.querySelector("[data-pc-name]");
+    const previewEl = bd.querySelector("[data-pc-preview]");
+    const locLabel = bd.querySelector("[data-pc-loc-label]");
+    const pathInput = bd.querySelector("[data-pc-path-input]");
+    const upBtn = bd.querySelector("[data-pc-up]");
+    const chipsBox = bd.querySelector("[data-pc-chips]");
+    const dirsBox = bd.querySelector("[data-pc-dirs]");
+    const confirmBtn = bd.querySelector("[data-pc-confirm]");
+    const modeBtns = Array.from(bd.querySelectorAll("[data-pc-mode]"));
+
+    const cleanup = () => bd.remove();
+
+    const syncPreview = () => {
+      if (state.mode !== "create") {
+        previewEl.textContent = "";
+        return;
+      }
+      const parent = String(pathInput.value || state.currentPath || "").trim();
+      const name = String(nameInput.value || "").trim();
+      if (!parent && !name) {
+        previewEl.textContent = "";
+        return;
+      }
+      const target = name ? projJoinPath(parent || "~", name) : parent;
+      previewEl.textContent = projText("将创建于 ", "將建立於 ", "Will create at ", "作成先: ", "Konum: ") + projShortenDisplayPath(target);
+    };
+
+    const setMode = (nextMode) => {
+      state.mode = nextMode === "existing" ? "existing" : "create";
+      const isCreate = state.mode === "create";
+      modeBtns.forEach((b) => {
+        const active = b.getAttribute("data-pc-mode") === state.mode;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      nameGroup.style.display = isCreate ? "flex" : "none";
+      locLabel.textContent = isCreate
+        ? projText("存放位置", "存放位置", "Location", "保存先", "Konum")
+        : projText("选择已有目录", "選擇已有目錄", "Select Folder", "ディレクトリを選択", "Klasör Seç");
+      confirmBtn.textContent = isCreate
+        ? projText("创建项目", "建立專案", "Create Project", "プロジェクトを作成", "Proje Oluştur")
+        : projText("添加项目", "新增專案", "Add Project", "プロジェクトを追加", "Proje Ekle");
+      syncPreview();
+    };
+
+    const browse = async (targetPath) => {
+      state.browseSeq += 1;
+      const seq = state.browseSeq;
+      confirmBtn.disabled = true;
+      try {
+        requireProjectRoute(projectRoute);
+        const data = await fetchGatewayDirsSafe(targetPath);
+        requireProjectRoute(projectRoute);
+        if (!bd.isConnected || state.browseSeq !== seq) return;
+        if (Array.isArray(data.recommendedDirs) && data.recommendedDirs.length > 0) {
+          state.recommendedDirs = data.recommendedDirs;
+        }
+        state.currentPath = String(data.currentPath || data.defaultDir || targetPath || "");
+        state.parentPath = String(data.parentPath || "");
+        state.canGoUp = Boolean(data.canGoUp);
+        pathInput.value = state.currentPath;
+        upBtn.disabled = !state.canGoUp;
+        syncPreview();
+
+        chipsBox.innerHTML = "";
+        state.recommendedDirs.slice(0, 6).forEach((d) => {
+          if (!d || !d.path) return;
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "mgy-proj-chip" + (d.path === state.currentPath ? " is-active" : "");
+          chip.textContent = d.label || d.name || projBaseName(d.path);
+          chip.addEventListener("click", () => browse(d.path));
+          chipsBox.appendChild(chip);
+        });
+
+        dirsBox.innerHTML = "";
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (entries.length === 0) {
+          dirsBox.innerHTML = `<div class="mgy-proj-dir-empty">${esc(projText("此目录下无子文件夹，可直接创建或添加", "此目錄下無子資料夾，可直接建立或新增", "Empty directory — ready to create or add here", "サブフォルダなし", "Alt klasör yok"))}</div>`;
+        } else {
+          entries.forEach((ent) => {
+            const row = document.createElement("button");
+            row.type = "button";
+            row.className = "mgy-proj-dir-row";
+            const badge = ent.isGitRepo ? "Git" : (ent.isProject ? projText("项目", "專案", "Project", "プロジェクト", "Proje") : "");
+            row.innerHTML = `
+              <span class="mgy-proj-dir-main">
+                <span style="color:var(--muted-foreground, var(--mgy-ink-3));display:inline-flex;">${MGY_SVG_FOLDER}</span>
+                <span class="mgy-proj-dir-name">${esc(ent.name)}</span>
+              </span>
+              <span class="mgy-proj-dir-meta">
+                ${badge ? `<span class="mgy-proj-dir-badge">${esc(badge)}</span>` : ""}
+                ${MGY_SVG_CHEV_RIGHT}
+              </span>
+            `;
+            row.addEventListener("click", () => browse(ent.path));
+            dirsBox.appendChild(row);
+          });
+        }
+      } catch (err) {
+        if (!bd.isConnected || state.browseSeq !== seq) return;
+        showUnifiedActionToast(projText("无法读取目录：", "無法讀取目錄：", "Failed to read folder: ", "ディレクトリ読込失敗: ") + err.message, true);
+      } finally {
+        if (bd.isConnected && state.browseSeq === seq && !state.saving) {
+          confirmBtn.disabled = false;
+        }
+      }
+    };
+
+    const submit = async () => {
+      if (state.saving || confirmBtn.disabled) return;
+      const basePath = String(pathInput.value || state.currentPath || "").trim();
+      if (!basePath) {
+        showUnifiedActionToast(projText("请选择有效的存放位置", "請選擇有效的存放位置", "Please choose a folder location", "保存先を選択してください"), true);
+        return;
+      }
+      if (state.mode === "create") {
+        const rawName = String(nameInput.value || "").trim();
+        if (!rawName) {
+          showUnifiedActionToast(projText("请输入新建项目名称", "請輸入新建專案名稱", "Please enter a project name", "プロジェクト名を入力してください"), true);
+          try { nameInput.focus(); } catch (_) {}
+          return;
+        }
+        if (rawName === "." || rawName === ".." || /[/\\\0]/.test(rawName)) {
+          showUnifiedActionToast(projText("项目名称不能包含斜杠或非法路径字符", "專案名稱不能包含斜線或非法路徑字元", "Project name cannot contain path separators", "不正な文字が含まれています"), true);
+          return;
+        }
+        state.saving = true;
+        confirmBtn.disabled = true;
+        try {
+          requireProjectRoute(projectRoute);
+          const mkRes = await fetch("/gateway/fs/mkdir", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ parentPath: basePath, name: rawName }),
+          });
+          const mkData = await mkRes.json().catch(() => ({}));
+          if (!mkRes.ok || mkData.error) throw new Error(mkData.error || ("HTTP " + mkRes.status));
+          const createdDir = String(mkData.path || projJoinPath(basePath, rawName));
+
+          requireProjectRoute(projectRoute);
+          const prjRes = await fetch("/gateway/projects/create", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: createdDir, name: rawName, startSession: false }),
+          });
+          const prjData = await prjRes.json().catch(() => ({}));
+          if (!prjRes.ok || prjData.error) throw new Error(prjData.error || ("HTTP " + prjRes.status));
+          const projObj = prjData.project || { id: "", name: rawName, path: createdDir };
+          cleanup();
+          window.dispatchEvent(new CustomEvent("mgy:projects-changed"));
+          if (typeof cfg.onCreated === "function") cfg.onCreated(projObj);
+          showUnifiedActionToast(projText("已创建项目 ", "已建立專案 ", "Created project ", "プロジェクトを作成しました: ") + (projObj.name || rawName), false);
+        } catch (err) {
+          state.saving = false;
+          confirmBtn.disabled = false;
+          showUnifiedActionToast(projText("创建项目失败：", "建立專案失敗：", "Failed to create project: ", "作成失敗: ") + err.message, true);
+        }
+        return;
+      }
+
+      state.saving = true;
+      confirmBtn.disabled = true;
+      try {
+        requireProjectRoute(projectRoute);
+        const prjRes = await fetch("/gateway/projects/create", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: basePath, startSession: false }),
+        });
+        const prjData = await prjRes.json().catch(() => ({}));
+        if (!prjRes.ok || prjData.error) throw new Error(prjData.error || ("HTTP " + prjRes.status));
+        const projObj = prjData.project || { id: "", name: projBaseName(basePath), path: basePath };
+        cleanup();
+        window.dispatchEvent(new CustomEvent("mgy:projects-changed"));
+        if (typeof cfg.onCreated === "function") cfg.onCreated(projObj);
+        showUnifiedActionToast(projText("已添加项目 ", "已新增專案 ", "Added project ", "プロジェクトを追加しました: ") + (projObj.name || projBaseName(basePath)), false);
+      } catch (err) {
+        state.saving = false;
+        confirmBtn.disabled = false;
+        showUnifiedActionToast(projText("添加项目失败：", "新增專案失敗：", "Failed to add project: ", "追加失敗: ") + err.message, true);
+      }
+    };
+
+    modeBtns.forEach((b) => b.addEventListener("click", () => setMode(b.getAttribute("data-pc-mode"))));
+    nameInput.addEventListener("input", syncPreview);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    pathInput.addEventListener("input", syncPreview);
+    pathInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        browse(pathInput.value.trim());
+      }
+    });
+    upBtn.addEventListener("click", () => {
+      if (state.canGoUp && state.parentPath) browse(state.parentPath);
+    });
+    confirmBtn.addEventListener("click", submit);
+    bd.querySelector("[data-pc-close]").addEventListener("click", cleanup);
+    bd.querySelector("[data-pc-cancel]").addEventListener("click", cleanup);
+    bd.addEventListener("click", (ev) => {
+      if (ev.target === bd) cleanup();
+    });
+
+    document.body.appendChild(bd);
+    requestAnimationFrame(() => {
+      bd.classList.add("is-open");
+      try { nameInput.focus(); } catch (_) {}
+    });
+    browse("");
+  }
+
+  const NATIVE_PROJECT_EDIT_MENU_RE = /^(项目设置|工程项目设置|编辑项目|專案設定|編輯專案|プロジェクト設定|Project Settings|Edit project|Proje Ayarları)$/i;
+  const NATIVE_PROJECT_SETTINGS_DESC_RE = /(管理项目文件夹|管理專案資料夾|Manage project folders|プロジェクトのフォルダ|Proje klasörlerini)/i;
+  const SIDEBAR_IGNORED_LABELS_RE = /^(新建对话|新建對話|New conversation|自动化|自動化|Automations|插件|外掛|Plugins|任务|任務|Tasks|已完成|Completed|项目|專案|Projects|设置|設定|Settings|更多|More)$/i;
+
+  function captureProjectHintFromSidebarClick(target) {
+    if (!target || !target.closest) return;
+    const sidebar = target.closest('.bg-sidebar, [data-testid="sidebar"]');
+    if (!sidebar) return;
+    let node = target.nodeType === 1 ? target : target.parentElement;
+    let foundId = "";
+    let foundName = "";
+    for (let depth = 0; depth < 8 && node && node !== sidebar; depth += 1) {
+      if (!foundId && node.getAttribute) {
+        const pid = String(node.getAttribute("data-project-id") || "").trim();
+        if (pid) foundId = pid;
+      }
+      if (!foundName && node.querySelectorAll) {
+        const cands = node.querySelectorAll("span.truncate, .truncate, span");
+        for (let i = 0; i < cands.length; i += 1) {
+          const el = cands[i];
+          if (el.closest('[data-mgy-ai-ui="1"]')) continue;
+          const txt = String(el.textContent || "").trim().split("\n")[0].trim();
+          if (!txt || txt.length > 80 || SIDEBAR_IGNORED_LABELS_RE.test(txt)) continue;
+          if (/^\d+$/.test(txt)) continue;
+          foundName = txt;
+          break;
+        }
+      }
+      if (foundId && foundName) break;
+      node = node.parentElement;
+    }
+    if (foundId || foundName) {
+      projModalState.lastHintId = foundId;
+      projModalState.lastHintName = foundName;
+      projModalState.lastHintAt = Date.now();
+      projModalState.lastHintRoute = currentProjectRouteKey();
+    }
+  }
+
+  function extractNativeSettingsProjectHint(container) {
+    let urlId = "";
+    try {
+      const sp = new URLSearchParams(window.location.search || "");
+      urlId = String(sp.get("settingsProjectId") || "").trim();
+    } catch (_) {}
+
+    let selectedName = "";
+    if (container) {
+      const side = container.querySelector('.bg-sidebar, [data-testid="settings-sidebar"]');
+      if (side) {
+        const btns = side.querySelectorAll("button");
+        for (let i = 0; i < btns.length; i += 1) {
+          const b = btns[i];
+          if (typeof isNativeNavBtnSelected === "function" && isNativeNavBtnSelected(b)) {
+            const t = String(b.textContent || "").trim().split("\n")[0].trim();
+            if (t && !/^(常规|外觀|外观|音色|键盘快捷键|通知|模型与用量|权限|浏览器|环境|General|Appearance|Models|Permissions|Browser|Environments)$/i.test(t)) {
+              selectedName = t;
+              break;
+            }
+          }
+        }
+      }
+    }
+    const recentHint = Date.now() - projModalState.lastHintAt < 15000 &&
+      projModalState.lastHintRoute === currentProjectRouteKey();
+    if (!selectedName && recentHint) selectedName = projModalState.lastHintName;
+    return {
+      id: urlId || (recentHint && selectedName === projModalState.lastHintName ? projModalState.lastHintId : ""),
+      name: selectedName,
+    };
+  }
+
+  function tryInterceptNativeProjectSettingsModal() {
+    if (IS_SETTINGS_EMBED_MODE) return;
+    if (document.documentElement.getAttribute("data-mgy-native-hosted") === "1") return;
+    if (Date.now() < projModalState.allowNativeUntil) return;
+    if (projModalState.interceptPending) return;
+    if (document.getElementById("mgy-project-edit-backdrop")) return;
+    const container = document.querySelector(".settings-modal-container");
+    if (!container) return;
+
+    const hint = extractNativeSettingsProjectHint(container);
+    const fullText = String(container.textContent || "");
+    const looksLikeProjectPage = Boolean(hint.id) || NATIVE_PROJECT_SETTINGS_DESC_RE.test(fullText);
+    if (!looksLikeProjectPage) return;
+
+    projModalState.interceptPending = true;
+    fetchGatewayProjectsListSafe(false).then((list) => {
+      projModalState.interceptPending = false;
+      if (document.documentElement.getAttribute("data-mgy-native-hosted") === "1") return;
+      if (Date.now() < projModalState.allowNativeUntil) return;
+      if (document.getElementById("mgy-project-edit-backdrop")) return;
+      if (document.querySelector(".settings-modal-container") !== container) return;
+
+      const freshHint = extractNativeSettingsProjectHint(container);
+      const matched = matchLocalProjectFromList(list, freshHint.id, freshHint.name);
+      if (!matched) {
+        return;
+      }
+      closeNativeSettingsSilently();
+      openAntigravityProjectEditModal(matched);
+    }).catch(() => {
+      projModalState.interceptPending = false;
+    });
+  }
+
+  window.__mgyOpenProjectEditModal = openAntigravityProjectEditModal;
+  window.__mgyOpenNewProjectModal = openAntigravityNewProjectModal;
+
   function boot() {
     ensureStyles();
     ensureCornerRadiusVars();
     installGlobalTooltip();
     installGlobalNativeSelectInterceptor();
+    fetchGatewayProjectsListSafe(false);
     installOverlayScrollbarGuard();
     mountSidebarButtons();
     syncMobileTitlebarIcons();
@@ -16516,6 +18091,11 @@
         closeCockpitModal();
         return;
       }
+      if (msg.type === "mgy:admin-updated" && msg.kind === "file-limits" && msg.payload) {
+        applyFileLimitStateFromServer(msg.payload);
+        syncFileLimitSelects();
+        return;
+      }
       if (msg.type === "mgy:admin-updated" && (msg.kind === "ui-prefs" || msg.kind === "ui-preferences") && msg.payload) {
         const liveModal = getLiveCockpitModal();
         if (liveModal) {
@@ -16613,6 +18193,24 @@
         }
       }
       if (!nativeHostState.allowNativeClick && !IS_SETTINGS_EMBED_MODE) {
+        captureProjectHintFromSidebarClick(t);
+        const menuActionBtn = t && t.closest ? t.closest('[role="menuitem"], [role="option"], [data-radix-collection-item], button') : null;
+        if (menuActionBtn && !menuActionBtn.closest('[data-mgy-ai-ui="1"]') && !menuActionBtn.closest(".settings-modal-container")) {
+          const menuTxt = String(menuActionBtn.textContent || "").trim();
+          const insideMenu = Boolean(menuActionBtn.closest('[role="menu"], [data-radix-popper-content-wrapper], [data-radix-menu-content], .agy-overlay'));
+          if (insideMenu && NATIVE_PROJECT_EDIT_MENU_RE.test(menuTxt) && projModalState.lastHintRoute === currentProjectRouteKey() && Date.now() - projModalState.lastHintAt < 15000 && (projModalState.lastHintName || projModalState.lastHintId)) {
+            const cachedMatch = matchLocalProjectFromList(cachedGatewayProjects(), projModalState.lastHintId, projModalState.lastHintName);
+            if (cachedMatch) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.stopImmediatePropagation();
+              hideGlobalTooltip();
+              try { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); } catch (_) {}
+              openAntigravityProjectEditModal(cachedMatch);
+              return;
+            }
+          }
+        }
         const nativeSettingsTrigger = isNativeSettingsButton(t);
         if (nativeSettingsTrigger) {
           ev.preventDefault();
@@ -16709,6 +18307,9 @@
       }
       if (ev.key !== "Escape") return;
       hideGlobalTooltip();
+      if (closeProjectOverlayModals()) {
+        return;
+      }
       if (activeCustomSelect) {
         closeCustomSelectPopover();
         return;
@@ -16785,6 +18386,9 @@
       if (document.querySelector('[data-testid="media-modal"]:not(#mgy-builtin-media-modal)')) {
         syncNativeMediaModalEnhancements();
       }
+      if (document.querySelector(".settings-modal-container")) {
+        tryInterceptNativeProjectSettingsModal();
+      }
       onDomActivity();
     });
     obs.observe(document.documentElement, { childList: true, subtree: true });
@@ -16806,8 +18410,15 @@
 
     // Native iOS/Android PWA Shell bridge: back navigation + live theme status-bar sync
     window.__agyHandleBack = function () {
+      if (closeProjectOverlayModals()) return true;
       const selPop = document.getElementById("mgy-sc-select-popover");
-      if (selPop) { closeCustomSelectPopover(); return true; }
+      if (selPop) {
+        if (window.AgySelect && typeof window.AgySelect.close === "function") {
+          window.AgySelect.close();
+        }
+        closeCustomSelectPopover();
+        return true;
+      }
       const bd = document.getElementById("mgy-pt-backdrop");
       if (bd) { closeCockpitModal(); return true; }
       if (sessionState.ctxPopoverOpen) {

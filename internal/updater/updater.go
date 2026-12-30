@@ -1087,7 +1087,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			}
 
 			if bundleRoot == "" && !o.SkipVerifyExec {
-				if err := verifyBinaryExecutable(ctx, stagedPath); err != nil {
+				if err := verifyBinaryExecutable(ctx, stagedPath, latestVer); err != nil {
 					_ = os.Remove(stagedPath)
 					fmt.Fprintf(o.Out, i18n.T5For(l,
 						"⚠️  新版本二进制自检失败 (%v)，切换备用源...\n",
@@ -1108,6 +1108,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				"ゲートウェイバイナリを置換中...",
 				"Gateway ikili dosyası değiştiriliyor...",
 			))
+			if err := ctx.Err(); err != nil {
+				_ = os.Remove(stagedPath)
+				return nil, err
+			}
 			if bundleRoot != "" {
 				err = replaceMacBundle(ctx, stagedPath, bundleRoot, latestVer, o)
 				_ = os.Remove(stagedPath)
@@ -1526,10 +1530,10 @@ func prepareDarwinAppBundle(bundleRoot, identifier string, requireIdentity bool)
 	return nil
 }
 
-func verifyBinaryExecutable(ctx context.Context, binPath string) error {
+func verifyBinaryExecutable(ctx context.Context, binPath, expectedVersion string) error {
 	vctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := procutil.HideWindow(exec.CommandContext(vctx, binPath, "version")).CombinedOutput()
+	out, err := procutil.HideWindow(exec.CommandContext(vctx, binPath, "version")).Output()
 	if err != nil {
 		return fmt.Errorf(i18n.T5(
 			"执行新版本 `aggy version` 失败: %w (%s)",
@@ -1539,16 +1543,21 @@ func verifyBinaryExecutable(ctx context.Context, binPath string) error {
 			"yeni `aggy version` çalıştırılamadı: %w (%s)",
 		), err, strings.TrimSpace(string(out)))
 	}
-	if !strings.Contains(string(out), "AnGe-Gravity") && !strings.Contains(string(out), "Multigravity (mgy)") {
-		return fmt.Errorf(i18n.T5(
-			"新版本输出异常: %q",
-			"新版本輸出異常: %q",
-			"unexpected output from new binary: %q",
-			"新しいバイナリの出力が不正です: %q",
-			"yeni ikili dosyadan beklenmeyen çıktı: %q",
-		), strings.TrimSpace(string(out)))
+	// A valid archive can still contain a binary from the wrong build. The
+	// version command prints one product line, including for legacy releases.
+	line := strings.TrimSpace(string(out))
+	for _, prefix := range []string{"AnGe-Gravity (aggy) ", "AnGe-Gravity (agy) ", "AnGe-Gravity ", "Multigravity (mgy) "} {
+		if version, ok := strings.CutPrefix(line, prefix); ok && NormalizeVersion(version) == NormalizeVersion(expectedVersion) {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf(i18n.T5(
+		"新版本输出异常: %q",
+		"新版本輸出異常: %q",
+		"unexpected output from new binary: %q",
+		"新しいバイナリの出力が不正です: %q",
+		"yeni ikili dosyadan beklenmeyen çıktı: %q",
+	), line)
 }
 
 func replaceBinary(stagedPath, targetPath, goos string) error {

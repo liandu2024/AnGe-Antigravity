@@ -10,9 +10,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 var (
+	// Serialise the read, check, rename and process update within this gateway.
+	// File identity checks still detect changes made by outside editors.
+	envWriteMu sync.Mutex
+
 	// ErrEnvConcurrentConflict reports that the target .env file was modified concurrently.
 	ErrEnvConcurrentConflict = errors.New("env file modified concurrently")
 	// ErrEnvParseFailed reports that the target .env file contains non-text/binary data or cannot be parsed safely.
@@ -297,6 +302,9 @@ func (b *EnvEditBaseline) matches(id EnvFileIdentity, lines []string, updates ma
 }
 
 func updateEnvVariablesTargetTx(targetPath string, updates map[string]string, updateProcessEnv bool, baseline *EnvEditBaseline) (*EnvWriteReceipt, error) {
+	envWriteMu.Lock()
+	defer envWriteMu.Unlock()
+
 	if len(updates) == 0 {
 		return &EnvWriteReceipt{Path: targetPath, Touched: false}, nil
 	}
@@ -516,6 +524,9 @@ func UpdateEnvVariables(updates map[string]string) (string, error) {
 // RollbackEnvWrite conditionally reverts an EnvWriteReceipt ONLY if the target file was actually
 // modified by that receipt and has not been modified concurrently since receipt.AfterID.
 func RollbackEnvWrite(receipt *EnvWriteReceipt) error {
+	envWriteMu.Lock()
+	defer envWriteMu.Unlock()
+
 	if receipt == nil || !receipt.Touched || strings.TrimSpace(receipt.Path) == "" {
 		return nil
 	}

@@ -461,3 +461,126 @@ console.log("OK");`
 		}
 	}
 }
+
+func TestPatchMainJS_QueuedDeliveryAltEnterNeverBypassesQueue(t *testing.T) {
+	sample := []byte(
+		`function r0(){var a=Ml(mj.QUEUED_MESSAGE_DELIVERY_STRATEGY),b=qk().get("inputComponent")?.sendImmediatelyByDefault??!1;return iac(a)?a:b?O.MessageDeliveryStrategy.NEXT_INVOCATION:O.MessageDeliveryStrategy.WHEN_IDLE}` +
+			`function vae(a){if(a.steerOnly||a.isNotFullyIdle===!1)return O.MessageDeliveryStrategy.NEXT_INVOCATION;var b=a.deliveryStrategyPreference??O.MessageDeliveryStrategy.WHEN_IDLE;b===O.MessageDeliveryStrategy.UNSPECIFIED&&(b=O.MessageDeliveryStrategy.WHEN_IDLE);a.triggerEvent?.altKey&&(b=b===O.MessageDeliveryStrategy.WHEN_IDLE?O.MessageDeliveryStrategy.NEXT_INVOCATION:O.MessageDeliveryStrategy.WHEN_IDLE);return b}` +
+			`function Iee({K,M,I,L,q,h,N,P,Q,R,S,z}){var p=H.useMemo(()=>{if(q==="recording")return "rec";if(!M)return "send";var V=K===O.MessageDeliveryStrategy.NEXT_INVOCATION,Y=V?R:S;return H.createElement("div",{className:"flex flex-col gap-0.5 text-sm text-left max-w-[320px]"},H.createElement("div",null,V?Q:R," ",N),H.createElement("div",{className:"opacity-75"},Y," (",P,")"))},[K,q,N,P,M,Q,R,S]);var T=K===O.MessageDeliveryStrategy.NEXT_INVOCATION,U=T?O.MessageDeliveryStrategy.NEXT_INVOCATION:O.MessageDeliveryStrategy.WHEN_IDLE,X=T?O.MessageDeliveryStrategy.WHEN_IDLE:O.MessageDeliveryStrategy.NEXT_INVOCATION;var b=H.useCallback(()=>M?[{id:"send-primary",label:T?Q:R,accelerator:L?"CmdOrCtrl+Enter":"Enter",disabled:!I,onClick:()=>{h(U)}},{id:"send-secondary",label:T?R:S,accelerator:"Alt+Enter",disabled:!I,onClick:()=>{h(X)}}]:[],[T,U,X,M,I,h,L,Q,R,S]);return {tooltip:p,menu:b(),btn:H.createElement(zEb,{ref:z,"data-testid":"send-button",onClick:V=>{!M||!V.altKey||V.ctrlKey||V.metaKey||V.shiftKey?h():h(X)},disabled:!I,"data-tooltip-id":"input-send-button-send-tooltip"})}}` +
+			`function ComposerBox({m,Pc,ec,Wy,Ak,xh,kn,rj,Yb,bl,Wd,$a,tj}){var Ce=(0,H.useCallback)(async(Tc,le)=>{try{let Fg=()=>!m&&Pc.audioPhase==="idle"&&ec.current.length===0&&Wy(le.getEditorState()),Fk=Tc.altKey&&!Tc.shiftKey&&!Tc.metaKey&&!Tc.ctrlKey&&Ak&&xh.length>0&&Fg(),Ph=Fk?kn?.reason:rj;Ph?Yb({title:Ph,tag:"send-disabled-reason"}):Fk?bl(xh[0].msgId,xh[0].step):Wd||$a&&Fg()||await tj(le,Tc)}finally{}},[Ak,kn,rj,Yb,Wd,tj,m,Pc.audioPhase,xh,bl,$a]);return Ce}`,
+	)
+
+	// Verify patching works across all supported desktop locales and stays idempotent.
+	for _, lang := range []string{"en", "zh", "zh-Hant", "ja", "tr"} {
+		out := LocalizeMainJSForLang(sample, lang)
+		outStr := string(out)
+		if strings.Contains(outStr, `O.MessageDeliveryStrategy.WHEN_IDLE?O.MessageDeliveryStrategy.NEXT_INVOCATION:O.MessageDeliveryStrategy.WHEN_IDLE`) {
+			t.Fatalf("[%s] vae altKey flip was not patched:\n%s", lang, outStr)
+		}
+		if strings.Contains(outStr, `accelerator:"Alt+Enter"`) {
+			t.Fatalf("[%s] Iee send-secondary accelerator was not guarded:\n%s", lang, outStr)
+		}
+		if !strings.Contains(outStr, `!M||!T||!V.altKey||V.ctrlKey||V.metaKey||V.shiftKey?h():h(X)`) {
+			t.Fatalf("[%s] Iee send-button Alt+Click guard missing:\n%s", lang, outStr)
+		}
+		if !strings.Contains(outStr, `_mgyQPrefRef.current!==O.MessageDeliveryStrategy.WHEN_IDLE&&Tc.altKey`) {
+			t.Fatalf("[%s] empty composer Alt+Enter queue-promote guard missing:\n%s", lang, outStr)
+		}
+		if out2 := PatchMainJS(out); !bytes.Equal(out, out2) {
+			t.Fatalf("[%s] PatchMainJS is not idempotent for queued delivery alt-key patch", lang)
+		}
+	}
+
+	// Verify minified identifiers containing '$' are handled cleanly without corrupting replacements.
+	dollarVariant := []byte(
+		`function $r0(){var a=Ml(mj.QUEUED_MESSAGE_DELIVERY_STRATEGY);return a}` +
+			`function $vae($a){if($a.steerOnly||$a.isNotFullyIdle===!1)return $O.MessageDeliveryStrategy.NEXT_INVOCATION;var $b=$a.deliveryStrategyPreference??$O.MessageDeliveryStrategy.WHEN_IDLE;$a.triggerEvent?.altKey&&($b=$b===$O.MessageDeliveryStrategy.WHEN_IDLE?$O.MessageDeliveryStrategy.NEXT_INVOCATION:$O.MessageDeliveryStrategy.WHEN_IDLE);return $b}`,
+	)
+	dollarOut := string(PatchMainJS(dollarVariant))
+	wantDollar := `$a.triggerEvent?.altKey&&$b!==$O.MessageDeliveryStrategy.WHEN_IDLE&&($b=$O.MessageDeliveryStrategy.WHEN_IDLE)`
+	if !strings.Contains(dollarOut, wantDollar) {
+		t.Fatalf("expected $-identifier vae patch %q, got:\n%s", wantDollar, dollarOut)
+	}
+
+	// Runtime verification via Node.js: test vae, Iee button/tooltip/menu, and empty-composer Alt+Enter.
+	if _, err := exec.LookPath("node"); err == nil {
+		patched := string(PatchMainJS(sample))
+		harness := `
+const O = { MessageDeliveryStrategy: { UNSPECIFIED: 0, NEXT_INVOCATION: 1, WHEN_IDLE: 2 } };
+const mj = { QUEUED_MESSAGE_DELIVERY_STRATEGY: "q" };
+let currentPref = O.MessageDeliveryStrategy.WHEN_IDLE;
+function Ml() { return currentPref; }
+function qk() { return { get() { return { sendImmediatelyByDefault: false }; } }; }
+function iac(v) { return v === 1 || v === 2; }
+const zEb = "SendButton";
+const H = {
+  useMemo(fn) { return fn(); },
+  useCallback(fn) { return fn; },
+  useRef(init) { return { current: init }; },
+  createElement(type, props, ...children) { return { type, props, children }; },
+};
+` + patched + `
+const assertEq = (a, b, msg) => { if (a !== b) throw new Error(msg + ": got " + JSON.stringify(a) + " want " + JSON.stringify(b)); };
+
+// 1. Preference = WHEN_IDLE (Queue), conversation running (isNotFullyIdle=true)
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: true, triggerEvent: { metaKey: true, altKey: false } }), 2, "Cmd+Enter must queue");
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: true, triggerEvent: { metaKey: false, altKey: true } }), 2, "Option+Enter must queue when preference is WHEN_IDLE");
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: true, triggerEvent: { metaKey: true, altKey: true } }), 2, "Cmd+Option+Enter must queue when preference is WHEN_IDLE");
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: true, triggerEvent: { ctrlKey: true, altKey: false } }), 2, "Ctrl+Enter must queue");
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: true, triggerEvent: undefined }), 2, "Click send must queue");
+// Idle conversation must still send NEXT_INVOCATION to start turn immediately
+assertEq(vae({ deliveryStrategyPreference: 2, isNotFullyIdle: false, triggerEvent: { altKey: true } }), 1, "Idle conversation must start immediately");
+
+// 2. Preference = NEXT_INVOCATION (Send immediately), conversation running: Option+Enter still allows temporary queue
+assertEq(vae({ deliveryStrategyPreference: 1, isNotFullyIdle: true, triggerEvent: { metaKey: true, altKey: false } }), 1, "Cmd+Enter sends immediately when preference is NEXT_INVOCATION");
+assertEq(vae({ deliveryStrategyPreference: 1, isNotFullyIdle: true, triggerEvent: { metaKey: false, altKey: true } }), 2, "Option+Enter still temporarily queues when preference is NEXT_INVOCATION");
+
+// 3. Iee send-button Alt+Click, tooltip & right-click menu when preference = WHEN_IDLE
+let btnCalls = [];
+const ieeQueue = Iee({ K: 2, M: true, I: true, L: true, q: "idle", h: (ov) => btnCalls.push(ov), N: "⌘⏎", P: "⌥⏎", Q: "Send now", R: "Queue", S: "Send now", z: null });
+ieeQueue.btn.props.onClick({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false });
+assertEq(btnCalls.length, 1, "Alt+Click must call h");
+assertEq(btnCalls[0], undefined, "Alt+Click when preference is WHEN_IDLE must not pass NEXT_INVOCATION override");
+assertEq(ieeQueue.tooltip.children[1], null, "Tooltip must not advertise Option+Enter immediate send when preference is WHEN_IDLE");
+assertEq(ieeQueue.menu[1].accelerator, undefined, "Secondary menu item must not advertise Alt+Enter when preference is WHEN_IDLE");
+ieeQueue.menu[1].onClick();
+assertEq(btnCalls[1], 1, "Explicit right-click menu Send Now still works");
+
+// 4. Iee when preference = NEXT_INVOCATION
+btnCalls = [];
+const ieeImm = Iee({ K: 1, M: true, I: true, L: true, q: "idle", h: (ov) => btnCalls.push(ov), N: "⌘⏎", P: "⌥⏎", Q: "Send now", R: "Queue", S: "Send now", z: null });
+ieeImm.btn.props.onClick({ altKey: true, ctrlKey: false, metaKey: false, shiftKey: false });
+assertEq(btnCalls[0], 2, "Alt+Click when preference is NEXT_INVOCATION still queues");
+if (!ieeImm.tooltip.children[1]) throw new Error("Tooltip secondary hint should remain visible when preference is NEXT_INVOCATION");
+assertEq(ieeImm.menu[1].accelerator, "Alt+Enter", "Secondary menu accelerator should remain Alt+Enter when preference is NEXT_INVOCATION");
+
+// 5. Empty composer + queued message + Option+Enter must NOT promote queued item when preference = WHEN_IDLE
+(async () => {
+  let promoted = 0, submitted = 0;
+  currentPref = O.MessageDeliveryStrategy.WHEN_IDLE;
+  const ceQueue = ComposerBox({
+    m: false, Pc: { audioPhase: "idle" }, ec: { current: [] }, Wy: () => true,
+    Ak: true, xh: [{ msgId: "q1", step: {} }], kn: null, rj: null, Yb: () => {},
+    bl: () => { promoted++; }, Wd: false, $a: true, tj: async () => { submitted++; },
+  });
+  await ceQueue({ altKey: true, shiftKey: false, metaKey: false, ctrlKey: false }, { getEditorState: () => ({}) });
+  assertEq(promoted, 0, "Empty composer Option+Enter must not force-send queued message when preference is WHEN_IDLE");
+  assertEq(submitted, 0, "Empty composer must not submit empty payload");
+
+  currentPref = O.MessageDeliveryStrategy.NEXT_INVOCATION;
+  const ceImm = ComposerBox({
+    m: false, Pc: { audioPhase: "idle" }, ec: { current: [] }, Wy: () => true,
+    Ak: true, xh: [{ msgId: "q1", step: {} }], kn: null, rj: null, Yb: () => {},
+    bl: () => { promoted++; }, Wd: false, $a: true, tj: async () => { submitted++; },
+  });
+  await ceImm({ altKey: true, shiftKey: false, metaKey: false, ctrlKey: false }, { getEditorState: () => ({}) });
+  assertEq(promoted, 1, "Empty composer Option+Enter still works when preference is NEXT_INVOCATION");
+  console.log("OK");
+})().catch((e) => { console.error(e); process.exit(1); });
+`
+		cmd := exec.Command("node", "-e", harness)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("node runtime validation failed: %v\noutput: %s", err, string(out))
+		}
+	}
+}

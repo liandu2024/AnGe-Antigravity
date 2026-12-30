@@ -57,8 +57,9 @@ func TestDesktopAttachmentReorderBehavior(t *testing.T) {
 	harness := `
 const assert = require("assert");
 global.window = global;
+const rootClasses = new Set();
 global.document = {
-  documentElement: { classList: { add() {}, remove() {} }, appendChild() {} },
+  documentElement: { classList: { add(c) { rootClasses.add(c); }, remove(c) { rootClasses.delete(c); }, contains(c) { return rootClasses.has(c); } }, appendChild() {} },
   head: { appendChild() {} },
   body: { appendChild() {} },
   getElementById: () => null,
@@ -222,8 +223,9 @@ global.addEventListener = (t, fn, opts) => addL(winListeners, t, fn, opts);
 global.removeEventListener = (t, fn, opts) => removeL(winListeners, t, fn, opts);
 global.dispatchEvent = () => {};
 global.matchMedia = () => ({ matches: true });
+const rootClasses = new Set();
 global.document = {
-  documentElement: { classList: { add() {}, remove() {} }, appendChild() {} },
+  documentElement: { classList: { add(c) { rootClasses.add(c); }, remove(c) { rootClasses.delete(c); }, contains(c) { return rootClasses.has(c); } }, appendChild() {} },
   head: { appendChild() {} },
   body: { appendChild() {} },
   getElementById: () => null,
@@ -277,6 +279,18 @@ scheduledLongPress();
 assert.strictEqual(activeNonPassiveTouchMoves, 1);
 (winListeners.get("pagehide") || []).forEach((h) => h.fn({}));
 assert.strictEqual(activeNonPassiveTouchMoves, 0, "pagehide must detach non-passive touchmove listener");
+
+// 6. Desktop mouse drag starts immediately after >=6px travel (no need to wait 220ms), whereas touch travel >8px cancels to preserve scrolling
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "mouse", button: 0, pointerId: 9, clientX: 20, clientY: 35, target: chip0 }));
+(winListeners.get("pointermove") || []).forEach((h) => h.fn({ pointerId: 9, clientX: 30, clientY: 35 }));
+assert.strictEqual(document.documentElement.classList.contains("mgy-att-dragging"), true, "mouse travel >=6px must start drag immediately");
+(winListeners.get("pointerup") || []).forEach((h) => h.fn({ pointerId: 9 }));
+assert.strictEqual(document.documentElement.classList.contains("mgy-att-dragging"), false, "mouse pointerup must end drag");
+
+downHandlers.forEach((h) => h.fn({ isPrimary: true, pointerType: "touch", pointerId: 10, clientX: 20, clientY: 35, target: chip0 }));
+(winListeners.get("pointermove") || []).forEach((h) => h.fn({ pointerId: 10, clientX: 35, clientY: 35 }));
+assert.strictEqual(document.documentElement.classList.contains("mgy-att-dragging"), false, "touch travel >8px before 220ms must yield to scroll");
+assert.strictEqual(activeNonPassiveTouchMoves, 0, "cancelled touch pending must detach touchmove listener");
 
 process.stdout.write("OK");
 process.exit(0);

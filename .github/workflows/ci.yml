@@ -51,7 +51,7 @@ jobs:
           done
 
       - name: Test web workbench and media rendering
-        run: node --test web/media_render_test.mjs web/chatgpt_workbench_test.mjs web/desktop_drafts_p0_test.mjs
+        run: node --test web/*_test.mjs
 
   android:
     runs-on: ubuntu-latest
@@ -70,11 +70,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
-      - name: Compile Kotlin (release)
+      - name: Compile release Kotlin and test both flavors
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew compileReleaseKotlin --no-daemon
+          ./gradlew compileReleaseKotlin testDirectDebugUnitTest testPlayDebugUnitTest --no-daemon
 
   ios:
     runs-on: macos-latest

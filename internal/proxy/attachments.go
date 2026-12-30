@@ -170,12 +170,12 @@ func AttachmentInboxDir() (string, error) {
 
 // Attachment describes an uploaded file.
 type Attachment struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Name   string `json:"name"`
-	Size   int64  `json:"size"`
-	Mime   string `json:"mime"`
-	SHA256 string `json:"sha256"`
+	ID              string `json:"id"`
+	Path            string `json:"path"`
+	Name            string `json:"name"`
+	Size            int64  `json:"size"`
+	Mime            string `json:"mime"`
+	SHA256          string `json:"sha256"`
 	Kind            string `json:"kind"`
 	EstimatedTokens int64  `json:"estimatedTokens,omitempty"`
 	// Line is the exact "- <path> (ext, size)" line the gateway appends to the message text.
@@ -243,21 +243,23 @@ func isRelayAttachmentRequest(r *http.Request) bool {
 }
 
 // DirectAttachmentRouteMaxBytes returns the HTTP body ceiling for direct (non-relay)
-// POST /api/v1/attachments uploads so media files up to 200 MB are not truncated by the
-// global 64 MiB RPC middleware.
+// POST /api/v1/attachments uploads. Returns -1 when Gateway Settings configures unlimited (0)
+// so MaxBytesMiddlewareFunc lets HandleAttachmentUpload stream arbitrarily large files to disk
+// within the host inbox quota without buffering in RAM.
 func DirectAttachmentRouteMaxBytes() int64 {
-	mediaCap := int64(defaultMaxMediaUploadMB) * 1024 * 1024
-	if envCap := int64(envInt("MGY_MAX_UPLOAD_MB", 0)) * 1024 * 1024; envCap > mediaCap {
-		return envCap
+	mb := GetActiveFileTransferPrefs().MaxUploadMB
+	if mb <= 0 {
+		return -1
 	}
-	return mediaCap
+	return int64(mb) * 1024 * 1024
 }
 
 func maxUploadBytesForKind(kind string) int64 {
-	if strings.TrimSpace(os.Getenv("MGY_MAX_UPLOAD_MB")) == "" && isLargeMediaKind(kind) {
-		return int64(defaultMaxMediaUploadMB) * 1024 * 1024
+	mb := GetActiveFileTransferPrefs().MaxUploadMB
+	if mb <= 0 {
+		return 0 // 0 = unlimited on direct connections
 	}
-	return int64(envInt("MGY_MAX_UPLOAD_MB", defaultMaxUploadMB)) * 1024 * 1024
+	return int64(mb) * 1024 * 1024
 }
 
 func maxUploadBytesForRequest(r *http.Request, kind string) (maxBytes int64, relayCapped bool) {
@@ -266,7 +268,7 @@ func maxUploadBytesForRequest(r *http.Request, kind string) (maxBytes int64, rel
 		return directCap, false
 	}
 	relayCap := int64(defaultRelayMaxUploadMB) * 1024 * 1024
-	if directCap > relayCap {
+	if directCap == 0 || directCap > relayCap {
 		return relayCap, true
 	}
 	return directCap, false
@@ -278,9 +280,9 @@ func tooLargeAttachmentMessage(limitBytes int64, relayCapped bool) string {
 		limitMB = 1
 	}
 	if relayCapped {
-		return fmt.Sprintf("当前通过中继连接，单文件上限 %dMB（局域网直连最高支持 %dMB）", limitMB, defaultMaxMediaUploadMB)
+		return fmt.Sprintf("当前通过 E2EE 中继连接，单文件上传上限 %d MB（请改用局域网或反代直连）", limitMB)
 	}
-	return fmt.Sprintf("文件超过 %dMB 上限", limitMB)
+	return fmt.Sprintf("文件超过 %d MB 上传上限（可在「网关设置 → 提醒与文件限制」中调整）", limitMB)
 }
 
 func supportsNativeAttachment(a Attachment) bool {
@@ -460,7 +462,7 @@ func (p *Proxy) HandleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
 	kind := attachmentKind(name)
 
 	maxBytes, relayCapped := maxUploadBytesForRequest(r, kind)
-	if r.ContentLength > maxBytes {
+	if maxBytes > 0 && r.ContentLength > maxBytes {
 		writeAttachmentError(w, http.StatusRequestEntityTooLarge, "too_large",
 			tooLargeAttachmentMessage(maxBytes, relayCapped))
 		return
@@ -471,13 +473,20 @@ func (p *Proxy) HandleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
 		writeAttachmentError(w, http.StatusInternalServerError, "inbox_unavailable", err.Error())
 		return
 	}
+	// No single new file can ever fit above the inbox quota. Bound staging even
+	// when direct uploads are unlimited. Existing content must still deduplicate
+	// at full quota, so check actual free space atomically after hashing.
+	const mib = 1 << 20
+	quota := min(int64(envInt("MGY_INBOX_QUOTA_MB", defaultInboxQuotaMB)), (1<<63-1)/mib) * mib
+	if r.ContentLength > quota {
+		writeAttachmentError(w, http.StatusInsufficientStorage, "quota_exceeded", "文件超过电脑端收件箱容量")
+		return
+	}
 	tmpDir := filepath.Join(inbox, ".tmp")
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		writeAttachmentError(w, http.StatusInternalServerError, "inbox_unavailable", err.Error())
 		return
 	}
-	quota := int64(envInt("MGY_INBOX_QUOTA_MB", defaultInboxQuotaMB)) * 1024 * 1024
-
 	tmp, err := os.CreateTemp(tmpDir, "upload-*")
 	if err != nil {
 		writeAttachmentError(w, http.StatusInternalServerError, "inbox_unavailable", err.Error())
@@ -494,14 +503,22 @@ func (p *Proxy) HandleAttachmentUpload(w http.ResponseWriter, r *http.Request) {
 	_ = tmp.Chmod(0o600)
 
 	hasher := sha256.New()
-	body := http.MaxBytesReader(w, r.Body, maxBytes)
+	stageLimit := quota
+	if maxBytes > 0 && maxBytes < stageLimit {
+		stageLimit = maxBytes
+	}
+	body := http.MaxBytesReader(w, r.Body, stageLimit)
 	head := &headCapture{limit: 8}
 	n, err := io.Copy(io.MultiWriter(tmp, hasher, head), body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
+			if tooLarge.Limit == quota && (maxBytes <= 0 || quota < maxBytes) {
+				writeAttachmentError(w, http.StatusInsufficientStorage, "quota_exceeded", "文件超过电脑端收件箱容量")
+				return
+			}
 			effectiveLimit := maxBytes
-			if tooLarge.Limit > 0 && tooLarge.Limit < effectiveLimit {
+			if tooLarge.Limit > 0 && (effectiveLimit <= 0 || tooLarge.Limit < effectiveLimit) {
 				effectiveLimit = tooLarge.Limit
 			}
 			writeAttachmentError(w, http.StatusRequestEntityTooLarge, "too_large",
@@ -595,12 +612,19 @@ func resolveAttachmentRefs(ids []string) ([]Attachment, error) {
 		}
 		out = append(out, a)
 	}
-	totalLimit := int64(maxAttachmentsTotal)
-	if hasMedia {
-		totalLimit = maxMediaAttachmentsTotal
-	}
-	if total > totalLimit {
-		return nil, fmt.Errorf("附件总大小超过 %dMB", totalLimit/1024/1024)
+	cfgUploadMB := GetActiveFileTransferPrefs().MaxUploadMB
+	if cfgUploadMB > 0 {
+		totalLimit := int64(maxAttachmentsTotal)
+		if hasMedia {
+			totalLimit = maxMediaAttachmentsTotal
+		}
+		// Ensure per-message total limit never rejects a single attachment allowed by MaxUploadMB.
+		if singleLimit := int64(cfgUploadMB) * 1024 * 1024; singleLimit > totalLimit {
+			totalLimit = singleLimit
+		}
+		if total > totalLimit {
+			return nil, fmt.Errorf("附件总大小超过 %dMB", totalLimit/1024/1024)
+		}
 	}
 	sentIDs := make([]string, 0, len(out))
 	for _, a := range out {
@@ -662,15 +686,15 @@ func ExtractAttachmentIDsFromText(text string) []string {
 // without removing the canonical file at <inbox>/<yyyy-MM>/<id16>-<name> referenced in the prompt text.
 func stageNativeMediaForUpstream(inbox string, a Attachment) string {
 	if inbox == "" || a.Path == "" {
-		return a.Path
+		return ""
 	}
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return a.Path
+		return ""
 	}
 	stageDir := filepath.Join(inbox, ".tmp", "media-"+hex.EncodeToString(rnd[:]))
 	if err := os.MkdirAll(stageDir, 0o700); err != nil {
-		return a.Path
+		return ""
 	}
 	stagedPath := filepath.Join(stageDir, filepath.Base(a.Path))
 	// Prefer O(1) zero-copy hard link on Unix; fall back to file copy on Windows or cross-device errors.
@@ -683,7 +707,7 @@ func stageNativeMediaForUpstream(inbox string, a Attachment) string {
 		return stagedPath
 	}
 	_ = os.RemoveAll(stageDir)
-	return a.Path
+	return ""
 }
 
 func copyAttachmentFile(src, dst string) error {
@@ -773,6 +797,11 @@ func appendStagedNativeMedia(rawMap map[string]interface{}, inbox string, atts [
 			mimeType = "application/octet-stream"
 		}
 		mediaPath := stageNativeMediaForUpstream(inbox, a)
+		if mediaPath == "" {
+			// The prompt already includes the original path. Passing it as
+			// movable native media would consume the only copy on disk.
+			continue
+		}
 		mediaList = append(mediaList, map[string]interface{}{
 			"uri":      "file://" + mediaPath,
 			"mimeType": mimeType,

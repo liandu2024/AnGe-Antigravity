@@ -137,6 +137,9 @@ const (
 	HeaderMgyDraftOriginWriter    = "X-Mgy-Draft-Origin-Writer"
 	HeaderMgyDraftPreserveDraft   = "X-Mgy-Draft-Preserve-Draft"
 	HeaderMgyDraftSentAttachments = "X-Mgy-Draft-Sent-Attachments"
+	HeaderMgyDraftAttachIDs       = "X-Mgy-Draft-Attach-Ids"
+	HeaderMgyDraftSyncedTextHash  = "X-Mgy-Draft-Synced-Text-Hash"
+	HeaderMgyDraftPreSubmitSeq    = "X-Mgy-Draft-Pre-Submit-Seq"
 	maxWriterSeqsPerDraft         = 64
 )
 
@@ -153,16 +156,30 @@ type PreSendScopeBaseline struct {
 }
 
 type PreSendDraftSnapshot struct {
-	TargetNodeID         string
-	CascadeID            string
-	ExtraScopeKey        string
-	ExclusiveScope       bool
-	OriginWriterID       string
-	SentAttachmentIDs    []string
-	HasSentAttachmentIDs bool
-	CapturedAtMs         int64
-	TargetKeys           []string
-	Baselines            map[string]PreSendScopeBaseline
+	TargetNodeID          string
+	CascadeID             string
+	ExtraScopeKey         string
+	ExclusiveScope        bool
+	OriginWriterID        string
+	SyncedTextHash        string
+	PreSubmitMaxClientSeq uint64
+	SentAttachmentIDs     []string
+	HasSentAttachmentIDs  bool
+	CapturedAtMs          int64
+	TargetKeys            []string
+	Baselines             map[string]PreSendScopeBaseline
+}
+
+// ParseSentAttachmentIDsHeader splits a comma-separated X-Mgy-Draft-Sent-Attachments header value
+// into normalized lowercase attachment IDs.
+func ParseSentAttachmentIDsHeader(raw string) []string {
+	var ids []string
+	for _, part := range strings.Split(raw, ",") {
+		if id := strings.ToLower(strings.TrimSpace(part)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 type recentSentDraftEntry struct {
@@ -2341,21 +2358,44 @@ func sentPayloadMatchesDraft(payload []byte, draft *RoamingDraft) bool {
 }
 
 func sentPayloadMatchesDraftWithSnapshot(payload []byte, draft *RoamingDraft, snap PreSendDraftSnapshot) bool {
+	type sendMediaItem struct {
+		InlineData string `json:"inlineData"`
+		Base64Data string `json:"base64Data"`
+		URI        string `json:"uri"`
+		Payload    *struct {
+			Case  string `json:"case"`
+			Value string `json:"value"`
+		} `json:"payload"`
+	}
 	var body struct {
 		Attachments *[]struct {
 			ID string `json:"id"`
 		} `json:"attachments"`
-		Media []struct {
-			InlineData string `json:"inlineData"`
-			Base64Data string `json:"base64Data"`
-			Payload    *struct {
-				Case  string `json:"case"`
-				Value string `json:"value"`
-			} `json:"payload"`
-		} `json:"media"`
+		Media []sendMediaItem `json:"media"`
 	}
 	if json.Unmarshal(payload, &body) != nil {
 		return false
+	}
+	allMediaValid := func(items []sendMediaItem) bool {
+		for _, m := range items {
+			raw := m.InlineData
+			if raw == "" {
+				raw = m.Base64Data
+			}
+			if raw == "" && m.Payload != nil && m.Payload.Case == "inlineData" {
+				raw = m.Payload.Value
+			}
+			if raw != "" {
+				if _, ok := decodeInlineMediaToSHA256(raw); !ok {
+					return false
+				}
+				continue
+			}
+			if strings.TrimSpace(m.URI) == "" {
+				return false
+			}
+		}
+		return true
 	}
 	if body.Attachments != nil {
 		ids := make([]string, 0, len(*body.Attachments))
@@ -2390,28 +2430,22 @@ func sentPayloadMatchesDraftWithSnapshot(payload []byte, draft *RoamingDraft, sn
 			return false
 		}
 		if len(draft.Attachments) == 0 {
-			return len(body.Media) == 0
+			return len(body.Media) == 0 || allMediaValid(body.Media)
 		}
 		if len(body.Media) != len(draft.Attachments) {
 			return false
 		}
-		for _, m := range body.Media {
-			raw := m.InlineData
-			if raw == "" {
-				raw = m.Base64Data
-			}
-			if raw == "" && m.Payload != nil && m.Payload.Case == "inlineData" {
-				raw = m.Payload.Value
-			}
-			if _, ok := decodeInlineMediaToSHA256(raw); !ok {
-				return false
-			}
-		}
-		return true
+		return allMediaValid(body.Media)
 	}
 	if len(body.Media) > 0 {
-		if draft == nil || len(draft.Attachments) == 0 {
+		if draft == nil {
 			return false
+		}
+		// If the server draft itself carries ZERO attachments (text-only draft) while the proven
+		// submission additionally carries valid native inline media[] (e.g. freshly pasted images
+		// not synced to draft.attachments), there are zero unconsumed draft attachments at risk.
+		if len(draft.Attachments) == 0 {
+			return allMediaValid(body.Media)
 		}
 		gotShas := make(map[string]struct{}, len(body.Media))
 		for _, m := range body.Media {
@@ -2518,19 +2552,88 @@ func commitSentDrafts(p *Proxy, snap PreSendDraftSnapshot, payload []byte, expli
 	draftsMu.Lock()
 	ensureDraftsLoadedLocked()
 
-	shouldClearLocked := func(key string, existing *RoamingDraft) bool {
+	type skippedClearLog struct {
+		scope      string
+		reason     string
+		baseRev    uint64
+		serverRev  uint64
+		clientSeq  uint64
+		preSeq     uint64
+		draftAtts  int
+		writerMatch bool
+	}
+	var skippedLogs []skippedClearLog
+
+	shouldClearLocked := func(key string, existing *RoamingDraft, recordSkip bool) bool {
 		if existing != nil && existing.Deleted && existing.DeletedReason == "sent" {
 			return false
 		}
 		base, hasBase := snap.Baselines[key]
 		if !explicitLocalMark {
 			if !hasBase || existing == nil || existing.Deleted || !base.Existed || base.Deleted ||
-				!base.HasExplicitBase || base.ExplicitBaseRev == 0 || existing.Rev != base.ExplicitBaseRev ||
-				base.Rev != existing.Rev || snap.TargetNodeID != existing.NodeID ||
-				snap.OriginWriterID == "" || snap.OriginWriterID != existing.UpdatedByWriterID {
+				!base.HasExplicitBase || base.ExplicitBaseRev == 0 {
 				return false
 			}
-			return strings.TrimSpace(existing.Text) == sentText && sentPayloadMatchesDraftWithSnapshot(payloadCap, existing, snap)
+			writerMatch := snap.OriginWriterID != "" && snap.OriginWriterID == existing.UpdatedByWriterID
+			if snap.TargetNodeID != existing.NodeID || !writerMatch {
+				if recordSkip {
+					skippedLogs = append(skippedLogs, skippedClearLog{
+						scope: existing.ScopeKey, reason: "node_or_writer_mismatch",
+						baseRev: base.ExplicitBaseRev, serverRev: existing.Rev,
+						clientSeq: existing.ClientSeq, preSeq: snap.PreSubmitMaxClientSeq,
+						draftAtts: len(existing.Attachments), writerMatch: writerMatch,
+					})
+				}
+				return false
+			}
+			exactRevMatch := existing.Rev == base.ExplicitBaseRev && base.Rev == existing.Rev
+			inFlightOwnPutMatch := !exactRevMatch &&
+				existing.Rev > base.ExplicitBaseRev &&
+				snap.PreSubmitMaxClientSeq > 0 &&
+				existing.ClientSeq > 0 &&
+				existing.ClientSeq <= snap.PreSubmitMaxClientSeq
+			if !exactRevMatch && !inFlightOwnPutMatch {
+				if recordSkip {
+					skippedLogs = append(skippedLogs, skippedClearLog{
+						scope: existing.ScopeKey, reason: "rev_mismatch",
+						baseRev: base.ExplicitBaseRev, serverRev: existing.Rev,
+						clientSeq: existing.ClientSeq, preSeq: snap.PreSubmitMaxClientSeq,
+						draftAtts: len(existing.Attachments), writerMatch: writerMatch,
+					})
+				}
+				return false
+			}
+			trimmedExisting := strings.TrimSpace(existing.Text)
+			textMatched := trimmedExisting == sentText
+			if !textMatched && exactRevMatch && snap.SyncedTextHash != "" && sentText != "" {
+				textMatched = strings.EqualFold(snap.SyncedTextHash, existing.TextHash)
+			}
+			if !textMatched && inFlightOwnPutMatch && sentText != "" && trimmedExisting != "" {
+				textMatched = strings.HasPrefix(sentText, trimmedExisting)
+			}
+			if !textMatched {
+				if recordSkip {
+					skippedLogs = append(skippedLogs, skippedClearLog{
+						scope: existing.ScopeKey, reason: "text_mismatch",
+						baseRev: base.ExplicitBaseRev, serverRev: existing.Rev,
+						clientSeq: existing.ClientSeq, preSeq: snap.PreSubmitMaxClientSeq,
+						draftAtts: len(existing.Attachments), writerMatch: writerMatch,
+					})
+				}
+				return false
+			}
+			if !sentPayloadMatchesDraftWithSnapshot(payloadCap, existing, snap) {
+				if recordSkip {
+					skippedLogs = append(skippedLogs, skippedClearLog{
+						scope: existing.ScopeKey, reason: "payload_attachments_mismatch",
+						baseRev: base.ExplicitBaseRev, serverRev: existing.Rev,
+						clientSeq: existing.ClientSeq, preSeq: snap.PreSubmitMaxClientSeq,
+						draftAtts: len(existing.Attachments), writerMatch: writerMatch,
+					})
+				}
+				return false
+			}
+			return true
 		}
 		if !hasBase {
 			return false
@@ -2582,7 +2685,7 @@ func commitSentDrafts(p *Proxy, snap PreSendDraftSnapshot, payload []byte, expli
 		} else if parsedScope, _, sOK := splitDraftStoreKey(key); sOK {
 			logicalScope = parsedScope
 		}
-		if shouldClearLocked(key, existing) {
+		if shouldClearLocked(key, existing, true) {
 			keysToCommit = append(keysToCommit, key)
 			recordedScopes[logicalScope] = struct{}{}
 		} else if explicitLocalMark && (existing == nil || (existing.Deleted && existing.DeletedReason == "sent")) {
@@ -2607,7 +2710,7 @@ func commitSentDrafts(p *Proxy, snap PreSendDraftSnapshot, payload []byte, expli
 			}
 			for _, key := range keysToCommit {
 				existing := draftsStore[key]
-				if !shouldClearLocked(key, existing) {
+				if !shouldClearLocked(key, existing, false) {
 					continue
 				}
 				if existing != nil && !existing.Deleted {
@@ -2667,6 +2770,19 @@ func commitSentDrafts(p *Proxy, snap PreSendDraftSnapshot, payload []byte, expli
 		}, nowMs)
 	}
 	draftsMu.Unlock()
+
+	for _, sk := range skippedLogs {
+		slog.Warn("[Drafts] sent clear skipped",
+			"scope", sk.scope,
+			"reason", sk.reason,
+			"baseRev", sk.baseRev,
+			"serverRev", sk.serverRev,
+			"clientSeq", sk.clientSeq,
+			"preSubmitSeq", sk.preSeq,
+			"draftAtts", sk.draftAtts,
+			"writerMatch", sk.writerMatch,
+		)
+	}
 
 	if len(sentAttachmentIDs) > 0 {
 		MarkAttachmentsSent(sentAttachmentIDs)
@@ -3850,6 +3966,19 @@ func (p *Proxy) handleDraftsDelete(w http.ResponseWriter, r *http.Request) {
 			snap := cloneDraft(existing)
 			gRev := draftsGlobalRev
 			draftsMu.Unlock()
+			slog.Warn("[Drafts] sent delete 409 conflict",
+				"scope", scopeKey,
+				"nodeId", resolvedNodeID,
+				"originNodeId", q.Get("originNodeId"),
+				"baseRev", baseRev,
+				"serverRev", snap.Rev,
+				"originMismatch", originMismatch,
+				"staleSeq", staleSameWriterSeq,
+				"hasTextHash", sentTextHash != "",
+				"textHashMatch", sentTextHash == snap.TextHash,
+				"draftAtts", len(snap.Attachments),
+				"device", deviceLabel,
+			)
 			writeDraftJSON(w, http.StatusConflict, map[string]any{
 				"status":      "conflict",
 				"error":       "draft_conflict",

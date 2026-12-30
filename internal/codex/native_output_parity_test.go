@@ -1,9 +1,13 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestTurnItemSnapshot_NativeOutputFieldsUnmarshal(t *testing.T) {
@@ -285,5 +289,248 @@ func TestTurnItemSnapshot_OversizedRawPreservesKeyMetadata(t *testing.T) {
 	firstRes, _ := resList[0].(map[string]any)
 	if firstRes["url"] != "https://developers.cloudflare.com/kv/platform/limits/" || firstRes["title"] != "Workers KV Limits" {
 		t.Fatalf("webSearch compacted result missing title/url: %#v", firstRes)
+	}
+}
+
+func TestUserMessagePreservesMentionsAndSkillsAcrossDecodeAndRollout(t *testing.T) {
+	// 1) TurnItemSnapshot.UnmarshalJSON preserves plugin mention & skill items from userMessage.content
+	rawLive := `{
+		"id": "u_mention_1",
+		"type": "userMessage",
+		"content": [
+			{"type": "text", "text": "你全面review下 客户端"},
+			{"type": "mention", "name": "egm", "path": "plugin://egm@egm"},
+			{"type": "skill", "name": "slides", "path": "/Users/demo/.codex/skills/slides/SKILL.md"},
+			{"type": "mention", "name": "egm", "path": "plugin://egm@egm"}
+		]
+	}`
+	var liveIt TurnItemSnapshot
+	if err := json.Unmarshal([]byte(rawLive), &liveIt); err != nil {
+		t.Fatalf("unmarshal live userMessage failed: %v", err)
+	}
+	if liveIt.Text != "你全面review下 客户端" {
+		t.Fatalf("unexpected text: %q", liveIt.Text)
+	}
+	if len(liveIt.Mentions) != 2 {
+		t.Fatalf("expected 2 deduplicated mentions, got %+v", liveIt.Mentions)
+	}
+	if liveIt.Mentions[0].Type != "mention" || liveIt.Mentions[0].Name != "egm" || liveIt.Mentions[0].Path != "plugin://egm@egm" {
+		t.Fatalf("unexpected first mention: %+v", liveIt.Mentions[0])
+	}
+	if liveIt.Mentions[1].Type != "skill" || liveIt.Mentions[1].Name != "slides" {
+		t.Fatalf("unexpected second mention: %+v", liveIt.Mentions[1])
+	}
+
+	// 2) parseRolloutCompletedItem preserves plugin mention from real Codex rollout JSONL UserMessage
+	rawRollout := json.RawMessage(`{
+		"type": "UserMessage",
+		"id": "01a2b501-bce1-7df2-82d5-e2387ee07f31",
+		"content": [
+			{"type": "text", "text": "你全面review下 客户端", "text_elements": []},
+			{"type": "mention", "name": "egm", "path": "plugin://egm@egm"}
+		]
+	}`)
+	rolloutIt, ok := parseRolloutCompletedItem(rawRollout)
+	if !ok {
+		t.Fatalf("parseRolloutCompletedItem returned ok=false")
+	}
+	if rolloutIt.Text != "你全面review下 客户端" || len(rolloutIt.Mentions) != 1 || rolloutIt.Mentions[0].Path != "plugin://egm@egm" {
+		t.Fatalf("rollout userMessage lost plugin mention: %+v", rolloutIt)
+	}
+
+	// 3) mergeTurnSnapshots carries mentions from live snapshot when base snapshot lacked them
+	base := TurnSnapshot{
+		ID:     "turn_1",
+		Status: "completed",
+		Items:  []TurnItemSnapshot{{ID: "u_mention_1", Type: "userMessage", Text: "你全面review下 客户端"}},
+	}
+	live := TurnSnapshot{
+		ID:     "turn_1",
+		Status: "completed",
+		Items:  []TurnItemSnapshot{liveIt},
+	}
+	merged := mergeTurnSnapshots(base, live)
+	if len(merged.Items) != 1 || len(merged.Items[0].Mentions) != 2 {
+		t.Fatalf("mergeTurnSnapshots lost userMessage mentions: %+v", merged.Items)
+	}
+}
+
+func TestStartTurnForwardsClientUserMessageIDAndRetriesThreadClosing(t *testing.T) {
+	var resumeAttempts atomic.Int32
+	var gotTurnParams map[string]any
+
+	s := review23PipeService(t, func(e rpcEnvelope) string {
+		switch e.Method {
+		case "thread/resume":
+			n := resumeAttempts.Add(1)
+			if n == 1 {
+				return `"error":{"code":-32600,"message":"thread thr_retry is closing; retry thread/resume after the thread is closed"}`
+			}
+			return `"result":{"thread":{"id":"thr_retry","status":{"type":"idle"}}}`
+		case "turn/start":
+			_ = json.Unmarshal(e.Params, &gotTurnParams)
+			return `"result":{"turn":{"id":"turn_ok_1","status":"inProgress","items":[{"id":"u_1","type":"userMessage","client_id":"subm_123","content":[{"type":"text","text":"hello"}]}]}}`
+		}
+		return `"result":{}`
+	})
+
+	turn, err := s.StartTurn(context.Background(), StartTurnParams{
+		ThreadID:           "thr_retry",
+		Prompt:             "hello",
+		ClientSubmissionID: "subm_123",
+	}, false)
+	if err != nil {
+		t.Fatalf("StartTurn failed after transient thread closing error: %v", err)
+	}
+	if turn == nil || turn.ID != "turn_ok_1" {
+		t.Fatalf("unexpected turn result: %+v", turn)
+	}
+	if resumeAttempts.Load() != 2 {
+		t.Fatalf("expected 2 thread/resume attempts (1 transient closing + 1 retry), got %d", resumeAttempts.Load())
+	}
+	if gotTurnParams["clientUserMessageId"] != "subm_123" {
+		t.Fatalf("StartTurn must forward clientUserMessageId for Codex v2 protocol, got %+v", gotTurnParams)
+	}
+	if len(turn.Items) != 1 || turn.Items[0].ClientSubmissionID != "subm_123" {
+		t.Fatalf("TurnItemSnapshot.UnmarshalJSON must map client_id -> ClientSubmissionID, got %+v", turn.Items)
+	}
+}
+
+func TestState_MergeThreadDetailBroadcastsTurnUpdatedOnMissedCompletion(t *testing.T) {
+	var doneAlerts atomic.Int32
+	st := NewStateStore(StateCallbacks{
+		OnAlert: func(kind, threadID, title, summary string, stepCount int, isHighRisk bool) {
+			if kind == "done" && threadID == "thr_reconcile" {
+				doneAlerts.Add(1)
+			}
+		},
+	})
+	epoch := st.AdvanceConnEpoch()
+	st.HandleNotificationForEpoch(epoch, "turn/started", json.RawMessage(`{
+		"threadId": "thr_reconcile",
+		"turn": {"id": "turn_miss_1", "status": "inProgress", "items": []}
+	}`))
+	st.HandleNotificationForEpoch(epoch, "item/completed", json.RawMessage(`{
+		"threadId": "thr_reconcile",
+		"turnId": "turn_miss_1",
+		"item": {"id": "am_final", "type": "agentMessage", "phase": "final_answer", "text": "审查完成。"}
+	}`))
+
+	sub, unsub := st.Subscribe()
+	defer unsub()
+
+	// Upstream missed turn/completed; ReadThread returns completed turn + idle thread status.
+	td := &ThreadDetail{
+		ID:     "thr_reconcile",
+		Name:   "全面审查项目",
+		Status: json.RawMessage(`{"type":"idle"}`),
+		Turns: []TurnSnapshot{
+			{
+				ID:     "turn_miss_1",
+				Status: "completed",
+				Items: []TurnItemSnapshot{
+					{ID: "am_final", Type: "agentMessage", Phase: "final_answer", Text: "审查完成。"},
+				},
+			},
+		},
+	}
+	st.MergeThreadDetail(td)
+
+	if st.ActiveTurnID("thr_reconcile") != "" {
+		t.Fatalf("expected active turn cleared after MergeThreadDetail, still got %q", st.ActiveTurnID("thr_reconcile"))
+	}
+	events := sub.Drain()
+	var gotTurnCompleted, gotThreadsChanged bool
+	for _, ev := range events {
+		if ev.Type == "turn_updated" && ev.Turn != nil && ev.Turn.ID == "turn_miss_1" && ev.Turn.Status == "completed" {
+			gotTurnCompleted = true
+		}
+		if ev.Type == "threads_changed" && ev.ThreadID == "thr_reconcile" {
+			gotThreadsChanged = true
+		}
+	}
+	if !gotTurnCompleted {
+		t.Fatalf("MergeThreadDetail closing a missed completion MUST broadcast turn_updated(completed); got events=%+v", events)
+	}
+	if !gotThreadsChanged {
+		t.Fatalf("MergeThreadDetail closing a missed completion must also broadcast threads_changed; got events=%+v", events)
+	}
+	st.FlushAlerts(context.Background())
+	if doneAlerts.Load() != 1 {
+		t.Fatalf("expected exactly 1 done alert for reconciled turn, got %d", doneAlerts.Load())
+	}
+
+	// Oversized 260-item turn must stay strictly below maxSubscriberQueueBytes after boundTurnForWSBroadcast.
+	bigItems := make([]TurnItemSnapshot, 0, 260)
+	bigOut := strings.Repeat("X", 20000)
+	for i := 0; i < 258; i++ {
+		bigItems = append(bigItems, TurnItemSnapshot{
+			ID:               fmt.Sprintf("cmd_%d", i),
+			Type:             "commandExecution",
+			Command:          "go test ./...",
+			Status:           "completed",
+			AggregatedOutput: bigOut,
+		})
+	}
+	bigItems = append(bigItems, TurnItemSnapshot{
+		ID:    "am_big_final",
+		Type:  "agentMessage",
+		Phase: "final_answer",
+		Text:  "全部完成",
+	})
+	bounded := boundTurnForWSBroadcast(TurnSnapshot{ID: "turn_big", Status: "completed", Items: bigItems})
+	evRaw, err := json.Marshal(WSEvent{Type: "turn_updated", ThreadID: "thr_reconcile", TurnID: "turn_big", Turn: &bounded})
+	if err != nil {
+		t.Fatalf("marshal bounded turn_updated: %v", err)
+	}
+	if len(evRaw) > maxSubscriberQueueBytes {
+		t.Fatalf("bounded turn_updated exceeded maxSubscriberQueueBytes: %d > %d", len(evRaw), maxSubscriberQueueBytes)
+	}
+}
+
+func TestService_ThreadStatusIdleReconcilesMissedTurnCompleted(t *testing.T) {
+	var readCount atomic.Int32
+	s := review23PipeService(t, func(e rpcEnvelope) string {
+		if e.Method == "thread/read" {
+			readCount.Add(1)
+			return `"result":{"thread":{"id":"thr_idle_rec","name":"全面审查项目","status":{"type":"idle"},"turns":[{"id":"turn_stuck_1","status":"completed","items":[{"id":"a1","type":"agentMessage","phase":"final_answer","text":"审查完毕"}]}]}}`
+		}
+		return `"result":{}`
+	})
+	s.idleReconcileMu.Lock()
+	s.idleReconcileDelay = 15 * time.Millisecond
+	s.idleReconcileMu.Unlock()
+
+	epoch := s.state.CurrentConnEpoch()
+	s.state.HandleNotificationForEpoch(epoch, "turn/started", json.RawMessage(`{
+		"threadId": "thr_idle_rec",
+		"turn": {"id": "turn_stuck_1", "status": "inProgress", "items": []}
+	}`))
+	if s.state.ActiveTurnID("thr_idle_rec") != "turn_stuck_1" {
+		t.Fatalf("expected turn_stuck_1 active")
+	}
+
+	sub, unsub := s.state.Subscribe()
+	defer unsub()
+
+	// Schedule reconciliation as triggered by thread/status/changed(idle) without turn/completed.
+	s.scheduleIdleTurnReconcile(epoch, "thr_idle_rec", "turn_stuck_1", 15*time.Millisecond)
+
+	deadline := time.Now().Add(2 * time.Second)
+	gotCompleted := false
+	for time.Now().Before(deadline) {
+		for _, ev := range sub.Drain() {
+			if ev.Type == "turn_updated" && ev.Turn != nil && ev.Turn.ID == "turn_stuck_1" && ev.Turn.Status == "completed" {
+				gotCompleted = true
+			}
+		}
+		if gotCompleted && s.state.ActiveTurnID("thr_idle_rec") == "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !gotCompleted || s.state.ActiveTurnID("thr_idle_rec") != "" || readCount.Load() == 0 {
+		t.Fatalf("expected idle reconcile to fetch thread/read and broadcast turn_updated(completed); gotCompleted=%v activeTurn=%q reads=%d",
+			gotCompleted, s.state.ActiveTurnID("thr_idle_rec"), readCount.Load())
 	}
 }

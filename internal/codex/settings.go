@@ -386,6 +386,9 @@ func (s *Service) UpdateCodexSettings(patch CodexSettingsPatch) (CodexSettingsSn
 		}
 		updates = append(updates, extUpdates...)
 	}
+	if len(updates) > 0 {
+		updates = alignDesktopAliasTOMLUpdates(string(existingTOMLBytes), updates)
+	}
 
 	// Validate the input and complete candidate before touching either file.
 	// Parser diagnostics may contain credentials, so do not expose them to clients.
@@ -691,6 +694,93 @@ func resolveExtensionToggleUpdates(existingTOML string, ext *CodexExtensionsSett
 // Safe Sanitized TOML Reader & Surgical Lossless TOML Patcher (Pure Go)
 // =========================================================================
 
+func normalizeDesktopConversationDetailMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "compact", "steps_summary", "summary":
+		return "compact"
+	case "detailed", "steps_execution", "full", "all":
+		return "detailed"
+	case "default", "steps_commands", "standard":
+		return "default"
+	default:
+		return "default"
+	}
+}
+
+func formatDesktopConversationDetailModeForExisting(mode, existingRawVal string) string {
+	if s, ok := parseTOMLStringValue(existingRawVal); ok && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(s)), "STEPS_") {
+		switch mode {
+		case "compact":
+			return formatTOMLBasicString("STEPS_SUMMARY")
+		case "detailed":
+			return formatTOMLBasicString("STEPS_EXECUTION")
+		default:
+			return formatTOMLBasicString("STEPS_COMMANDS")
+		}
+	}
+	return formatTOMLBasicString(mode)
+}
+
+// alignDesktopAliasTOMLUpdates preserves and synchronizes official Codex Desktop camelCase/kebab-case
+// keys under `[desktop]` (e.g., `followUpQueueMode`, `conversationDetailMode`, `show-context-window-usage`)
+// when present in config.toml so gateway settings and Codex.app stay strictly in sync without duplicating keys.
+func alignDesktopAliasTOMLUpdates(existingTOML string, updates []tomlFieldUpdate) []tomlFieldUpdate {
+	if len(updates) == 0 || strings.TrimSpace(existingTOML) == "" {
+		return updates
+	}
+	desktopAliases := map[string][]string{
+		"follow_up_queue_mode":                       {"follow_up_queue_mode", "followUpQueueMode", "follow-up-queue-mode"},
+		"conversation_detail_mode":                   {"conversation_detail_mode", "conversationDetailMode", "conversation-detail-mode"},
+		"prevent_sleep_while_running":                {"prevent_sleep_while_running", "preventSleepWhileRunning", "prevent-sleep-while-running"},
+		"show_context_window_usage":                  {"show_context_window_usage", "showContextWindowUsage", "show-context-window-usage"},
+		"composer_plain_text_mode":                   {"composer_plain_text_mode", "composerPlainTextMode", "composer-plain-text-mode"},
+		"keep_remote_control_awake_while_plugged_in": {"keep_remote_control_awake_while_plugged_in", "keepRemoteControlAwakeWhilePluggedIn", "keep-remote-control-awake-while-plugged-in"},
+		"ambient_suggestions_enabled":                {"ambient_suggestions_enabled", "ambientSuggestionsEnabled", "ambient-suggestions-enabled"},
+	}
+	existingDesktopVals := make(map[string]string)
+	for _, e := range parseTOMLEntries(existingTOML) {
+		if len(e.section) == 1 && e.section[0] == "desktop" {
+			existingDesktopVals[e.key] = e.rawVal
+		}
+	}
+	if len(existingDesktopVals) == 0 {
+		return updates
+	}
+	out := make([]tomlFieldUpdate, 0, len(updates))
+	for _, u := range updates {
+		if len(u.sectionPath) != 1 || u.sectionPath[0] != "desktop" || u.deleteKey {
+			out = append(out, u)
+			continue
+		}
+		aliases, ok := desktopAliases[u.key]
+		if !ok {
+			out = append(out, u)
+			continue
+		}
+		matched := make([]string, 0, len(aliases))
+		for _, alias := range aliases {
+			if _, exists := existingDesktopVals[alias]; exists {
+				matched = append(matched, alias)
+			}
+		}
+		if len(matched) == 0 {
+			out = append(out, u)
+			continue
+		}
+		for _, alias := range matched {
+			copyU := u
+			copyU.key = alias
+			if u.key == "conversation_detail_mode" {
+				if mode, ok := parseTOMLStringValue(u.rawValue); ok {
+					copyU.rawValue = formatDesktopConversationDetailModeForExisting(mode, existingDesktopVals[alias])
+				}
+			}
+			out = append(out, copyU)
+		}
+	}
+	return out
+}
+
 type tomlParsedEntry struct {
 	section []string
 	key     string
@@ -768,31 +858,34 @@ func applyParsedTOMLToSnapshot(doc string, snap *CodexSettingsSnapshot) {
 			switch e.section[0] {
 			case "desktop":
 				switch e.key {
-				case "follow_up_queue_mode":
+				case "follow_up_queue_mode", "followUpQueueMode", "follow-up-queue-mode":
 					if s, ok := parseTOMLStringValue(e.rawVal); ok && s != "" {
-						snap.General.Desktop.FollowUpQueueMode = strings.ToLower(strings.TrimSpace(s))
+						v := strings.ToLower(strings.TrimSpace(s))
+						if v == "queue" || v == "steer" {
+							snap.General.Desktop.FollowUpQueueMode = v
+						}
 					}
-				case "conversation_detail_mode":
+				case "conversation_detail_mode", "conversationDetailMode", "conversation-detail-mode":
 					if s, ok := parseTOMLStringValue(e.rawVal); ok && s != "" {
-						snap.General.Desktop.ConversationDetailMode = strings.ToLower(strings.TrimSpace(s))
+						snap.General.Desktop.ConversationDetailMode = normalizeDesktopConversationDetailMode(s)
 					}
-				case "prevent_sleep_while_running":
+				case "prevent_sleep_while_running", "preventSleepWhileRunning", "prevent-sleep-while-running":
 					if b, ok := parseTOMLBoolValue(e.rawVal); ok {
 						snap.General.Desktop.PreventSleepWhileRunning = b
 					}
-				case "show_context_window_usage":
+				case "show_context_window_usage", "showContextWindowUsage", "show-context-window-usage":
 					if b, ok := parseTOMLBoolValue(e.rawVal); ok {
 						snap.General.Desktop.ShowContextWindowUsage = b
 					}
-				case "composer_plain_text_mode":
+				case "composer_plain_text_mode", "composerPlainTextMode", "composer-plain-text-mode":
 					if b, ok := parseTOMLBoolValue(e.rawVal); ok {
 						snap.General.Desktop.ComposerPlainTextMode = b
 					}
-				case "keep_remote_control_awake_while_plugged_in":
+				case "keep_remote_control_awake_while_plugged_in", "keepRemoteControlAwakeWhilePluggedIn", "keep-remote-control-awake-while-plugged-in":
 					if b, ok := parseTOMLBoolValue(e.rawVal); ok {
 						snap.General.Desktop.KeepRemoteControlAwakeWhilePluggedIn = b
 					}
-				case "ambient_suggestions_enabled":
+				case "ambient_suggestions_enabled", "ambientSuggestionsEnabled", "ambient-suggestions-enabled":
 					if b, ok := parseTOMLBoolValue(e.rawVal); ok {
 						snap.General.Desktop.AmbientSuggestionsEnabled = b
 					}

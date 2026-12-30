@@ -22,6 +22,7 @@ type ProjectItem struct {
 	Alias        string     `json:"alias,omitempty"`
 	URI          string     `json:"uri"`
 	Path         string     `json:"path"`
+	RootPaths    []string   `json:"rootPaths,omitempty"`
 	IsWorkspace  bool       `json:"isWorkspace"`
 	Archived     bool       `json:"archived,omitempty"`
 	SessionCount int        `json:"sessionCount"`
@@ -36,17 +37,54 @@ func cloneProjectItems(src []ProjectItem) []ProjectItem {
 	}
 	out := make([]ProjectItem, len(src))
 	copy(out, src)
+	for i := range out {
+		if len(out[i].RootPaths) > 0 {
+			rp := make([]string, len(out[i].RootPaths))
+			copy(rp, out[i].RootPaths)
+			out[i].RootPaths = rp
+		}
+	}
+	return out
+}
+
+func mergeRootPaths(existing, incoming []string, fallbackPath string) []string {
+	seen := make(map[string]bool, len(existing)+len(incoming)+1)
+	out := make([]string, 0, len(existing)+len(incoming)+1)
+	add := func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			return
+		}
+		if !isRemoteURI(p) {
+			p = filepath.Clean(p)
+		}
+		if seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, p := range existing {
+		add(p)
+	}
+	for _, p := range incoming {
+		add(p)
+	}
+	if len(out) == 0 && fallbackPath != "" {
+		add(fallbackPath)
+	}
 	return out
 }
 
 func (p *Proxy) invalidateProjectsCache() {
+	invalidateGeminiConfigCaches()
+	invalidateWorkspaceRootsCache()
 	p.projectsCacheMu.Lock()
+	p.projectsGeneration++
 	p.cachedProjectsKey = ""
 	p.cachedProjectsList = nil
 	p.cachedProjectsAt = time.Time{}
 	p.projectsCacheMu.Unlock()
-	invalidateGeminiConfigCaches()
-	invalidateWorkspaceRootsCache()
 }
 
 // GetProjects discovers all projects from local IDE database and trajectory history.
@@ -66,6 +104,7 @@ func (p *Proxy) GetProjects() ([]ProjectItem, error) {
 	)
 
 	p.projectsCacheMu.RLock()
+	generation := p.projectsGeneration
 	if p.cachedProjectsList != nil && p.cachedProjectsKey == cacheKey && time.Since(p.cachedProjectsAt) < projectsListCacheTTL {
 		cp := cloneProjectItems(p.cachedProjectsList)
 		p.projectsCacheMu.RUnlock()
@@ -73,15 +112,20 @@ func (p *Proxy) GetProjects() ([]ProjectItem, error) {
 	}
 	p.projectsCacheMu.RUnlock()
 
-	items, err := p.projectsFlights.do(cacheKey, func() ([]ProjectItem, error) {
+	// Reads started after a mutation must neither join the previous flight
+	// nor see its stale result cached after invalidation.
+	flightKey := strconv.FormatUint(generation, 10) + "|" + cacheKey
+	items, err := p.projectsFlights.do(flightKey, func() ([]ProjectItem, error) {
 		res, buildErr := p.buildProjectsList(port, token)
 		if buildErr != nil {
 			return nil, buildErr
 		}
 		p.projectsCacheMu.Lock()
-		p.cachedProjectsKey = cacheKey
-		p.cachedProjectsList = cloneProjectItems(res)
-		p.cachedProjectsAt = time.Now()
+		if generation == p.projectsGeneration {
+			p.cachedProjectsKey = cacheKey
+			p.cachedProjectsList = cloneProjectItems(res)
+			p.cachedProjectsAt = time.Now()
+		}
 		p.projectsCacheMu.Unlock()
 		return res, nil
 	})
@@ -235,6 +279,9 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 				if prj.Path != "" && (existing.Path == "" || !filepath.IsAbs(existing.Path)) {
 					existing.Path = prj.Path
 				}
+				if len(prj.RootPaths) > 0 {
+					existing.RootPaths = mergeRootPaths(existing.RootPaths, prj.RootPaths, existing.Path)
+				}
 				if prj.LastActive != nil && (existing.LastActive == nil || prj.LastActive.After(*existing.LastActive)) {
 					t := *prj.LastActive
 					existing.LastActive = &t
@@ -258,6 +305,9 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 				if prj.Path != "" && (existing.Path == "" || !filepath.IsAbs(existing.Path)) {
 					existing.Path = prj.Path
 				}
+				if len(prj.RootPaths) > 0 {
+					existing.RootPaths = mergeRootPaths(existing.RootPaths, prj.RootPaths, existing.Path)
+				}
 				if prj.LastActive != nil && (existing.LastActive == nil || prj.LastActive.After(*existing.LastActive)) {
 					t := *prj.LastActive
 					existing.LastActive = &t
@@ -273,6 +323,7 @@ func (p *Proxy) buildProjectsList(port int, token string) ([]ProjectItem, error)
 			if itemCopy.Path == "" {
 				itemCopy.Path = uriToPath(norm)
 			}
+			itemCopy.RootPaths = mergeRootPaths(itemCopy.RootPaths, nil, itemCopy.Path)
 			ptr := &itemCopy
 			collected = append(collected, ptr)
 			byID[pid] = ptr

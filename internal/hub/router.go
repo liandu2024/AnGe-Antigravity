@@ -1131,7 +1131,7 @@ func (h *Hub) WrapHandler(local http.Handler) http.Handler {
 			h.handleHubAIAssistModels(w, r, local)
 			return
 		}
-		if path == "/gateway/ai-assist/logs" {
+		if path == "/gateway/ai-assist/logs" || path == "/gateway/ai-assist/activity-summary" {
 			if local != nil {
 				local.ServeHTTP(w, r)
 			} else {
@@ -2525,6 +2525,15 @@ func (h *Hub) handleCascadeRoutedRequest(w http.ResponseWriter, r *http.Request,
 	remoteDraftScopeKey := strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftScope))
 	remoteExclusiveScope := strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftExclusiveScope)) == "1"
 	remoteOriginWriter := strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftOriginWriter))
+	remoteSyncedTextHash := strings.ToLower(strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftSyncedTextHash)))
+	_, hasRemoteSentAttachments := r.Header[http.CanonicalHeaderKey(proxy.HeaderMgyDraftSentAttachments)]
+	remoteSentAttachmentIDs := proxy.ParseSentAttachmentIDsHeader(r.Header.Get(proxy.HeaderMgyDraftSentAttachments))
+	var remotePreSubmitSeq uint64
+	if rawPreSeq := strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftPreSubmitSeq)); rawPreSeq != "" {
+		if parsedSeq, seqErr := strconv.ParseUint(rawPreSeq, 10, 64); seqErr == nil && parsedSeq > 0 {
+			remotePreSubmitSeq = parsedSeq
+		}
+	}
 	var remoteDraftBaseRev uint64
 	hasRemoteDraftBaseRev := false
 	if rawRev := strings.TrimSpace(r.Header.Get(proxy.HeaderMgyDraftBaseRev)); rawRev != "" {
@@ -2567,6 +2576,16 @@ func (h *Hub) handleCascadeRoutedRequest(w http.ResponseWriter, r *http.Request,
 			hasRemoteDraftBaseRev,
 			remoteOriginWriter,
 		)
+		if hasRemoteSentAttachments {
+			remotePreSendSnap.SentAttachmentIDs = remoteSentAttachmentIDs
+			remotePreSendSnap.HasSentAttachmentIDs = true
+		}
+		if remoteSyncedTextHash != "" {
+			remotePreSendSnap.SyncedTextHash = remoteSyncedTextHash
+		}
+		if remotePreSubmitSeq > 0 {
+			remotePreSendSnap.PreSubmitMaxClientSeq = remotePreSubmitSeq
+		}
 	}
 
 	// Build response hooks for creation/fork/btw/subagent/swarm/delete so cascadeIndex & events
