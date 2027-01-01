@@ -1,4 +1,4 @@
-const CACHE_NAME = "ange-gravity-v71";
+const CACHE_NAME = "ange-gravity-v72";
 const ASSETS = [
   "/manifest.json?v=7",
   "/manifest-zh-hant.json?v=7",

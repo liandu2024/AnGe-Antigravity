@@ -2002,12 +2002,12 @@ test("Parity-14: desktop hides .cx-mobile-home-only with !important over .cx-ico
   assert.ok(htmlSrc.includes(`src="/js/attachment-reorder.js?v=1"`), "chatgpt.html must reference attachment-reorder.js?v=1");
 
   const adminHTMLSrc = fs.readFileSync(path.join(__dirname, "admin.html"), "utf8");
-  assert.ok(adminHTMLSrc.includes(`href="/admin.css?v=17"`), "admin.html must reference admin.css?v=17");
-  assert.ok(adminHTMLSrc.includes(`src="/admin.js?v=17"`), "admin.html must reference admin.js?v=17");
+  assert.ok(adminHTMLSrc.includes(`href="/admin.css?v=18"`), "admin.html must reference admin.css?v=18");
+  assert.ok(adminHTMLSrc.includes(`src="/admin.js?v=18"`), "admin.html must reference admin.js?v=18");
   assert.ok(adminHTMLSrc.includes(`src="/js/custom-select.js?v=10"`), "admin.html must reference custom-select.js?v=10");
 
   const swSrc = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(swSrc.includes(`const CACHE_NAME = "ange-gravity-v71";`), "sw.js must bump CACHE_NAME to ange-gravity-v71");
+  assert.ok(swSrc.includes(`const CACHE_NAME = "ange-gravity-v72";`), "sw.js must bump CACHE_NAME to ange-gravity-v72");
   assert.equal(swSrc.includes(`/js/e2ee.js`), false, "sw.js must not precache retired e2ee.js");
 });
 

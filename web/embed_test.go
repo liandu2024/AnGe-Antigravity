@@ -70,7 +70,7 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		t.Fatalf("sw.js code=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	} else {
 		swBody := rec.Body.String()
-		if !containsAll(swBody, `ange-gravity-v71`, `application/json`, `Response.redirect(resp.url, 302)`) {
+		if !containsAll(swBody, `ange-gravity-v72`, `application/json`, `Response.redirect(resp.url, 302)`) {
 			t.Fatalf("sw.js must bump cache version to v70, normalize redirected navigation responses, and guard JSON assets against poisoned HTML caching")
 		}
 		if strings.Contains(swBody, "/js/e2ee.js") || strings.Contains(swBody, "fetchViaRelayE2EE") {
@@ -156,8 +156,8 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`id="card-oidc"`,
 		`id="user-drawer-backdrop"`,
 		`id="create-user-modal"`,
-		`/admin.css?v=17`,
-		`/admin.js?v=17`,
+		`/admin.css?v=18`,
+		`/admin.js?v=18`,
 		`id="sys-upload-limit-select"`,
 		`/js/ui-prefs.js?v=6`,
 		`/js/custom-select.js?v=10`,

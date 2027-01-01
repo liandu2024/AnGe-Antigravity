@@ -1018,12 +1018,12 @@ test("/admin v2 role-split sidebar (用户与权限 / OIDC 登录 / 个人安全
   const idxPrefs = adminHTML.indexOf('/js/ui-prefs.js?v=6');
   const idxTip = adminHTML.indexOf('/js/tooltip.js?v=2');
   const idxSelect = adminHTML.indexOf('/js/custom-select.js?v=10');
-  const idxAdmin = adminHTML.indexOf('/admin.js?v=17');
+  const idxAdmin = adminHTML.indexOf('/admin.js?v=18');
   assert.ok(
     idxToast > 0 && idxPrefs > idxToast && idxTip > idxPrefs && idxSelect > idxTip && idxAdmin > idxSelect,
-    "admin.html must load toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=10 -> admin.js?v=17"
+    "admin.html must load toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=10 -> admin.js?v=18"
   );
-  assert.ok(adminHTML.includes('href="/admin.css?v=17"'), "admin.html must load /admin.css?v=17");
+  assert.ok(adminHTML.includes('href="/admin.css?v=18"'), "admin.html must load /admin.css?v=18");
   assert.ok(
     adminHTML.includes('<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />') &&
       adminHTML.includes('<meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />'),
