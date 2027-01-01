@@ -65,25 +65,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AnGe-Gravity uses the camera to scan pairing QR codes and capture photos to send to your agent."
+            "value": "AnGe-Gravity uses the camera to capture photos to send to your agent."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ペアリング用QRコードのスキャンや、Agentに送信する写真の撮影にカメラを使用します。"
+            "value": "Agentに送信する写真の撮影にカメラを使用します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AnGe-Gravity 需要使用相机扫描配对二维码以及拍照发送图片"
+            "value": "AnGe-Gravity 需要使用相机拍照并发送图片给 Agent"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "AnGe-Gravity 需要使用相機掃描配對 QR Code 以及拍照傳送圖片"
+            "value": "AnGe-Gravity 需要使用相機拍照並傳送圖片給 Agent"
           }
         }
       }

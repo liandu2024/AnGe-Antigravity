@@ -20,7 +20,6 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
@@ -36,6 +35,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
@@ -88,14 +88,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.antigravity.mobile.BuildConfig
-import com.antigravity.mobile.data.CascadeNavigationTracker
 import com.antigravity.mobile.data.EndpointFailoverTracker
-import com.antigravity.mobile.data.LaunchUrlNavigationPolicy
 import com.antigravity.mobile.data.PairingLinkParser
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
-import java.util.UUID
 
 data class AndroidWebThemeUpdate(
     val isDark: Boolean,
@@ -116,10 +113,9 @@ fun WebWorkbenchView(
     onThemeChanged: (AndroidWebThemeUpdate) -> Unit,
     onFullscreenChanged: (Boolean) -> Unit,
     onOpenHostManager: () -> Unit,
-    onOpenQrScanner: () -> Unit,
-    onPickQrPhoto: () -> Unit,
+    onStartOidcLogin: (String) -> Unit,
     verifiedGatewayId: String?,
-    onPairCodeConsumed: (String, String) -> Boolean,
+    onAuthSessionChanged: (String, String?, String?, String?, Boolean) -> Unit,
     onCascadeNavAck: (String) -> Unit = {},
     onSwitchEndpoint: (String) -> Unit,
     onReloadRequested: () -> Unit,
@@ -141,9 +137,9 @@ fun WebWorkbenchView(
     val latestOnThemeChanged by rememberUpdatedState(onThemeChanged)
     val latestOnFullscreenChanged by rememberUpdatedState(onFullscreenChanged)
     val latestOnOpenHostManager by rememberUpdatedState(onOpenHostManager)
-    val latestOnOpenQrScanner by rememberUpdatedState(onOpenQrScanner)
-    val latestOnPickQrPhoto by rememberUpdatedState(onPickQrPhoto)
+    val latestOnStartOidcLogin by rememberUpdatedState(onStartOidcLogin)
     val latestGatewayId by rememberUpdatedState(verifiedGatewayId)
+    val latestOnAuthSessionChanged by rememberUpdatedState(onAuthSessionChanged)
     val latestOnCascadeNavAck by rememberUpdatedState(onCascadeNavAck)
     val latestOnSwitchEndpoint by rememberUpdatedState(onSwitchEndpoint)
     val latestOnReloadRequested by rememberUpdatedState(onReloadRequested)
@@ -225,8 +221,6 @@ fun WebWorkbenchView(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime))
         ) {
-            // Android WebView callback URLs carry no unique navigation identity.
-            // A fresh instance isolates even two consecutive loads of the same URL.
             key(activeProfileId, reloadNonce) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -271,7 +265,6 @@ fun WebWorkbenchView(
                             val webViewSelf = this
                             failoverTracker.syncNavigation(activeProfileId, launchUrl, manualRoundNonce)
                             val sequence = failoverTracker.currentNavigationSeq
-                            val pairAttempt = UUID.randomUUID().toString()
                             fun currentNavigation() =
                                 webViewRef === webViewSelf && sequence == failoverTracker.currentNavigationSeq
                             com.antigravity.mobile.AppSelfUpdater.setStateListener { stateJson ->
@@ -295,14 +288,17 @@ fun WebWorkbenchView(
                                         latestOnThemeChanged(AndroidWebThemeUpdate(isDark, parsedColor))
                                     },
                                     onOpenHosts = { latestOnOpenHostManager() },
-                                    onOpenQrScanner = { latestOnOpenQrScanner() },
-                                    onPickQrPhoto = { latestOnPickQrPhoto() },
-                                    onPairConsumed = { attempt, origin, gatewayId ->
+                                    onStartOidc = { startUrl ->
+                                        if (currentNavigation()) {
+                                            latestOnStartOidcLogin(startUrl)
+                                        }
+                                    },
+                                    onAuthSession = { origin, gatewayId, gatewayName, username, authenticated ->
                                         val pageOrigin = EndpointFailoverTracker.extractOriginBaseUrl(webViewSelf.url)
-                                        if (currentNavigation() && attempt == pairAttempt &&
-                                            pageOrigin != null && pageOrigin.equals(origin, ignoreCase = true)
+                                        if (currentNavigation() && pageOrigin != null &&
+                                            (origin.isNullOrBlank() || pageOrigin.equals(origin, ignoreCase = true))
                                         ) {
-                                            onPairCodeConsumed(origin, gatewayId)
+                                            latestOnAuthSessionChanged(pageOrigin, gatewayId, gatewayName, username, authenticated)
                                         }
                                     },
                                     verifiedGateway = {
@@ -445,7 +441,7 @@ fun WebWorkbenchView(
                                         loadError = null
                                     }
                                     isLoading = true
-                                    injectAndroidNativeBridge(view, url, pairAttempt, latestLaunchUrl)
+                                    injectAndroidNativeBridge(view, url, latestLaunchUrl)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -461,7 +457,11 @@ fun WebWorkbenchView(
                                     isLoading = false
                                     progress = 100
                                     CookieManager.getInstance().flush()
-                                    injectAndroidNativeBridge(view, url, pairAttempt, latestLaunchUrl)
+                                    injectAndroidNativeBridge(view, url, latestLaunchUrl)
+                                    view?.evaluateJavascript(
+                                        "window.__AGY_SYNC_NATIVE_AUTH__ && window.__AGY_SYNC_NATIVE_AUTH__();",
+                                        null
+                                    )
                                     if (view != null) {
                                         latestOnPageLoaded(view, url)
                                     }
@@ -522,24 +522,11 @@ fun WebWorkbenchView(
                     update = { webView ->
                         val targetKey = launchUrl to reloadNonce
                         if (lastLoadedKey != targetKey) {
-                            val prev = lastLoadedKey
-                            if (LaunchUrlNavigationPolicy.shouldSkipReloadAfterPairCodeRemoval(
-                                    previousUrl = prev?.first,
-                                    previousNonce = prev?.second,
-                                    nextUrl = launchUrl,
-                                    nextNonce = reloadNonce,
-                                    hasLoadError = loadError != null,
-                                    verifiedGatewayId = verifiedGatewayId
-                                )
-                            ) {
-                                lastLoadedKey = targetKey
-                            } else {
-                                currentNavFailed = false
-                                lastLoadedKey = targetKey
-                                loadError = null
-                                isLoading = true
-                                webView.loadUrl(launchUrl)
-                            }
+                            currentNavFailed = false
+                            lastLoadedKey = targetKey
+                            loadError = null
+                            isLoading = true
+                            webView.loadUrl(launchUrl)
                         }
                     },
                     onRelease = { old ->
@@ -699,7 +686,7 @@ private fun OfflineRecoveryOverlay(
                     }
                 }
                 TextButton(onClick = onOpenHosts) {
-                    Text("切换主机 / 重新扫码", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    Text("切换主机 / 管理网关", fontSize = 13.sp, color = colors.onSurfaceVariant)
                 }
             }
         }
@@ -712,9 +699,8 @@ private class AgyNativeBridge(
     private val webViewUrlProvider: () -> String,
     private val onTheme: (Boolean, String?) -> Unit,
     private val onOpenHosts: () -> Unit,
-    private val onOpenQrScanner: () -> Unit,
-    private val onPickQrPhoto: () -> Unit,
-    private val onPairConsumed: (String, String, String) -> Unit,
+    private val onStartOidc: (String) -> Unit,
+    private val onAuthSession: (String?, String?, String?, String?, Boolean) -> Unit,
     private val verifiedGateway: () -> String?,
     private val onCascadeAck: (String) -> Unit = {},
     private val onToast: (String, Boolean) -> Unit = { _, _ -> }
@@ -730,19 +716,23 @@ private class AgyNativeBridge(
     }
 
     @JavascriptInterface
-    fun openQrScanner() {
-        mainHandler.post { onOpenQrScanner() }
+    fun startOidcLogin(startUrl: String?) {
+        val clean = startUrl?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        mainHandler.post { onStartOidc(clean) }
     }
 
     @JavascriptInterface
-    fun openQrPhotoPicker() {
-        mainHandler.post { onPickQrPhoto() }
-    }
-
-    @JavascriptInterface
-    fun onPairCodeConsumed(attempt: String?, origin: String?, gatewayId: String?) {
-        if (attempt.isNullOrBlank() || origin.isNullOrBlank() || gatewayId.isNullOrBlank()) return
-        mainHandler.post { onPairConsumed(attempt, origin, gatewayId) }
+    fun onAuthSession(
+        origin: String?,
+        gatewayId: String?,
+        gatewayName: String?,
+        username: String?,
+        authenticated: Boolean
+    ) {
+        mainHandler.post {
+            onAuthSession(origin, gatewayId, gatewayName, username, authenticated)
+        }
     }
 
     @JavascriptInterface
@@ -912,28 +902,21 @@ private fun buildBlobDownloadScript(blobUrl: String, filename: String, mimeType:
     """.trimIndent()
 }
 
-private fun injectAndroidNativeBridge(view: WebView?, navUrl: String?, attempt: String, launchUrl: String) {
+private fun injectAndroidNativeBridge(view: WebView?, navUrl: String?, launchUrl: String) {
     if (view == null) return
     val currentOrigin = EndpointFailoverTracker.extractOriginBaseUrl(navUrl) ?: return
     if (!currentOrigin.equals(EndpointFailoverTracker.extractOriginBaseUrl(launchUrl), ignoreCase = true)) return
-    view.evaluateJavascript("window.__AGY_PAIR_ATTEMPT_ID__ = '$attempt';", null)
-    val navPairCode = launchUrl
-        .let { runCatching { URI(it).rawQuery }.getOrNull() }
-        ?.let { PairingLinkParser.parseQueryParams(it) }
-        ?.firstOrNull { it.first.equals("pair_code", ignoreCase = true) || it.first.equals("code", ignoreCase = true) }
-        ?.second
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-    if (navPairCode != null) {
-        val lit = CascadeNavigationTracker.jsStringLiteral(navPairCode)
-        view.evaluateJavascript("window.__AGY_INITIAL_PAIR_CODE__ = window.__AGY_INITIAL_PAIR_CODE__ || $lit;", null)
-    }
     view.evaluateJavascript(ANDROID_NATIVE_BRIDGE_JS, null)
 }
 
 private val ANDROID_NATIVE_BRIDGE_JS = """
 (function () {
-  window.__AGY_NATIVE_APP__ = { platform: "android", version: "${BuildConfig.VERSION_NAME}", canSelfUpdate: ${BuildConfig.DISTRIBUTION_CHANNEL == "direct"} };
+  window.__AGY_NATIVE_APP__ = {
+    platform: "android",
+    version: "${BuildConfig.VERSION_NAME}",
+    canSelfUpdate: ${BuildConfig.DISTRIBUTION_CHANNEL == "direct"},
+    authMode: "accounts_v2"
+  };
   window.__AGY_NATIVE_START_APP_UPDATE__ = function (opts) {
     try {
       if (!opts || typeof opts !== "object") return false;
@@ -964,20 +947,6 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
       }
     } catch (_) {}
   };
-  window.__AGY_NATIVE_SCAN_QR__ = function () {
-    try {
-      if (window.AgyNative && window.AgyNative.openQrScanner) {
-        window.AgyNative.openQrScanner();
-      }
-    } catch (_) {}
-  };
-  window.__AGY_NATIVE_PICK_QR_PHOTO__ = function () {
-    try {
-      if (window.AgyNative && window.AgyNative.openQrPhotoPicker) {
-        window.AgyNative.openQrPhotoPicker();
-      }
-    } catch (_) {}
-  };
   window.__AGY_NATIVE_NOTIFY__ = function (payload) {
     try {
       if (!payload || typeof payload !== "object") return;
@@ -1003,345 +972,78 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
   }
   window.__AGY_ANDROID_BRIDGE_INSTALLED__ = true;
 
-  var initialQS = new URLSearchParams(window.location.search || "");
-  var initialPairCode = (initialQS.get("pair_code") || initialQS.get("code") || window.__AGY_INITIAL_PAIR_CODE__ || "").trim();
-  var autoPairAutoSubmitted = false;
-  var autoPairInFlight = false;
-  var pairCodeConsumedSent = false;
-  var pairObs = null;
-
-  function disconnectPairObserver() {
-    if (pairObs) {
-      try { pairObs.disconnect(); } catch (_) {}
-      pairObs = null;
-    }
-  }
-
-  function stripPairCodeFromLocation(gatewayId) {
+  function getCurrentOrigin() {
     try {
-      var qs = new URLSearchParams(window.location.search || "");
-      if (!gatewayId && !qs.has("pair_code") && !qs.has("code")) return;
-      qs.delete("pair_code");
-      qs.delete("code");
-      if (gatewayId) qs.set("gw", gatewayId);
-      var cleanSearch = qs.toString();
-      var nextUrl = (window.location.pathname || "/") + (cleanSearch ? "?" + cleanSearch : "") + (window.location.hash || "");
-      if (window.history && typeof window.history.replaceState === "function") {
-        window.history.replaceState(window.history.state || null, "", nextUrl);
+      var loc = window.location;
+      if (loc && typeof loc.origin === "string" && loc.origin && loc.origin !== "null") {
+        return loc.origin.replace(/\/+$/, "");
       }
     } catch (_) {}
-  }
-
-  function notifyPairCodeConsumed(gatewayId) {
-    if (pairCodeConsumedSent) return;
-    pairCodeConsumedSent = true;
-    autoPairInFlight = false;
-    disconnectPairObserver();
-    stripPairCodeFromLocation(gatewayId);
-    try {
-      if (window.AgyNative && window.AgyNative.onPairCodeConsumed) {
-        window.AgyNative.onPairCodeConsumed(
-          String(window.__AGY_PAIR_ATTEMPT_ID__ || ""), getCurrentGatewayOrigin(), gatewayId || ""
-        );
-      }
-    } catch (_) {}
-  }
-
-  function normalizePairCodeValue(raw) {
-    var s = String(raw || "").trim();
-    if (s && /^(?:agy|multigravity|antigravity|https?):\/\//i.test(s)) {
-      var m = s.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
-      if (m && m[1]) return String(m[1]).trim();
-    }
-    return s;
-  }
-
-  function normalizeOriginFromParts(scheme, authority) {
-    var sc = String(scheme || "").trim().toLowerCase();
-    var auth = String(authority || "").trim().toLowerCase();
-    if (!sc || !auth) return "";
-    if (sc === "https" && auth.slice(-4) === ":443") {
-      auth = auth.slice(0, -4);
-    } else if (sc === "http" && auth.slice(-3) === ":80") {
-      auth = auth.slice(0, -3);
-    }
-    return sc + "://" + auth;
-  }
-
-  function parseHttpUrlParts(raw) {
-    var s = String(raw || "").trim();
-    if (!s) return null;
-    var cut = s.split("#")[0].split("?")[0];
-    var scheme = "";
-    var rest = "";
-    var sepIdx = cut.indexOf("://");
-    if (sepIdx > 0) {
-      scheme = cut.slice(0, sepIdx).toLowerCase();
-      if (scheme !== "http" && scheme !== "https") {
-        return { absolute: true, supported: false, scheme: "", authority: "", path: "" };
-      }
-      rest = cut.slice(sepIdx + 3);
-    } else if (cut.slice(0, 2) === "//") {
-      scheme = "protocol-relative";
-      rest = cut.slice(2);
-    } else {
-      var pathOnly = cut.charAt(0) === "/" ? cut : ("/" + cut);
-      return { absolute: false, supported: true, scheme: "", authority: "", path: pathOnly };
-    }
-    var slashIdx = rest.indexOf("/");
-    var authority = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
-    var path = slashIdx >= 0 ? rest.slice(slashIdx) : "/";
-    if (!authority) {
-      return { absolute: true, supported: false, scheme: "", authority: "", path: "" };
-    }
-    return {
-      absolute: true,
-      supported: true,
-      scheme: scheme,
-      authority: authority,
-      path: path
-    };
-  }
-
-  function getCurrentGatewayOrigin() {
-    var loc = window.location;
-    if (!loc) return "";
-    if (typeof loc.origin === "string" && loc.origin && loc.origin !== "null") {
-      var pOrig = parseHttpUrlParts(loc.origin);
-      if (pOrig && pOrig.absolute && pOrig.supported && pOrig.scheme !== "protocol-relative") {
-        return normalizeOriginFromParts(pOrig.scheme, pOrig.authority);
-      }
-    }
-    if (typeof loc.protocol === "string" && loc.protocol && typeof loc.host === "string" && loc.host) {
-      var proto = loc.protocol.replace(/:$/, "").toLowerCase();
-      if (proto === "http" || proto === "https") {
-        return normalizeOriginFromParts(proto, loc.host);
-      }
-    }
-    if (typeof loc.href === "string" && loc.href) {
-      var pHref = parseHttpUrlParts(loc.href);
-      if (pHref && pHref.absolute && pHref.supported && pHref.scheme !== "protocol-relative") {
-        return normalizeOriginFromParts(pHref.scheme, pHref.authority);
-      }
-    }
     return "";
   }
 
-  function isSameGatewayPairRequest(resource) {
-    var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
-    var parts = parseHttpUrlParts(urlStr);
-    if (!parts || !parts.supported) return false;
-    if (parts.path !== "/api/v1/auth/pair") return false;
-    if (!parts.absolute) return true;
-    var curOrigin = getCurrentGatewayOrigin();
-    if (!curOrigin) return false;
-    var effScheme = parts.scheme;
-    if (effScheme === "protocol-relative") {
-      var cSep = curOrigin.indexOf("://");
-      effScheme = cSep > 0 ? curOrigin.slice(0, cSep) : "";
-    }
-    var reqOrigin = normalizeOriginFromParts(effScheme, parts.authority);
-    return Boolean(reqOrigin && reqOrigin === curOrigin);
-  }
-
-  function extractPairCodeInfoFromRequest(resource, init) {
-    var info = { code: "", hasExplicitCode: false };
-    var keys = ["pairing_code", "pair_code", "pairCode", "code"];
-    if (init && init.body !== undefined && init.body !== null) {
-      var rawBody = init.body;
-      if (typeof rawBody === "string") {
-        var trimmed = rawBody.trim();
-        if (trimmed) {
-          try {
-            var parsed = JSON.parse(trimmed);
-            if (parsed && typeof parsed === "object") {
-              for (var i = 0; i < keys.length; i++) {
-                var k = keys[i];
-                if (Object.prototype.hasOwnProperty.call(parsed, k) && parsed[k] !== undefined && parsed[k] !== null) {
-                  var norm = normalizePairCodeValue(parsed[k]);
-                  if (norm) {
-                    info.hasExplicitCode = true;
-                    info.code = norm;
-                  }
-                  return info;
-                }
-              }
-              return info;
-            }
-          } catch (_) {
-            try {
-              if (typeof URLSearchParams === "function") {
-                var sp = new URLSearchParams(trimmed);
-                for (var j = 0; j < keys.length; j++) {
-                  if (sp.has(keys[j])) {
-                    var spNorm = normalizePairCodeValue(sp.get(keys[j]));
-                    if (spNorm) {
-                      info.hasExplicitCode = true;
-                      info.code = spNorm;
-                    }
-                    return info;
-                  }
-                }
-              }
-            } catch (_) {}
-          }
-        }
-      } else if (typeof URLSearchParams === "function" && rawBody instanceof URLSearchParams) {
-        for (var u = 0; u < keys.length; u++) {
-          if (rawBody.has(keys[u])) {
-            var uNorm = normalizePairCodeValue(rawBody.get(keys[u]));
-            if (uNorm) {
-              info.hasExplicitCode = true;
-              info.code = uNorm;
-            }
-            return info;
-          }
-        }
-      }
-    }
+  function syncNativeAuthSession() {
     try {
-      var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
-      var qIdx = urlStr.indexOf("?");
-      if (qIdx >= 0 && typeof URLSearchParams === "function") {
-        var qPart = urlStr.slice(qIdx + 1).split("#")[0];
-        var qs = new URLSearchParams(qPart);
-        for (var q = 0; q < keys.length; q++) {
-          if (qs.has(keys[q])) {
-            var qNorm = normalizePairCodeValue(qs.get(keys[q]));
-            if (qNorm) {
-              info.hasExplicitCode = true;
-              info.code = qNorm;
+      if (typeof window.fetch !== "function") return;
+      window.fetch("/api/v1/auth/status", { method: "GET", credentials: "same-origin" })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (st) {
+          if (!st || typeof st !== "object") return;
+          var gwId = String(st.gateway_id || "").trim();
+          var gwName = String(st.gateway_name || "").trim();
+          if (gwId) window.__AGY_GATEWAY_ID__ = gwId;
+          var orig = getCurrentOrigin();
+          if (!st.authenticated) {
+            if (window.AgyNative && window.AgyNative.onAuthSession) {
+              window.AgyNative.onAuthSession(orig, gwId, gwName, "", false);
             }
-            return info;
+            return;
           }
-        }
-      }
+          return window.fetch("/api/v1/auth/me", { method: "GET", credentials: "same-origin" })
+            .then(function (r2) { return r2 && r2.ok ? r2.json() : null; })
+            .then(function (me) {
+              var u = me && me.user ? me.user : null;
+              if (window.AgyNative && window.AgyNative.onAuthSession) {
+                window.AgyNative.onAuthSession(
+                  orig,
+                  gwId,
+                  gwName,
+                  u ? String(u.username || "") : "",
+                  Boolean(u)
+                );
+              }
+            });
+        })
+        .catch(function () {});
     } catch (_) {}
-    return info;
   }
 
-  function evaluatePairAttemptOutcome(submittedCode, hasExplicitCode, status, options) {
-    autoPairInFlight = false;
-    if (pairCodeConsumedSent) return false;
-    var code = normalizePairCodeValue(submittedCode);
-    if (!hasExplicitCode || !code || (initialPairCode && code !== initialPairCode)) {
-      return false;
-    }
-    var opts = options && typeof options === "object" ? options : {};
-    if (opts.innerExecuted === false || opts.relayOuterError === true) {
-      return false;
-    }
-    var st = typeof status === "number" ? status : 0;
-    if (st >= 200 && st < 300 && opts.gatewayId) {
-      notifyPairCodeConsumed(opts.gatewayId);
-      return true;
-    }
-    return false;
-  }
+  window.__AGY_SYNC_NATIVE_AUTH__ = syncNativeAuthSession;
 
-  window.__agyNotifyPairAttemptResult = function (payloadOrStatus, maybeCode) {
-    try {
-      if (payloadOrStatus && typeof payloadOrStatus === "object") {
-        var rawCode = payloadOrStatus.pairing_code !== undefined ? payloadOrStatus.pairing_code
-          : (payloadOrStatus.pair_code !== undefined ? payloadOrStatus.pair_code
-            : (payloadOrStatus.pairCode !== undefined ? payloadOrStatus.pairCode : payloadOrStatus.code));
-        var normCode = rawCode !== undefined && rawCode !== null ? normalizePairCodeValue(rawCode) : "";
-        var hasExplicit = payloadOrStatus.hasExplicitCode !== undefined
-          ? Boolean(payloadOrStatus.hasExplicitCode && normCode)
-          : Boolean(normCode);
-        return evaluatePairAttemptOutcome(
-          normCode,
-          hasExplicit,
-          typeof payloadOrStatus.status === "number" ? payloadOrStatus.status : 0,
-          {
-            gatewayId: String(payloadOrStatus.gateway_id || "").trim(),
-            innerExecuted: payloadOrStatus.innerExecuted,
-            relayOuterError: Boolean(payloadOrStatus.relayOuterError)
-          }
-        );
-      }
-      var legacyCode = maybeCode !== undefined && maybeCode !== null ? normalizePairCodeValue(maybeCode) : "";
-      return evaluatePairAttemptOutcome(
-        legacyCode,
-        Boolean(legacyCode),
-        typeof payloadOrStatus === "number" ? payloadOrStatus : 0,
-        null
-      );
-    } catch (_) {
-      return false;
-    }
-  };
-
-  function ensurePairFetchHook() {
-    if (pairCodeConsumedSent) return;
+  function ensureAuthFetchHook() {
     try {
       var curFetch = window.fetch;
-      if (typeof curFetch !== "function" || curFetch.__agyPairHooked) return;
-      var hookedFetch = function (resource, init) {
-        var isAuthPairReq = isSameGatewayPairRequest(resource) && String((init && init.method) || (resource && resource.method) || "GET").toUpperCase() === "POST";
-        var codeInfo = isAuthPairReq ? extractPairCodeInfoFromRequest(resource, init) : null;
+      if (typeof curFetch !== "function" || curFetch.__agyAuthHooked) return;
+      var hookedFetch = function (resource) {
+        var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
+        var isAuthMutation = /\/api\/v1\/auth\/(login|setup|mobile-exchange|logout)(?:[?#]|$)/.test(urlStr);
         var p = curFetch.apply(this, arguments);
-        if (isAuthPairReq && p && typeof p.then === "function") {
+        if (isAuthMutation && p && typeof p.then === "function") {
           return p.then(function (resp) {
-            var outerError = !!(resp && resp.headers && resp.headers.get &&
-              resp.headers.get("X-Mgy-Relay-Outer-Error") === "1");
-            var status = resp && typeof resp.status === "number" ? resp.status : 0;
-            function record(gatewayId) {
-              evaluatePairAttemptOutcome(codeInfo.code, codeInfo.hasExplicitCode, status,
-                { innerExecuted: !outerError, relayOuterError: outerError, gatewayId: gatewayId });
-              return resp;
+            if (resp && resp.ok) {
+              setTimeout(syncNativeAuthSession, 120);
             }
-            if (outerError || status < 200 || status >= 300 || pairCodeConsumedSent) return record("");
-            if (resp.redirected || (resp.url && !isSameGatewayPairRequest(resp.url))) return resp;
-            if (typeof resp.clone !== "function") return resp;
-            // Read a clone before the form navigates away. Keep the original
-            // response intact for the caller and never forward device tokens.
-            return resp.clone().json().then(function (body) {
-              if (!body || !body.device_id || !body.gateway_id) return resp;
-              return record(String(body.gateway_id).trim());
-            }, function () { return resp; });
-          }, function (error) {
-            autoPairInFlight = false;
-            throw error;
+            return resp;
           });
         }
         return p;
       };
-      hookedFetch.__agyPairHooked = true;
+      hookedFetch.__agyAuthHooked = true;
       window.fetch = hookedFetch;
     } catch (_) {}
   }
 
-  function tryAutoSubmitPairForm() {
-    ensurePairFetchHook();
-    if (!initialPairCode || pairCodeConsumedSent || autoPairAutoSubmitted || autoPairInFlight) return;
-    var input = document.getElementById("code");
-    var form = document.getElementById("f") || document.getElementById("pairForm");
-    var btn = document.getElementById("btn");
-    if (!input || !form || !btn || btn.disabled) return;
-    if (form.classList && form.classList.contains("hidden")) return;
-    if (!input.value) {
-      input.value = initialPairCode;
-    } else if (normalizePairCodeValue(input.value) !== initialPairCode) {
-      return;
-    }
-    autoPairAutoSubmitted = true;
-    autoPairInFlight = true;
-    setTimeout(function () {
-      try {
-        ensurePairFetchHook();
-        if (typeof form.requestSubmit === "function") {
-          form.requestSubmit(btn);
-        } else {
-          btn.click();
-        }
-      } catch (_) {
-        autoPairInFlight = false;
-      }
-    }, 80);
-  }
-
-  ensurePairFetchHook();
+  ensureAuthFetchHook();
 
   function parseRGB(str) {
     if (!str || typeof str !== "string") return null;
@@ -1399,7 +1101,7 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
         if (/dark/i.test(dt)) isDark = true;
         else if (/light/i.test(dt)) isDark = false;
         else if (window.matchMedia) isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        bgHex = isDark ? "#0e0f12" : "#fafafa";
+        bgHex = isDark ? "#0b0c0e" : "#fafafa";
       }
       var key = (isDark ? "1" : "0") + ":" + bgHex;
       if (key === lastThemeKey) return;
@@ -1493,9 +1195,8 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
   }
 
   function startObservers() {
-    ensurePairFetchHook();
+    ensureAuthFetchHook();
     reportTheme();
-    tryAutoSubmitPairForm();
     try {
       if (!themeObs) {
         themeObs = new MutationObserver(function () {
@@ -1511,19 +1212,6 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
         }, { once: true });
       }
     } catch (_) {}
-    if (initialPairCode && !pairCodeConsumedSent && !pairObs) {
-      try {
-        pairObs = new MutationObserver(function () {
-          tryAutoSubmitPairForm();
-        });
-        if (document.documentElement) {
-          pairObs.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-          });
-        }
-      } catch (_) {}
-    }
     try {
       if (window.matchMedia) {
         var mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1533,11 +1221,10 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
   }
 
   window.__AGY_ANDROID_BRIDGE_RESYNC__ = function () {
-    ensurePairFetchHook();
+    ensureAuthFetchHook();
     observeThemeRoots();
     ensureDocumentRewriteHooks();
     scheduleReportTheme();
-    tryAutoSubmitPairForm();
   };
 
   if (document.readyState === "loading") {
@@ -1547,11 +1234,11 @@ private val ANDROID_NATIVE_BRIDGE_JS = """
   }
   if (typeof window.addEventListener === "function") {
     window.addEventListener("load", function () {
-      ensurePairFetchHook();
+      ensureAuthFetchHook();
       observeThemeRoots();
       ensureDocumentRewriteHooks();
       scheduleReportTheme();
-      tryAutoSubmitPairForm();
+      syncNativeAuthSession();
     }, { once: true });
   }
 })();

@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import SafariServices
 import SwiftUI
@@ -9,31 +10,21 @@ struct WebThemeUpdate: Equatable, Sendable {
     let backgroundHex: String?
 }
 
-struct WebQRDelivery: Equatable, Sendable {
-    let id = UUID()
-    let attempt: UUID
-    let code: String?
-    let errorMessage: String?
-}
-
 struct DesktopWorkbenchWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
     let verifiedGatewayID: String?
     let allowedHosts: Set<String>
     let hasLoadError: Bool
-    let qrDelivery: WebQRDelivery?
     let onThemeChanged: (WebThemeUpdate) -> Void
     let onProgressChanged: (Double) -> Void
     let onLoadingChanged: (Bool) -> Void
     let onLoadSucceeded: () -> Void
     let onLoadFailed: (String) -> Void
     let onOpenHostManager: () -> Void
-    let onOpenQRScanner: () -> Void
-    let onPickQRPhoto: () -> Void
-    let onPairCodeConsumed: (UUID, URL, String) -> Bool
+    let onAuthSessionChanged: (UUID, URL, String?, String?, String?, Bool) -> Void
     let canDeliver: (UUID, URL, String) -> Bool
-    let onError: (String) -> Void
+    let onToast: (String, Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -53,7 +44,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         controller.add(WeakScriptMessageHandler(delegate: context.coordinator), name: "agyNative")
         controller.addUserScript(
             WKUserScript(
-                source: "window.__AGY_PAIR_ATTEMPT_ID__='\(reloadToken.uuidString)';" + Self.nativeBridgeScript,
+                source: Self.nativeBridgeScript,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             )
@@ -81,9 +72,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.load(url: url, token: reloadToken, in: webView)
-        if let delivery = qrDelivery {
-            context.coordinator.deliverQR(delivery, in: webView)
-        }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -98,7 +86,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let safe = raw.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
-        return safe.isEmpty ? "1.5.0" : safe
+        return safe.isEmpty ? "2.0.0" : safe
     }()
 
     private static let nativeBridgeScript: String = """
@@ -114,15 +102,9 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         } catch (_) {}
       };
 
-      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "\(appMarketingVersion)" };
+      window.__AGY_NATIVE_APP__ = { platform: "ios", version: "\(appMarketingVersion)", authMode: "accounts_v2" };
       window.__AGY_NATIVE_OPEN_HOSTS__ = function () {
         post({ type: "openHosts" });
-      };
-      window.__AGY_NATIVE_SCAN_QR__ = function () {
-        post({ type: "scanQR" });
-      };
-      window.__AGY_NATIVE_PICK_QR_PHOTO__ = function () {
-        post({ type: "pickQRPhoto" });
       };
       window.__AGY_NATIVE_HAPTIC__ = function (style) {
         post({ type: "haptic", style: style || "light" });
@@ -141,344 +123,67 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         });
       };
 
-      var initialQS = new URLSearchParams(window.location.search || "");
-      var initialPairCode = (initialQS.get("pair_code") || initialQS.get("code") || "").trim();
-      var autoPairAutoSubmitted = false;
-      var autoPairInFlight = false;
-      var pairCodeConsumedSent = false;
-
-      function stripPairCodeFromLocation(gatewayId) {
+      function syncNativeAuthSession() {
         try {
-          var qs = new URLSearchParams(window.location.search || "");
-          if (!gatewayId && !qs.has("pair_code") && !qs.has("code")) return;
-          qs.delete("pair_code");
-          qs.delete("code");
-          if (gatewayId) qs.set("gw", gatewayId);
-          var cleanSearch = qs.toString();
-          var nextUrl = (window.location.pathname || "/") + (cleanSearch ? "?" + cleanSearch : "") + (window.location.hash || "");
-          if (window.history && typeof window.history.replaceState === "function") {
-            window.history.replaceState(window.history.state || null, "", nextUrl);
-          }
+          if (typeof window.fetch !== "function") return;
+          window.fetch("/api/v1/auth/status", { method: "GET", credentials: "same-origin" })
+            .then(function (r) { return r && r.ok ? r.json() : null; })
+            .then(function (st) {
+              if (!st || typeof st !== "object") return;
+              var gwId = String(st.gateway_id || "").trim();
+              var gwName = String(st.gateway_name || "").trim();
+              if (gwId) window.__AGY_GATEWAY_ID__ = gwId;
+              if (!st.authenticated) {
+                post({
+                  type: "authSession",
+                  gatewayId: gwId,
+                  gatewayName: gwName,
+                  username: "",
+                  authenticated: false
+                });
+                return;
+              }
+              return window.fetch("/api/v1/auth/me", { method: "GET", credentials: "same-origin" })
+                .then(function (r2) { return r2 && r2.ok ? r2.json() : null; })
+                .then(function (me) {
+                  var u = me && me.user ? me.user : null;
+                  post({
+                    type: "authSession",
+                    gatewayId: gwId,
+                    gatewayName: gwName,
+                    username: u ? String(u.username || "") : "",
+                    authenticated: Boolean(u)
+                  });
+                });
+            })
+            .catch(function () {});
         } catch (_) {}
       }
 
-      var pairObs = null;
-      function disconnectPairObserver() {
-        if (pairObs) {
-          try { pairObs.disconnect(); } catch (_) {}
-          pairObs = null;
-        }
-      }
-
-      function notifyPairCodeConsumed(gatewayId) {
-        if (pairCodeConsumedSent) return;
-        pairCodeConsumedSent = true;
-        autoPairInFlight = false;
-        disconnectPairObserver();
-        stripPairCodeFromLocation(gatewayId);
-        post({
-          type: "pairCodeConsumed",
-          attemptId: String(window.__AGY_PAIR_ATTEMPT_ID__ || ""),
-          origin: getCurrentGatewayOrigin(),
-          gatewayId: gatewayId || ""
-        });
-      }
-
-      function normalizePairCodeValue(raw) {
-        var s = String(raw || "").trim();
-        if (s && /^(?:agy|multigravity|antigravity|https?):\\/\\//i.test(s)) {
-          var m = s.match(/[?&](?:pair_code|code)=([A-Za-z0-9_-]+)/i);
-          if (m && m[1]) return String(m[1]).trim();
-        }
-        return s;
-      }
-
-      function normalizeOriginFromParts(scheme, authority) {
-        var sc = String(scheme || "").trim().toLowerCase();
-        var auth = String(authority || "").trim().toLowerCase();
-        if (!sc || !auth) return "";
-        if (sc === "https" && auth.slice(-4) === ":443") {
-          auth = auth.slice(0, -4);
-        } else if (sc === "http" && auth.slice(-3) === ":80") {
-          auth = auth.slice(0, -3);
-        }
-        return sc + "://" + auth;
-      }
-
-      function parseHttpUrlParts(raw) {
-        var s = String(raw || "").trim();
-        if (!s) return null;
-        var cut = s.split("#")[0].split("?")[0];
-        var scheme = "";
-        var rest = "";
-        var sepIdx = cut.indexOf("://");
-        if (sepIdx > 0) {
-          scheme = cut.slice(0, sepIdx).toLowerCase();
-          if (scheme !== "http" && scheme !== "https") {
-            return { absolute: true, supported: false, scheme: "", authority: "", path: "" };
-          }
-          rest = cut.slice(sepIdx + 3);
-        } else if (cut.slice(0, 2) === "//") {
-          scheme = "protocol-relative";
-          rest = cut.slice(2);
-        } else {
-          var pathOnly = cut.charAt(0) === "/" ? cut : ("/" + cut);
-          return { absolute: false, supported: true, scheme: "", authority: "", path: pathOnly };
-        }
-        var slashIdx = rest.indexOf("/");
-        var authority = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
-        var path = slashIdx >= 0 ? rest.slice(slashIdx) : "/";
-        if (!authority) {
-          return { absolute: true, supported: false, scheme: "", authority: "", path: "" };
-        }
-        return {
-          absolute: true,
-          supported: true,
-          scheme: scheme,
-          authority: authority,
-          path: path
-        };
-      }
-
-      function getCurrentGatewayOrigin() {
-        var loc = window.location;
-        if (!loc) return "";
-        if (typeof loc.origin === "string" && loc.origin && loc.origin !== "null") {
-          var pOrig = parseHttpUrlParts(loc.origin);
-          if (pOrig && pOrig.absolute && pOrig.supported && pOrig.scheme !== "protocol-relative") {
-            return normalizeOriginFromParts(pOrig.scheme, pOrig.authority);
-          }
-        }
-        if (typeof loc.protocol === "string" && loc.protocol && typeof loc.host === "string" && loc.host) {
-          var proto = loc.protocol.replace(/:$/, "").toLowerCase();
-          if (proto === "http" || proto === "https") {
-            return normalizeOriginFromParts(proto, loc.host);
-          }
-        }
-        if (typeof loc.href === "string" && loc.href) {
-          var pHref = parseHttpUrlParts(loc.href);
-          if (pHref && pHref.absolute && pHref.supported && pHref.scheme !== "protocol-relative") {
-            return normalizeOriginFromParts(pHref.scheme, pHref.authority);
-          }
-        }
-        return "";
-      }
-
-      function isSameGatewayPairRequest(resource) {
-        var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
-        var parts = parseHttpUrlParts(urlStr);
-        if (!parts || !parts.supported) return false;
-        if (parts.path !== "/api/v1/auth/pair") return false;
-        if (!parts.absolute) return true;
-        var curOrigin = getCurrentGatewayOrigin();
-        if (!curOrigin) return false;
-        var effScheme = parts.scheme;
-        if (effScheme === "protocol-relative") {
-          var cSep = curOrigin.indexOf("://");
-          effScheme = cSep > 0 ? curOrigin.slice(0, cSep) : "";
-        }
-        var reqOrigin = normalizeOriginFromParts(effScheme, parts.authority);
-        return Boolean(reqOrigin && reqOrigin === curOrigin);
-      }
-
-      function extractPairCodeInfoFromRequest(resource, init) {
-        var info = { code: "", hasExplicitCode: false };
-        var keys = ["pairing_code", "pair_code", "pairCode", "code"];
-        if (init && init.body !== undefined && init.body !== null) {
-          var rawBody = init.body;
-          if (typeof rawBody === "string") {
-            var trimmed = rawBody.trim();
-            if (trimmed) {
-              try {
-                var parsed = JSON.parse(trimmed);
-                if (parsed && typeof parsed === "object") {
-                  for (var i = 0; i < keys.length; i++) {
-                    var k = keys[i];
-                    if (Object.prototype.hasOwnProperty.call(parsed, k) && parsed[k] !== undefined && parsed[k] !== null) {
-                      var norm = normalizePairCodeValue(parsed[k]);
-                      if (norm) {
-                        info.hasExplicitCode = true;
-                        info.code = norm;
-                      }
-                      return info;
-                    }
-                  }
-                  return info;
-                }
-              } catch (_) {
-                try {
-                  if (typeof URLSearchParams === "function") {
-                    var sp = new URLSearchParams(trimmed);
-                    for (var j = 0; j < keys.length; j++) {
-                      if (sp.has(keys[j])) {
-                        var spNorm = normalizePairCodeValue(sp.get(keys[j]));
-                        if (spNorm) {
-                          info.hasExplicitCode = true;
-                          info.code = spNorm;
-                        }
-                        return info;
-                      }
-                    }
-                  }
-                } catch (_) {}
-              }
-            }
-          } else if (typeof URLSearchParams === "function" && rawBody instanceof URLSearchParams) {
-            for (var u = 0; u < keys.length; u++) {
-              if (rawBody.has(keys[u])) {
-                var uNorm = normalizePairCodeValue(rawBody.get(keys[u]));
-                if (uNorm) {
-                  info.hasExplicitCode = true;
-                  info.code = uNorm;
-                }
-                return info;
-              }
-            }
-          }
-        }
-        try {
-          var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
-          var qIdx = urlStr.indexOf("?");
-          if (qIdx >= 0 && typeof URLSearchParams === "function") {
-            var qPart = urlStr.slice(qIdx + 1).split("#")[0];
-            var qs = new URLSearchParams(qPart);
-            for (var q = 0; q < keys.length; q++) {
-              if (qs.has(keys[q])) {
-                var qNorm = normalizePairCodeValue(qs.get(keys[q]));
-                if (qNorm) {
-                  info.hasExplicitCode = true;
-                  info.code = qNorm;
-                }
-                return info;
-              }
-            }
-          }
-        } catch (_) {}
-        return info;
-      }
-
-      function evaluatePairAttemptOutcome(submittedCode, hasExplicitCode, status, options) {
-        autoPairInFlight = false;
-        if (pairCodeConsumedSent) return false;
-        var code = normalizePairCodeValue(submittedCode);
-        if (!hasExplicitCode || !code || (initialPairCode && code !== initialPairCode)) {
-          return false;
-        }
-        var opts = options && typeof options === "object" ? options : {};
-        if (opts.innerExecuted === false || opts.relayOuterError === true) {
-          return false;
-        }
-        var st = typeof status === "number" ? status : 0;
-        if (st >= 200 && st < 300 && opts.gatewayId) {
-          notifyPairCodeConsumed(opts.gatewayId);
-          return true;
-        }
-        return false;
-      }
-
-      window.__agyNotifyPairAttemptResult = function (payloadOrStatus, maybeCode) {
-        try {
-          if (payloadOrStatus && typeof payloadOrStatus === "object") {
-            var rawCode = payloadOrStatus.pairing_code !== undefined ? payloadOrStatus.pairing_code
-              : (payloadOrStatus.pair_code !== undefined ? payloadOrStatus.pair_code
-                : (payloadOrStatus.pairCode !== undefined ? payloadOrStatus.pairCode : payloadOrStatus.code));
-            var normCode = rawCode !== undefined && rawCode !== null ? normalizePairCodeValue(rawCode) : "";
-            var hasExplicit = payloadOrStatus.hasExplicitCode !== undefined
-              ? Boolean(payloadOrStatus.hasExplicitCode && normCode)
-              : Boolean(normCode);
-            return evaluatePairAttemptOutcome(
-              normCode,
-              hasExplicit,
-              typeof payloadOrStatus.status === "number" ? payloadOrStatus.status : 0,
-              {
-                gatewayId: String(payloadOrStatus.gateway_id || "").trim(),
-                innerExecuted: payloadOrStatus.innerExecuted,
-                relayOuterError: Boolean(payloadOrStatus.relayOuterError)
-              }
-            );
-          }
-          var legacyCode = maybeCode !== undefined && maybeCode !== null ? normalizePairCodeValue(maybeCode) : "";
-          return evaluatePairAttemptOutcome(
-            legacyCode,
-            Boolean(legacyCode),
-            typeof payloadOrStatus === "number" ? payloadOrStatus : 0,
-            null
-          );
-        } catch (_) {
-          return false;
-        }
-      };
-
-      function ensurePairFetchHook() {
-        if (pairCodeConsumedSent) return;
+      function ensureAuthFetchHook() {
         try {
           var curFetch = window.fetch;
-          if (typeof curFetch !== "function" || curFetch.__agyPairHooked) return;
-          var hookedFetch = function (resource, init) {
-            var isAuthPairReq = isSameGatewayPairRequest(resource) && String((init && init.method) || (resource && resource.method) || "GET").toUpperCase() === "POST";
-            var codeInfo = isAuthPairReq ? extractPairCodeInfoFromRequest(resource, init) : null;
+          if (typeof curFetch !== "function" || curFetch.__agyAuthHooked) return;
+          var hookedFetch = function (resource) {
+            var urlStr = typeof resource === "string" ? resource : ((resource && typeof resource.url === "string") ? resource.url : "");
+            var isAuthMutation = /\\/api\\/v1\\/auth\\/(login|setup|mobile-exchange|logout)(?:[?#]|$)/.test(urlStr);
             var p = curFetch.apply(this, arguments);
-            if (isAuthPairReq && p && typeof p.then === "function") {
+            if (isAuthMutation && p && typeof p.then === "function") {
               return p.then(function (resp) {
-                var outerError = !!(resp && resp.headers && resp.headers.get &&
-                  resp.headers.get("X-Mgy-Relay-Outer-Error") === "1");
-                var status = resp && typeof resp.status === "number" ? resp.status : 0;
-                function record(gatewayId) {
-                  evaluatePairAttemptOutcome(codeInfo.code, codeInfo.hasExplicitCode, status,
-                    { innerExecuted: !outerError, relayOuterError: outerError, gatewayId: gatewayId });
-                  return resp;
+                if (resp && resp.ok) {
+                  setTimeout(syncNativeAuthSession, 120);
                 }
-                if (outerError || status < 200 || status >= 300 || pairCodeConsumedSent) return record("");
-                if (resp.redirected || (resp.url && !isSameGatewayPairRequest(resp.url))) return resp;
-                if (typeof resp.clone !== "function") return resp;
-                // Read a clone before the form navigates away. Keep the original
-                // response intact for the caller and never forward device tokens.
-                return resp.clone().json().then(function (body) {
-                  if (!body || !body.device_id || !body.gateway_id) return resp;
-                  return record(String(body.gateway_id).trim());
-                }, function () { return resp; });
-              }, function (error) {
-                autoPairInFlight = false;
-                throw error;
+                return resp;
               });
             }
             return p;
           };
-          hookedFetch.__agyPairHooked = true;
+          hookedFetch.__agyAuthHooked = true;
           window.fetch = hookedFetch;
         } catch (_) {}
       }
 
-      function tryAutoSubmitPairForm() {
-        ensurePairFetchHook();
-        if (!initialPairCode || pairCodeConsumedSent || autoPairAutoSubmitted || autoPairInFlight) return;
-        var input = document.getElementById("code");
-        var form = document.getElementById("f") || document.getElementById("pairForm");
-        var btn = document.getElementById("btn");
-        if (!input || !form || !btn || btn.disabled) return;
-        if (form.classList && form.classList.contains("hidden")) return;
-        if (!input.value) {
-          input.value = initialPairCode;
-        } else if (normalizePairCodeValue(input.value) !== initialPairCode) {
-          return;
-        }
-        autoPairAutoSubmitted = true;
-        autoPairInFlight = true;
-        setTimeout(function () {
-          try {
-            ensurePairFetchHook();
-            if (typeof form.requestSubmit === "function") {
-              form.requestSubmit(btn);
-            } else {
-              btn.click();
-            }
-          } catch (_) {
-            autoPairInFlight = false;
-          }
-        }, 80);
-      }
-
-      ensurePairFetchHook();
+      ensureAuthFetchHook();
 
       function parseRGB(str) {
         if (!str || typeof str !== "string") return null;
@@ -539,7 +244,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             } else if (window.matchMedia) {
               isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
             }
-            bgHex = isDark ? "#0e0f12" : "#fafafa";
+            bgHex = isDark ? "#0b0c0e" : "#fafafa";
           }
           var key = (isDark ? "1" : "0") + ":" + (bgHex || "");
           if (key === lastThemeKey) return;
@@ -580,19 +285,11 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
           observedRootEl = null;
           observedBodyEl = null;
           if (curRoot) {
-            themeObs.observe(curRoot, {
-              attributes: true,
-              attributeFilter: THEME_ATTRS,
-              subtree: false
-            });
+            themeObs.observe(curRoot, { attributes: true, attributeFilter: THEME_ATTRS, subtree: false });
             observedRootEl = curRoot;
           }
           if (curBody) {
-            themeObs.observe(curBody, {
-              attributes: true,
-              attributeFilter: THEME_ATTRS,
-              subtree: false
-            });
+            themeObs.observe(curBody, { attributes: true, attributeFilter: THEME_ATTRS, subtree: false });
             observedBodyEl = curBody;
           }
         } catch (_) {}
@@ -609,10 +306,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 scheduleReportTheme();
               }
             });
-            docRootObs.observe(document, {
-              childList: true,
-              subtree: false
-            });
+            docRootObs.observe(document, { childList: true, subtree: false });
           }
         } catch (_) {}
         try {
@@ -633,9 +327,8 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
       }
 
       function startObservers() {
-        ensurePairFetchHook();
+        ensureAuthFetchHook();
         reportTheme();
-        tryAutoSubmitPairForm();
         try {
           if (!themeObs) {
             themeObs = new MutationObserver(function () {
@@ -651,19 +344,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             }, { once: true });
           }
         } catch (_) {}
-        if (initialPairCode && !pairCodeConsumedSent && !pairObs) {
-          try {
-            pairObs = new MutationObserver(function () {
-              tryAutoSubmitPairForm();
-            });
-            if (document.documentElement) {
-              pairObs.observe(document.documentElement, {
-                childList: true,
-                subtree: true
-              });
-            }
-          } catch (_) {}
-        }
         try {
           if (window.matchMedia) {
             var mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -672,22 +352,24 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         } catch (_) {}
       }
 
+      window.__AGY_SYNC_NATIVE_AUTH__ = syncNativeAuthSession;
+
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", startObservers, { once: true });
       } else {
         startObservers();
       }
       window.addEventListener("load", function () {
-        ensurePairFetchHook();
+        ensureAuthFetchHook();
         observeThemeRoots();
         ensureDocumentRewriteHooks();
         scheduleReportTheme();
-        tryAutoSubmitPairForm();
+        syncNativeAuthSession();
       }, { once: true });
     })();
     """
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, ASWebAuthenticationPresentationContextProviding {
         var parent: DesktopWorkbenchWebView
         private weak var webView: WKWebView?
         private var lastLoadedURL: URL?
@@ -695,11 +377,12 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         private var hasMainFrameLoadError = false
         private var documentReady = false
         private var inFlightCascadeEventID: String?
-        private var lastDeliveredQRID: UUID?
         private var progressObservation: NSKeyValueObservation?
         private var openCascadeObserver: NSObjectProtocol?
         private var tokenUpdatedObserver: NSObjectProtocol?
         private var activeDownloadDestinations: [ObjectIdentifier: URL] = [:]
+        private var activeOIDCSession: ASWebAuthenticationSession?
+        private var pendingOIDCVerifier: String?
 
         init(parent: DesktopWorkbenchWebView) {
             self.parent = parent
@@ -736,6 +419,9 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
         func detach() {
             documentReady = false
             webView = nil
+            activeOIDCSession?.cancel()
+            activeOIDCSession = nil
+            pendingOIDCVerifier = nil
             progressObservation?.invalidate()
             progressObservation = nil
             if let obs = openCascadeObserver {
@@ -746,6 +432,101 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 NotificationCenter.default.removeObserver(obs)
                 tokenUpdatedObserver = nil
             }
+        }
+
+        // MARK: - ASWebAuthenticationPresentationContextProviding
+
+        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            if let key = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+                return key
+            }
+            if let first = scenes.first?.windows.first {
+                return first
+            }
+            return ASPresentationAnchor()
+        }
+
+        private func startMobileOIDCLogin(rawStartURL: String) {
+            guard let webView,
+                  let currentPageURL = webView.url ?? lastLoadedURL,
+                  let baseURL = URL(string: rawStartURL),
+                  PairingLinkParser.sameOrigin(baseURL, currentPageURL),
+                  var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+            else {
+                parent.onToast("OIDC 登录地址校验失败", true)
+                return
+            }
+
+            let pkce = PKCEHelper.generate()
+            var items = comps.queryItems ?? []
+            items.removeAll { ["client", "code_challenge", "code_challenge_method"].contains($0.name.lowercased()) }
+            items.append(URLQueryItem(name: "client", value: "mobile"))
+            items.append(URLQueryItem(name: "code_challenge", value: pkce.challenge))
+            items.append(URLQueryItem(name: "code_challenge_method", value: "S256"))
+            comps.queryItems = items
+
+            guard let authURL = comps.url else {
+                parent.onToast("无法构造 OIDC 登录链接", true)
+                return
+            }
+
+            activeOIDCSession?.cancel()
+            pendingOIDCVerifier = pkce.verifier
+
+            let session = ASWebAuthenticationSession(url: authURL, callbackURLScheme: "agy") { [weak self] callbackURL, error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let verifier = self.pendingOIDCVerifier
+                    self.pendingOIDCVerifier = nil
+                    self.activeOIDCSession = nil
+
+                    if let authErr = error as? ASWebAuthenticationSessionError,
+                       authErr.code == .canceledLogin
+                    {
+                        return
+                    }
+                    if let error {
+                        self.parent.onToast("OIDC 登录已中断：\(error.localizedDescription)", true)
+                        return
+                    }
+                    guard let callbackURL,
+                          let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)
+                    else {
+                        self.parent.onToast("OIDC 回调无效", true)
+                        return
+                    }
+                    let qMap = Dictionary(
+                        (cbComps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") },
+                        uniquingKeysWith: { _, last in last }
+                    )
+                    if let errCode = qMap["error"], !errCode.isEmpty {
+                        let msg = qMap["message"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if errCode == "oidc_conflict" {
+                            let field = qMap["conflict_field"] == "email" ? "邮箱" : "用户名"
+                            self.parent.onToast("该 OIDC 账号的\(field)已被现有账号占用，已拒绝自动合并，请联系管理员处理", true)
+                        } else {
+                            self.parent.onToast((msg?.isEmpty == false) ? msg! : "OIDC 登录失败 (\(errCode))", true)
+                        }
+                        return
+                    }
+                    guard let code = qMap["code"], !code.isEmpty,
+                          let verifier, !verifier.isEmpty,
+                          let wv = self.webView
+                    else {
+                        self.parent.onToast("OIDC 回调缺少有效凭据", true)
+                        return
+                    }
+                    let codeLit = CascadeNavigationTracker.jsStringLiteral(code)
+                    let verLit = CascadeNavigationTracker.jsStringLiteral(verifier)
+                    let js = "(function(){if(typeof window.__agyCompleteMobileOidc==='function'){window.__agyCompleteMobileOidc(\(codeLit),\(verLit));}})();"
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            activeOIDCSession = session
+            session.start()
         }
 
         private func attemptDeliverPendingCascadeNavigation(remainingRetries: Int) {
@@ -790,33 +571,18 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
         private func syncPushTokenIfPossible() {
             guard let webView, let pageURL = webView.url ?? lastLoadedURL else { return }
-            webView.evaluateJavaScript(GatewayPushRegistrationBuilder.webAuthSnapshotScript) { rawSnapshot, _ in
-                let snapshot = GatewayWebAuthSnapshot.fromJavaScriptResult(rawSnapshot)
-                webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                    Task { @MainActor in
-                        PushNotificationHub.shared.registerTokenWithGateway(
-                            pageURL: pageURL,
-                            cookies: cookies,
-                            webAuth: snapshot
-                        )
-                    }
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                Task { @MainActor in
+                    PushNotificationHub.shared.registerTokenWithGateway(
+                        pageURL: pageURL,
+                        cookies: cookies
+                    )
                 }
             }
         }
 
         func load(url: URL, token: UUID, in webView: WKWebView) {
             guard lastLoadedURL != url || lastLoadedToken != token else { return }
-            if LaunchURLNavigationPolicy.shouldSkipReloadAfterPairCodeRemoval(
-                previousURL: lastLoadedURL,
-                previousToken: lastLoadedToken,
-                nextURL: url,
-                nextToken: token,
-                hasLoadError: hasMainFrameLoadError || parent.hasLoadError,
-                verifiedGatewayID: parent.verifiedGatewayID
-            ) {
-                lastLoadedURL = url
-                return
-            }
             hasMainFrameLoadError = false
             inFlightCascadeEventID = nil
             lastLoadedURL = url
@@ -826,54 +592,37 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             webView.load(request)
         }
 
-        func deliverQR(_ delivery: WebQRDelivery, in webView: WKWebView) {
-            guard lastDeliveredQRID != delivery.id else { return }
-            lastDeliveredQRID = delivery.id
-            if let code = delivery.code,
-               let jsonData = try? JSONSerialization.data(withJSONObject: [code]),
-               let jsonArr = String(data: jsonData, encoding: .utf8)
-            {
-                let js = "(function(){try{var v=\(jsonArr)[0];if(window.__agyReceiveQRCode){window.__agyReceiveQRCode(v);}}catch(_){}})();"
-                webView.evaluateJavaScript(js, completionHandler: nil)
-            } else if let errMsg = delivery.errorMessage,
-                      let jsonData = try? JSONSerialization.data(withJSONObject: [errMsg]),
-                      let jsonArr = String(data: jsonData, encoding: .utf8)
-            {
-                let js = "(function(){try{var v=\(jsonArr)[0];if(window.__agyReceiveQRError){window.__agyReceiveQRError(v);}}catch(_){}})();"
-                webView.evaluateJavaScript(js, completionHandler: nil)
-            }
-        }
-
         // MARK: - WKScriptMessageHandler
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "agyNative",
                   let body = message.body as? [String: Any],
-                  let type = body["type"] as? String
+                  let kind = (body["type"] as? String) ?? (body["action"] as? String)
             else {
                 return
             }
 
-            switch type {
+            switch kind {
             case "openHosts":
                 parent.onOpenHostManager()
-            case "scanQR":
-                parent.onOpenQRScanner()
-            case "pickQRPhoto":
-                parent.onPickQRPhoto()
-            case "pairCodeConsumed":
-                guard message.frameInfo.isMainFrame, message.webView === webView,
-                      let pageURL = message.frameInfo.request.url ?? webView?.url,
-                      let origin = body["origin"] as? String,
-                      PairingLinkParser.sameOrigin(pageURL, URL(string: origin)),
-                      let attempt = UUID(uuidString: body["attemptId"] as? String ?? ""),
-                      attempt == parent.reloadToken,
-                      let gateway = body["gatewayId"] as? String,
-                      parent.onPairCodeConsumed(attempt, pageURL, gateway)
+            case "startOidcLogin":
+                guard message.frameInfo.isMainFrame,
+                      let rawURL = body["url"] as? String, !rawURL.isEmpty
                 else { return }
-                syncPushTokenIfPossible()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                    self?.syncPushTokenIfPossible()
+                startMobileOIDCLogin(rawStartURL: rawURL)
+            case "authSession":
+                guard message.frameInfo.isMainFrame, message.webView === webView,
+                      let pageURL = message.frameInfo.request.url ?? webView?.url
+                else { return }
+                let gwID = body["gatewayId"] as? String
+                let gwName = body["gatewayName"] as? String
+                let username = body["username"] as? String
+                let authed = (body["authenticated"] as? Bool) ?? false
+                parent.onAuthSessionChanged(parent.reloadToken, pageURL, gwID, gwName, username, authed)
+                if authed {
+                    syncPushTokenIfPossible()
+                } else {
+                    PushNotificationHub.shared.resetRegistrationCache()
                 }
             case "cascadeNavAck":
                 if documentReady, message.frameInfo.isMainFrame,
@@ -899,7 +648,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             case "notify":
                 let title = (body["title"] as? String) ?? ""
                 let msg = (body["body"] as? String) ?? ""
-                let kind = (body["kind"] as? String) ?? "done"
+                let notifKind = (body["kind"] as? String) ?? "done"
                 let cascadeId = (body["cascadeId"] as? String) ?? ""
                 guard message.frameInfo.isMainFrame, let pageURL = webView?.url, let gw = parent.verifiedGatewayID,
                       parent.canDeliver(parent.reloadToken, pageURL, gw),
@@ -911,7 +660,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                     gatewayID: gw, nodeID: node, eventID: body["eventId"] as? String,
                     title: title,
                     body: msg,
-                    kind: kind,
+                    kind: notifKind,
                     cascadeID: cascadeId
                 )
             default:
@@ -994,8 +743,9 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             parent.onLoadingChanged(false)
             parent.onProgressChanged(1.0)
             parent.onLoadSucceeded()
+            webView.evaluateJavaScript("window.__AGY_SYNC_NATIVE_AUTH__ && window.__AGY_SYNC_NATIVE_AUTH__();", completionHandler: nil)
             syncPushTokenIfPossible()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.syncPushTokenIfPossible()
             }
             attemptDeliverPendingCascadeNavigation(remainingRetries: 12)
@@ -1057,7 +807,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             runJavaScriptAlertPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo
         ) async {
-            parent.onError(message)
+            parent.onToast(message, true)
         }
 
         func webView(
@@ -1065,7 +815,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             runJavaScriptConfirmPanelWithMessage message: String,
             initiatedByFrame frame: WKFrameInfo
         ) async -> Bool {
-            parent.onError(message)
+            parent.onToast(message, true)
             return false
         }
 
@@ -1075,7 +825,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
             defaultText: String?,
             initiatedByFrame frame: WKFrameInfo
         ) async -> String? {
-            parent.onError(prompt)
+            parent.onToast(prompt, true)
             return nil
         }
 
@@ -1114,7 +864,7 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
 
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
             activeDownloadDestinations.removeValue(forKey: ObjectIdentifier(download))
-            parent.onError(error.localizedDescription)
+            parent.onToast(error.localizedDescription, true)
         }
 
         // MARK: - Helpers
@@ -1133,7 +883,6 @@ struct DesktopWorkbenchWebView: UIViewRepresentable {
                 return
             }
             if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
-                // Frame load interrupted by download or policy change.
                 return
             }
             hasMainFrameLoadError = true

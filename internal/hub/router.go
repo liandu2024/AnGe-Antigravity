@@ -102,6 +102,11 @@ type Hub struct {
 
 	wsMu    sync.Mutex
 	wsConns map[*websocket.Conn]struct{}
+
+	authMu          sync.RWMutex
+	usersStore      *auth.UsersStore
+	sessionStore    *auth.SessionStore
+	projectResolver notifier.CascadeProjectResolver
 }
 
 // NewHub creates a configured Hub instance. Call Start() to begin discovery, health probing, and event fan-in.
@@ -918,8 +923,7 @@ func (h *Hub) localNodeDisplayName() string {
 	return name
 }
 
-func (h *Hub) activeFilterMatches(nodeID, nodeName string) bool {
-	f := h.store.ActiveFilter()
+func activeFilterMatches(f, nodeID, nodeName string) bool {
 	if f == "" {
 		return true
 	}
@@ -939,14 +943,15 @@ func (h *Hub) enabledRemoteNodes() []NodeConfig {
 	return out
 }
 
-func (h *Hub) filteredRemoteNodes() []NodeConfig {
+func (h *Hub) filteredRemoteNodes(r *http.Request) []NodeConfig {
+	filter := h.activeFilterForRequest(r)
 	all := h.store.ListNodes()
 	var out []NodeConfig
 	for _, n := range all {
 		if !n.Enabled {
 			continue
 		}
-		if !h.activeFilterMatches(n.ID, n.Name) {
+		if !activeFilterMatches(filter, n.ID, n.Name) {
 			continue
 		}
 		out = append(out, n)
@@ -955,18 +960,18 @@ func (h *Hub) filteredRemoteNodes() []NodeConfig {
 	return out
 }
 
-func (h *Hub) includeLocalInAggregation() bool {
+func (h *Hub) includeLocalInAggregation(r *http.Request) bool {
 	if h.opts.Headless {
 		return false
 	}
-	return h.activeFilterMatches(LocalNodeID, h.localNodeDisplayName())
+	return activeFilterMatches(h.activeFilterForRequest(r), LocalNodeID, h.localNodeDisplayName())
 }
 
 // pickDefaultRemoteOrLocal chooses the target node when no explicit cascade/workspace matches.
 // Returns (node, true) for a remote node, or (zero, false) to handle locally.
-func (h *Hub) pickDefaultTarget() (NodeConfig, bool) {
+func (h *Hub) pickDefaultTarget(r *http.Request) (NodeConfig, bool) {
 	// If single-node filter points to a specific remote node, prefer it.
-	if f := h.store.ActiveFilter(); f != "" && !strings.EqualFold(f, LocalNodeID) && !strings.EqualFold(f, h.localNodeDisplayName()) {
+	if f := h.activeFilterForRequest(r); f != "" && !strings.EqualFold(f, LocalNodeID) && !strings.EqualFold(f, h.localNodeDisplayName()) {
 		if n, ok := h.store.GetNodeByID(f); ok && n.Enabled {
 			return n, true
 		}
@@ -976,7 +981,7 @@ func (h *Hub) pickDefaultTarget() (NodeConfig, bool) {
 		return NodeConfig{}, false
 	}
 	// Headless or local LS down -> pick first online healthy remote node (or first online node).
-	nodes := h.filteredRemoteNodes()
+	nodes := h.filteredRemoteNodes(r)
 	h.stateMu.RLock()
 	defer h.stateMu.RUnlock()
 	for _, n := range nodes {
@@ -1314,7 +1319,7 @@ func (h *Hub) handleHubAttachmentRead(w http.ResponseWriter, r *http.Request, lo
 		}
 	}
 
-	remoteNodes := h.filteredRemoteNodes()
+	remoteNodes := h.filteredRemoteNodes(r)
 	if len(remoteNodes) == 0 {
 		if !h.ensureLocalTargetAvailable(w, local) {
 			return
@@ -1365,6 +1370,10 @@ func (h *Hub) handleHubAttachmentRead(w http.ResponseWriter, r *http.Request, lo
 
 // BuildStatusResponse builds the full HubStatusResponse snapshot.
 func (h *Hub) BuildStatusResponse(includeSecrets bool) HubStatusResponse {
+	return h.buildStatusResponse(includeSecrets, h.store.ActiveFilter())
+}
+
+func (h *Hub) buildStatusResponse(includeSecrets bool, filter string) HubStatusResponse {
 	localHealthy := h.localLSHealthy()
 	nodes := h.store.ListNodes()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
@@ -1413,7 +1422,6 @@ func (h *Hub) BuildStatusResponse(includeSecrets bool) HubStatusResponse {
 
 	disc := h.DiscoverableNodes()
 
-	filter := h.store.ActiveFilter()
 	if filter == "" {
 		filter = "all"
 	}
@@ -1450,7 +1458,7 @@ func (h *Hub) handleHubStatus(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("probe") == "1" {
 		h.ProbeAllNodes(r.Context())
 	}
-	writeJSON(w, http.StatusOK, h.BuildStatusResponse(isLocalAdminCaller(r)))
+	writeJSON(w, http.StatusOK, h.buildStatusResponse(isLocalAdminCaller(r), h.activeFilterForRequest(r)))
 }
 
 func (h *Hub) handleHubNodes(w http.ResponseWriter, r *http.Request) {
@@ -1462,7 +1470,7 @@ func (h *Hub) handleHubNodes(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("probe") == "1" {
 			h.ProbeAllNodes(r.Context())
 		}
-		writeJSON(w, http.StatusOK, h.BuildStatusResponse(isLocalAdminCaller(r)))
+		writeJSON(w, http.StatusOK, h.buildStatusResponse(isLocalAdminCaller(r), h.activeFilterForRequest(r)))
 		return
 
 	case http.MethodPost:
@@ -1567,7 +1575,7 @@ func (h *Hub) handleHubNodes(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) handleHubFilter(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		f := h.store.ActiveFilter()
+		f := h.activeFilterForRequest(r)
 		if f == "" {
 			f = "all"
 		}
@@ -1596,7 +1604,11 @@ func (h *Hub) handleHubFilter(w http.ResponseWriter, r *http.Request) {
 		} else if strings.EqualFold(target, h.localNodeDisplayName()) {
 			target = LocalNodeID
 		}
-		saved := h.store.SetActiveFilter(target)
+		saved, err := h.setActiveFilterForRequest(r, target)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "could not save node selection")
+			return
+		}
 		if saved == "" {
 			saved = "all"
 		}
@@ -1871,7 +1883,7 @@ func (h *Hub) handleAggregatedStatus(w http.ResponseWriter, r *http.Request, loc
 
 	var localStatus proxy.GatewayStatus
 	hasLocal := false
-	if !h.opts.Headless {
+	if h.includeLocalInAggregation(r) {
 		rec := httptest.NewRecorder()
 		local.ServeHTTP(rec, cloneLocalRequest(r, nil))
 		if rec.Code == http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &localStatus) == nil {
@@ -1879,7 +1891,7 @@ func (h *Hub) handleAggregatedStatus(w http.ResponseWriter, r *http.Request, loc
 		}
 	}
 
-	remoteNodes := h.filteredRemoteNodes()
+	remoteNodes := h.filteredRemoteNodes(r)
 	type remoteRes struct {
 		node   NodeConfig
 		status *proxy.GatewayStatus
@@ -1956,10 +1968,10 @@ func (h *Hub) handleAggregatedStatus(w http.ResponseWriter, r *http.Request, loc
 		}
 	}
 
-	anyConnected := !h.opts.Headless && strings.EqualFold(out.Status, "connected") && h.includeLocalInAggregation()
+	anyConnected := hasLocal && strings.EqualFold(out.Status, "connected")
 	aggSummary := &proxy.GatewaySummary{}
 	hasSummary := false
-	if hasLocal && out.Summary != nil && h.includeLocalInAggregation() {
+	if hasLocal && out.Summary != nil {
 		aggSummary.RunningCount += out.Summary.RunningCount
 		aggSummary.ActionCount += out.Summary.ActionCount
 		aggSummary.UnreadCount += out.Summary.UnreadCount
@@ -2131,8 +2143,8 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 	}
 
 	multiNode := h.isMultiNode()
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation()
+	remoteNodes := h.filteredRemoteNodes(r)
+	includeLocal := h.includeLocalInAggregation(r)
 
 	type trajSourceResult struct {
 		nodeID    string
@@ -2241,6 +2253,16 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 
 	wg.Wait()
 
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() && !pr.CanAccessPlatform(auth.EngineAntigravity) {
+		writeJSONError(w, http.StatusForbidden, "platform forbidden")
+		return
+	}
+
 	merged := make(map[string]map[string]any)
 	for _, res := range results {
 		if !res.ok {
@@ -2292,6 +2314,9 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 				}
 			}
 
+			if !canPrincipalAccessHubSummary(pr, res.nodeID, summary) {
+				continue
+			}
 			if multiNode {
 				curWS, _ := summary["workspaceName"].(string)
 				summary["workspaceName"] = prefixWorkspaceWithNode(res.nodeName, curWS)
@@ -2509,7 +2534,7 @@ func (h *Hub) handleCascadeRoutedRequest(w http.ResponseWriter, r *http.Request,
 			}
 			return
 		} else {
-			remoteNode, useRemote = h.pickDefaultTarget()
+			remoteNode, useRemote = h.pickDefaultTarget(r)
 		}
 	}
 

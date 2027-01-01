@@ -42,13 +42,20 @@ func TestRateLimiterMaxEntriesCapacity(t *testing.T) {
 		}
 	}
 
-	// 6th key exceeds capacity when no keys expired -> should be denied
-	if l.Allow("ip:z_exceed", 10, time.Minute) {
-		t.Fatal("new key exceeding maxEntries should be denied")
+	// 6th key exceeds capacity -> evicts oldest entry (LRU) rather than DoS-blocking new clients,
+	// while keeping map size strictly bounded to maxEntries.
+	if !l.Allow("ip:z_exceed", 10, time.Minute) {
+		t.Fatal("new key exceeding maxEntries should be allowed via LRU eviction")
+	}
+	l.mu.Lock()
+	gotLen := len(l.buckets)
+	l.mu.Unlock()
+	if gotLen > l.maxEntries {
+		t.Fatalf("expected bucket count <= %d, got %d", l.maxEntries, gotLen)
 	}
 
-	// Existing keys within capacity should still be allowed if quota permits
-	if !l.Allow("ip:a", 10, time.Minute) {
+	// Remaining keys within capacity should still be allowed if quota permits
+	if !l.Allow("ip:e", 10, time.Minute) {
 		t.Fatal("existing key should still proceed")
 	}
 }

@@ -854,6 +854,10 @@
   }
 
   function isChatGPTEnabled(eng) {
+    const authMe = window.__MGY_AUTH_ME__;
+    if (authMe && authMe.effective_platforms && authMe.effective_platforms.chatgpt === false) {
+      return false;
+    }
     if (!eng || typeof eng !== "object") return false;
     if (eng.chatgpt && typeof eng.chatgpt.enabled === "boolean") {
       return eng.chatgpt.enabled;
@@ -862,6 +866,14 @@
       return eng.enabledEngines.indexOf("chatgpt") !== -1;
     }
     return false;
+  }
+
+  function defaultGatewaySectionForUser() {
+    const authMe = window.__MGY_AUTH_ME__;
+    if (authMe && authMe.user && authMe.user.role !== "admin") {
+      return "security";
+    }
+    return "engines";
   }
 
   function detectEnglishUI() {
@@ -875,7 +887,7 @@
 
   function openGatewaySettingsModal(opts) {
     closePopover();
-    const section = opts && typeof opts.section === "string" && opts.section ? opts.section : "engines";
+    const section = opts && typeof opts.section === "string" && opts.section ? opts.section : defaultGatewaySectionForUser();
     if (typeof window.__mgyOpenSettingsCenter === "function") {
       window.__mgyOpenSettingsCenter({ topTab: "gateway", subTab: section });
       return;
@@ -1459,18 +1471,96 @@
       window.dispatchEvent(new CustomEvent("mgy-engines-updated", { detail: engines }));
     } catch (_) {}
 
-    if (!bareRootChecked) {
-      bareRootChecked = true;
-      if (isBareRootEntry() && !isExplicitAntigravityEntry()) {
-        const pref = readRememberedEngine();
-        if (pref === "chatgpt" && engines.chatgpt && engines.chatgpt.enabled) {
-          window.location.replace("/chatgpt");
-          return;
-        }
-      }
-    }
-
+    if (restoreRememberedEngine()) return;
     mountOrUpdateSwitcher();
+  }
+
+  // Status and the account lookup race at boot. A previous user's preference
+  // must not override the current member's effective platforms.
+  function restoreRememberedEngine() {
+    const me = window.__MGY_AUTH_ME__;
+    if (bareRootChecked || !enginesState || !me || !me.effective_platforms) return false;
+    bareRootChecked = true;
+    if (isBareRootEntry() && !isExplicitAntigravityEntry() && me.effective_platforms.chatgpt &&
+        readRememberedEngine() === "chatgpt" && isChatGPTEnabled(enginesState)) {
+      leaveDesktop("/chatgpt");
+      return true;
+    }
+    return false;
+  }
+
+  let sessionCheck = null;
+
+  function leaveDesktop(target, destination = window.location) {
+    if (window.__MGY_DESKTOP_SESSION_ENDED__) return;
+    window.__MGY_DESKTOP_SESSION_ENDED__ = true;
+    destination.replace(target);
+  }
+
+  // Multiple desktop modules can own the shared events socket. Recheck the
+  // gateway account on disconnect without treating a network outage as logout.
+  function fetchAuthMeForDesktop() {
+    if (window.__MGY_DESKTOP_SESSION_ENDED__) return Promise.resolve(false);
+    if (!sessionCheck) {
+      sessionCheck = refreshDesktopAccount().then(() => {
+        sessionCheck = null;
+        return !window.__MGY_DESKTOP_SESSION_ENDED__;
+      });
+    }
+    return sessionCheck;
+  }
+  window.__MGY_CHECK_DESKTOP_SESSION__ = fetchAuthMeForDesktop;
+
+  async function refreshDesktopAccount() {
+    if (typeof fetch !== "function") return;
+    try {
+      const resp = await fetch("/api/v1/auth/me", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!resp) return;
+      if (resp.status === 401) {
+        let dest = window.location;
+        if (/(?:^|[?&])mgy_settings_embed=/.test(String(location.search || "")) && window.parent && window.parent !== window) {
+          try {
+            if (window.parent.location.origin === location.origin) dest = window.parent.location;
+          } catch (_) {}
+        }
+        leaveDesktop("/auth?next=" + encodeURIComponent(dest.pathname + dest.search + (dest.hash || "")), dest);
+        return;
+      }
+      if (!resp.ok) return;
+      const me = await resp.json();
+      if (!me || typeof me !== "object") return;
+      const previous = window.__MGY_AUTH_ME__;
+      const initial = window.__MGY_DESKTOP_ACCOUNT_SCOPE__;
+      const changedDuringLoad = Array.isArray(initial) && me.user &&
+        (initial[0] !== me.gateway_id || initial[1] !== me.user.id || initial[2] !== me.user.acl_version);
+      if (changedDuringLoad || (previous && ((previous.session_id && previous.session_id !== me.session_id) ||
+          (previous.user && me.user && (previous.user.id !== me.user.id || previous.user.acl_version !== me.user.acl_version))))) {
+        // Discard the old account's in-memory conversations and drafts.
+        leaveDesktop(location.href || (location.pathname + location.search + (location.hash || "")));
+        return;
+      }
+      window.__MGY_AUTH_ME__ = me;
+      try {
+        window.dispatchEvent(new CustomEvent("mgy-auth-me-updated", { detail: me }));
+      } catch (_) {}
+      if (me.has_any_access === false) {
+        leaveDesktop("/auth");
+        return;
+      }
+      if (me.effective_platforms && me.effective_platforms.antigravity === false) {
+        if (me.effective_platforms.chatgpt) {
+          leaveDesktop("/chatgpt");
+        } else {
+          leaveDesktop("/auth");
+        }
+        return;
+      }
+      if (!restoreRememberedEngine()) mountOrUpdateSwitcher();
+    } catch (_) {}
   }
 
   async function fetchGatewayStatus() {
@@ -1505,6 +1595,7 @@
     let ws = null;
     let retryMs = 2000;
     const connectFallback = () => {
+      if (window.__MGY_DESKTOP_SESSION_ENDED__) return;
       if (typeof window.__MGY_GET_EVENTS_BUS__ === "function") {
         subscribeEventsStream();
         return;
@@ -1524,8 +1615,9 @@
             if (msg && msg.engines) applyEnginesPayload(msg.engines);
           } catch (_) {}
         };
-        ws.onclose = () => {
+        ws.onclose = async () => {
           ws = null;
+          if (!(await fetchAuthMeForDesktop())) return;
           const d = retryMs;
           retryMs = Math.min(30000, Math.round(retryMs * 1.8));
           setTimeout(connectFallback, d);
@@ -1622,9 +1714,18 @@
 
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) fetchGatewayStatus();
+      if (!document.hidden) {
+        fetchAuthMeForDesktop();
+        fetchGatewayStatus();
+      }
     });
   }
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) fetchAuthMeForDesktop();
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === "agy_account_changed_v2") fetchAuthMeForDesktop();
+  });
 
   function ensureHistoryRouteHooks() {
     const h = (typeof history !== "undefined" && history) || (window && window.history) || null;
@@ -1648,6 +1749,7 @@
     ensureHistoryRouteHooks();
     syncHostLiveThemeToStorage();
     mountOrUpdateSwitcher();
+    fetchAuthMeForDesktop();
     fetchGatewayStatus();
     subscribeEventsStream();
     if (typeof MutationObserver === "function" && document.documentElement) {

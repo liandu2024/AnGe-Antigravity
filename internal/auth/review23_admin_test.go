@@ -21,9 +21,9 @@ func review23URL(scheme, sub string) string {
 	return scheme + ":" + "//" + sub + ".example" + ".com"
 }
 
-func setupInitializedReview23Admin(t *testing.T) (*AdminConsole, *AuthStore, *AuthHandler, *http.Cookie, string) {
+func setupInitializedReview23Admin(t *testing.T) (*AdminConsole, *http.Cookie, string) {
 	t.Helper()
-	ac, store, handler, dir := setupTestAdminConsole(t)
+	ac, dir := setupTestAdminConsole(t)
 
 	reqSetup := httptest.NewRequest(http.MethodPost, "/api/v1/admin/setup", strings.NewReader(`{"password":"pass","confirm_password":"pass"}`))
 	reqSetup.RemoteAddr = "127.0.0.1:41000"
@@ -36,7 +36,7 @@ func setupInitializedReview23Admin(t *testing.T) (*AdminConsole, *AuthStore, *Au
 	if cookie == nil {
 		t.Fatal("missing admin session cookie after setup")
 	}
-	return ac, store, handler, cookie, dir
+	return ac, cookie, dir
 }
 
 func postReview23AdminConfig(ac *AdminConsole, cookie *http.Cookie, rawJSON string) *httptest.ResponseRecorder {
@@ -48,7 +48,7 @@ func postReview23AdminConfig(ac *AdminConsole, cookie *http.Cookie, rawJSON stri
 }
 
 func TestReview23_A01_GPTOnlyHostMinimalDiffAndSoleSwitch(t *testing.T) {
-	ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 
 	var agyPreflights atomic.Int32
 	var cxPreflights atomic.Int32
@@ -113,7 +113,7 @@ func TestReview23_A01_GPTOnlyHostMinimalDiffAndSoleSwitch(t *testing.T) {
 	if callbackCount.Load() != 1 {
 		t.Fatalf("network-only save must not trigger engine callback, got %d", callbackCount.Load())
 	}
-	if gotPub, gotPref := handler.PublicAccess(); gotPub != draftURL || gotPref != false {
+	if gotPub, gotPref := ac.PublicURL(), ac.cfg.PreferPublicDirect; gotPub != draftURL || gotPref != false {
 		t.Fatalf("unexpected public access after network save: pub=%q pref=%v", gotPub, gotPref)
 	}
 
@@ -150,19 +150,19 @@ func TestReview23_A01_GPTOnlyHostMinimalDiffAndSoleSwitch(t *testing.T) {
 	if recAlias.Code != http.StatusOK {
 		t.Fatalf("prefer_direct alias expected 200, got %d", recAlias.Code)
 	}
-	if gotPub, gotPref := handler.PublicAccess(); gotPub != draftURL || !gotPref {
+	if gotPub, gotPref := ac.PublicURL(), ac.cfg.PreferPublicDirect; gotPub != draftURL || !gotPref {
 		t.Fatalf("omitted public_url must be preserved: got pub=%q pref=%v", gotPub, gotPref)
 	}
 	recClear := postReview23AdminConfig(ac, cookie, `{"public_url":"","lan_host":""}`)
 	if recClear.Code != http.StatusOK {
 		t.Fatalf("explicit empty string clear expected 200, got %d: %s", recClear.Code, recClear.Body.String())
 	}
-	if gotPub, _ := handler.PublicAccess(); gotPub != "" {
+	if gotPub := ac.PublicURL(); gotPub != "" {
 		t.Fatalf("explicit empty public_url must clear saved URL, got %q", gotPub)
 	}
 
 	// 6) Fresh GPT-only host single-POST sole switch {"antigravityEnabled":false,"chatgptEnabled":true,"defaultEngine":"chatgpt"}.
-	acSole, _, _, cookieSole, _ := setupInitializedReview23Admin(t)
+	acSole, cookieSole, _ := setupInitializedReview23Admin(t)
 	acSole.SetEngineHooks(func(_ context.Context, engine string, _ string) map[string]EnginePreflightResult {
 		if engine == EngineAntigravity {
 			t.Errorf("sole switch to chatgpt must not run blocking preflight on disabled antigravity")
@@ -183,7 +183,7 @@ func TestReview23_A01_GPTOnlyHostMinimalDiffAndSoleSwitch(t *testing.T) {
 }
 
 func TestReview23_A02_SlowPreflightConcurrentNetworkMergeAndDiskReload(t *testing.T) {
-	ac, store, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 
 	oldURL := review23URL("https", "old")
 	newURL := review23URL("https", "new")
@@ -229,25 +229,23 @@ func TestReview23_A02_SlowPreflightConcurrentNetworkMergeAndDiskReload(t *testin
 		t.Fatalf("slow engine enable expected 200, got %d: %s", recEng.Code, recEng.Body.String())
 	}
 
-	// Verify live memory, AuthHandler endpoints, and process environment.
-	if handler.PublicURL() != newURL || handler.LANHost() != "192.168.10.11" {
-		t.Fatalf("live handler mismatch: pub=%q lan=%q", handler.PublicURL(), handler.LANHost())
+	// Verify live memory and process environment.
+	if ac.PublicURL() != newURL || ac.LANHost() != "192.168.10.11" {
+		t.Fatalf("live console mismatch: pub=%q lan=%q", ac.PublicURL(), ac.LANHost())
 	}
 	if os.Getenv("MULTIGRAVITY_PUBLIC_URL") != newURL || os.Getenv("MULTIGRAVITY_LAN_IPV4") != "192.168.10.11" {
 		t.Fatalf("env mismatch: PUBLIC_URL=%q LAN_IPV4=%q", os.Getenv("MULTIGRAVITY_PUBLIC_URL"), os.Getenv("MULTIGRAVITY_LAN_IPV4"))
 	}
 
 	// Rebuild AdminConsole from disk to verify persisted admin_console.json was never clobbered by pre-preflight snapshot.
-	handlerReloaded := NewAuthHandler(store, NewPairingManager(), "127.0.0.1", 58900, false)
-	t.Cleanup(handlerReloaded.Close)
-	acReloaded, err := NewAdminConsole(dir, handlerReloaded, 58900, "1.3.0-test")
+	acReloaded, err := NewAdminConsole(dir, 58900, "2.0.0-test")
 	if err != nil {
 		t.Fatalf("NewAdminConsole reload: %v", err)
 	}
 	t.Cleanup(acReloaded.Close)
 
-	if handlerReloaded.PublicURL() != newURL || handlerReloaded.LANHost() != "192.168.10.11" {
-		t.Fatalf("reloaded disk config clobbered: pub=%q lan=%q", handlerReloaded.PublicURL(), handlerReloaded.LANHost())
+	if acReloaded.PublicURL() != newURL || acReloaded.LANHost() != "192.168.10.11" {
+		t.Fatalf("reloaded disk config clobbered: pub=%q lan=%q", acReloaded.PublicURL(), acReloaded.LANHost())
 	}
 	reloadedEng := acReloaded.EngineConfig()
 	if !reloadedEng.AntigravityEnabled || !reloadedEng.ChatGPTEnabled {
@@ -257,7 +255,7 @@ func TestReview23_A02_SlowPreflightConcurrentNetworkMergeAndDiskReload(t *testin
 
 func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 	t.Run("PreflightFailureLeavesStateUntouchedWithZeroCallbacks", func(t *testing.T) {
-		ac, _, _, cookie, dir := setupInitializedReview23Admin(t)
+		ac, cookie, dir := setupInitializedReview23Admin(t)
 		var callbacks atomic.Int32
 		ac.SetEngineHooks(
 			func(_ context.Context, _ string, _ string) map[string]EnginePreflightResult {
@@ -295,7 +293,7 @@ func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 	})
 
 	t.Run("EnvAndConfigWriteFailuresRollbackDiskMemoryAndEnv", func(t *testing.T) {
-		ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+		ac, cookie, dir := setupInitializedReview23Admin(t)
 		var callbacks atomic.Int32
 		ac.SetEngineHooks(
 			func(_ context.Context, _ string, _ string) map[string]EnginePreflightResult {
@@ -362,8 +360,8 @@ func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 		if !bytes.Equal(seedEnvBytes, gotEnv1) {
 			t.Fatalf(".env must roll back byte-for-byte on envUpdater failure:\nwant=%q\ngot =%q", string(seedEnvBytes), string(gotEnv1))
 		}
-		if os.Getenv("MULTIGRAVITY_PUBLIC_URL") != seedURL || handler.PublicURL() != seedURL {
-			t.Fatalf("env/runtime must roll back to %q, got env=%q handler=%q", seedURL, os.Getenv("MULTIGRAVITY_PUBLIC_URL"), handler.PublicURL())
+		if os.Getenv("MULTIGRAVITY_PUBLIC_URL") != seedURL || ac.PublicURL() != seedURL {
+			t.Fatalf("env/runtime must roll back to %q, got env=%q console=%q", seedURL, os.Getenv("MULTIGRAVITY_PUBLIC_URL"), ac.PublicURL())
 		}
 		if ac.EngineConfig().ChatGPTEnabled || callbacks.Load() != 0 {
 			t.Fatalf("engine state/callbacks must not advance on .env failure: enabled=%v cb=%d", ac.EngineConfig().ChatGPTEnabled, callbacks.Load())
@@ -387,8 +385,8 @@ func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 		if !bytes.Equal(seedEnvBytes, gotEnv2) {
 			t.Fatalf(".env must roll back byte-for-byte when config rename fails:\nwant=%q\ngot =%q", string(seedEnvBytes), string(gotEnv2))
 		}
-		if os.Getenv("MULTIGRAVITY_PUBLIC_URL") != seedURL || handler.PublicURL() != seedURL {
-			t.Fatalf("env/runtime must remain %q after config rename failure, got env=%q handler=%q", seedURL, os.Getenv("MULTIGRAVITY_PUBLIC_URL"), handler.PublicURL())
+		if os.Getenv("MULTIGRAVITY_PUBLIC_URL") != seedURL || ac.PublicURL() != seedURL {
+			t.Fatalf("env/runtime must remain %q after config rename failure, got env=%q console=%q", seedURL, os.Getenv("MULTIGRAVITY_PUBLIC_URL"), ac.PublicURL())
 		}
 		if ac.EngineConfig().ChatGPTEnabled || callbacks.Load() != 0 {
 			t.Fatalf("engine state/callbacks must not advance on config rename failure: enabled=%v cb=%d", ac.EngineConfig().ChatGPTEnabled, callbacks.Load())
@@ -396,7 +394,7 @@ func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 	})
 
 	t.Run("ConcurrentSameFieldAndCodexBinDependencyConflictReturns409", func(t *testing.T) {
-		ac, _, _, cookie, _ := setupInitializedReview23Admin(t)
+		ac, cookie, _ := setupInitializedReview23Admin(t)
 		var callbacks atomic.Int32
 
 		pfEntered := make(chan struct{})
@@ -455,7 +453,7 @@ func TestReview23_A02_FailureInjectionsAndMonotonicCallbacks(t *testing.T) {
 	})
 
 	t.Run("MonotonicEngineCallbackPreventsStaleOverwrite", func(t *testing.T) {
-		ac, _, _, cookie, _ := setupInitializedReview23Admin(t)
+		ac, cookie, _ := setupInitializedReview23Admin(t)
 
 		firstCbEntered := make(chan struct{})
 		releaseFirstCb := make(chan struct{})

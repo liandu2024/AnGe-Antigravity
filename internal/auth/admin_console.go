@@ -24,7 +24,6 @@ import (
 	"unicode/utf8"
 
 	"antigravity-mobile/internal/config"
-	"antigravity-mobile/internal/e2ee"
 )
 
 const (
@@ -63,16 +62,21 @@ type AdminConsoleConfig struct {
 	UpdatedAt          time.Time `json:"updated_at,omitempty"`
 }
 
-// AdminConsole manages password setup, persistent cookie sessions, dynamic network config,
-// multi-engine preflight/toggle state, and Android high-compatibility QR pairing for /admin.
+// AdminConsole manages dynamic network config, multi-engine preflight/toggle state,
+// and delegates user/OIDC/account management to AccountHandler for /admin.
 type AdminConsole struct {
-	mu          sync.RWMutex
-	callbackMu  sync.Mutex
-	configPath  string
-	authHandler *AuthHandler
-	gatewayPort int
-	version     string
-	cfg         AdminConsoleConfig
+	mu             sync.RWMutex
+	callbackMu     sync.Mutex
+	configPath     string
+	acctHandler    *AccountHandler
+	gatewayPort    int
+	version        string
+	gatewayID      string
+	gatewayName    string
+	detectedLAN    string
+	detectedDDNS   string
+	fallbackPubURL string
+	cfg            AdminConsoleConfig
 	// Digest of the last version actually loaded or committed. A snapshot taken
 	// after an engine preflight alone cannot detect edits during the preflight.
 	savedConfigHash        [32]byte
@@ -94,14 +98,9 @@ type adminSessionPayload struct {
 }
 
 // NewAdminConsole initializes the admin console backed by `<dataDir>/admin_console.json`.
-// It intentionally does NOT create a default password file on first boot so users can complete
-// the two-step password initialization on first visit to /admin.
-func NewAdminConsole(dataDir string, authHandler *AuthHandler, gatewayPort int, version string) (*AdminConsole, error) {
+func NewAdminConsole(dataDir string, gatewayPort int, version string) (*AdminConsole, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = config.GetDataDir()
-	}
-	if gatewayPort <= 0 && authHandler != nil {
-		gatewayPort = authHandler.Port()
 	}
 	if gatewayPort <= 0 {
 		gatewayPort = 58900
@@ -109,7 +108,6 @@ func NewAdminConsole(dataDir string, authHandler *AuthHandler, gatewayPort int, 
 
 	ac := &AdminConsole{
 		configPath:  filepath.Join(dataDir, AdminConsoleConfigFilename),
-		authHandler: authHandler,
 		gatewayPort: gatewayPort,
 		version:     strings.TrimSpace(version),
 		cfg: AdminConsoleConfig{
@@ -140,6 +138,66 @@ func NewAdminConsole(dataDir string, authHandler *AuthHandler, gatewayPort int, 
 	return ac, nil
 }
 
+// SetGatewayIdentity stores the gateway's stable ID and display name for /admin config responses.
+func (ac *AdminConsole) SetGatewayIdentity(gatewayID, gatewayName string) {
+	if ac == nil {
+		return
+	}
+	ac.mu.Lock()
+	ac.gatewayID = strings.TrimSpace(gatewayID)
+	ac.gatewayName = strings.TrimSpace(gatewayName)
+	ac.mu.Unlock()
+}
+
+// SetDetectedNetwork records runtime-detected LAN host, DDNS host, and fallback public URL.
+func (ac *AdminConsole) SetDetectedNetwork(lanHost, ddnsHost, publicURL string) {
+	if ac == nil {
+		return
+	}
+	ac.mu.Lock()
+	ac.detectedLAN = strings.TrimSpace(lanHost)
+	ac.detectedDDNS = strings.TrimSpace(ddnsHost)
+	if pub := strings.TrimRight(strings.TrimSpace(publicURL), "/"); pub != "" {
+		if norm, _, err := normalizePublicURL(pub); err == nil && norm != "" {
+			ac.fallbackPubURL = norm
+		} else {
+			ac.fallbackPubURL = pub
+		}
+	}
+	ac.applySavedRuntimeConfigLocked()
+	ac.mu.Unlock()
+}
+
+// PublicURL returns the effective configured public URL (if any).
+func (ac *AdminConsole) PublicURL() string {
+	if ac == nil {
+		return ""
+	}
+	ac.mu.RLock()
+	defer ac.mu.RUnlock()
+	return ac.effectivePublicURLLocked(ac.cfg)
+}
+
+// LANHost returns the effective configured or detected LAN host.
+func (ac *AdminConsole) LANHost() string {
+	if ac == nil {
+		return ""
+	}
+	ac.mu.RLock()
+	defer ac.mu.RUnlock()
+	return ac.effectiveLANHostLocked(ac.cfg)
+}
+
+// DDNSHost returns the effective configured or detected DDNS host.
+func (ac *AdminConsole) DDNSHost() string {
+	if ac == nil {
+		return ""
+	}
+	ac.mu.RLock()
+	defer ac.mu.RUnlock()
+	return ac.effectiveDDNSHostLocked(ac.cfg)
+}
+
 // Close releases background rate-limiter resources.
 func (ac *AdminConsole) Close() {
 	if ac != nil && ac.limiter != nil {
@@ -158,10 +216,8 @@ func (ac *AdminConsole) effectivePublicURLLocked(cfg AdminConsoleConfig) string 
 	if cfg.PublicURLCleared {
 		return ""
 	}
-	if ac.authHandler != nil {
-		if pub := strings.TrimRight(strings.TrimSpace(ac.authHandler.PublicURL()), "/"); pub != "" {
-			return pub
-		}
+	if ac.fallbackPubURL != "" {
+		return ac.fallbackPubURL
 	}
 	if raw := strings.TrimSpace(os.Getenv("MULTIGRAVITY_PUBLIC_URL")); raw != "" {
 		if norm, _, err := normalizePublicURL(raw); err == nil && norm != "" {
@@ -183,10 +239,8 @@ func (ac *AdminConsole) effectiveDDNSHostLocked(cfg AdminConsoleConfig) string {
 			return hostOnly
 		}
 	}
-	if ac.authHandler != nil {
-		if d := strings.TrimSpace(ac.authHandler.DDNSHost()); d != "" {
-			return d
-		}
+	if ac.detectedDDNS != "" {
+		return ac.detectedDDNS
 	}
 	return strings.TrimSpace(os.Getenv("DDNS_HOST"))
 }
@@ -198,8 +252,8 @@ func (ac *AdminConsole) effectiveLANHostLocked(cfg AdminConsoleConfig) string {
 	if cfg.LANHostCleared {
 		return ""
 	}
-	if ac.authHandler != nil {
-		return strings.TrimSpace(ac.authHandler.LANHost())
+	if ac.detectedLAN != "" {
+		return ac.detectedLAN
 	}
 	return ""
 }
@@ -213,28 +267,21 @@ func cloneFieldVersions(src map[string]uint64) map[string]uint64 {
 }
 
 func (ac *AdminConsole) applySavedRuntimeConfigLocked() {
-	if ac.authHandler == nil {
-		return
-	}
 	effPub := ac.effectivePublicURLLocked(ac.cfg)
 	effDDNS := ac.effectiveDDNSHostLocked(ac.cfg)
 	effLAN := ac.effectiveLANHostLocked(ac.cfg)
 
-	if ac.cfg.LANHost != "" || ac.cfg.LANHostCleared || ac.cfg.DDNSHost != "" || ac.cfg.DDNSHostCleared || ac.cfg.PublicURL != "" || ac.cfg.PublicURLCleared {
-		ac.authHandler.SetEndpoints(effLAN, effDDNS)
-		if ac.cfg.LANHost != "" {
-			_ = os.Setenv("MULTIGRAVITY_LAN_IPV4", effLAN)
-		} else if ac.cfg.LANHostCleared {
-			_ = os.Setenv("MULTIGRAVITY_LAN_IPV4", "")
-		}
-		if ac.cfg.DDNSHost != "" {
-			_ = os.Setenv("DDNS_HOST", effDDNS)
-		} else if ac.cfg.DDNSHostCleared {
-			_ = os.Setenv("DDNS_HOST", "")
-		}
+	if ac.cfg.LANHost != "" {
+		_ = os.Setenv("MULTIGRAVITY_LAN_IPV4", effLAN)
+	} else if ac.cfg.LANHostCleared {
+		_ = os.Setenv("MULTIGRAVITY_LAN_IPV4", "")
+	}
+	if ac.cfg.DDNSHost != "" {
+		_ = os.Setenv("DDNS_HOST", effDDNS)
+	} else if ac.cfg.DDNSHostCleared {
+		_ = os.Setenv("DDNS_HOST", "")
 	}
 	if effPub != "" {
-		ac.authHandler.SetPublicAccess(effPub, ac.cfg.PreferPublicDirect)
 		if !ac.cfg.DDNSHostCleared && strings.TrimSpace(ac.cfg.DDNSHost) == "" {
 			if _, hostOnly, err := normalizePublicURL(effPub); err == nil && hostOnly != "" {
 				_ = os.Setenv("DDNS_HOST", hostOnly)
@@ -242,10 +289,7 @@ func (ac *AdminConsole) applySavedRuntimeConfigLocked() {
 		}
 		ensureEnvAllowedOrigin(effPub)
 	} else if ac.cfg.PublicURLCleared {
-		ac.authHandler.SetPublicAccess("", ac.cfg.PreferPublicDirect)
 		_ = os.Setenv("MULTIGRAVITY_PUBLIC_URL", "")
-	} else {
-		ac.authHandler.SetPublicAccess(ac.authHandler.PublicURL(), ac.cfg.PreferPublicDirect)
 	}
 }
 
@@ -454,10 +498,34 @@ func (ac *AdminConsole) verifySessionToken(rawToken string) bool {
 	return true
 }
 
-// HasValidSession validates either the HttpOnly mgy_admin_sess cookie or an X-Admin-Session header.
+// SetAccountHandler wires the unified v2.0.0 AccountHandler into AdminConsole so
+// `/api/v1/admin/*` validates admin Principals via agy_sess, serves users/OIDC APIs,
+// and returns 410 Gone for retired QR pairing endpoints.
+func (ac *AdminConsole) SetAccountHandler(h *AccountHandler) {
+	if ac == nil {
+		return
+	}
+	ac.mu.Lock()
+	ac.acctHandler = h
+	ac.mu.Unlock()
+}
+
+// HasValidSession validates either the unified v2.0.0 admin Principal (when AccountHandler is wired)
+// or the legacy HttpOnly mgy_admin_sess cookie / X-Admin-Session header.
 func (ac *AdminConsole) HasValidSession(r *http.Request) bool {
+	return ac.validateSession(nil, r)
+}
+
+func (ac *AdminConsole) validateSession(w http.ResponseWriter, r *http.Request) bool {
 	if ac == nil || r == nil {
 		return false
+	}
+	ac.mu.RLock()
+	acct := ac.acctHandler
+	ac.mu.RUnlock()
+	if acct != nil {
+		p, ok := acct.resolvePrincipal(w, r)
+		return ok && p != nil && p.Role == RoleAdmin
 	}
 	if c, err := r.Cookie(AdminSessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
 		if ac.verifySessionToken(c.Value) {
@@ -894,13 +962,46 @@ func (ac *AdminConsole) canSetupFromRequest(r *http.Request) bool {
 	return IsLoopbackAddr(r.RemoteAddr) || IsPrivateLANAddr(r.RemoteAddr)
 }
 
-// HandleHTTP serves all `/api/v1/admin/*` endpoints with independent password session auth.
+// HandleHTTP serves all `/api/v1/admin/*` endpoints.
 func (ac *AdminConsole) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 	if ac == nil {
 		writeAdminError(w, http.StatusServiceUnavailable, "admin console disabled")
 		return
 	}
 	setJSONReadDeadline(w)
+
+	ac.mu.RLock()
+	acct := ac.acctHandler
+	ac.mu.RUnlock()
+	if acct != nil {
+		if acct.HandleAdminUserAndOIDCRoutes(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/admin/pair":
+			HandleRetiredPairing(w, r)
+			return
+		case "/api/v1/admin/status":
+			acct.handleStatus(w, r)
+			return
+		case "/api/v1/admin/setup":
+			acct.handleSetup(w, r)
+			return
+		case "/api/v1/admin/login":
+			acct.handleLogin(w, r)
+			return
+		case "/api/v1/admin/logout":
+			acct.handleLogout(w, r)
+			return
+		case "/api/v1/admin/password":
+			acct.handleOwnPassword(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/devices/") {
+			HandleRetiredPairing(w, r)
+			return
+		}
+	}
 
 	switch r.URL.Path {
 	case "/api/v1/admin/status":
@@ -920,10 +1021,10 @@ func (ac *AdminConsole) HandleHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/admin/engines/chatgpt/takeover":
 		ac.handleChatGPTTakeover(w, r)
 	case "/api/v1/admin/pair":
-		ac.handlePair(w, r)
+		HandleRetiredPairing(w, r)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/api/v1/admin/devices/") {
-			ac.handleDeleteDevice(w, r)
+			HandleRetiredPairing(w, r)
 			return
 		}
 		http.NotFound(w, r)
@@ -937,13 +1038,10 @@ func (ac *AdminConsole) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	ac.mu.RLock()
 	initialized := ac.isInitializedLocked()
+	gwName := ac.gatewayName
 	ac.mu.RUnlock()
 
 	authed := initialized && ac.verifySessionCookie(r)
-	gwName := ""
-	if ac.authHandler != nil {
-		_, gwName = ac.authHandler.GatewayIdentity()
-	}
 	writeAdminJSON(w, http.StatusOK, map[string]any{
 		"initialized":   initialized,
 		"authenticated": authed,
@@ -1032,9 +1130,6 @@ func (ac *AdminConsole) handleSetup(w http.ResponseWriter, r *http.Request) {
 		"initialized":   true,
 		"authenticated": true,
 	}
-	if e2ee.IsE2EEDecrypted(r.Context()) {
-		resp["session_token"] = token
-	}
 	writeAdminJSON(w, http.StatusOK, resp)
 }
 
@@ -1098,9 +1193,6 @@ func (ac *AdminConsole) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"ok":            true,
 		"authenticated": true,
 	}
-	if e2ee.IsE2EEDecrypted(r.Context()) {
-		resp["session_token"] = token
-	}
 	writeAdminJSON(w, http.StatusOK, resp)
 }
 
@@ -1128,7 +1220,7 @@ func (ac *AdminConsole) requireAuthenticated(w http.ResponseWriter, r *http.Requ
 			return false
 		}
 	}
-	if !ac.HasValidSession(r) {
+	if !ac.validateSession(w, r) {
 		writeAdminError(w, http.StatusUnauthorized, "未登录或登录态已失效，请重新输入管理密码")
 		return false
 	}
@@ -1201,40 +1293,27 @@ func (ac *AdminConsole) handleChangePassword(w http.ResponseWriter, r *http.Requ
 	resp := map[string]any{
 		"ok": true,
 	}
-	if e2ee.IsE2EEDecrypted(r.Context()) {
-		resp["session_token"] = token
-	}
 	writeAdminJSON(w, http.StatusOK, resp)
 }
 
-type adminDeviceView struct {
-	DeviceID   string    `json:"device_id"`
-	DeviceName string    `json:"device_name"`
-	Platform   string    `json:"platform"`
-	LastSeenIP string    `json:"last_seen_ip"`
-	LastSeenAt time.Time `json:"last_seen_at"`
-	CreatedAt  time.Time `json:"created_at"`
-	E2EEReady  bool      `json:"e2ee_ready"`
-}
-
-func (ac *AdminConsole) listDeviceViews() []adminDeviceView {
-	if ac.authHandler == nil {
-		return []adminDeviceView{}
+func formatGatewayEndpointURL(host string, port int, ssl bool) string {
+	clean := strings.Trim(strings.TrimSpace(host), "[]")
+	if clean == "" {
+		return ""
 	}
-	raw := ac.authHandler.ListPairedDevices()
-	out := make([]adminDeviceView, 0, len(raw))
-	for _, d := range raw {
-		out = append(out, adminDeviceView{
-			DeviceID:   d.DeviceID,
-			DeviceName: d.DeviceName,
-			Platform:   d.Platform,
-			LastSeenIP: d.LastSeenIP,
-			LastSeenAt: d.LastSeenAt,
-			CreatedAt:  d.CreatedAt,
-			E2EEReady:  d.E2EEReady,
-		})
+	scheme := "http"
+	defaultPort := 80
+	if ssl {
+		scheme = "https"
+		defaultPort = 443
 	}
-	return out
+	if port <= 0 || port == defaultPort {
+		if strings.Contains(clean, ":") {
+			return fmt.Sprintf("%s://[%s]", scheme, clean)
+		}
+		return fmt.Sprintf("%s://%s", scheme, clean)
+	}
+	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(clean, fmt.Sprintf("%d", port)))
 }
 
 func (ac *AdminConsole) buildConfigSnapshot(r *http.Request) map[string]any {
@@ -1243,6 +1322,8 @@ func (ac *AdminConsole) buildConfigSnapshot(r *http.Request) map[string]any {
 	effPub := ac.effectivePublicURLLocked(cfg)
 	effDDNS := ac.effectiveDDNSHostLocked(cfg)
 	effLAN := ac.effectiveLANHostLocked(cfg)
+	gwID := ac.gatewayID
+	gwName := ac.gatewayName
 	ac.mu.RUnlock()
 
 	ifaces := DetectAllLANInterfaces(ac.gatewayPort)
@@ -1253,20 +1334,11 @@ func (ac *AdminConsole) buildConfigSnapshot(r *http.Request) map[string]any {
 
 	lanURL := ""
 	if cleanLAN := strings.Trim(lanHost, "[]"); cleanLAN != "" {
-		lanURL = formatPairingEndpointURL(cleanLAN, ac.gatewayPort, false)
-	}
-
-	gwID, gwName := "", ""
-	if ac.authHandler != nil {
-		gwID, gwName = ac.authHandler.GatewayIdentity()
+		lanURL = formatGatewayEndpointURL(cleanLAN, ac.gatewayPort, false)
 	}
 
 	detectedPublicURL := detectSuggestedPublicURL(r, effDDNS)
 	savedPublicURL := effPub
-	compatMode := strings.ToLower(strings.TrimSpace(cfg.QRCompatMode))
-	if compatMode != "e2ee" {
-		compatMode = "compat"
-	}
 
 	engineCfg, _, _, _ := NormalizeEngineConfig(cfg, true)
 	ctx := r.Context()
@@ -1279,9 +1351,7 @@ func (ac *AdminConsole) buildConfigSnapshot(r *http.Request) map[string]any {
 		"lan_host":             lanHost,
 		"lan_url":              lanURL,
 		"prefer_public_direct": cfg.PreferPublicDirect,
-		"qr_compat_mode":       compatMode,
 		"interfaces":           ifaces,
-		"devices":              ac.listDeviceViews(),
 		"port":                 ac.gatewayPort,
 		"version":              ac.version,
 		"gateway_id":           gwID,
@@ -2043,17 +2113,6 @@ func (ac *AdminConsole) handleConfig(w http.ResponseWriter, r *http.Request) {
 				_ = os.Setenv(k, v)
 			}
 		}
-		if patch.hasNetworkField && ac.authHandler != nil {
-			effPub := ac.effectivePublicURLLocked(mergedCfg)
-			effDDNS := ac.effectiveDDNSHostLocked(mergedCfg)
-			effLAN := ac.effectiveLANHostLocked(mergedCfg)
-			if patch.LANHost != nil || patch.DDNSHost != nil || patch.PublicURL != nil {
-				ac.authHandler.SetEndpoints(effLAN, effDDNS)
-			}
-			if patch.PublicURL != nil || patch.PreferPublicDirect != nil {
-				ac.authHandler.SetPublicAccess(effPub, mergedCfg.PreferPublicDirect)
-			}
-		}
 
 		engineChanged := latestEngineCfg != mergedEngineCfg
 		var notifyGen uint64
@@ -2074,145 +2133,4 @@ func (ac *AdminConsole) handleConfig(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-}
-
-func (ac *AdminConsole) handlePair(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	if !ac.requireAuthenticated(w, r, true) {
-		return
-	}
-
-	var req struct {
-		Mode      string `json:"mode"`
-		PublicURL string `json:"public_url"`
-		LANHost   string `json:"lan_host"`
-	}
-	if r.Body != nil {
-		_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req)
-	}
-
-	if ac.authHandler == nil {
-		writeAdminError(w, http.StatusServiceUnavailable, "pairing service unavailable")
-		return
-	}
-
-	ac.mu.RLock()
-	cfg := ac.cfg
-	ac.mu.RUnlock()
-
-	mode := strings.ToLower(strings.TrimSpace(req.Mode))
-	if mode != "compat" && mode != "e2ee" {
-		mode = strings.ToLower(strings.TrimSpace(cfg.QRCompatMode))
-	}
-	if mode != "e2ee" {
-		mode = "compat"
-	}
-
-	pubURL := strings.TrimSpace(req.PublicURL)
-	if pubURL != "" {
-		if norm, _, err := normalizePublicURL(pubURL); err == nil {
-			pubURL = norm
-		}
-	} else {
-		pubURL = strings.TrimSpace(cfg.PublicURL)
-		if pubURL == "" {
-			pubURL = detectSuggestedPublicURL(r, ac.authHandler.DDNSHost())
-		}
-		if pubURL == "" {
-			if p := strings.TrimSpace(ac.authHandler.PublicURL()); p != "" {
-				pubURL = p
-			}
-		}
-	}
-
-	lanHost := strings.TrimSpace(req.LANHost)
-	if lanHost != "" {
-		if normLAN, err := normalizeLANHost(lanHost); err == nil {
-			lanHost = normLAN
-		}
-	} else {
-		lanHost = strings.TrimSpace(cfg.LANHost)
-		if lanHost == "" {
-			lanHost = ac.authHandler.LANHost()
-		}
-		if lanHost == "" {
-			if ifaces := DetectAllLANInterfaces(ac.gatewayPort); len(ifaces) > 0 {
-				lanHost = ifaces[0].IP
-			}
-		}
-	}
-
-	session, err := ac.authHandler.IssuePairingSession(DefaultPairingTTL)
-	if err != nil {
-		writeAdminError(w, http.StatusInternalServerError, fmt.Sprintf("生成配对码失败: %v", err))
-		return
-	}
-
-	gatewayID, _ := ac.authHandler.GatewayIdentity()
-	uri, resolvedPubURL, resolvedLANURL := BuildAdminPairingURI(AdminPairingURIOptions{
-		GatewayID:   gatewayID,
-		Code:        session.Code,
-		PublicURL:   pubURL,
-		LANHost:     lanHost,
-		GatewayPort: ac.gatewayPort,
-		E2EEPubKey:  ac.authHandler.E2EEPubKey(),
-		CompatMode:  mode,
-	})
-
-	svg, matrixSize, err := GenerateHighCompatQRSVG(uri)
-	if err != nil {
-		writeAdminError(w, http.StatusInternalServerError, fmt.Sprintf("生成二维码失败: %v", err))
-		return
-	}
-
-	expiresInSec := int(time.Until(session.ExpiresAt).Seconds())
-	if expiresInSec < 1 {
-		expiresInSec = int(DefaultPairingTTL.Seconds())
-	}
-
-	writeAdminJSON(w, http.StatusOK, map[string]any{
-		"ok":                 true,
-		"code":               session.Code,
-		"uri":                uri,
-		"svg":                svg,
-		"matrix_size":        matrixSize,
-		"mode":               mode,
-		"expires_at":         session.ExpiresAt,
-		"expires_in_seconds": expiresInSec,
-		"public_url":         resolvedPubURL,
-		"lan_url":            resolvedLANURL,
-	})
-}
-
-func (ac *AdminConsole) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodDelete {
-		writeAdminError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	if !ac.requireAuthenticated(w, r, true) {
-		return
-	}
-	if ac.authHandler == nil {
-		writeAdminError(w, http.StatusServiceUnavailable, "device store unavailable")
-		return
-	}
-
-	targetID := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/api/v1/admin/devices/"))
-	if targetID == "" {
-		writeAdminError(w, http.StatusBadRequest, "device_id is required")
-		return
-	}
-	if err := ac.authHandler.RemovePairedDevice(targetID); err != nil {
-		writeAdminError(w, http.StatusNotFound, err.Error())
-		return
-	}
-
-	writeAdminJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"device_id": targetID,
-		"devices":   ac.listDeviceViews(),
-	})
 }

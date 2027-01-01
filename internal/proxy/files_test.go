@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 func TestResolveLocalFilePath(t *testing.T) {
@@ -1739,5 +1741,83 @@ func TestIsSafeReadableFilePath_CodexArtifactsAllowlistAndSecretGuards(t *testin
 		if rRaw.Code != http.StatusForbidden {
 			t.Errorf("HandleFileRaw(%q) status = %d, want 403: %s", bad, rRaw.Code, rRaw.Body.String())
 		}
+	}
+}
+
+func TestHandleFileRaw_InlinePDFSameOriginFraming(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetWorkspaceRootsForTest()
+	t.Cleanup(resetWorkspaceRootsForTest)
+
+	projDir := filepath.Join(home, "Projects", "Target")
+	if err := os.MkdirAll(projDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	pdfPath := filepath.Join(projDir, "proposals.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	htmlPath := filepath.Join(projDir, "preview.html")
+	if err := os.WriteFile(htmlPath, []byte("<html><body>hello</body></html>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &Proxy{}
+	handler := auth.SecurityHeadersMiddleware(http.HandlerFunc(p.HandleFileRaw))
+
+	// 1. Inline PDF preview overrides global DENY / frame-ancestors 'none' so same-origin <iframe> renders cleanly
+	pdfReq := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+url.QueryEscape(filePathToURI(pdfPath)), nil)
+	pdfRR := httptest.NewRecorder()
+	handler.ServeHTTP(pdfRR, pdfReq)
+	if pdfRR.Code != http.StatusOK {
+		t.Fatalf("inline pdf status = %d, want 200: %s", pdfRR.Code, pdfRR.Body.String())
+	}
+	if ct := pdfRR.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("Content-Type = %q, want application/pdf", ct)
+	}
+	if cd := pdfRR.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "inline;") {
+		t.Errorf("Content-Disposition = %q, want inline;", cd)
+	}
+	if xfo := pdfRR.Header().Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+		t.Errorf("X-Frame-Options = %q, want SAMEORIGIN", xfo)
+	}
+	csp := pdfRR.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "object-src 'self'") || !strings.Contains(csp, "script-src 'none'") {
+		t.Errorf("inline pdf CSP = %q, want frame-ancestors 'self' + object-src 'self' + script-src 'none'", csp)
+	}
+	if strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "sandbox") {
+		t.Errorf("inline pdf CSP must not block built-in PDF viewer framing: %q", csp)
+	}
+
+	// 2. Forced download (?download=1) keeps X-Frame-Options: DENY and attachment disposition
+	dlReq := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+url.QueryEscape(filePathToURI(pdfPath))+"&download=1", nil)
+	dlRR := httptest.NewRecorder()
+	handler.ServeHTTP(dlRR, dlReq)
+	if dlRR.Code != http.StatusOK {
+		t.Fatalf("download pdf status = %d, want 200", dlRR.Code)
+	}
+	if xfo := dlRR.Header().Get("X-Frame-Options"); xfo != "DENY" {
+		t.Errorf("download pdf X-Frame-Options = %q, want DENY", xfo)
+	}
+	if cd := dlRR.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment;") {
+		t.Errorf("download pdf Content-Disposition = %q, want attachment;", cd)
+	}
+
+	// 3. HTML files continue to enforce X-Frame-Options: DENY + attachment + sandbox CSP
+	htmlReq := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+url.QueryEscape(filePathToURI(htmlPath)), nil)
+	htmlRR := httptest.NewRecorder()
+	handler.ServeHTTP(htmlRR, htmlReq)
+	if htmlRR.Code != http.StatusOK {
+		t.Fatalf("html status = %d, want 200", htmlRR.Code)
+	}
+	if xfo := htmlRR.Header().Get("X-Frame-Options"); xfo != "DENY" {
+		t.Errorf("html X-Frame-Options = %q, want DENY", xfo)
+	}
+	if cd := htmlRR.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment;") {
+		t.Errorf("html Content-Disposition = %q, want attachment;", cd)
+	}
+	if hcsp := htmlRR.Header().Get("Content-Security-Policy"); !strings.Contains(hcsp, "sandbox") {
+		t.Errorf("html CSP = %q, want sandbox", hcsp)
 	}
 }

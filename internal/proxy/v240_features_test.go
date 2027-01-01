@@ -51,36 +51,6 @@ func newTestProxyForV240(t *testing.T, handler http.HandlerFunc, includeV240Meth
 	return p, srv
 }
 
-func TestV240_DesktopConvOrderMultilineRegexMatches(t *testing.T) {
-	// Representative minified 2.40.0 snippets with esbuild line breaks that previously drifted.
-	cases := map[string]string{
-		"unindexed_folder_sort_lock":     "h===\"last_updated\"||h===\"last_user_prompt\"?g.sort((n,p)=>n.lastUpdated!==p.lastUpdated?n.lastUpdated- p.lastUpdated:fn(n, p)):g.sort(fn)",
-		"pinned_workspaces_sidebar_flag": "[b,c]=useFlag(),\nd=a===\"sidebar\"&&b,\ne=(0,r.useMemo)(()=>",
-		"pinned_workspace_context_flag":  "m=flag()&&a&&b&&c!==\n\"outside-of-project\"?c:void 0",
-		"sortable_projects_hook_enable":  "new Map(g.map((n,\np)=>[n.id,\np])),\n[g]),\nk=useSort(a,\nb,\nf,\nc)",
-		"pinned_row_indicator_indented":  "b===\"sidebar\"&&n&&p&&r.createElement(Icon,{name:\"keep\",\nsize:14,\nclassName:\"text-muted-foreground shrink-0\",\n\"data-testid\":\"conversation-pinned-indicator\"})",
-	}
-
-	byName := make(map[string]desktopOrderPatch, len(desktopConversationOrderPatches))
-	for _, p := range desktopConversationOrderPatches {
-		byName[p.name] = p
-	}
-	for name, sample := range cases {
-		patch, ok := byName[name]
-		if !ok {
-			t.Fatalf("missing patch %q", name)
-		}
-		if matches := patch.re.FindAllStringIndex(sample, 2); len(matches) != 1 {
-			t.Fatalf("patch %q expected 1 match on 2.40.0 multiline snippet, got %d", name, len(matches))
-		}
-	}
-
-	out := patchDesktopConversationOrder([]byte("console.log('noop')"), "zh-CN")
-	if len(out) == 0 {
-		t.Fatal("patchDesktopConversationOrder returned empty output")
-	}
-}
-
 func TestV240_NativeMemoriesCRUDAndFallback(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 

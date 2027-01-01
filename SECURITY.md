@@ -24,7 +24,7 @@ Please include:
 
 ## Security Architecture Highlights
 
-- **Private-network & reverse-proxy first**: No built-in public tunnel, third-party relay server, or external push relay is enabled by default. All conversations, files, and credentials stay on your own host and paired devices.
-- **Anti-proxy trust-bypass protection**: Requests carrying reverse-proxy forwarding headers never qualify for loopback or private-LAN implicit trust; real client IP extraction honors only loopback peers or explicitly configured `MULTIGRAVITY_TRUSTED_PROXIES`.
-- **Safe `/admin` bootstrap**: Initial administrator password setup is restricted to direct local/private-network access (or a valid `MULTIGRAVITY_ADMIN_TOKEN`), preventing takeover when exposed behind a reverse proxy.
-- **Optional reverse-proxy E2EE (`MGY_FORCE_E2EE=1`)**: Supports end-to-end AES-256-GCM encryption on top of HTTPS for untrusted reverse proxies or CDNs.
+- **Private networks and reverse proxies.** No built-in public tunnel, third-party relay server, or external push relay is enabled by default. Conversations, workspace files and local credentials remain on your host and connected devices.
+- **Account sessions.** Local, LAN and reverse-proxy users sign in with a password or a configured OIDC provider. The gateway uses revocable sessions. Hub node pairing remains separate from user login. Forwarded client IPs are accepted only from loopback peers or explicitly configured `MULTIGRAVITY_TRUSTED_PROXIES`.
+- **Initial setup.** Before opening network access, set the initial `admin` password at `/admin` or run `aggy reset-password` on the gateway host. The setup page is available through every configured entry point until initialization completes.
+- **Transport.** Use HTTPS for external access. Version 2 retires the legacy application-layer E2EE relay.

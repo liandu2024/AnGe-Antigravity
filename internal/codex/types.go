@@ -314,6 +314,76 @@ func appendUniqueUserMention(dst []UserMentionSnapshot, typ, name, path string) 
 	})
 }
 
+// AsyncQuestionSnapshot represents one structured question prompt attached to an async
+// `request_user_input_async` agentMessage item (`delivery: "async"`).
+type AsyncQuestionSnapshot struct {
+	ID          string   `json:"id,omitempty"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Options     []string `json:"options,omitempty"`
+}
+
+func normalizeAsyncQuestions(raw json.RawMessage) []AsyncQuestionSnapshot {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var wire []struct {
+		ID          string            `json:"id"`
+		Title       string            `json:"title"`
+		Question    string            `json:"question"`
+		Header      string            `json:"header"`
+		Description string            `json:"description"`
+		Details     *struct {
+			Description string `json:"description"`
+		} `json:"details"`
+		Options []json.RawMessage `json:"options"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil || len(wire) == 0 {
+		return nil
+	}
+	out := make([]AsyncQuestionSnapshot, 0, len(wire))
+	for _, q := range wire {
+		title := strings.TrimSpace(firstNonEmptyStr(q.Title, q.Question, q.Header))
+		desc := strings.TrimSpace(q.Description)
+		if desc == "" && q.Details != nil {
+			desc = strings.TrimSpace(q.Details.Description)
+		}
+		var opts []string
+		for _, rawOpt := range q.Options {
+			var s string
+			if json.Unmarshal(rawOpt, &s) == nil {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					opts = append(opts, trimmed)
+				}
+				continue
+			}
+			var obj struct {
+				Label string `json:"label"`
+				Text  string `json:"text"`
+				Value string `json:"value"`
+			}
+			if json.Unmarshal(rawOpt, &obj) == nil {
+				if v := strings.TrimSpace(firstNonEmptyStr(obj.Label, obj.Text, obj.Value)); v != "" {
+					opts = append(opts, v)
+				}
+			}
+		}
+		if title == "" && len(opts) == 0 {
+			continue
+		}
+		out = append(out, AsyncQuestionSnapshot{
+			ID:          strings.TrimSpace(q.ID),
+			Title:       title,
+			Description: desc,
+			Options:     opts,
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // TurnItemSnapshot represents one item inside a Turn (userMessage, agentMessage, reasoning, commandExecution, fileChange, etc.).
 type TurnItemSnapshot struct {
 	submissionConflict  bool
@@ -321,6 +391,8 @@ type TurnItemSnapshot struct {
 	Type                string                  `json:"type"`
 	ClientSubmissionID  string                  `json:"clientSubmissionId,omitempty"`
 	Phase               string                  `json:"phase,omitempty"`
+	Delivery            string                  `json:"delivery,omitempty"`
+	Questions           []AsyncQuestionSnapshot `json:"questions,omitempty"`
 	Text                string                  `json:"text,omitempty"`
 	TextBytes           int64                   `json:"textBytes,omitempty"`
 	Images              []string                `json:"images,omitempty"`
@@ -450,6 +522,8 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 		ClientIDSnake         string                 `json:"client_id,omitempty"`
 		ClientIDCamel         string                 `json:"clientId,omitempty"`
 		Phase                 string                 `json:"phase,omitempty"`
+		Delivery              string                 `json:"delivery,omitempty"`
+		QuestionsRaw          json.RawMessage        `json:"questions,omitempty"`
 		Text                  string                 `json:"text,omitempty"`
 		TextBytes             int64                  `json:"textBytes,omitempty"`
 		Images                []string               `json:"images,omitempty"`
@@ -493,6 +567,8 @@ func (t *TurnItemSnapshot) UnmarshalJSON(data []byte) error {
 	t.ClientSubmissionID = firstNonEmptyStr(a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID, a.ClientIDSnake, a.ClientIDCamel)
 	t.submissionConflict = !consistentSubmissionIDs(t.ClientSubmissionID, a.ClientSubmissionID, a.ClientUserMessageID, a.SubmissionID, a.ClientIDSnake, a.ClientIDCamel)
 	t.Phase = strings.TrimSpace(a.Phase)
+	t.Delivery = strings.TrimSpace(a.Delivery)
+	t.Questions = normalizeAsyncQuestions(a.QuestionsRaw)
 	t.Text = a.Text
 	t.TextBytes = a.TextBytes
 	t.Images = a.Images
@@ -697,6 +773,9 @@ type StatusSnapshot struct {
 	DrainingForUpgrade    bool                `json:"drainingForUpgrade,omitempty"`
 	Account               *AccountInfo        `json:"account,omitempty"`
 	RateLimits            *RateLimitsSnapshot `json:"rateLimits,omitempty"`
+	UserMaxSandbox        string              `json:"userMaxSandbox,omitempty"`
+	CanCreateProject      *bool               `json:"canCreateProject,omitempty"`
+	IsAdmin               *bool               `json:"isAdmin,omitempty"`
 }
 
 // WSEvent is the envelope broadcast to `/gateway/codex/ws` subscribers.

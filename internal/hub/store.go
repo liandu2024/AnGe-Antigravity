@@ -29,9 +29,10 @@ var safeNodeIDRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
 // persistedHubState is saved to ~/.multigravity/hub_nodes.json (0600).
 type persistedHubState struct {
-	HubSecret    string       `json:"hub_secret,omitempty"`
-	ActiveFilter string       `json:"active_filter,omitempty"`
-	Nodes        []NodeConfig `json:"nodes"`
+	HubSecret    string            `json:"hub_secret,omitempty"`
+	ActiveFilter string            `json:"active_filter,omitempty"`
+	UserFilters  map[string]string `json:"user_filters,omitempty"`
+	Nodes        []NodeConfig      `json:"nodes"`
 }
 
 // NodeCredentials is saved on a LAN node at ~/.multigravity/hub_node.json (0600).
@@ -54,6 +55,7 @@ type Store struct {
 	nowFn             func() time.Time
 	onNodeChanged     func(nodeID string)
 	activeFilter      string
+	userFilters       map[string]string
 	nextRevision      uint64
 	nodes             map[string]NodeConfig
 }
@@ -137,6 +139,7 @@ func NewStore(dataDir, secretOverride string) (*Store, error) {
 		if err := json.Unmarshal(raw, &state); err == nil {
 			s.hubSecret = strings.TrimSpace(state.HubSecret)
 			s.activeFilter = normalizeFilter(state.ActiveFilter)
+			s.userFilters = state.UserFilters
 			for _, n := range state.Nodes {
 				if n.ConfigRevision > s.nextRevision {
 					s.nextRevision = n.ConfigRevision
@@ -184,6 +187,7 @@ func (s *Store) saveLocked() error {
 	state := persistedHubState{
 		HubSecret:    s.hubSecret,
 		ActiveFilter: s.activeFilter,
+		UserFilters:  s.userFilters,
 		Nodes:        list,
 	}
 	data, err := json.MarshalIndent(state, "", "  ")
@@ -246,11 +250,45 @@ func (s *Store) ActiveFilter() string {
 
 // SetActiveFilter sets the active node filter ("" or "all" resets to all nodes).
 func (s *Store) SetActiveFilter(filter string) string {
+	saved, _ := s.saveFilter("", filter)
+	return saved
+}
+
+func (s *Store) userFilter(userID string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if userID == "" {
+		return s.activeFilter
+	}
+	return s.userFilters[userID]
+}
+
+func (s *Store) saveFilter(userID, filter string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.activeFilter = normalizeFilter(filter)
-	_ = s.saveLocked()
-	return s.activeFilter
+	target := normalizeFilter(filter)
+	update := func(value string) {
+		if userID == "" {
+			s.activeFilter = value
+		} else if value == "" {
+			delete(s.userFilters, userID)
+		} else {
+			if s.userFilters == nil {
+				s.userFilters = make(map[string]string)
+			}
+			s.userFilters[userID] = value
+		}
+	}
+	prev := s.activeFilter
+	if userID != "" {
+		prev = s.userFilters[userID]
+	}
+	update(target)
+	if err := s.saveLocked(); err != nil {
+		update(prev)
+		return prev, err
+	}
+	return target, nil
 }
 
 // UpsertNode adds or updates a remote node in the cluster store.
@@ -394,6 +432,11 @@ func (s *Store) RemoveNode(idOrName string) bool {
 	s.nextRevision++
 	if strings.EqualFold(s.activeFilter, removedID) {
 		s.activeFilter = ""
+	}
+	for userID, selected := range s.userFilters {
+		if strings.EqualFold(selected, removedID) {
+			delete(s.userFilters, userID)
+		}
 	}
 	_ = s.saveLocked()
 	cb := s.onNodeChanged

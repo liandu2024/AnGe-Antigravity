@@ -483,6 +483,7 @@ function createClassicDesktopEnv(opts = {}) {
     innerWidth: 1280,
     innerHeight: 800,
   };
+  sandbox.__MGY_DESKTOP_ACCOUNT_SCOPE__ = opts.accountScope;
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
 
@@ -1533,6 +1534,7 @@ test("P0.Joint.1: dual-chain joint scenario (Node B upload -> switch to A edit -
     cxSandbox
   );
   const cx = cxSandbox.window.__cx;
+  cx.state.authMe = { gateway_id: "test-gw", user: { id: "joint-user", acl_version: 1 } };
   await cx.refreshThreadsList(false);
   await cx.selectThread("shared-tid", true, "node-b");
   await cx.handleFilesSelected([new File(["b-img"], "b.png", { type: "image/png" })]);
@@ -2688,44 +2690,6 @@ test("R25.1: >64KB /connect-websocket JSON start frame with 200KB inlineData, do
   assert.equal(sentDeletes[0].get("baseRev"), "1");
   assert.equal(env.api.getScopeState(scope).deleted, true, "draft must be marked deleted after WS end");
   assert.equal(env.api.getRecoverableSubmissions(scope).length, 0, "all duplicate-Enter staged/in_flight items must clear on accept");
-
-  // Verify web/js/e2ee.js E2EEWebSocket.prototype.send passes `this` as 3rd argument to __MGY_ON_WS_SEND__
-  const e2eeSrc = fs.readFileSync(path.join(__dirname, "js", "e2ee.js"), "utf8");
-  let capturedThirdArg = null;
-  const e2eeSandbox = {
-    crypto: { subtle: {} },
-    fetch: async () => ({}),
-    WebSocket: class DummyWS {
-      constructor(u) { this.url = u; this.readyState = 0; }
-      addEventListener() {}
-      send() {}
-      close() {}
-    },
-    EventTarget,
-    TextEncoder,
-    TextDecoder,
-    URL,
-    URLSearchParams,
-    Uint8Array,
-    setTimeout: () => 0,
-    clearTimeout: () => {},
-    location: { href: HTTPS_PROTO + "//r-demo.local/", pathname: "/", search: "", hash: "", host: "r-demo.local" },
-    history: { state: null, replaceState() {} },
-    localStorage: new MockStorage(),
-    sessionStorage: new MockStorage(),
-    __MGY_ON_WS_SEND__(_url, _data, wsInst) {
-      capturedThirdArg = wsInst;
-    },
-  };
-  e2eeSandbox.WebSocket.CONNECTING = 0;
-  e2eeSandbox.WebSocket.OPEN = 1;
-  e2eeSandbox.WebSocket.CLOSING = 2;
-  e2eeSandbox.WebSocket.CLOSED = 3;
-  e2eeSandbox.window = e2eeSandbox;
-  vm.runInNewContext(e2eeSrc, e2eeSandbox);
-  const fakeInst = { url: WSS_PROTO + "//r-demo.local/connect-websocket", readyState: 0, _pendingSends: [] };
-  e2eeSandbox.__MGY_E2EE__.E2EEWebSocket.prototype.send.call(fakeInst, "{}");
-  assert.equal(capturedThirdArg, fakeInst, "E2EEWebSocket.send must pass `this` as 3rd arg to __MGY_ON_WS_SEND__");
 });
 
 test("R25.2: 800ms debounce tail edit, aborted in-flight loopback PUT rev+1, and cross-reload <800ms tweak all clear own draft cleanly while concurrent writer B rev+1 stays protected by 409", async () => {
@@ -4560,4 +4524,111 @@ test("Project editor never guesses an ambiguous or missing ID, nor borrows anoth
   response = jsonRes(503, {});
   assert.equal((await api.fetchGatewayProjectsListSafe(false))[0].id, "three");
   assert.equal((await api.fetchGatewayProjectsListSafe(true)).length, 0);
+});
+
+test("desktop draft local storage is scoped before the first account lookup", () => {
+  const key = "conversation-input-drafts";
+  const storageBacking = new Map([[key, "legacy"]]);
+  function view(user, acl, gateway = "gw") {
+    return createClassicDesktopEnv({
+      storageBacking, fakeTimers: true, accountScope: [gateway, user, acl],
+    }).sandbox.localStorage;
+  }
+  const first = view("first", 1);
+  assert.equal(first.getItem(key), null);
+  first.setItem(key, '{"new:home":{"text":"one"}}');
+  assert.equal(view("second", 1).getItem(key), null);
+  assert.equal(view("first", 2).getItem(key), null);
+  assert.equal(view("first", 1, "other").getItem(key), null);
+  assert.equal(view("first", 1).getItem(key), '{"new:home":{"text":"one"}}');
+  assert.equal(storageBacking.get(key), "legacy");
+});
+
+test("expired-tombstone boot pull never resurrects stale localStorage drafts or persisted attachments", async () => {
+  const activeCid = "11111111-2222-4333-8444-555555555555";
+  const staleDeletedCid = "5dda4730-3adb-4a44-83a3-fce78e84e69c";
+  const staleSyncedCid = "9c09d988-45bd-4dfc-bd3f-0b8a38620194";
+  const staleBgCid = "907e4800-a5d8-4692-b3cd-3997046e7d65";
+  const putScopes = [];
+  const storageBacking = new Map();
+  const oldAttMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const makeLex = (text) => JSON.stringify({
+    root: { children: [{ children: [{ text, type: "text", version: 1 }], type: "paragraph", version: 1 }], type: "root", version: 1 },
+  });
+
+  storageBacking.set("conversation-input-drafts", JSON.stringify({
+    [staleDeletedCid]: { editorStateJson: makeLex(""), media: [] },
+    [staleSyncedCid]: { editorStateJson: makeLex("gpt做了修复，直接发版"), media: [] },
+    [staleBgCid]: { editorStateJson: makeLex("hello mobile test"), media: [] },
+  }));
+  storageBacking.set("mgy_local_draft_atts_v1", JSON.stringify({
+    ["conv:" + staleDeletedCid]: [{
+      attachmentId: "78fc12b4dffb06be",
+      kind: "image",
+      filename: "PixPin_old.png",
+      mimeType: "image/png",
+      addedAtMs: oldAttMs,
+    }],
+    ["conv:" + staleBgCid]: [{
+      attachmentId: "a919365a5a7627a1",
+      kind: "image",
+      filename: "PixPin_ancient.png",
+      mimeType: "image/png",
+      addedAtMs: oldAttMs,
+    }],
+  }));
+  storageBacking.set("mgy_draft_revs", JSON.stringify({
+    ["conv:" + staleDeletedCid]: { rev: 34, deleted: true, deletedReason: "sent", updatedAtMs: oldAttMs },
+    ["conv:" + staleSyncedCid]: { rev: 12, deleted: false, textHash: "ab6e8dc2fd053a8c6ed4d5d1a40d5f5d", updatedAtMs: oldAttMs },
+  }));
+
+  const env = createClassicDesktopEnv({
+    cid: activeCid,
+    storageBacking,
+    fetchHandler: async (url, init = {}) => {
+      const u = String(url || "");
+      if (u.startsWith("/gateway/drafts") && (!init.method || init.method === "GET")) {
+        return jsonRes(200, { globalRev: 35435, serverTimeMs: Date.now(), drafts: {} });
+      }
+      if (u.startsWith("/gateway/drafts") && init.method === "PUT") {
+        const body = JSON.parse(init.body || "{}");
+        putScopes.push(body.scopeKey);
+        return jsonRes(200, { status: "ok", globalRev: 35436, draft: { ...body, rev: 1 } });
+      }
+      return jsonRes(200, { globalRev: 35435, drafts: {} });
+    },
+  });
+  await flushAsync(20);
+
+  assert.deepEqual(putScopes, [], "boot pull with expired tombstones must issue ZERO zombie PUTs");
+  const afterAtts = JSON.parse(env.sandbox.localStorage.getItem("mgy_local_draft_atts_v1") || "{}");
+  assert.equal(afterAtts["conv:" + staleDeletedCid], undefined, "stale deleted persisted attachment must be purged");
+  assert.equal(afterAtts["conv:" + staleBgCid], undefined, "ancient >24h persisted attachment must be purged");
+
+  // Also verify applyRemoteDraft(deleted=true) clears mgy_local_draft_atts_v1
+  env.sandbox.localStorage.setItem("mgy_local_draft_atts_v1", JSON.stringify({
+    ["conv:" + activeCid]: [{ attachmentId: "1122334455667788", kind: "image", filename: "a.png", addedAtMs: Date.now() }],
+  }));
+  env.api.applyRemoteDraft({
+    scopeKey: "conv:" + activeCid,
+    rev: 9,
+    globalRev: 35440,
+    deleted: true,
+    deletedReason: "sent",
+    updatedAtMs: Date.now(),
+  });
+  const afterRemoteDel = JSON.parse(env.sandbox.localStorage.getItem("mgy_local_draft_atts_v1") || "{}");
+  assert.equal(afterRemoteDel["conv:" + activeCid], undefined, "applyRemoteDraft(deleted=true) must clear mgy_local_draft_atts_v1");
+
+  // Background non-active localStorage media write must NOT trigger attachment upload or PUT
+  const uploadUrls = [];
+  env.sandbox.localStorage.setItem("conversation-input-drafts", JSON.stringify({
+    [staleBgCid]: {
+      editorStateJson: makeLex(""),
+      media: [{ mimeType: "image/png", inlineData: "iVBORw0KGgo=", fileName: "bg.png" }],
+    },
+  }));
+  await flushAsync(10);
+  assert.deepEqual(putScopes, [], "background non-active localStorage media mutation must NOT resurrect draft");
+  assert.equal(uploadUrls.length, 0);
 });

@@ -2,18 +2,5 @@
 
 package auth
 
-func initConsoleOS() {
-	// No-op on POSIX systems (UTF-8 is standard)
-}
-
-func consoleSupportsANSI() bool {
-	return true
-}
-
-func consoleUsesDistinctSpaceBG() bool {
-	return false
-}
-
-func consoleHasLegacyCJKFont() bool {
-	return false
-}
+// InitConsole is a no-op on systems with native UTF-8 console support.
+func InitConsole() {}

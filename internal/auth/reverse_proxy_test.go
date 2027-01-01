@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 )
 
@@ -100,14 +99,7 @@ func TestTailscaleCGNATPrivateClassification(t *testing.T) {
 func TestAdminConsole_SetupBoundaryGuard(t *testing.T) {
 	dir, _ := isolateAdminTestEnv(t)
 	t.Setenv("MULTIGRAVITY_ADMIN_TOKEN", "admin-init-secret-token")
-	store, err := NewAuthStore(filepath.Join(dir, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	h := NewAuthHandler(store, NewPairingManager(), "127.0.0.1", 58900, false)
-	defer h.Close()
-	ac, err := NewAdminConsole(dir, h, 58900, "1.3.2")
+	ac, err := NewAdminConsole(dir, 58900, "2.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}

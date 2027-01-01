@@ -207,6 +207,9 @@ func (p *Proxy) HandleCascadeChapters(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "cascadeId is required", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, req.CascadeID); !allowed {
+		return
+	}
 
 	port, token := p.ActiveUpstream()
 	if port == 0 {

@@ -385,6 +385,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	_ = clientConn.SetCompressionLevel(flate.BestSpeed)
 	defer clientConn.Close()
 	defer p.trackWSConn(clientConn)()
+	defer p.registerActiveWS(r, func() { _ = clientConn.Close() })()
 
 	// Dial upstream language_server
 	upstreamURL := fmt.Sprintf("%s://127.0.0.1:%d/connect-websocket", cur.UpstreamWSScheme(), cur.Port)
@@ -416,6 +417,15 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer upstreamConn.Close()
 	defer p.trackWSConn(upstreamConn)()
+
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		_ = clientConn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "Unauthorized"))
+		return
+	} else if pr != nil && !pr.IsAdmin() {
+		p.handleScopedNonAdminWebSocket(clientConn, upstreamConn, r, pr)
+		return
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -1871,6 +1881,11 @@ var (
 // between mobile/web clients and the upstream Antigravity language_server.
 func (p *Proxy) HandleVoiceWebSocket(w http.ResponseWriter, r *http.Request) {
 	cascadeID := strings.TrimSpace(r.URL.Query().Get("conversation_id"))
+	if cascadeID != "" {
+		if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+			return
+		}
+	}
 	port, token := p.ActiveUpstream()
 	if cur := p.insp.Current(); cur != nil && cur.IsHealthy && cur.Port > 0 {
 		port = cur.Port
@@ -1890,6 +1905,7 @@ func (p *Proxy) HandleVoiceWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer clientConn.Close()
 	defer p.trackWSConn(clientConn)()
+	defer p.registerActiveWS(r, func() { _ = clientConn.Close() })()
 
 	upstreamURL := p.upstreamWSURL(port, "/voice/ws")
 	if cleanQuery := stripGatewayAuthQuery(r.URL.RawQuery); cleanQuery != "" {

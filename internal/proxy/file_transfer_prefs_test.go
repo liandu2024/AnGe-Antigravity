@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"antigravity-mobile/internal/e2ee"
 )
 
 func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
@@ -216,18 +214,7 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 		t.Fatalf("LAN 70MiB Range with MaxDownloadMB=200: got %d (%s), want 206", wLan.Code, wLan.Body.String())
 	}
 
-	// 7b. Relay with MaxDownloadMB=200 rejects 70 MiB file even with small Range header
-	wRelay := httptest.NewRecorder()
-	reqRelay := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+hugePath+"&download=1&lang=en", nil)
-	reqRelay = reqRelay.WithContext(e2ee.WithRelayTransport(reqRelay.Context()))
-	reqRelay.Header.Set("Range", "bytes=0-15")
-	p.HandleFileRaw(wRelay, reqRelay)
-	if wRelay.Code != http.StatusRequestEntityTooLarge || wRelay.Header().Get("X-Mgy-Error") != "relay_response_too_large" {
-		t.Fatalf("Relay 70MiB Range: got %d / %q (%s), want 413 relay_response_too_large",
-			wRelay.Code, wRelay.Header().Get("X-Mgy-Error"), wRelay.Body.String())
-	}
-
-	// 7c. Relay with stricter user MaxDownloadMB=20 rejects a 25 MiB file with download_limit_exceeded
+	// 7b. Stricter user MaxDownloadMB=20 rejects a 25 MiB file with download_limit_exceeded
 	medPath := filepath.Join(inboxDir, "med25mb.bin")
 	mf, err := os.Create(medPath)
 	if err != nil {
@@ -240,16 +227,6 @@ func TestFileTransferPrefsAndStreamingDownloadLimits(t *testing.T) {
 	_ = mf.Close()
 
 	_, _ = p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxDownloadMB: intPtr(20)})
-	wRelayStrict := httptest.NewRecorder()
-	reqRelayStrict := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+medPath+"&download=1&lang=en", nil)
-	reqRelayStrict = reqRelayStrict.WithContext(e2ee.WithRelayTransport(reqRelayStrict.Context()))
-	p.HandleFileRaw(wRelayStrict, reqRelayStrict)
-	if wRelayStrict.Code != http.StatusRequestEntityTooLarge || wRelayStrict.Header().Get("X-Mgy-Error") != "download_limit_exceeded" {
-		t.Fatalf("Relay 25MiB with MaxDownloadMB=20: got %d / %q (%s), want 413 download_limit_exceeded",
-			wRelayStrict.Code, wRelayStrict.Header().Get("X-Mgy-Error"), wRelayStrict.Body.String())
-	}
-
-	// 7d. LAN with MaxDownloadMB=20 also rejects 25 MiB file with download_limit_exceeded
 	wLanStrict := httptest.NewRecorder()
 	reqLanStrict := httptest.NewRequest(http.MethodGet, "/api/v1/files/raw?uri="+medPath+"&download=1&lang=zh-Hans", nil)
 	p.HandleFileRaw(wLanStrict, reqLanStrict)
@@ -366,18 +343,10 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   assert.strictEqual(dCustomDomainProxy.normalBytes, Number.MAX_SAFE_INTEGER);
   assert.strictEqual(dCustomDomainProxy.mediaBytes, Number.MAX_SAFE_INTEGER);
 
-  // 2. Default (0/0) on E2EE Relay: still hard-capped at 64 MiB
-  const dRelay = runWith(0, 0, { isRelay: true });
-  assert.strictEqual(dRelay.normalBytes / 1048576, 64);
-  assert.strictEqual(dRelay.mediaBytes / 1048576, 64);
-
-  // 3. Explicit 20MB cap on LAN: general=20MB, media(.mp4)=200MB; on Relay: media=64MB
+  // 2. Explicit 20MB cap on LAN: general=20MB, media(.mp4)=200MB
   const explicit20 = runWith(20, 0, {});
   assert.strictEqual(explicit20.normalBytes / 1048576, 20);
   assert.strictEqual(explicit20.mediaBytes / 1048576, 200);
-  const explicit20Relay = runWith(20, 0, { isRelay: true });
-  assert.strictEqual(explicit20Relay.normalBytes / 1048576, 20);
-  assert.strictEqual(explicit20Relay.mediaBytes / 1048576, 64);
 
   // 4. Explicit tighter cap below 20MB (10MB): both honor 10MB
   const tight10 = runWith(10, 0, {});
@@ -402,9 +371,6 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   // Remote SSH/VM URI -> null (must not hit local disk)
   const remoteUri = { scheme: "vscode-remote", authority: "ssh-remote+box", path: "/tmp/seg01.mp4", toString: () => "vscode-remote://ssh-remote+box/tmp/seg01.mp4" };
   assert.strictEqual(await dLocal.win.__mgyResolveDirectMediaUrl(remoteUri, "conv-1", { size: 30 * 1048576 }), null);
-
-  // E2EE Relay -> null
-  assert.strictEqual(await dRelay.win.__mgyResolveDirectMediaUrl(localUri, "conv-1", { size: 30 * 1048576 }), null);
 
   // Text file -> null (uses normal editor readFile)
   const txtUri = { scheme: "file", authority: "", path: "/tmp/notes.md", toString: () => "file:///tmp/notes.md" };
@@ -432,17 +398,12 @@ function runWith(maxPreviewMB, maxDownloadMB, opts = {}) {
   // 8. Upload limit tiers (__mgyUploadLimitBytes / __mgyUploadLimitMB)
   assert.strictEqual(dLocal.win.__mgyUploadLimitMB(), 0);
   assert.strictEqual(dLocal.win.__mgyUploadLimitBytes(), Number.MAX_SAFE_INTEGER);
-  assert.strictEqual(dRelay.win.__mgyUploadLimitMB(), 64);
-  assert.strictEqual(dRelay.win.__mgyUploadLimitBytes(), 64 * 1048576);
   const up500Lan = runWith(0, 0, { maxUploadMB: 500 });
   assert.strictEqual(up500Lan.win.__mgyUploadLimitMB(), 500);
   assert.strictEqual(up500Lan.win.__mgyUploadLimitBytes(), 500 * 1048576);
-  const up500Relay = runWith(0, 0, { maxUploadMB: 500, isRelay: true });
-  assert.strictEqual(up500Relay.win.__mgyUploadLimitMB(), 64);
-  assert.strictEqual(up500Relay.win.__mgyUploadLimitBytes(), 64 * 1048576);
-  const up20Relay = runWith(0, 0, { maxUploadMB: 20, isRelay: true });
-  assert.strictEqual(up20Relay.win.__mgyUploadLimitMB(), 20);
-  assert.strictEqual(up20Relay.win.__mgyUploadLimitBytes(), 20 * 1048576);
+  const up20 = runWith(0, 0, { maxUploadMB: 20 });
+  assert.strictEqual(up20.win.__mgyUploadLimitMB(), 20);
+  assert.strictEqual(up20.win.__mgyUploadLimitBytes(), 20 * 1048576);
 
   process.stdout.write("OK");
 })().catch((e) => { console.error(e); process.exit(1); });

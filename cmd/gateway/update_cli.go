@@ -105,6 +105,13 @@ func runUpdateCmd(args []string) {
 		"最新バージョンでも強制的に再ダウンロードしてインストール",
 		"Güncel olsa bile yeniden indirmeye ve kurmaya zorla",
 	))
+	allowMajor := fs.Bool("allow-major", false, i18n.T5(
+		"允许跨大版本升级（例如 1.x -> 2.x 架构变更）",
+		"允許跨大版本升級（例如 1.x -> 2.x 架構變更）",
+		"Allow upgrading across a major version boundary (e.g. 1.x -> 2.x)",
+		"メジャーバージョンを跨ぐアップグレードを許可する（例: 1.x -> 2.x）",
+		"Ana sürüm sınırını aşan yükseltmelere izin ver (örn. 1.x -> 2.x)",
+	))
 	targetVersion := fs.String("version", "", i18n.T5(
 		"指定要安装或回滚的版本号 (例如 v1.2.0)",
 		"指定要安裝或回復的版本號 (例如 v1.2.0)",
@@ -147,6 +154,7 @@ func runUpdateCmd(args []string) {
 		TargetVersion:  *targetVersion,
 		CheckOnly:      *checkOnly,
 		Force:          *force,
+		AllowMajor:     *allowMajor,
 		Out:            os.Stdout,
 	})
 	if err != nil {

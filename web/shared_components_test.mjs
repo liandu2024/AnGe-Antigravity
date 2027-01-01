@@ -1007,58 +1007,61 @@ test("/admin unification: anti-flicker --agy-radius-shell + theme init, shared s
   assert.equal(adminJS.includes('dot.title ='), false, "admin.js must use data-mgy-tip instead of dot.title");
 });
 
-test("/admin topbar tabs (#console-nav-tabs: 常用 | 已配对设备), compact half-width #card-appearance, 2-col devices grid, hash routing, ?embed=1 mode, RAM-only X-Admin-Session & e2ee.js 401 admin exemption", () => {
+test("/admin v2 role-split sidebar (用户与权限 / OIDC 登录 / 个人安全与会话), compact #card-appearance, hash routing, ?embed=1 mode & zero retired E2EE/QR assets", () => {
   const adminHTML = fs.readFileSync(path.join(__dirname, "admin.html"), "utf8");
   const adminCSS = fs.readFileSync(path.join(__dirname, "admin.css"), "utf8");
   const adminJS = fs.readFileSync(path.join(__dirname, "admin.js"), "utf8");
-  const e2eeJS = fs.readFileSync(path.join(__dirname, "js", "e2ee.js"), "utf8");
 
-  // 1) e2ee.js loads before toast.js and custom-select.js loads before admin.js; cache versions bumped to v10/v4
-  const idxE2EE = adminHTML.indexOf('/js/e2ee.js?v=6');
+  // 1) Shared scripts load before admin.js; retired e2ee.js is absent
+  assert.equal(adminHTML.includes("/js/e2ee.js"), false, "admin.html must not load retired /js/e2ee.js");
   const idxToast = adminHTML.indexOf('/js/toast.js?v=2');
   const idxPrefs = adminHTML.indexOf('/js/ui-prefs.js?v=6');
   const idxTip = adminHTML.indexOf('/js/tooltip.js?v=2');
   const idxSelect = adminHTML.indexOf('/js/custom-select.js?v=10');
-  const idxAdmin = adminHTML.indexOf('/admin.js?v=13');
+  const idxAdmin = adminHTML.indexOf('/admin.js?v=17');
   assert.ok(
-    idxE2EE > 0 && idxToast > idxE2EE && idxPrefs > idxToast && idxTip > idxPrefs && idxSelect > idxTip && idxAdmin > idxSelect,
-    "admin.html must load e2ee.js?v=6 -> toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=10 -> admin.js?v=13"
+    idxToast > 0 && idxPrefs > idxToast && idxTip > idxPrefs && idxSelect > idxTip && idxAdmin > idxSelect,
+    "admin.html must load toast.js?v=2 -> ui-prefs.js?v=6 -> tooltip.js?v=2 -> custom-select.js?v=10 -> admin.js?v=17"
   );
-  assert.ok(adminHTML.includes('href="/admin.css?v=13"'), "admin.html must load /admin.css?v=13");
+  assert.ok(adminHTML.includes('href="/admin.css?v=17"'), "admin.html must load /admin.css?v=17");
   assert.ok(
     adminHTML.includes('<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />') &&
       adminHTML.includes('<meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />'),
     "admin.html must declare light/dark theme-color metas matching app shell"
   );
 
-  // 2) Zero native <select> and zero native title= in admin.html; unified 8-category left sidebar navigation
+  // 2) Zero native <select> and zero native title= in admin.html; unified role-split sidebar navigation
   assert.equal(/<select\b/i.test(adminHTML), false, "admin.html must have zero native <select>");
   assert.equal(/\stitle="/i.test(adminHTML), false, "admin.html must have zero native title=");
   for (const hook of [
     'id="admin-nav-wrap"',
     'id="admin-nav-indicator"',
     'data-gw-tab="engines"',
-    'data-gw-tab="pairing"',
+    'data-gw-tab="users"',
+    'data-gw-tab="oidc"',
     'data-gw-tab="network"',
-    'data-gw-tab="devices"',
     'data-gw-tab="appearance"',
     'data-gw-tab="system"',
     'data-gw-tab="security"',
     'data-gw-tab="about"',
-    'id="device-tab-count"',
+    'id="users-pending-pill"',
     "接入平台",
-    "扫码配对",
+    "用户与权限",
+    "OIDC 登录",
     "网络地址",
-    "已配对设备",
     "外观与任务",
     "提醒与文件限制",
-    "安全与密码",
+    "我的信息",
+    'id="profile-form"',
+    'id="me-profile-display-name"',
+    'id="me-profile-email"',
+    'id="me-oidc-goto-config-btn"',
     "关于",
     'id="card-engines"',
-    'id="card-qr"',
+    'id="card-users"',
+    'id="card-oidc"',
     'id="card-network"',
     'id="card-appearance"',
-    'id="card-devices"',
     "主题模式",
     "全局圆角",
     "恢复默认",
@@ -1070,31 +1073,38 @@ test("/admin topbar tabs (#console-nav-tabs: 常用 | 已配对设备), compact 
     "Enter 发送",
     'id="embed-close-btn"',
   ]) {
-    assert.ok(adminHTML.includes(hook), `admin.html missing unified sidebar / appearance / embed hook: ${hook}`);
+    assert.ok(adminHTML.includes(hook), `admin.html missing unified sidebar / appearance / RBAC / embed hook: ${hook}`);
   }
   assert.equal(adminHTML.includes("appearance-columns"), false, "#card-appearance must not use tall 2-col .appearance-columns");
   assert.equal(adminHTML.includes("radius-preview-panel"), false, "#card-appearance must not render tall .radius-preview-panel box");
 
-  // 3) admin.css unified sidebar layout, single-column settings cards, and embed/unified-embed rules
+  // 3) admin.css unified sidebar layout, single-column settings cards, universal input coverage, and embed/unified-embed rules
   assert.match(adminCSS, /\.mgy-sc-sidebar\s*\{[^}]*width:\s*224px/s, "admin.css must align 224px left sidebar with project settings center");
+  assert.ok(
+    adminCSS.includes(".input-wrap input") && adminCSS.includes('input[type="email"]') && adminCSS.includes('input[type="search"]'),
+    "admin.css must style .input-wrap input as well as email/search inputs uniformly"
+  );
+  assert.match(
+    adminCSS,
+    /\.mgy-sc-acct-footer\s*\{[^}]*height:\s*68px[^}]*border-top:\s*1px\s+solid\s+var\(--border\)/s,
+    "admin.css .mgy-sc-acct-footer must align 1:1 with 68px full-bleed sidebar account footer"
+  );
   assert.ok(adminCSS.includes("is-embed"), "admin.css must style ?embed=1 mode");
   assert.ok(adminCSS.includes("is-unified-embed"), "admin.css must hide duplicate topbar under ?embed=1&unified=1");
 
-  // 4) admin.js tab switching, hash/tab routing, #device-tab-count badge sync, postMessage bridge, AgySelect, RAM-only X-Admin-Session
+  // 4) admin.js tab switching, hash/tab routing, postMessage bridge, AgySelect, cookie-only auth (zero localStorage token)
   assert.ok(adminJS.includes("setActiveGatewayTab") || adminJS.includes("switchGatewayTab"), "admin.js must implement gateway sidebar tab switching");
-  assert.ok(adminJS.includes("device-tab-count"), "admin.js must sync #device-tab-count with device count");
-  assert.ok(adminJS.includes("appearance") && adminJS.includes("devices") && adminJS.includes("system") && adminJS.includes("about"), "admin.js must handle all unified gateway tabs");
+  assert.ok(adminJS.includes("users-pending-pill"), "admin.js must sync #users-pending-pill badge");
+  assert.ok(adminJS.includes("appearance") && adminJS.includes("users") && adminJS.includes("oidc") && adminJS.includes("system") && adminJS.includes("about"), "admin.js must handle all unified v2 tabs");
   assert.ok(adminJS.includes("mgy:admin-close"), "admin.js must post mgy:admin-close");
   assert.ok(adminJS.includes("mgy:admin-meta"), "admin.js must post mgy:admin-meta with live port/version");
   assert.ok(adminJS.includes("mgy:admin-navigate"), "admin.js must accept parent mgy:admin-navigate messages");
   assert.ok(adminJS.includes("mgy:admin-updated"), "admin.js must post mgy:admin-updated on preference/engine updates");
   assert.ok(adminJS.includes("AgySelect"), "admin.js must use shared AgySelect for completedTaskDismissMinutes and file limits");
-  assert.ok(adminJS.includes("X-Admin-Session"), "admin.js must attach X-Admin-Session for E2EE session token");
-  assert.ok(adminJS.includes("session_token"), "admin.js must consume E2EE session_token into closure RAM");
   assert.equal(
     /localStorage\.setItem\([^)]*session_token|sessionStorage\.setItem\([^)]*session_token|localStorage\.setItem\([^)]*adminSession/i.test(adminJS),
     false,
-    "admin.js must NEVER store admin session token in localStorage or sessionStorage"
+    "admin.js must NEVER store session tokens in localStorage or sessionStorage"
   );
 
   // 5) AgyUIPrefs exposes getPrefs() alias alongside getState()
@@ -1102,9 +1112,6 @@ test("/admin topbar tabs (#console-nav-tabs: 常用 | 已配对设备), compact 
   vm.runInNewContext(uiPrefsSrc, h.win);
   assert.equal(typeof h.win.AgyUIPrefs.getPrefs, "function", "AgyUIPrefs must expose getPrefs()");
   assert.equal(h.win.AgyUIPrefs.getPrefs().completedTaskDismissMinutes, 30);
-
-  // 6) e2ee.js exempts /api/v1/admin/* 401 from wiping device credentials
-  assert.match(e2eeJS, /\\\/api\\\/v1\\\/admin/, "e2ee.js must exempt /api/v1/admin/* on 401");
 });
 
 test("/admin unified modal embed & responsive layout: ?unified=1 hides duplicate topbar, standalone keeps logout & back links, mobile switches to horizontal pills, and iOS safe-area is preserved", () => {
@@ -1828,6 +1835,24 @@ test("AgyNextPromptBar: shared suggestion strip renders reply icon on right, pre
   // 5) Dismiss button hides bar cleanly
   bar.querySelector("[data-sug-dismiss]").click();
   assert.equal(bar.style.display, "none", "dismiss must hide shared bar");
+});
+
+test("Settings topbar close button stays pinned to column 3 when center tabs are hidden for non-admin users", () => {
+  const repoRoot = path.resolve(__dirname, "..");
+  const ptSrc = fs.readFileSync(path.join(repoRoot, "internal/proxy/desktop_power_tools.js"), "utf8");
+  const appCss = fs.readFileSync(path.join(repoRoot, "web/_chatgpt/assets/app.css"), "utf8");
+  const appJs = fs.readFileSync(path.join(repoRoot, "web/_chatgpt/assets/app.js"), "utf8");
+
+  for (const [label, src] of [["desktop_power_tools.js", ptSrc], ["app.css", appCss]]) {
+    assert.match(src, /\.mgy-sc-topbar-left\s*\{[\s\S]*?grid-column:\s*1;/, `${label} must pin .mgy-sc-topbar-left to grid-column 1`);
+    assert.match(src, /\.mgy-sc-topbar-center\s*\{[\s\S]*?grid-column:\s*2;/, `${label} must pin .mgy-sc-topbar-center to grid-column 2`);
+    assert.match(src, /\.mgy-sc-topbar-right\s*\{[\s\S]*?grid-column:\s*3;[\s\S]*?justify-self:\s*end;/, `${label} must pin .mgy-sc-topbar-right to grid-column 3 / end`);
+    assert.match(src, /\.mgy-sc-non-admin\s+\.mgy-sc-topbar-left\s*\{[\s\S]*?display:\s*inline-flex;/, `${label} must show mobile title for non-admin settings sheet`);
+  }
+  assert.ok(ptSrc.includes('modal.classList.toggle("mgy-sc-non-admin", !isAdmin)'), "desktop_power_tools.js must toggle mgy-sc-non-admin class");
+  assert.ok(appJs.includes('ptModal.classList.toggle("mgy-sc-non-admin", !admin)'), "app.js must toggle mgy-sc-non-admin class");
+  const adminCss = fs.readFileSync(path.join(repoRoot, "web/admin.css"), "utf8");
+  assert.match(adminCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.top-actions\s+\.user-identity-pill[\s\S]*?display:\s*none\s*!important;/, "admin.css must hide topbar user pill on narrow mobile screens to avoid brand title overlap");
 });
 
 

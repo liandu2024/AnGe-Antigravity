@@ -374,7 +374,13 @@ func TestReview24R4_F08_ReceiptAndNewThreadVerification(t *testing.T) {
 				}
 				return `"result":{}`
 			})
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			// Leave time for thread/resume under -race. Only the missing-receipt
+			// cases depend on the deadline, not the other response assertions.
+			timeout := 5 * time.Second
+			if c.result == "" {
+				timeout = time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			w := httptest.NewRecorder()
 			NewHandler(s).ServeHTTP(w, httptest.NewRequest(

@@ -93,9 +93,8 @@ func TestQA1_500Sessions_FastListAndZeroProbeStorm(t *testing.T) {
 		}
 	})
 
-	// Wait for any async notifications without triggering spurious wakeups.
-
-	callList := func() (time.Duration, int) {
+	callList := func(expectHit bool) (time.Duration, int) {
+		t.Helper()
 		t0 := time.Now()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", strings.NewReader(`{}`))
@@ -103,6 +102,9 @@ func TestQA1_500Sessions_FastListAndZeroProbeStorm(t *testing.T) {
 		dur := time.Since(t0)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if expectHit && rec.Header().Get("X-Gateway-Cache") != "HIT" {
+			t.Fatal("warm call missed the enriched conversation-list cache")
 		}
 		var out struct {
 			TrajectorySummaries map[string]json.RawMessage `json:"trajectorySummaries"`
@@ -114,7 +116,7 @@ func TestQA1_500Sessions_FastListAndZeroProbeStorm(t *testing.T) {
 	}
 
 	// Cold call
-	coldDur, count := callList()
+	coldDur, count := callList(false)
 	if count != totalSessions {
 		t.Fatalf("expected %d sessions, got %d", totalSessions, count)
 	}
@@ -123,10 +125,18 @@ func TestQA1_500Sessions_FastListAndZeroProbeStorm(t *testing.T) {
 	// Allow first wave of background probes to finish
 	time.Sleep(250 * time.Millisecond)
 
+	// A race-instrumented cold enrichment can outlast the raw snapshot's 1s
+	// TTL. Refresh that snapshot like the watcher does, without touching the
+	// enriched response cache or launching any trajectory detail probes.
+	port, token := p.ActiveUpstream()
+	if _, err := p.fetchAllTrajectoriesRawMaxAge(t.Context(), port, token, 0); err != nil {
+		t.Fatalf("warm raw snapshot: %v", err)
+	}
+
 	// Warm cached calls must be ultra-fast (<100ms) and trigger 0 additional probes
 	probesBeforeWarm := trajProbes.Load()
 	for i := 0; i < 5; i++ {
-		dur, n := callList()
+		dur, n := callList(true)
 		if n != totalSessions {
 			t.Fatalf("warm call %d count=%d, want %d", i, n, totalSessions)
 		}
@@ -166,7 +176,7 @@ func TestQA1_500Sessions_FastListAndZeroProbeStorm(t *testing.T) {
 	p.invalidateEnrichedListCache()
 
 	probesBeforeReEnrich := trajProbes.Load()
-	reDur, reCount := callList()
+	reDur, reCount := callList(false)
 	time.Sleep(100 * time.Millisecond)
 	if reCount != totalSessions {
 		t.Fatalf("re-enrich count=%d, want %d", reCount, totalSessions)

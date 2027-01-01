@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func isolateAdminTestEnv(t *testing.T) (dataDir string, workDir string) {
@@ -38,24 +36,15 @@ func isolateAdminTestEnv(t *testing.T) (dataDir string, workDir string) {
 	return dataDir, workDir
 }
 
-func setupTestAdminConsole(t *testing.T) (*AdminConsole, *AuthStore, *AuthHandler, string) {
+func setupTestAdminConsole(t *testing.T) (*AdminConsole, string) {
 	t.Helper()
 	dir, _ := isolateAdminTestEnv(t)
-	store, err := NewAuthStore(filepath.Join(dir, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	t.Cleanup(store.Close)
 
-	mgr := NewPairingManager()
-	handler := NewAuthHandler(store, mgr, "127.0.0.1", 58900, false)
-	handler.SetEndpoints("192.168.10.10", "")
-	t.Cleanup(handler.Close)
-
-	ac, err := NewAdminConsole(dir, handler, 58900, "1.3.0-test")
+	ac, err := NewAdminConsole(dir, 58900, "2.0.0-test")
 	if err != nil {
 		t.Fatalf("NewAdminConsole: %v", err)
 	}
+	ac.SetDetectedNetwork("192.168.10.10", "", "")
 	t.Cleanup(ac.Close)
 
 	envPath := filepath.Join(dir, ".env")
@@ -65,7 +54,7 @@ func setupTestAdminConsole(t *testing.T) (*AdminConsole, *AuthStore, *AuthHandle
 		}
 		return envPath, nil
 	}
-	return ac, store, handler, dir
+	return ac, dir
 }
 
 func extractCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
@@ -78,7 +67,7 @@ func extractCookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
 }
 
 func TestAdminConsole_SetupPasswordPolicyPersistenceAndCSRF(t *testing.T) {
-	ac, _, _, dir := setupTestAdminConsole(t)
+	ac, dir := setupTestAdminConsole(t)
 
 	// 1. Uninitialized status check
 	reqStatus := httptest.NewRequest(http.MethodGet, "/api/v1/admin/status", nil)
@@ -106,8 +95,8 @@ func TestAdminConsole_SetupPasswordPolicyPersistenceAndCSRF(t *testing.T) {
 	reqUnauthPair := httptest.NewRequest(http.MethodPost, "/api/v1/admin/pair", nil)
 	recUnauthPair := httptest.NewRecorder()
 	ac.HandleHTTP(recUnauthPair, reqUnauthPair)
-	if recUnauthPair.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for unauthenticated pair, got %d", recUnauthPair.Code)
+	if recUnauthPair.Code != http.StatusGone {
+		t.Fatalf("expected 410 Gone for retired admin pair endpoint, got %d", recUnauthPair.Code)
 	}
 
 	// 3. Password validation: <4 rejected, mismatch rejected, "1234" numeric accepted without extra policy
@@ -247,8 +236,8 @@ func TestAdminConsole_SetupPasswordPolicyPersistenceAndCSRF(t *testing.T) {
 	}
 }
 
-func TestAdminConsole_ConfigHotReloadQRAndDevices(t *testing.T) {
-	ac, store, handler, dir := setupTestAdminConsole(t)
+func TestAdminConsole_ConfigHotReloadAndRetiredPairingEndpoints(t *testing.T) {
+	ac, dir := setupTestAdminConsole(t)
 
 	// Setup password first
 	reqSetup := httptest.NewRequest(http.MethodPost, "/api/v1/admin/setup", strings.NewReader(`{"password":"pass","confirm_password":"pass"}`))
@@ -260,21 +249,8 @@ func TestAdminConsole_ConfigHotReloadQRAndDevices(t *testing.T) {
 	}
 	cookie := extractCookie(recSetup, AdminSessionCookieName)
 
-	// Seed a paired device
-	if err := store.AddDevice(PairedDevice{
-		DeviceID:   "dev-phone-1",
-		DeviceName: "Pixel 9",
-		Platform:   "android",
-		TokenHash:  HashToken("tok-1"),
-		CreatedAt:  time.Now(),
-		LastSeenAt: time.Now(),
-		LastSeenIP: "192.168.10.55",
-	}); err != nil {
-		t.Fatalf("AddDevice: %v", err)
-	}
-
 	// Save custom public URL + LAN IP + prefer_public_direct
-	saveBody := `{"public_url":"https://gw.example.com:4433/extra","lan_host":"192.168.10.20","prefer_public_direct":true,"qr_compat_mode":"compat"}`
+	saveBody := `{"public_url":"https://gw.example.com:4433/extra","lan_host":"192.168.10.20","prefer_public_direct":true}`
 	reqSave := httptest.NewRequest(http.MethodPost, "/api/v1/admin/config", strings.NewReader(saveBody))
 	reqSave.AddCookie(cookie)
 	recSave := httptest.NewRecorder()
@@ -283,92 +259,37 @@ func TestAdminConsole_ConfigHotReloadQRAndDevices(t *testing.T) {
 		t.Fatalf("save config expected 200, got %d: %s", recSave.Code, recSave.Body.String())
 	}
 
-	// Endpoints returned by AuthHandler must now contain both custom public HTTPS & LAN HTTP
-	eps := handler.GetEndpointsForDevice(true)
-	if len(eps) < 2 || eps[0].URL != "https://gw.example.com:4433" || eps[1].URL != "http://192.168.10.20:58900" {
-		t.Fatalf("unexpected endpoints after save: %+v", eps)
+	if ac.PublicURL() != "https://gw.example.com:4433" || ac.LANHost() != "192.168.10.20" || !ac.cfg.PreferPublicDirect {
+		t.Fatalf("unexpected saved runtime network config: pub=%q lan=%q pref=%v", ac.PublicURL(), ac.LANHost(), ac.cfg.PreferPublicDirect)
 	}
 	if os.Getenv("DDNS_HOST") != "gw.example.com" || !strings.Contains(os.Getenv("MULTIGRAVITY_ALLOWED_ORIGINS"), "https://gw.example.com:4433") {
 		t.Fatalf("expected env hot-reloaded, DDNS_HOST=%q ALLOWED_ORIGINS=%q", os.Getenv("DDNS_HOST"), os.Getenv("MULTIGRAVITY_ALLOWED_ORIGINS"))
 	}
 
 	// Re-create AdminConsole from disk to verify persistence across restarts
-	handler2 := NewAuthHandler(store, NewPairingManager(), "127.0.0.1", 58900, false)
-	defer handler2.Close()
-	ac2, err := NewAdminConsole(dir, handler2, 58900, "1.3.0-test")
+	ac2, err := NewAdminConsole(dir, 58900, "2.0.0-test")
 	if err != nil {
 		t.Fatalf("reload AdminConsole: %v", err)
 	}
 	defer ac2.Close()
-	if pub, pref := handler2.PublicAccess(); pub != "https://gw.example.com:4433" || !pref {
-		t.Fatalf("expected persisted public access after reload, got pub=%q pref=%v", pub, pref)
+	if ac2.PublicURL() != "https://gw.example.com:4433" || !ac2.cfg.PreferPublicDirect {
+		t.Fatalf("expected persisted public access after reload, got pub=%q pref=%v", ac2.PublicURL(), ac2.cfg.PreferPublicDirect)
 	}
 
-	// Generate QR in compat mode vs e2ee mode
-	SetDefaultE2EEPubKey("BTestE2EEPublicKeyBase64UrlEncodedPayload1234567890123456789012345678901234567890")
-	defer SetDefaultE2EEPubKey("")
-
-	reqCompat := httptest.NewRequest(http.MethodPost, "/api/v1/admin/pair", strings.NewReader(`{"mode":"compat"}`))
-	reqCompat.AddCookie(cookie)
-	recCompat := httptest.NewRecorder()
-	ac.HandleHTTP(recCompat, reqCompat)
-	if recCompat.Code != http.StatusOK {
-		t.Fatalf("pair compat expected 200, got %d: %s", recCompat.Code, recCompat.Body.String())
-	}
-	var compatResp struct {
-		URI        string `json:"uri"`
-		SVG        string `json:"svg"`
-		MatrixSize int    `json:"matrix_size"`
-		PublicURL  string `json:"public_url"`
-		LANURL     string `json:"lan_url"`
-	}
-	if err := json.Unmarshal(recCompat.Body.Bytes(), &compatResp); err != nil {
-		t.Fatalf("unmarshal compat pair: %v", err)
-	}
-	if !strings.Contains(compatResp.URI, "host=gw.example.com") ||
-		!strings.Contains(compatResp.URI, "port=4433") ||
-		!strings.Contains(compatResp.URI, "ssl=1") ||
-		!strings.Contains(compatResp.URI, "lan="+url.QueryEscape(compatResp.LANURL)) ||
-		strings.Contains(compatResp.URI, "pk=") ||
-		strings.Contains(compatResp.URI, "platform=") {
-		t.Fatalf("unexpected compat URI: %s (lan_url=%s)", compatResp.URI, compatResp.LANURL)
-	}
-	if !strings.Contains(compatResp.SVG, `shape-rendering="crispEdges"`) ||
-		!strings.Contains(compatResp.SVG, `fill="#000000"`) ||
-		!strings.Contains(compatResp.SVG, `fill="#FFFFFF"`) {
-		t.Fatalf("expected crisp monochrome SVG QR, got: %.200s", compatResp.SVG)
+	// Retired QR pairing & legacy device endpoints must return 410 Gone
+	reqPair := httptest.NewRequest(http.MethodPost, "/api/v1/admin/pair", strings.NewReader(`{"mode":"compat"}`))
+	reqPair.AddCookie(cookie)
+	recPair := httptest.NewRecorder()
+	ac.HandleHTTP(recPair, reqPair)
+	if recPair.Code != http.StatusGone {
+		t.Fatalf("retired pair endpoint expected 410 Gone, got %d: %s", recPair.Code, recPair.Body.String())
 	}
 
-	reqE2EE := httptest.NewRequest(http.MethodPost, "/api/v1/admin/pair", strings.NewReader(`{"mode":"e2ee"}`))
-	reqE2EE.AddCookie(cookie)
-	recE2EE := httptest.NewRecorder()
-	ac.HandleHTTP(recE2EE, reqE2EE)
-	if recE2EE.Code != http.StatusOK {
-		t.Fatalf("pair e2ee expected 200, got %d", recE2EE.Code)
-	}
-	var e2eeResp struct {
-		URI        string `json:"uri"`
-		MatrixSize int    `json:"matrix_size"`
-	}
-	if err := json.Unmarshal(recE2EE.Body.Bytes(), &e2eeResp); err != nil {
-		t.Fatalf("unmarshal e2ee pair: %v", err)
-	}
-	if !strings.Contains(e2eeResp.URI, "pk=") {
-		t.Fatalf("expected pk in e2ee URI, got %s", e2eeResp.URI)
-	}
-	if compatResp.MatrixSize >= e2eeResp.MatrixSize {
-		t.Fatalf("expected compat mode matrix (%d) strictly smaller/sparser than e2ee (%d)", compatResp.MatrixSize, e2eeResp.MatrixSize)
-	}
-
-	// Revoke paired device via admin API
 	reqDel := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/devices/dev-phone-1", nil)
 	reqDel.AddCookie(cookie)
 	recDel := httptest.NewRecorder()
 	ac.HandleHTTP(recDel, reqDel)
-	if recDel.Code != http.StatusOK {
-		t.Fatalf("delete device expected 200, got %d: %s", recDel.Code, recDel.Body.String())
-	}
-	if len(store.ListDevices()) != 0 {
-		t.Fatalf("expected 0 devices left after revocation")
+	if recDel.Code != http.StatusGone {
+		t.Fatalf("retired delete device endpoint expected 410 Gone, got %d: %s", recDel.Code, recDel.Body.String())
 	}
 }

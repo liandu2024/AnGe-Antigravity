@@ -1027,6 +1027,9 @@ func (p *Proxy) HandleGitStatus(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, "cascadeId is invalid", http.StatusBadRequest)
 			return
 		}
+		if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+			return
+		}
 		port, token = p.ActiveUpstream()
 		if port == 0 {
 			writeJSONError(w, "No active Antigravity upstream", http.StatusServiceUnavailable)
@@ -1053,6 +1056,10 @@ func (p *Proxy) HandleGitStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, allowed := p.requirePathAccess(w, r, repo); !allowed {
+		return
+	}
+
 	forceRefresh := r.URL.Query().Get("refresh") == "1"
 	st, err := gitStatusCached(r.Context(), repo, forceRefresh)
 	if err != nil {
@@ -1075,9 +1082,15 @@ func (p *Proxy) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+		return
+	}
 	repo, err := p.resolveCascadeRepo(r.Context(), cascadeID, port, token)
 	if err != nil {
 		writeJSONError(w, err.Error(), gitErrorStatus(err))
+		return
+	}
+	if _, allowed := p.requirePathAccess(w, r, repo); !allowed {
 		return
 	}
 	res, err := gitCommit(r.Context(), repo, req.Message, req.Paths)
@@ -1109,9 +1122,15 @@ func (p *Proxy) HandleGitPush(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+		return
+	}
 	repo, err := p.resolveCascadeRepo(r.Context(), cascadeID, port, token)
 	if err != nil {
 		writeJSONError(w, err.Error(), gitErrorStatus(err))
+		return
+	}
+	if _, allowed := p.requirePathAccess(w, r, repo); !allowed {
 		return
 	}
 	out, err := gitPush(r.Context(), repo)
@@ -1343,6 +1362,9 @@ func (p *Proxy) HandleGitDiff(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, "cascadeId is invalid", http.StatusBadRequest)
 			return
 		}
+		if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+			return
+		}
 		port, token := p.ActiveUpstream()
 		if port == 0 {
 			writeJSONError(w, "No active Antigravity upstream", http.StatusServiceUnavailable)
@@ -1391,6 +1413,9 @@ func (p *Proxy) HandleGitDiff(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, err.Error(), status)
 			return
 		}
+	}
+	if _, allowed := p.requirePathAccess(w, r, repo); !allowed {
+		return
 	}
 
 	resolvedRepo, wsErr := validateWorkspaceDir(repo, true)

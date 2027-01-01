@@ -111,7 +111,7 @@ func RenderDarwinPlist(cfg InstallConfig, homeDir string) (string, error) {
 	<key>ThrottleInterval</key>
 	<integer>5</integer>
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 %s	<key>StandardOutPath</key>
 	<string>/dev/null</string>
 	<key>StandardErrorPath</key>

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -21,7 +20,6 @@ import (
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
-	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/inspector"
 	"antigravity-mobile/internal/notifier"
 	"antigravity-mobile/internal/proxy"
@@ -148,26 +146,7 @@ func TestC14_ColdStartGPTOnlyAndEngineSwitchShareSingleNotifier(t *testing.T) {
 		subDir := filepath.Join(dir, name)
 		fcmDelivered.Store(0)
 
-		authStore, err := auth.NewAuthStore(filepath.Join(subDir, "devices.json"))
-		if err != nil {
-			t.Fatalf("NewAuthStore: %v", err)
-		}
-		defer authStore.Close()
-
-		rawTok := "tok-" + name
-		if err := authStore.AddDevice(auth.PairedDevice{
-			DeviceID:   "dev-" + name,
-			DeviceName: "Test Phone",
-			Platform:   "android",
-			TokenHash:  auth.HashToken(rawTok),
-			CreatedAt:  time.Now(),
-			LastSeenAt: time.Now(),
-		}); err != nil {
-			t.Fatalf("AddDevice: %v", err)
-		}
-
-		authHandler := auth.NewAuthHandler(authStore, auth.NewPairingManager(), "127.0.0.1", 58900, false)
-		defer authHandler.Close()
+		users, sessions, acctHandler, _, rawTok := newTestV2Auth(t, subDir)
 
 		insp := inspector.NewInspector(time.Hour)
 		p := proxy.NewProxy(insp)
@@ -223,16 +202,18 @@ func TestC14_ColdStartGPTOnlyAndEngineSwitchShareSingleNotifier(t *testing.T) {
 		ctrl.ApplyConfig(initialCfg)
 
 		router := buildRouterWithOptions(
-			authStore,
-			authHandler,
+			users,
+			sessions,
+			acctHandler,
 			p,
 			insp,
 			time.Now(),
 			web.Handler(),
-			auth.AuthPolicy{ListenLoopback: false},
+			auth.AccountAuthPolicy{},
 			routerOptions{
 				CodexService:   ctrl.CodexService(),
 				EngineConfigFn: ctrl.Config,
+				Notifier:       notif,
 			},
 		)
 
@@ -289,7 +270,7 @@ func TestC14_ColdStartGPTOnlyAndEngineSwitchShareSingleNotifier(t *testing.T) {
 		if recPrefs.Code != http.StatusOK {
 			t.Fatalf("[%s] C14: POST /api/v1/push/preferences = %d (%s), want 200", name, recPrefs.Code, recPrefs.Body.String())
 		}
-		if notif.AlertPreferences().TaskCompletion {
+		if notif.AlertPreferencesForUser("usr_admin").TaskCompletion {
 			t.Fatalf("[%s] C14: expected shared notif TaskCompletion=false after POST /api/v1/push/preferences", name)
 		}
 
@@ -332,161 +313,4 @@ func TestC14_ColdStartGPTOnlyAndEngineSwitchShareSingleNotifier(t *testing.T) {
 	t.Run("dual_engine_and_dynamic_switches", func(t *testing.T) {
 		runScenario(t, "dual_switch", gptOnly, []auth.EngineRuntimeConfig{dualCfg, agyOnly, gptOnly})
 	})
-}
-
-func TestC15_RelayChatGPTBootstrapPreservesThreadAndFollowsInnerRedirects(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGY_DATA_DIR", dir)
-	t.Setenv("MULTIGRAVITY_DATA_DIR", dir)
-
-	authStore, err := auth.NewAuthStore(filepath.Join(dir, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer authStore.Close()
-
-	e2eeID, err := e2ee.LoadOrCreateIdentity(dir)
-	if err != nil {
-		t.Fatalf("LoadOrCreateIdentity: %v", err)
-	}
-
-	deviceID := "dev-relay-c15"
-	rawTok := "relay-tok-c15"
-	aesKey := bytes.Repeat([]byte{0x42}, e2ee.KeySize)
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   deviceID,
-		DeviceName: "Relay Browser",
-		Platform:   "web",
-		TokenHash:  auth.HashToken(rawTok),
-		E2EEKeyB64: base64.RawURLEncoding.EncodeToString(aesKey),
-		E2EEReady:  true,
-		CreatedAt:  time.Now(),
-		LastSeenAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("AddDevice: %v", err)
-	}
-
-	authHandler := auth.NewAuthHandler(authStore, auth.NewPairingManager(), "127.0.0.1", 58900, false)
-	defer authHandler.Close()
-	authHandler.SetE2EEIdentity(e2eeID)
-	authHandler.SetForceE2EE(true)
-
-	insp := inspector.NewInspector(time.Hour)
-	p := proxy.NewProxy(insp)
-
-	curCfg := auth.EngineRuntimeConfig{
-		AntigravityEnabled:     true,
-		ChatGPTEnabled:         true,
-		DefaultEngine:          auth.EngineAntigravity,
-		EffectiveDefaultEngine: auth.EngineAntigravity,
-	}
-
-	router := buildRouterWithOptions(
-		authStore,
-		authHandler,
-		p,
-		insp,
-		time.Now(),
-		web.Handler(),
-		auth.AuthPolicy{ListenLoopback: false},
-		routerOptions{
-			EngineConfigFn: func() auth.EngineRuntimeConfig { return curCfg },
-		},
-	)
-	relayHandler := wrapForceE2EEHandler(router, false)
-
-	// 1. Outer relay GET /chatgpt?thread=demo in dual-engine mode returns 200 E2EE bootstrap shell
-	// that dynamically selects /chatgpt (NEVER hardcoded var target = "/desktop" + ...).
-	outerReq := httptest.NewRequest(http.MethodGet, "/chatgpt?thread=demo", nil)
-	outerReq.RemoteAddr = "203.0.113.55:443"
-	outerReq.Header.Set("X-Forwarded-Proto", "https")
-	outerRec := httptest.NewRecorder()
-	relayHandler.ServeHTTP(outerRec, outerReq)
-	if outerRec.Code != http.StatusOK {
-		t.Fatalf("C15: outer relay GET /chatgpt?thread=demo status = %d, want 200", outerRec.Code)
-	}
-	shellHTML := outerRec.Body.String()
-	if strings.Contains(shellHTML, `var target = "/desktop"`) {
-		t.Fatalf("C15: relay bootstrap shell still hardcodes /desktop target instead of honoring /chatgpt entry path")
-	}
-	if !strings.Contains(shellHTML, `"/chatgpt"`) || !strings.Contains(shellHTML, "replaceState") {
-		t.Fatalf("C15: relay bootstrap shell must support /chatgpt entry target and history.replaceState redirect sync")
-	}
-
-	// Helper to execute an encrypted inner GET over POST /api/v1/e2ee/rpc (zero sockets).
-	var reqSeq atomic.Uint64
-	doEncryptedInnerGet := func(innerPath string) (int, map[string]string, string) {
-		t.Helper()
-		seq := reqSeq.Add(1)
-		innerReq := e2ee.InnerHTTPRequest{
-			Method: http.MethodGet,
-			Path:   innerPath,
-			Headers: map[string]string{
-				"Authorization": "Bearer " + rawTok,
-				"Accept":        "text/html",
-			},
-			TSMs:  time.Now().UnixMilli(),
-			ReqID: fmt.Sprintf("c15-req-%016x", seq),
-		}
-		plain, err := json.Marshal(innerReq)
-		if err != nil {
-			t.Fatalf("marshal innerReq: %v", err)
-		}
-		cipherBytes, err := e2ee.Encrypt(aesKey, plain, e2ee.FrameAAD(deviceID, "c2s"))
-		if err != nil {
-			t.Fatalf("e2ee.Encrypt: %v", err)
-		}
-		rpcReq := httptest.NewRequest(http.MethodPost, "/api/v1/e2ee/rpc", bytes.NewReader(cipherBytes))
-		rpcReq.RemoteAddr = "203.0.113.55:443"
-		rpcReq.Header.Set("X-Forwarded-Proto", "https")
-		rpcReq.Header.Set(e2ee.HeaderDeviceID, deviceID)
-		rpcRec := httptest.NewRecorder()
-		relayHandler.ServeHTTP(rpcRec, rpcReq)
-		if rpcRec.Code != http.StatusOK {
-			t.Fatalf("outer /api/v1/e2ee/rpc status = %d: %s", rpcRec.Code, rpcRec.Body.String())
-		}
-		respPlain, err := e2ee.Decrypt(aesKey, rpcRec.Body.Bytes(), e2ee.FrameAAD(deviceID, "s2c"))
-		if err != nil {
-			t.Fatalf("e2ee.Decrypt: %v", err)
-		}
-		var innerResp e2ee.InnerHTTPResponse
-		if err := json.Unmarshal(respPlain, &innerResp); err != nil {
-			t.Fatalf("unmarshal InnerHTTPResponse: %v", err)
-		}
-		var decodedBody []byte
-		if innerResp.BodyB64 != "" {
-			decodedBody, _ = base64.StdEncoding.DecodeString(innerResp.BodyB64)
-		}
-		return innerResp.Status, innerResp.Headers, string(decodedBody)
-	}
-
-	// 2. Dual-engine inner encrypted GET /chatgpt?thread=demo returns ChatGPT · Codex HTML directly.
-	stChatDual, _, bodyChatDual := doEncryptedInnerGet("/chatgpt?thread=demo")
-	if stChatDual != http.StatusOK || !strings.Contains(bodyChatDual, "<title>ChatGPT · Codex</title>") {
-		t.Fatalf("C15: dual-engine inner GET /chatgpt?thread=demo status=%d, expected ChatGPT · Codex shell", stChatDual)
-	}
-
-	// 3. Switch to GPT-only mode: inner GET /?thread=demo and inner GET /desktop?thread=demo must redirect 302
-	// to /chatgpt?thread=demo (preserving ?thread=demo!), and following that target returns ChatGPT · Codex HTML.
-	curCfg = auth.EngineRuntimeConfig{
-		AntigravityEnabled:     false,
-		ChatGPTEnabled:         true,
-		DefaultEngine:          auth.EngineChatGPT,
-		EffectiveDefaultEngine: auth.EngineChatGPT,
-	}
-
-	for _, startPath := range []string{"/?thread=demo", "/desktop?thread=demo"} {
-		st, hdrs, _ := doEncryptedInnerGet(startPath)
-		loc := hdrs["Location"]
-		if loc == "" {
-			loc = hdrs["location"]
-		}
-		if st != http.StatusFound || loc != "/chatgpt?thread=demo" {
-			t.Fatalf("C15: GPT-only inner GET %s -> status=%d Location=%q, want 302 Location=/chatgpt?thread=demo", startPath, st, loc)
-		}
-		stFollow, _, bodyFollow := doEncryptedInnerGet(loc)
-		if stFollow != http.StatusOK || !strings.Contains(bodyFollow, "<title>ChatGPT · Codex</title>") {
-			t.Fatalf("C15: following encrypted redirect %s -> status=%d, expected ChatGPT · Codex shell", loc, stFollow)
-		}
-	}
 }

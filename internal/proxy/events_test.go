@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/inspector"
 )
 
@@ -33,6 +35,61 @@ func TestListSignature(t *testing.T) {
 	}
 	if _, ok := listSignature([]byte(`not json`)); ok {
 		t.Fatal("invalid body must not produce a signature")
+	}
+}
+
+func TestHandleEventsSelectedCodexAlerts(t *testing.T) {
+	home := setupCloneTestEnv(t)
+	project := filepath.Join(home, "project")
+	user := &auth.UserRecord{ID: "reader", Permissions: auth.UserPermissions{
+		Platforms:   auth.PlatformPermissions{ChatGPT: true},
+		ProjectMode: auth.ProjectModeSelected,
+		ProjectKeys: []string{auth.CanonicalLocalProjectKey(auth.LocalNodeID, project)},
+	}}
+	p := &Proxy{}
+	pr := auth.NewPrincipalFromUser(*user, "")
+	if p.canDeliverAlert(pr, EventsAlert{CascadeID: "cx_owned"}) {
+		t.Fatal("selected alert delivered without resolver")
+	}
+	p.SetProjectResolver(func(cid, node string) (string, string, string, []string, bool) {
+		if node != auth.LocalNodeID {
+			t.Errorf("unexpected node: %s", node)
+		}
+		switch cid {
+		case "cx_owned":
+			return auth.EngineChatGPT, "id1", "", []string{project}, true
+		case "cx_other":
+			return auth.EngineChatGPT, "id2", filepath.Join(home, "other"), nil, true
+		case "cx_no_project":
+			return auth.EngineChatGPT, "", "", nil, true
+		case "cx_wrong_engine":
+			return auth.EngineAntigravity, "", project, nil, true
+		default:
+			return auth.EngineChatGPT, "", project, nil, false
+		}
+	})
+	if p.canDeliverAlert(pr, EventsAlert{CascadeID: "cx_owned", SourceNodeID: "remote"}) {
+		t.Fatal("local resolver used for remote alert")
+	}
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.ServeHTTP(w, withUserContext(r, user))
+	}))
+	defer gw.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gw.URL, "http")+"/gateway/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var hello, alert eventsFrame
+	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
+		t.Fatalf("expected hello, got %+v err=%v", hello, err)
+	}
+	for _, cid := range []string{"cx_other", "cx_unknown", "cx_no_project", "cx_wrong_engine", "cx_owned"} {
+		p.BroadcastAlertEventWithMeta(EventsAlert{Kind: "done", CascadeID: cid})
+	}
+	if err := conn.ReadJSON(&alert); err != nil || alert.Type != "alert" || alert.Alert == nil || alert.Alert.CascadeID != "cx_owned" {
+		t.Fatalf("expected only the assigned project alert, got %+v err=%v", alert.Alert, err)
 	}
 }
 
@@ -361,4 +418,3 @@ func TestHandleEvents_UIPreferencesAndConversationOrderBroadcasts(t *testing.T) 
 		t.Fatalf("expected non-zero ts in conversation_order_changed frame: %+v", ordFrame)
 	}
 }
-

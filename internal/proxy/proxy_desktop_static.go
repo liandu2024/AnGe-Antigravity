@@ -189,8 +189,7 @@ type desktopStaticFlight struct {
 var (
 	desktopStaticCacheMu   sync.RWMutex
 	desktopStaticCache     = make(map[string]*desktopStaticCacheItem)
-	desktopRawMainJS       []byte
-	desktopRawMainJSPort   int
+	desktopMainJSPort      int
 	desktopStaticFlightsMu sync.Mutex
 	desktopStaticFlights   = make(map[string]*desktopStaticFlight)
 
@@ -383,8 +382,7 @@ func putDesktopStaticCache(key string, item *desktopStaticCacheItem) {
 func ClearDesktopStaticCache() {
 	desktopStaticCacheMu.Lock()
 	desktopStaticCache = make(map[string]*desktopStaticCacheItem)
-	desktopRawMainJS = nil
-	desktopRawMainJSPort = 0
+	desktopMainJSPort = 0
 	desktopStaticCacheMu.Unlock()
 
 	desktopIndexCacheMu.Lock()
@@ -395,6 +393,7 @@ func ClearDesktopStaticCache() {
 }
 
 var reDesktopSidebarStickyHeader = regexp.MustCompile(`if\([A-Za-z_$][\w$]*\)([A-Za-z_$][\w$]*=\{position:"sticky",top:` + "`" + `\$\{[A-Za-z_$][\w$]*\}px` + "`" + `,zIndex:[A-Za-z_$][\w$]*,width:"100%"\};else\{)`)
+var reDesktopSidebarEmptyProjects = regexp.MustCompile(`\|\|([A-Za-z_$][\w$]*)&&\(([A-Za-z_$][\w$]*)\.has\(([A-Za-z_$][\w$]*)\.id\)\|\|([A-Za-z_$][\w$]*)\[([A-Za-z_$][\w$]*)\]\.items\.length===0\)`)
 var reDesktopMobileHomeComposer = regexp.MustCompile(`showBottomToolbar:!0,aboveContent:([A-Za-z_$][\w$]*)\.createElement\(([A-Za-z_$][\w$]*),null\)`)
 var reDesktopBaseUIAnimCatch = regexp.MustCompile(`Promise\.all\(([A-Za-z_$][\w$]*)\.getAnimations\(\)\.map\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.finished\)\)\.then\(\(\)=>\{([A-Za-z_$][\w$]*)\?\.aborted\|\|([A-Za-z_$][\w$]*)\.flushSync\(([A-Za-z_$][\w$]*)\)\}\)\.catch\(\(\)=>\{var ([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\.getAnimations\(\);![A-Za-z_$][\w$]*\?\.aborted&&[A-Za-z_$][\w$]*\.length>0&&[A-Za-z_$][\w$]*\.some\(([A-Za-z_$][\w$]*)=>[A-Za-z_$][\w$]*\.pending\|\|[A-Za-z_$][\w$]*\.playState!=="finished"\)&&([A-Za-z_$][\w$]*)\(\)\}\)`)
 var reDesktopOverviewNoAutoOpen = regexp.MustCompile(`(hasContent:[A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*\.hydrated:(?:!0|true),([A-Za-z_$][\w$]*)=)([A-Za-z_$][\w$]*)&&([A-Za-z_$][\w$]*)===(?:!0|true)\|\|[A-Za-z_$][\w$]*!==(?:!1|false)&&\(([A-Za-z_$][\w$]*)\|\|([A-Za-z_$][\w$]*)\)(,[A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*==="dropdown"\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*==="small"\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*)`)
@@ -469,6 +468,20 @@ func patchDesktopSidebarSectionScroll(raw []byte) []byte {
 	return reDesktopSidebarStickyHeader.ReplaceAll(raw, []byte(`if(!1)$1`))
 }
 
+// patchDesktopShowEmptySidebarProjects keeps 0-conversation registered projects visible in the
+// left sidebar "项目" tab even when upstream sidebarRedesign (`P_()`) sets `hideEmpty=!0`, so the
+// sidebar Projects list always matches the bottom composer project picker (while still hiding
+// projects whose existing conversations were excluded by active search/date filters).
+func patchDesktopShowEmptySidebarProjects(raw []byte) []byte {
+	if len(raw) == 0 {
+		return raw
+	}
+	return reDesktopSidebarEmptyProjects.ReplaceAll(
+		raw,
+		[]byte(`||($2.has($3.id)&&$4[$5].items.length===0)||$1&&($2.has($3.id)||$4[$5].items.length===0)`),
+	)
+}
+
 // patchDesktopMobileHomeComposer promotes the git/worktree selector from the bottom of the
 // mobile home composer card into the top host/workspace bar (toolbarPlacement:"top"), matching
 // desktop home so host, workspace, and branch sit on a single row above the input box.
@@ -496,66 +509,103 @@ func patchDesktopConversationScrollbar(raw []byte) []byte {
 	return out
 }
 
-func buildMainJSVariant(rawUpstream []byte, lang string) *desktopStaticCacheItem {
-	localized := localizeMainJSCheckedForLang(patchDesktopConversationScrollbar(patchDesktopMediaPlaybackDefaults(patchDesktopOverviewPanel(patchDesktopAttachmentReorder(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopSidebarSectionScroll(patchDesktopConversationOrder(patchDesktopFileLimits(rawUpstream), lang)))))))), lang)
-	h := sha256.Sum256(localized)
-	etag := fmt.Sprintf(`W/"%x-%s"`, h[:8], lang)
+func buildPatchedMainJS(rawUpstream []byte) *desktopStaticCacheItem {
+	patched := PatchMainJS(patchDesktopConversationScrollbar(patchDesktopMediaPlaybackDefaults(patchDesktopOverviewPanel(patchDesktopAttachmentReorder(patchDesktopBaseUIAnimationAbort(patchDesktopMobileHomeComposer(patchDesktopShowEmptySidebarProjects(patchDesktopSidebarSectionScroll(patchDesktopFileLimits(rawUpstream))))))))))
+	h := sha256.Sum256(patched)
+	etag := fmt.Sprintf(`W/"%x"`, h[:8])
 
 	var gzBuf bytes.Buffer
 	gw, _ := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
-	_, _ = gw.Write(localized)
+	_, _ = gw.Write(patched)
 	_ = gw.Close()
 
 	return &desktopStaticCacheItem{
 		contentType: "application/javascript; charset=utf-8",
 		etag:        etag,
-		rawBody:     localized,
+		rawBody:     patched,
 		gzipBody:    gzBuf.Bytes(),
 	}
 }
 
-// WarmupDesktopStatic proactively caches upstream main.js in memory and pre-builds the
-// active gateway language variant so desktop page loads have near-zero latency.
+// WarmupDesktopStatic proactively caches upstream main.js (language-independent) and the
+// active gateway /i18n/<locale>.json catalog in memory so desktop page loads have near-zero latency.
+// Shares desktopStaticFlights with HandleDesktopStatic so concurrent startup warmup and
+// first browser load never build two 15MB+ main.js copies simultaneously.
 func (p *Proxy) WarmupDesktopStatic(port int, token string) {
 	if port == 0 || p.mediumClient == nil {
 		return
 	}
-	targetURL := p.upstreamURL(port, "/main.js")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return
-	}
-	if token != "" {
-		req.Header.Set("x-codeium-csrf-token", token)
-	}
-	resp, err := p.mediumClient.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return
-	}
-
-	rawBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return
-	}
-
-	desktopStaticCacheMu.Lock()
-	desktopRawMainJS = rawBytes
-	desktopRawMainJSPort = port
-	desktopStaticCacheMu.Unlock()
-
 	defaultLang := i18n.GetLang()
-	item := buildMainJSVariant(rawBytes, defaultLang)
-	putDesktopStaticCache("/main.js:"+defaultLang, item)
-	slog.Info(fmt.Sprintf("[Proxy] ⚡ Pre-warmed desktop main.js [%s] (%d KB gzip)", defaultLang, len(item.gzipBody)/1024))
+	const cacheKey = "/main.js"
+	desktopStaticCacheMu.RLock()
+	alreadyCached := desktopStaticCache[cacheKey] != nil && desktopMainJSPort == port
+	desktopStaticCacheMu.RUnlock()
+
+	if !alreadyCached {
+		flightKey := fmt.Sprintf("%d:%s", port, cacheKey)
+		desktopStaticFlightsMu.Lock()
+		fl, inFlight := desktopStaticFlights[flightKey]
+		if !inFlight {
+			fl = &desktopStaticFlight{done: make(chan struct{})}
+			desktopStaticFlights[flightKey] = fl
+			desktopStaticFlightsMu.Unlock()
+
+			func() {
+				defer func() {
+					desktopStaticFlightsMu.Lock()
+					delete(desktopStaticFlights, flightKey)
+					desktopStaticFlightsMu.Unlock()
+					close(fl.done)
+				}()
+
+				targetURL := p.upstreamURL(port, "/main.js")
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+				if err != nil {
+					fl.err = err
+					fl.status = http.StatusInternalServerError
+					return
+				}
+				if token != "" {
+					req.Header.Set("x-codeium-csrf-token", token)
+				}
+				resp, err := p.mediumClient.Do(req)
+				if err != nil {
+					fl.err = err
+					fl.status = http.StatusBadGateway
+					return
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					fl.status = resp.StatusCode
+					fl.body, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+					return
+				}
+				rawBytes, readErr := io.ReadAll(resp.Body)
+				if readErr != nil {
+					fl.err = readErr
+					fl.status = http.StatusInternalServerError
+					return
+				}
+
+				item := buildPatchedMainJS(rawBytes)
+				desktopStaticCacheMu.Lock()
+				desktopMainJSPort = port
+				desktopStaticCacheMu.Unlock()
+				putDesktopStaticCache(cacheKey, item)
+				fl.item = item
+				fl.status = http.StatusOK
+				slog.Info(fmt.Sprintf("[Proxy] ⚡ Pre-warmed desktop main.js (%d KB gzip)", len(item.gzipBody)/1024))
+			}()
+		} else {
+			desktopStaticFlightsMu.Unlock()
+			<-fl.done
+		}
+		if fl.item == nil {
+			return
+		}
+	}
 
 	// Best-effort pre-warm upstream Antigravity 2.41+ /i18n/<locale>.json catalog so first render is instant.
 	if i18nPath := "/i18n/" + desktopUpstreamLocale(defaultLang) + ".json"; IsDesktopI18nCatalogPath(i18nPath) {
@@ -695,7 +745,7 @@ func desktopStaticCacheControl(path string) string {
 }
 
 // HandleDesktopStatic serves desktop static assets with in-memory caching, pre-compressed gzip,
-// per-language desktop bundle localization (zh / zh-Hant / en / ja / tr), and conditional 304 validation.
+// language-independent main.js patching, /i18n/<locale>.json normalization, and conditional 304 validation.
 func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 	p.mu.RLock()
 	port := p.activePort
@@ -712,17 +762,13 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	lang := ""
 	cacheKey := path
-	if path == "/main.js" {
-		lang = ResolveDesktopLang(r)
-		cacheKey = "/main.js:" + lang
-	}
 
 	desktopStaticCacheMu.RLock()
 	item := desktopStaticCache[cacheKey]
-	cachedRawMain := desktopRawMainJS
-	cachedRawPort := desktopRawMainJSPort
+	if path == "/main.js" && desktopMainJSPort != port {
+		item = nil
+	}
 	desktopStaticCacheMu.RUnlock()
 
 	if item == nil {
@@ -741,16 +787,6 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 					desktopStaticFlightsMu.Unlock()
 					close(fl.done)
 				}()
-
-				// Fast path for /main.js: if raw upstream bundle is already cached in memory for this port,
-				// derive the requested language variant locally without re-fetching from upstream.
-				if path == "/main.js" && cachedRawPort == port && len(cachedRawMain) > 0 {
-					built := buildMainJSVariant(cachedRawMain, lang)
-					putDesktopStaticCache(cacheKey, built)
-					fl.item = built
-					fl.status = http.StatusOK
-					return
-				}
 
 				targetURL := p.upstreamURL(port, path)
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -785,12 +821,10 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 				}
 
 				if path == "/main.js" {
+					built := buildPatchedMainJS(rawBytes)
 					desktopStaticCacheMu.Lock()
-					desktopRawMainJS = rawBytes
-					desktopRawMainJSPort = port
+					desktopMainJSPort = port
 					desktopStaticCacheMu.Unlock()
-
-					built := buildMainJSVariant(rawBytes, lang)
 					putDesktopStaticCache(cacheKey, built)
 					fl.item = built
 					fl.status = http.StatusOK
@@ -859,9 +893,7 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 	if match := r.Header.Get("If-None-Match"); match != "" && (match == item.etag || match == "*") {
 		w.Header().Set("ETag", item.etag)
 		w.Header().Set("Cache-Control", desktopStaticCacheControl(path))
-		if path == "/main.js" {
-			w.Header().Set("Vary", "Accept-Encoding, Cookie, Accept-Language")
-		}
+		w.Header().Set("Vary", "Accept-Encoding")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -869,11 +901,7 @@ func (p *Proxy) HandleDesktopStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", item.contentType)
 	w.Header().Set("ETag", item.etag)
 	w.Header().Set("Cache-Control", desktopStaticCacheControl(path))
-	if path == "/main.js" {
-		w.Header().Set("Vary", "Accept-Encoding, Cookie, Accept-Language")
-	} else {
-		w.Header().Set("Vary", "Accept-Encoding")
-	}
+	w.Header().Set("Vary", "Accept-Encoding")
 
 	if web.AcceptsGzip(r) && len(item.gzipBody) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
@@ -1166,474 +1194,6 @@ func desktopConnectingSplashHTMLWithReason(lang, customReason string) []byte {
 	return []byte(rendered)
 }
 
-func desktopTextInterceptorJS(lang string) string {
-	const safeHooksJS = `
-        const UNSAFE_SEL = "code, pre, textarea, input, script, style, [contenteditable='true'], [contenteditable=''], [role='textbox'], [role='combobox'], [data-markdown-root], [data-markdown-scope], .monaco-editor, .prism-code";
-        const UNSAFE_ATTR_SEL = "code, pre, script, style, [data-markdown-root], [data-markdown-scope], .monaco-editor, .prism-code";
-        function isSafeEl(el) {
-          if (!el || el.nodeType !== 1) return false;
-          if (el.isContentEditable) return false;
-          if (typeof el.closest === "function" && el.closest(UNSAFE_SEL)) return false;
-          return true;
-        }
-        function isSafeAttrEl(el) {
-          if (!el || el.nodeType !== 1) return false;
-          if (typeof el.closest === "function" && el.closest(UNSAFE_ATTR_SEL)) return false;
-          return true;
-        }
-        const nvDesc = Object.getOwnPropertyDescriptor(Node.prototype, "nodeValue");
-        if (nvDesc && nvDesc.set && nvDesc.configurable) {
-          Object.defineProperty(Node.prototype, "nodeValue", {
-            configurable: true,
-            enumerable: nvDesc.enumerable,
-            get: nvDesc.get,
-            set: function(val) {
-              if (this.nodeType === 3 && typeof val === "string" && isSafeEl(this.parentElement)) {
-                val = translateText(val);
-              }
-              return nvDesc.set.call(this, val);
-            }
-          });
-        }
-        const tcDesc = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
-        if (tcDesc && tcDesc.set && tcDesc.configurable) {
-          Object.defineProperty(Node.prototype, "textContent", {
-            configurable: true,
-            enumerable: tcDesc.enumerable,
-            get: tcDesc.get,
-            set: function(val) {
-              if (typeof val === "string" && val.length > 0 && val.length <= 520) {
-                if ((this.nodeType === 1 && isSafeEl(this)) || (this.nodeType === 3 && isSafeEl(this.parentElement))) {
-                  val = translateText(val);
-                }
-              }
-              return tcDesc.set.call(this, val);
-            }
-          });
-        }
-        const origSetAttr = Element.prototype.setAttribute;
-        Element.prototype.setAttribute = function(name, val) {
-          if (typeof val === "string" && (name === "placeholder" || name === "title" || name === "aria-label") && isSafeAttrEl(this)) {
-            val = translateText(val);
-          }
-          return origSetAttr.call(this, name, val);
-        };`
-
-	switch i18n.NormalizeLang(lang) {
-	case i18n.LangZh:
-		return `      // Ancestor-aware O(1) DOM text/attribute interceptor for dynamic server-sent Chinese strings
-      // (localizes quota, tier, and Mendel display strings arriving via /connect-websocket without touching code/composer)
-      (() => {
-        const dict = {
-          "Ask anything, @ to mention, / for actions": "输入任意内容，@ 提及，/ 触发指令",
-          "Ask anything, @ to mention": "输入任意内容，@ 提及",
-          ", / for actions": "，/ 触发指令",
-          "No Model Selected": "未选择模型",
-          "No Models Available": "无可用模型",
-          "No models are available for your current project or organization.": "当前项目或组织暂无可用模型。",
-          "No Project": "无项目",
-          "Main Agent": "主智能体",
-          "New Conversation": "新建会话",
-          "New Workspace": "新建工作区",
-          "Thinking...": "思考中...",
-          "No conversations yet": "暂无会话",
-          "Pinned Conversations": "置顶会话",
-          "Knowledge Work": "知识工作模式",
-          "Simplified interface for research, writing, and everyday tasks.": "精简界面，适合调研、写作与日常任务。",
-          "Software Engineering": "软件工程模式",
-          "Full interface for coding, developer tools, and managing agents.": "完整界面，适合编程、开发工具与多智能体管理。",
-          "Gemini Models": "Gemini 模型群",
-          "Claude and GPT models": "Claude 与 GPT 模型群",
-          "Weekly Limit Remaining": "每周剩余额度",
-          "Five Hour Limit Remaining": "5 小时剩余额度",
-          "You are subscribed to the best Google AI plan.": "您已订阅最高级别的 Google AI 套餐。",
-          "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.": "同一分组内的模型共享每周额度与 5 小时额度。额度按 Token 成本等比例消耗，因此任务越短或使用越经济的模型，额度可用越久。5 小时额度用于平滑整体需求、在所有用户间公平分配全球算力，而每周额度则与您的个人套餐直接挂钩。",
-          "Manage project folders and settings.": "管理项目文件夹与设置。",
-          "Manage workspace folders and settings.": "管理工作区文件夹与设置。",
-          "Mcp Tools": "MCP 工具",
-          "Run until the specified goal is completely finished.": "持续运行直到指定目标全部完成。",
-          "Compact the conversation now (summarize history to free up the context window).": "立即压缩当前会话（总结历史以释放上下文窗口）。",
-          "Run an instruction on a recurring schedule or as a one-time timer.": "按周期计划或一次性定时执行指令。",
-          "Invoke a browser agent for web tasks.": "调用浏览器智能体执行网页任务。",
-          "Plan carefully before executing a task.": "执行任务前先进行详细规划。",
-          "Interview me to align on a plan.": "通过互动提问与我对齐方案细节。",
-          "Invoke a team of agents to autonomously tackle large projects.": "调用智能体团队自主协作完成大型项目。",
-          "Persist a correction or setup so the agent remembers it in future tasks.": "保存纠正或配置，使智能体在后续任务中记住。",
-          "Run a deep-thinking, multi-perspective coding or research workflow.": "启动深度思考、多视角规划与严格验证的复杂任务工作流。",
-          "Design and create a scheduled background automation.": "设计并创建后台定时自动化任务。",
-          "Manage plugins — install, enable, disable, or create plugins.": "管理插件——安装、启用、禁用或创建插件。",
-          "Copy Project Name": "复制项目名称",
-          "Copy Workspace Name": "复制工作区名称",
-          "Project Settings": "项目设置",
-          "Workspace Settings": "工作区设置",
-          "Delete Project": "删除项目",
-          "Delete Workspace": "删除工作区",
-          "Archive Project": "归档项目",
-          "Archive Workspace": "归档工作区",
-          "Pin Project": "置顶项目",
-          "Unpin Project": "取消置顶项目",
-          "Pin Workspace": "置顶工作区",
-          "Unpin Workspace": "取消置顶工作区",
-          "Custom Order": "自定义排序",
-          "Manual Order": "手动排序",
-          "Sort Projects": "项目排序",
-          "Sort Workspaces": "工作区排序",
-          "Auto Pin": "自动置顶",
-          "This Computer": "本机",
-          "This computer": "本机",
-          "This Machine": "本机",
-          "This machine": "本机",
-          "Local Computer": "本机",
-          "Local computer": "本机",
-          "Local Machine": "本机",
-          "Local machine": "本机",
-          "此计算机": "本机",
-          "本机电脑": "本机",
-          "本地计算机": "本机",
-          "本地电脑": "本机",
-          "Switch to This Computer": "切换到本机",
-          "Switch to this computer": "切换到本机",
-          "切换到此计算机": "切换到本机",
-          "切换到本机电脑": "切换到本机",
-          "Clone from This Computer": "从本机克隆",
-          "Clone from this computer": "从本机克隆",
-          "从此计算机克隆": "从本机克隆",
-          "从本机电脑克隆": "从本机克隆",
-          "Runs on this computer": "在本机运行",
-          "在此计算机上运行": "在本机运行",
-          "在此计算机运行": "在本机运行",
-          "在本机电脑上运行": "在本机运行",
-          "在本机电脑运行": "在本机运行"
-        };
-        const reZhLegacyHost = /(?:此计算机|本机电脑|本地计算机|本地电脑)/;
-        function normalizeZhHostCompound(s) {
-          return s
-            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)(?:上运行|运行)/g, "在本机运行")
-            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上或/g, "在本机或")
-            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上的/g, "在本机的")
-            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上登录/g, "在本机登录")
-            .replace(/在(?:此计算机|本机电脑|本地计算机|本地电脑)上检测/g, "在本机检测")
-            .replace(/(?:此计算机|本机电脑|本地计算机|本地电脑)/g, "本机");
-        }
-        const reQuotaUsed = /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/;
-        const reQuotaGroup = /^Models within this group: (.+)$/;
-        const reYourPlan = /^Your plan: (.+)$/;
-        const reAvailCredits = /^Available AI credits: (.+)$/;
-        const reDurUnit = /(\d+)\s+(day|hour|minute|second)s?/g;
-        const unitMap = { day: "天", hour: "小时", minute: "分钟", second: "秒" };
-        function fmtDur(s) {
-          return s.replace(reDurUnit, (_, n, u) => n + " " + (unitMap[u] || u))
-            .replace(/, and /g, " ").replace(/, /g, " ").replace(/ and /g, " ");
-        }
-        function translateText(text) {
-          if (typeof text !== "string" || text.length === 0 || text.length > 520) return text;
-          const tr = text.trim();
-          if (!tr) return text;
-          if (dict[tr]) return text.replace(tr, dict[tr]);
-          if (reZhLegacyHost.test(tr)) {
-            const normHost = normalizeZhHostCompound(tr);
-            if (normHost !== tr) return text.replace(tr, normHost);
-          }
-          let m;
-          const c0 = tr.charCodeAt(0);
-          if (c0 === 89) { // 'Y'
-            if ((m = reQuotaUsed.exec(tr))) {
-              const amt = m[1] === "all" ? "全部" : "部分";
-              const kind = m[2] === "weekly" ? "每周" : "5 小时";
-              return text.replace(tr, "您已使用" + amt + " " + kind + "额度，将在 " + fmtDur(m[3]) + " 后完全刷新。");
-            }
-            if ((m = reYourPlan.exec(tr))) {
-              return text.replace(tr, "当前套餐：" + m[1]);
-            }
-          } else if (c0 === 77 && (m = reQuotaGroup.exec(tr))) { // 'M'
-            return text.replace(tr, "该分组包含的模型：" + m[1]);
-          } else if (c0 === 65 && (m = reAvailCredits.exec(tr))) { // 'A'
-            return text.replace(tr, "可用 AI 点数：" + m[1]);
-          }
-          return text;
-        }` + safeHooksJS + `
-      })();`
-	case i18n.LangZhHant:
-		return `      // Ancestor-aware O(1) DOM text/attribute interceptor for dynamic Traditional Chinese strings
-      (() => {
-        const dict = {
-          "Ask anything, @ to mention, / for actions": "輸入任意內容，@ 提及，/ 觸發指令",
-          "Ask anything, @ to mention": "輸入任意內容，@ 提及",
-          ", / for actions": "，/ 觸發指令",
-          "No Model Selected": "未選擇模型",
-          "No Models Available": "無可用模型",
-          "No models are available for your current project or organization.": "目前專案或組織暫無可用模型。",
-          "No Project": "無專案",
-          "Main Agent": "主智能體",
-          "New Conversation": "新增對話",
-          "New Workspace": "新增工作區",
-          "Thinking...": "思考中...",
-          "No conversations yet": "暫無對話",
-          "Pinned Conversations": "已釘選對話",
-          "Search settings": "搜尋設定",
-          "Knowledge Work": "知識工作模式",
-          "Simplified interface for research, writing, and everyday tasks.": "精簡介面，適合調研、寫作與日常任務。",
-          "Software Engineering": "軟體工程模式",
-          "Full interface for coding, developer tools, and managing agents.": "完整介面，適合程式開發、開發工具與多代理管理。",
-          "Gemini Models": "Gemini 模型群",
-          "Claude and GPT models": "Claude 與 GPT 模型群",
-          "Weekly Limit Remaining": "每週剩餘額度",
-          "Five Hour Limit Remaining": "5 小時剩餘額度",
-          "You are subscribed to the best Google AI plan.": "您已訂閱最高等級的 Google AI 方案。",
-          "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.": "同一分組內的模型共享每週額度與 5 小時額度。額度按 Token 成本等比例消耗，因此任務越短或使用越經濟的模型，額度可用越久。5 小時額度用於平滑整體需求、在所有使用者間公平分配全球算力，而每週額度則與您的個人方案直接掛鉤。",
-          "Manage project folders and settings.": "管理專案資料夾與設定。",
-          "Manage workspace folders and settings.": "管理工作區資料夾與設定。",
-          "Mcp Tools": "MCP 工具",
-          "Run until the specified goal is completely finished.": "持續執行直到指定目標全部完成。",
-          "Compact the conversation now (summarize history to free up the context window).": "立即壓縮目前對話（總結歷史以釋放上下文視窗）。",
-          "Run an instruction on a recurring schedule or as a one-time timer.": "依週期排程或一次性定時執行指令。",
-          "Invoke a browser agent for web tasks.": "呼叫瀏覽器代理執行網頁任務。",
-          "Plan carefully before executing a task.": "執行任務前先進行詳細規劃。",
-          "Interview me to align on a plan.": "透過互動提問與我對齊方案細節。",
-          "Invoke a team of agents to autonomously tackle large projects.": "呼叫代理團隊自主協作完成大型專案。",
-          "Persist a correction or setup so the agent remembers it in future tasks.": "儲存糾正或設定，使代理在後續任務中記住。",
-          "Run a deep-thinking, multi-perspective coding or research workflow.": "啟動深度思考、多視角規劃與嚴格驗證的複雜任務工作流。",
-          "Design and create a scheduled background automation.": "設計並建立背景定時自動化任務。",
-          "Manage plugins — install, enable, disable, or create plugins.": "管理外掛程式——安裝、啟用、停用或建立外掛程式。",
-          "Copy Project Name": "複製專案名稱",
-          "Copy Workspace Name": "複製工作區名稱",
-          "Project Settings": "專案設定",
-          "Workspace Settings": "工作區設定",
-          "Delete Project": "刪除專案",
-          "Delete Workspace": "刪除工作區",
-          "Archive Project": "封存專案",
-          "Archive Workspace": "封存工作區",
-          "Pin Project": "釘選專案",
-          "Unpin Project": "取消釘選專案",
-          "Pin Workspace": "釘選工作區",
-          "Unpin Workspace": "取消釘選工作區",
-          "Custom Order": "自訂排序",
-          "Manual Order": "手動排序",
-          "Sort Projects": "專案排序",
-          "Sort Workspaces": "工作區排序",
-          "Auto Pin": "自動釘選"
-        };
-        const reQuotaUsed = /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/;
-        const reQuotaGroup = /^Models within this group: (.+)$/;
-        const reYourPlan = /^Your plan: (.+)$/;
-        const reAvailCredits = /^Available AI credits: (.+)$/;
-        const reDurUnit = /(\d+)\s+(day|hour|minute|second)s?/g;
-        const unitMap = { day: "天", hour: "小時", minute: "分鐘", second: "秒" };
-        function fmtDur(s) {
-          return s.replace(reDurUnit, (_, n, u) => n + " " + (unitMap[u] || u))
-            .replace(/, and /g, " ").replace(/, /g, " ").replace(/ and /g, " ");
-        }
-        function translateText(text) {
-          if (typeof text !== "string" || text.length === 0 || text.length > 520) return text;
-          const tr = text.trim();
-          if (!tr) return text;
-          if (dict[tr]) return text.replace(tr, dict[tr]);
-          let m;
-          const c0 = tr.charCodeAt(0);
-          if (c0 === 89) {
-            if ((m = reQuotaUsed.exec(tr))) {
-              const amt = m[1] === "all" ? "全部" : "部分";
-              const kind = m[2] === "weekly" ? "每週" : "5 小時";
-              return text.replace(tr, "您已使用" + amt + " " + kind + "額度，將在 " + fmtDur(m[3]) + " 後完全重新整理。");
-            }
-            if ((m = reYourPlan.exec(tr))) return text.replace(tr, "目前方案：" + m[1]);
-          } else if (c0 === 77 && (m = reQuotaGroup.exec(tr))) {
-            return text.replace(tr, "該分組包含的模型：" + m[1]);
-          } else if (c0 === 65 && (m = reAvailCredits.exec(tr))) {
-            return text.replace(tr, "可用 AI 點數：" + m[1]);
-          }
-          return text;
-        }` + safeHooksJS + `
-      })();`
-	case i18n.LangJa:
-		return `      // Ancestor-aware O(1) DOM text/attribute interceptor for dynamic Japanese strings
-      (() => {
-        const dict = {
-          "Ask anything, @ to mention, / for actions": "何でも質問、@ でメンション、/ でコマンド",
-          "Ask anything, @ to mention": "何でも質問、@ でメンション",
-          ", / for actions": "、/ でコマンド",
-          "No Model Selected": "モデル未選択",
-          "No Models Available": "利用可能なモデルがありません",
-          "No models are available for your current project or organization.": "現在のプロジェクトまたは組織で利用可能なモデルがありません。",
-          "No Project": "プロジェクトなし",
-          "Main Agent": "メインエージェント",
-          "New Conversation": "新しい会話",
-          "New Workspace": "新規ワークスペース",
-          "Thinking...": "思考中...",
-          "No conversations yet": "会話はまだありません",
-          "Pinned Conversations": "ピン留めした会話",
-          "Search settings": "設定を検索",
-          "Knowledge Work": "ナレッジワーク",
-          "Simplified interface for research, writing, and everyday tasks.": "調査・執筆・日常タスク向けのシンプルな画面。",
-          "Software Engineering": "ソフトウェア開発",
-          "Full interface for coding, developer tools, and managing agents.": "コーディング・開発ツール・エージェント管理向けのフル画面。",
-          "Gemini Models": "Gemini モデル",
-          "Claude and GPT models": "Claude・GPT モデル",
-          "Weekly Limit Remaining": "週間残りクォータ",
-          "Five Hour Limit Remaining": "5時間残りクォータ",
-          "You are subscribed to the best Google AI plan.": "最上位の Google AI プランにご加入中です。",
-          "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.": "各グループ内のモデルは週間枠と5時間枠を共有します。クォータはトークンコストに応じて消費されるため、短いタスクやコスト効率の高いモデルを使うほど長持ちします。5時間枠は全体の需要を平準化し、週間枠はご利用プランに直接紐づきます。",
-          "Manage project folders and settings.": "プロジェクトのフォルダと設定を管理します。",
-          "Manage workspace folders and settings.": "ワークスペースのフォルダと設定を管理します。",
-          "Mcp Tools": "MCP ツール",
-          "Run until the specified goal is completely finished.": "指定した目標が完全に完了するまで実行し続けます。",
-          "Compact the conversation now (summarize history to free up the context window).": "会話を今すぐ圧縮します（履歴を要約してコンテキスト枠を解放）。",
-          "Run an instruction on a recurring schedule or as a one-time timer.": "定期スケジュールまたは1回限りのタイマーで指示を実行します。",
-          "Invoke a browser agent for web tasks.": "Web タスク用にブラウザエージェントを起動します。",
-          "Plan carefully before executing a task.": "タスクを実行する前に慎重に計画を立てます。",
-          "Interview me to align on a plan.": "対話形式の質問で計画をすり合わせます。",
-          "Invoke a team of agents to autonomously tackle large projects.": "エージェントチームを呼び出して大規模プロジェクトを自律的に進めます。",
-          "Persist a correction or setup so the agent remembers it in future tasks.": "修正内容や設定を保存し、今後のタスクでエージェントが記憶できるようにします。",
-          "Run a deep-thinking, multi-perspective coding or research workflow.": "深い思考・多角的な計画・厳密な検証を行う高度なワークフローを実行します。",
-          "Design and create a scheduled background automation.": "バックグラウンドの定期自動化タスクを設計・作成します。",
-          "Manage plugins — install, enable, disable, or create plugins.": "プラグインのインストール・有効化・無効化・作成を管理します。",
-          "Copy Project Name": "プロジェクト名をコピー",
-          "Copy Workspace Name": "ワークスペース名をコピー",
-          "Project Settings": "プロジェクト設定",
-          "Workspace Settings": "ワークスペース設定",
-          "Delete Project": "プロジェクトを削除",
-          "Delete Workspace": "ワークスペースを削除",
-          "Archive Project": "プロジェクトをアーカイブ",
-          "Archive Workspace": "ワークスペースをアーカイブ",
-          "Pin Project": "プロジェクトをピン留め",
-          "Unpin Project": "プロジェクトのピン留め解除",
-          "Pin Workspace": "ワークスペースをピン留め",
-          "Unpin Workspace": "ワークスペースのピン留め解除",
-          "Custom Order": "カスタム順",
-          "Manual Order": "手動順",
-          "Sort Projects": "プロジェクトの並び替え",
-          "Sort Workspaces": "ワークスペースの並び替え",
-          "Auto Pin": "自動ピン留め"
-        };
-        const reQuotaUsed = /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/;
-        const reQuotaGroup = /^Models within this group: (.+)$/;
-        const reYourPlan = /^Your plan: (.+)$/;
-        const reAvailCredits = /^Available AI credits: (.+)$/;
-        const reDurUnit = /(\d+)\s+(day|hour|minute|second)s?/g;
-        const unitMap = { day: "日", hour: "時間", minute: "分", second: "秒" };
-        function fmtDur(s) {
-          return s.replace(reDurUnit, (_, n, u) => n + (unitMap[u] || u))
-            .replace(/, and /g, " ").replace(/, /g, " ").replace(/ and /g, " ");
-        }
-        function translateText(text) {
-          if (typeof text !== "string" || text.length === 0 || text.length > 520) return text;
-          const tr = text.trim();
-          if (!tr) return text;
-          if (dict[tr]) return text.replace(tr, dict[tr]);
-          let m;
-          const c0 = tr.charCodeAt(0);
-          if (c0 === 89) {
-            if ((m = reQuotaUsed.exec(tr))) {
-              const amt = m[1] === "all" ? "すべて" : "一部";
-              const kind = m[2] === "weekly" ? "週間" : "5時間";
-              return text.replace(tr, kind + "枠の" + amt + "を使用しました。" + fmtDur(m[3]) + "後に完全リセットされます。");
-            }
-            if ((m = reYourPlan.exec(tr))) return text.replace(tr, "現在のプラン：" + m[1]);
-          } else if (c0 === 77 && (m = reQuotaGroup.exec(tr))) {
-            return text.replace(tr, "このグループのモデル：" + m[1]);
-          } else if (c0 === 65 && (m = reAvailCredits.exec(tr))) {
-            return text.replace(tr, "利用可能な AI クレジット：" + m[1]);
-          }
-          return text;
-        }` + safeHooksJS + `
-      })();`
-	case i18n.LangTr:
-		return `      // Ancestor-aware O(1) DOM text/attribute interceptor for dynamic Turkish strings
-      (() => {
-        const dict = {
-          "Ask anything, @ to mention, / for actions": "Her şeyi sor, bahsetmek için @, işlemler için /",
-          "Ask anything, @ to mention": "Her şeyi sor, bahsetmek için @",
-          ", / for actions": ", işlemler için /",
-          "No Model Selected": "Model Seçilmedi",
-          "No Models Available": "Kullanılabilir Model Yok",
-          "No models are available for your current project or organization.": "Mevcut projeniz veya kuruluşunuz için kullanılabilir model yok.",
-          "No Project": "Proje Yok",
-          "Main Agent": "Ana Ajan",
-          "New Conversation": "Yeni Sohbet",
-          "New Workspace": "Yeni Çalışma Alanı",
-          "Thinking...": "Düşünüyor...",
-          "No conversations yet": "Henüz sohbet yok",
-          "Pinned Conversations": "Sabitlenen Sohbetler",
-          "Search settings": "Ayarlarda ara",
-          "Knowledge Work": "Bilgi Çalışması",
-          "Simplified interface for research, writing, and everyday tasks.": "Araştırma, yazma ve günlük görevler için sadeleştirilmiş arayüz.",
-          "Software Engineering": "Yazılım Mühendisliği",
-          "Full interface for coding, developer tools, and managing agents.": "Kodlama, geliştirici araçları ve ajan yönetimi için tam arayüz.",
-          "Gemini Models": "Gemini Modelleri",
-          "Claude and GPT models": "Claude ve GPT modelleri",
-          "Weekly Limit Remaining": "Kalan Haftalık Kota",
-          "Five Hour Limit Remaining": "Kalan 5 Saatlik Kota",
-          "You are subscribed to the best Google AI plan.": "En üst düzey Google AI planına abonesiniz.",
-          "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.": "Her grup içindeki modeller haftalık ve 5 saatlik kotayı paylaşır. Kota, token maliyetiyle orantılı olarak tüketilir; bu nedenle kısa görevlerde veya daha verimli modellerde limitler daha uzun dayanır. 5 saatlik limit küresel kapasiteyi adil dağıtmak için talebi dengeler, haftalık limit ise doğrudan bireysel planınıza bağlıdır.",
-          "Manage project folders and settings.": "Proje klasörlerini ve ayarlarını yönetin.",
-          "Manage workspace folders and settings.": "Çalışma alanı klasörlerini ve ayarlarını yönetin.",
-          "Mcp Tools": "MCP Araçları",
-          "Run until the specified goal is completely finished.": "Belirtilen hedef tamamen tamamlanana kadar çalıştır.",
-          "Compact the conversation now (summarize history to free up the context window).": "Sohbeti şimdi sıkıştır (bağlam penceresini boşaltmak için geçmişi özetle).",
-          "Run an instruction on a recurring schedule or as a one-time timer.": "Bir talimatı yinelenen zamanlamada veya tek seferlik zamanlayıcıda çalıştır.",
-          "Invoke a browser agent for web tasks.": "Web görevleri için tarayıcı ajanı başlat.",
-          "Plan carefully before executing a task.": "Görevi yürütmeden önce dikkatlice planla.",
-          "Interview me to align on a plan.": "Planı netleştirmek için bana sorular sor.",
-          "Invoke a team of agents to autonomously tackle large projects.": "Büyük projeleri otonom çözmek için ajan ekibi başlat.",
-          "Persist a correction or setup so the agent remembers it in future tasks.": "Ajanın gelecekteki görevlerde hatırlaması için düzeltmeyi veya kurulumu kaydet.",
-          "Run a deep-thinking, multi-perspective coding or research workflow.": "Derin düşünme, çoklu bakış açısı ve sıkı doğrulama içeren iş akışı çalıştır.",
-          "Design and create a scheduled background automation.": "Zamanlanmış arka plan otomasyonu tasarla ve oluştur.",
-          "Manage plugins — install, enable, disable, or create plugins.": "Eklentileri yönet — yükle, etkinleştir, devre dışı bırak veya oluştur.",
-          "Copy Project Name": "Proje Adını Kopyala",
-          "Copy Workspace Name": "Çalışma Alanı Adını Kopyala",
-          "Project Settings": "Proje Ayarları",
-          "Workspace Settings": "Çalışma Alanı Ayarları",
-          "Delete Project": "Projeyi Sil",
-          "Delete Workspace": "Çalışma Alanını Sil",
-          "Archive Project": "Projeyi Arşivle",
-          "Archive Workspace": "Çalışma Alanını Arşivle",
-          "Pin Project": "Projeyi Sabitle",
-          "Unpin Project": "Proje Sabitlemesini Kaldır",
-          "Pin Workspace": "Çalışma Alanını Sabitle",
-          "Unpin Workspace": "Çalışma Alanı Sabitlemesini Kaldır",
-          "Custom Order": "Özel Sıra",
-          "Manual Order": "Manuel Sıra",
-          "Sort Projects": "Projeleri Sırala",
-          "Sort Workspaces": "Çalışma Alanlarını Sırala",
-          "Auto Pin": "Otomatik Sabitle"
-        };
-        const reQuotaUsed = /^You have used (some|all) of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/;
-        const reQuotaGroup = /^Models within this group: (.+)$/;
-        const reYourPlan = /^Your plan: (.+)$/;
-        const reAvailCredits = /^Available AI credits: (.+)$/;
-        const reDurUnit = /(\d+)\s+(day|hour|minute|second)s?/g;
-        const unitMap = { day: "gün", hour: "saat", minute: "dakika", second: "saniye" };
-        function fmtDur(s) {
-          return s.replace(reDurUnit, (_, n, u) => n + " " + (unitMap[u] || u))
-            .replace(/, and /g, " ").replace(/, /g, " ").replace(/ and /g, " ");
-        }
-        function translateText(text) {
-          if (typeof text !== "string" || text.length === 0 || text.length > 520) return text;
-          const tr = text.trim();
-          if (!tr) return text;
-          if (dict[tr]) return text.replace(tr, dict[tr]);
-          let m;
-          const c0 = tr.charCodeAt(0);
-          if (c0 === 89) {
-            if ((m = reQuotaUsed.exec(tr))) {
-              const amt = m[1] === "all" ? "tamamını" : "bir kısmını";
-              const kind = m[2] === "weekly" ? "Haftalık" : "5 saatlik";
-              return text.replace(tr, kind + " limitinizin " + amt + " kullandınız, " + fmtDur(m[3]) + " içinde tamamen yenilenecek.");
-            }
-            if ((m = reYourPlan.exec(tr))) return text.replace(tr, "Planınız: " + m[1]);
-          } else if (c0 === 77 && (m = reQuotaGroup.exec(tr))) {
-            return text.replace(tr, "Bu gruptaki modeller: " + m[1]);
-          } else if (c0 === 65 && (m = reAvailCredits.exec(tr))) {
-            return text.replace(tr, "Kullanılabilir AI kredisi: " + m[1]);
-          }
-          return text;
-        }` + safeHooksJS + `
-      })();`
-	default:
-		return ""
-	}
-}
-
 func desktopLangSwitcherJS(lang, pref string) string {
 	autoLabel := "Auto"
 	ariaLabel := "Language"
@@ -1729,13 +1289,39 @@ func desktopLangSwitcherJS(lang, pref string) string {
           const style = document.createElement("style");
           style.id = STYLE_ID;
           style.textContent = [
+            "#mgy-desktop-footer-row {",
+            "  display: flex !important;",
+            "  align-items: center !important;",
+            "  gap: 4px !important;",
+            "  width: 100%% !important;",
+            "  min-width: 0 !important;",
+            "}",
+            "#mgy-desktop-footer-row > button:first-child {",
+            "  container-type: normal !important;",
+            "  flex: 0 0 auto !important;",
+            "  flex-grow: 0 !important;",
+            "  width: auto !important;",
+            "  min-width: auto !important;",
+            "  max-width: none !important;",
+            "  padding-left: 6px !important;",
+            "  padding-right: 6px !important;",
+            "  gap: 5px !important;",
+            "  white-space: nowrap !important;",
+            "}",
+            "#mgy-desktop-footer-row > button:first-child .truncate {",
+            "  overflow: visible !important;",
+            "  text-overflow: clip !important;",
+            "  white-space: nowrap !important;",
+            "  flex: 0 0 auto !important;",
+            "}",
             "#mgy-desktop-lang-select {",
             "  appearance: none;",
             "  -webkit-appearance: none;",
             "  flex: 0 0 auto;",
+            "  min-width: 0;",
             "  min-height: calc(28px * var(--app-font-scale, 1));",
-            "  max-width: calc(120px * var(--app-font-scale, 1));",
-            "  padding: calc(4px * var(--app-font-scale, 1)) 8px;",
+            "  max-width: calc(78px * var(--app-font-scale, 1));",
+            "  padding: calc(4px * var(--app-font-scale, 1)) 5px;",
             "  border: 1px solid transparent;",
             "  border-radius: var(--agy-radius-field, 18px);",
             "  background: transparent;",
@@ -1750,8 +1336,101 @@ func desktopLangSwitcherJS(lang, pref string) string {
             "  box-sizing: border-box;",
             "  display: inline-flex;",
             "  align-items: center;",
-            "  gap: 4px;",
+            "  gap: 2px;",
             "  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;",
+            "}",
+            "#mgy-desktop-footer-account-group {",
+            "  margin-left: auto;",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  gap: 2px;",
+            "  min-width: 0;",
+            "  flex: 0 1 auto;",
+            "}",
+            "#mgy-desktop-account-btn {",
+            "  appearance: none;",
+            "  -webkit-appearance: none;",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  gap: 5px;",
+            "  min-width: 24px;",
+            "  max-width: calc(108px * var(--app-font-scale, 1));",
+            "  height: calc(28px * var(--app-font-scale, 1));",
+            "  padding: 0 4px 0 3px;",
+            "  border: 1px solid transparent;",
+            "  border-radius: var(--agy-radius-field, 18px);",
+            "  background: transparent;",
+            "  color: inherit;",
+            "  font-family: inherit;",
+            "  font-size: var(--text-sm, calc(0.75rem * var(--app-font-scale, 1)));",
+            "  font-weight: 500;",
+            "  cursor: pointer;",
+            "  outline: none;",
+            "  box-sizing: border-box;",
+            "  transition: background-color 140ms ease, opacity 140ms ease;",
+            "}",
+            "#mgy-desktop-account-btn:hover {",
+            "  background: var(--sidebar-muted, rgba(10, 10, 12, 0.055));",
+            "}",
+            "html.dark #mgy-desktop-account-btn:hover, body.dark #mgy-desktop-account-btn:hover, body.theme-dark #mgy-desktop-account-btn:hover, #mgy-desktop-account-btn[data-mgy-theme='dark']:hover {",
+            "  background: var(--sidebar-muted, rgba(255, 255, 255, 0.075));",
+            "}",
+            "#mgy-desktop-account-btn .mgy-footer-acct-avatar {",
+            "  width: calc(20px * var(--app-font-scale, 1));",
+            "  height: calc(20px * var(--app-font-scale, 1));",
+            "  border-radius: 999px;",
+            "  background: var(--sidebar-secondary, rgba(10, 10, 12, 0.08));",
+            "  border: 1px solid var(--border, rgba(10, 10, 12, 0.12));",
+            "  color: var(--foreground, inherit);",
+            "  font-size: calc(10.5px * var(--app-font-scale, 1));",
+            "  font-weight: 600;",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  justify-content: center;",
+            "  flex-shrink: 0;",
+            "}",
+            "html.dark #mgy-desktop-account-btn .mgy-footer-acct-avatar, body.dark #mgy-desktop-account-btn .mgy-footer-acct-avatar, body.theme-dark #mgy-desktop-account-btn .mgy-footer-acct-avatar, #mgy-desktop-account-btn[data-mgy-theme='dark'] .mgy-footer-acct-avatar {",
+            "  background: var(--sidebar-secondary, rgba(255, 255, 255, 0.12));",
+            "  border-color: var(--border, rgba(255, 255, 255, 0.14));",
+            "}",
+            "#mgy-desktop-account-btn .mgy-footer-acct-name {",
+            "  overflow: hidden;",
+            "  text-overflow: ellipsis;",
+            "  white-space: nowrap;",
+            "  min-width: 0;",
+            "  opacity: 0.85;",
+            "}",
+            "#mgy-desktop-logout-btn {",
+            "  appearance: none;",
+            "  -webkit-appearance: none;",
+            "  width: calc(28px * var(--app-font-scale, 1));",
+            "  height: calc(28px * var(--app-font-scale, 1));",
+            "  padding: 0;",
+            "  border: 1px solid transparent;",
+            "  border-radius: var(--agy-radius-field, 18px);",
+            "  background: transparent;",
+            "  color: inherit;",
+            "  opacity: 0.72;",
+            "  display: inline-flex;",
+            "  align-items: center;",
+            "  justify-content: center;",
+            "  cursor: pointer;",
+            "  outline: none;",
+            "  flex-shrink: 0;",
+            "  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;",
+            "}",
+            "#mgy-desktop-logout-btn:hover:not(:disabled) {",
+            "  opacity: 1;",
+            "  color: #b91c1c;",
+            "  background: rgba(185, 28, 28, 0.08);",
+            "}",
+            "html.dark #mgy-desktop-logout-btn:hover:not(:disabled), body.dark #mgy-desktop-logout-btn:hover:not(:disabled), body.theme-dark #mgy-desktop-logout-btn:hover:not(:disabled), #mgy-desktop-logout-btn[data-mgy-theme='dark']:hover:not(:disabled) {",
+            "  color: #f87171;",
+            "  background: rgba(248, 113, 113, 0.14);",
+            "}",
+            "#mgy-desktop-logout-btn:disabled {",
+            "  opacity: 0.45;",
+            "  cursor: wait;",
             "}",
             "#mgy-desktop-lang-select:hover {",
             "  opacity: 1;",
@@ -2080,12 +1759,14 @@ func desktopLangSwitcherJS(lang, pref string) string {
           const parent = settingsBtn.parentElement;
           const row = document.createElement("div");
           row.id = "mgy-desktop-footer-row";
-          row.style.cssText = "display:flex;align-items:center;gap:8px;width:100%%;";
+          row.style.cssText = "display:flex;align-items:center;gap:4px;width:100%%;min-width:0;";
           parent.insertBefore(row, settingsBtn);
           row.appendChild(settingsBtn);
-          settingsBtn.style.flex = "1 1 auto";
-          settingsBtn.style.minWidth = "0";
+          settingsBtn.style.containerType = "normal";
+          settingsBtn.style.flex = "0 0 auto";
+          settingsBtn.style.minWidth = "auto";
           settingsBtn.style.width = "auto";
+          const isDark = detectDark(settingsBtn);
 
           const trig = document.createElement("button");
           trig.type = "button";
@@ -2095,7 +1776,7 @@ func desktopLangSwitcherJS(lang, pref string) string {
           trig.setAttribute("aria-label", ariaLabel);
           trig.setAttribute("aria-haspopup", "listbox");
           trig.setAttribute("aria-expanded", "false");
-          trig.setAttribute("data-mgy-theme", detectDark(settingsBtn) ? "dark" : "light");
+          trig.setAttribute("data-mgy-theme", isDark ? "dark" : "light");
           trig.title = ariaLabel;
 
           const lbl = document.createElement("span");
@@ -2126,6 +1807,89 @@ func desktopLangSwitcherJS(lang, pref string) string {
           });
           activeTrigger = trig;
           row.appendChild(trig);
+
+          const acctGroup = document.createElement("div");
+          acctGroup.id = "mgy-desktop-footer-account-group";
+          acctGroup.setAttribute("data-mgy-footer-control", "1");
+
+          const acctBtn = document.createElement("button");
+          acctBtn.type = "button";
+          acctBtn.id = "mgy-desktop-account-btn";
+          acctBtn.setAttribute("data-mgy-footer-control", "1");
+          acctBtn.setAttribute("data-mgy-theme", isDark ? "dark" : "light");
+          acctBtn.setAttribute("aria-label", "我的信息");
+          acctBtn.setAttribute("data-mgy-tip", "我的信息");
+          const acctAvatar = document.createElement("span");
+          acctAvatar.className = "mgy-footer-acct-avatar";
+          acctAvatar.setAttribute("aria-hidden", "true");
+          acctAvatar.textContent = "A";
+          const acctName = document.createElement("span");
+          acctName.className = "mgy-footer-acct-name";
+          acctName.textContent = "账号";
+          acctBtn.appendChild(acctAvatar);
+          acctBtn.appendChild(acctName);
+          acctBtn.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+          acctBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof window.__mgyOpenSettingsCenter === "function") {
+              window.__mgyOpenSettingsCenter({ topTab: "gateway", subTab: "security" });
+            } else {
+              window.location.assign("/admin#security");
+            }
+          });
+
+          const logoutBtn = document.createElement("button");
+          logoutBtn.type = "button";
+          logoutBtn.id = "mgy-desktop-logout-btn";
+          logoutBtn.setAttribute("data-mgy-footer-control", "1");
+          logoutBtn.setAttribute("data-mgy-theme", isDark ? "dark" : "light");
+          logoutBtn.setAttribute("aria-label", "退出登录");
+          logoutBtn.setAttribute("data-mgy-tip", "退出登录");
+          logoutBtn.appendChild(createSvg(14, "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9", "mgy-footer-logout-ico", "1.65"));
+          logoutBtn.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+          logoutBtn.addEventListener("click", async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (logoutBtn.disabled) return;
+            logoutBtn.disabled = true;
+            try {
+              const resp = await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" });
+              let data = {};
+              try { data = await resp.json(); } catch (_) {}
+              if (resp.status !== 401 && (!resp.ok || !data || !data.ok)) {
+                throw new Error((data && (data.message || data.error)) || "退出登录失败，请重试");
+              }
+              try { window.localStorage.setItem("agy_account_changed_v2", String(Date.now())); } catch (_) {}
+              window.location.replace("/auth");
+            } catch (err) {
+              logoutBtn.disabled = false;
+              if (window.AgyToast && typeof window.AgyToast.error === "function") {
+                window.AgyToast.error((err && err.message) || "退出登录失败，请重试");
+              }
+            }
+          });
+
+          const syncFooterAccount = (meObj) => {
+            const me = meObj || window.__MGY_AUTH_ME__;
+            const u = me && me.user;
+            if (!u) return;
+            const dn = String(u.display_name || u.username || "").trim() || "账号";
+            const uname = String(u.username || "").trim();
+            acctAvatar.textContent = dn.slice(0, 1).toUpperCase() || "U";
+            acctName.textContent = dn;
+            const tip = dn + (uname && uname !== dn ? " (@" + uname + ")" : "") + " · 我的信息";
+            acctBtn.setAttribute("data-mgy-tip", tip);
+            acctBtn.setAttribute("aria-label", tip);
+          };
+          syncFooterAccount(window.__MGY_AUTH_ME__);
+          if (typeof window.addEventListener === "function") {
+            window.addEventListener("mgy-auth-me-updated", (ev) => syncFooterAccount(ev && ev.detail));
+          }
+
+          acctGroup.appendChild(acctBtn);
+          acctGroup.appendChild(logoutBtn);
+          row.appendChild(acctGroup);
           return true;
         }
         window.__mgyMountLangControl = mountLangControl;
@@ -2143,6 +1907,18 @@ func desktopLangSwitcherJS(lang, pref string) string {
           start();
         }
       })();`, pref, autoLabel, ariaLabel)
+}
+
+// Keep the cached template independent of the caller. The draft storage
+// partition must be known before any of the upstream scripts read localStorage.
+func (p *Proxy) renderDesktopIndex(template []byte, r *http.Request) []byte {
+	scope := []byte("null")
+	if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil && pr.UserID != "" {
+		gateway, _ := p.GatewayIdentity()
+		scope, _ = json.Marshal([]any{gateway, pr.UserID, pr.ACLVersion})
+	}
+	out := bytes.ReplaceAll(template, []byte("__MGY_SRV_MS__"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)))
+	return bytes.ReplaceAll(out, []byte("__MGY_ACCOUNT_SCOPE_JSON__"), scope)
 }
 
 // HandleDesktopIndex serves the official desktop web index.html with live CSRF injection,
@@ -2202,7 +1978,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 		if cachedBytes, ok := desktopIndexCacheHTML[cacheKey]; ok && len(cachedBytes) > 0 {
 			desktopIndexCacheMu.RUnlock()
 
-			outBytes := bytes.Replace(cachedBytes, []byte("__MGY_SRV_MS__"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 1)
+			outBytes := p.renderDesktopIndex(cachedBytes, r)
 			http.SetCookie(w, &http.Cookie{
 				Name:     "csrfToken",
 				Value:    effectiveToken,
@@ -2304,16 +2080,16 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 	htmlStr = reDesktopFontPreconnect.ReplaceAllString(htmlStr, "")
 	htmlStr = reDesktopFontStylesheet.ReplaceAllString(htmlStr, "")
 
-	// 6. Cache-busting + language-keyed query parameters on static assets
-	// (supports both unversioned `<script src="/main.js">` and Antigravity 2.41+ `<script src="/main.js?v=HASH">`).
-	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopMainJS, `src="/main.js`, desktopAssetVersion, "&lang="+lang)
+	// 6. Cache-busting query parameters on static assets (main.js is language-independent
+	// because Antigravity 2.41+ loads UI strings from /i18n/<locale>.json).
+	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopMainJS, `src="/main.js`, desktopAssetVersion, "")
 	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopPrismJS, `src="/prism_bundle.js`, desktopAssetVersion, "")
 	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopJetboxCSS, `href="/jetbox.css`, desktopAssetVersion, "")
 	htmlStr = rewriteDesktopAssetTag(htmlStr, reDesktopTailwindCSS, `href="/compiled_tailwind.css`, desktopAssetVersion, "")
 
-	// 7. Icons, metadata, system font fallback, E2EE transport shim, bootstrap, telemetry/font blocker,
-	//    ancestor-safe text interceptor, host i18n sync, lang switcher, tasks tab, zh-only legacy theme migration,
-	//    sidecar iframe fix, rpc-mux, powertools i18n, and immutable external bundle (AI Assist + Power Tools + Roaming Drafts)
+	// 7. Icons, metadata, system font fallback, bootstrap, telemetry/font blocker,
+	//    lang switcher, tasks tab, zh-only legacy theme migration, sidecar iframe fix,
+	//    rpc-mux, powertools i18n, and immutable external bundle (AI Assist + Power Tools + Roaming Drafts)
 	themePresetFix := ""
 	if lang == i18n.LangZh {
 		themePresetFix = desktopThemePresetFixJS
@@ -2333,9 +2109,35 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
     <style id="mgy-system-fonts-css">:root,body{--agy-font-sans:"Google Sans Flex","Google Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;--agy-font-mono:"Google Sans Code","SF Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;--font-sans:var(--agy-font-sans);--font-mono:var(--agy-font-mono);--font-family:var(--agy-font-sans);}body{font-family:var(--agy-font-sans);}</style>
-    <script src="/js/e2ee.js?v=6"></script>
     <script>
+      window.__MGY_DESKTOP_ACCOUNT_SCOPE__ = __MGY_ACCOUNT_SCOPE_JSON__;
+      // Isolate Antigravity desktop project/conversation localStorage keys across account/ACL switches on the same browser.
+      (() => {
+        try {
+          const scope = window.__MGY_DESKTOP_ACCOUNT_SCOPE__;
+          if (!Array.isArray(scope) || scope.length < 2 || !window.localStorage) return;
+          const nextKey = JSON.stringify(scope);
+          const prevKey = window.localStorage.getItem("mgy_ag_account_scope_v1");
+          if (prevKey !== nextKey) {
+            [
+              "projectsOrder",
+              "pinnedProjectIds",
+              "projectsConversationOrder",
+              "pinned_conversations_order",
+              "pinned_workspace_row_order",
+              "mgy_ag_expanded_projects_v1",
+              "sidebar_collapsed_sections",
+              "new-convo-last-selected-project",
+              "lastCreatedProjectId",
+              "mgy_ag_unindexed_folder_order_v1"
+            ].forEach((k) => { try { window.localStorage.removeItem(k); } catch (_) {} });
+            window.localStorage.setItem("mgy_ag_account_scope_v1", nextKey);
+          }
+        } catch (_) {}
+      })();
       window.__MGY_DESKTOP_LANG__ = ` + strconv.Quote(lang) + `;
+      // Keep upstream Antigravity 2.41+/2.43+ persisted locale ("agy.locale") aligned with gateway language before main.js boots.
+      (() => { try { if (window.localStorage) window.localStorage.setItem("agy.locale", ` + strconv.Quote(upstreamLocale) + `); } catch (_) {} })();
       // Sync remote browser clock offset against this gateway host so live elapsed timers (0s / Thinking for Ns) never freeze when client/server clocks differ.
       (() => {
         const srvMs = __MGY_SRV_MS__;
@@ -2343,7 +2145,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
         window.__MGY_CLOCK_OFFSET_MS__ = Math.abs(diff) > 1500 ? diff : 0;
         window.__mgyServerNow = function() { return Date.now() + (window.__MGY_CLOCK_OFFSET_MS__ || 0); };
       })();
-      // Ensure csrfToken cookie is present even when HTML was decrypted inside E2EE RPC (where Set-Cookie is stripped)
+      // Ensure csrfToken cookie is present and register PWA Service Worker
       (() => {
         try {
           const tok = ` + strconv.Quote(effectiveToken) + `;
@@ -2351,9 +2153,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
             document.cookie = "csrfToken=" + encodeURIComponent(tok) + "; Path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
           }
           if ("serviceWorker" in navigator) {
-            navigator.serviceWorker.register("/sw.js").then(() => {
-              if (window.__MGY_E2EE__ && window.__MGY_E2EE__.syncSW) window.__MGY_E2EE__.syncSW();
-            }).catch(() => {});
+            navigator.serviceWorker.register("/sw.js").catch(() => {});
           }
         } catch (_) {}
       })();
@@ -2497,7 +2297,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
           };
         }
       })();
-` + desktopTextInterceptorJS(lang) + "\n" + desktopHostI18nSyncJS(lang) + "\n" + desktopLangSwitcherJS(lang, pref) + "\n" + desktopTasksTabJS(lang) + `
+` + desktopLangSwitcherJS(lang, pref) + "\n" + desktopTasksTabJS(lang) + `
     </script>
     <script>` + themePresetFix + desktopSidecarIframeFixJS + desktopRPCMuxJS + `</script>` + powertoolsNativeI18nScriptTag(lang) + `
     <script defer src="/js/custom-select.js?v=10"></script>
@@ -2524,7 +2324,7 @@ func (p *Proxy) HandleDesktopIndex(w http.ResponseWriter, r *http.Request) {
 	desktopIndexCacheHTML[cacheKey] = htmlBytes
 	desktopIndexCacheMu.Unlock()
 
-	outBytes := bytes.Replace(htmlBytes, []byte("__MGY_SRV_MS__"), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 1)
+	outBytes := p.renderDesktopIndex(htmlBytes, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.Header().Set("Vary", "Cookie, Accept-Language")
@@ -3330,7 +3130,6 @@ body [data-markdown-root] pre > .md-code-surface {
 .settings-modal-container .max-w-2xl .p-4,
 .settings-modal-container .max-w-2xl .p-3,
 .settings-modal-container .max-w-2xl .p-3\.5,
-.settings-modal-container .max-w-2xl .p-2:has(#mgy-desktop-conversation-order),
 .settings-modal-container .max-w-2xl .py-2.px-3,
 .settings-modal-container .max-w-2xl .py-3.px-4,
 .settings-modal-container .max-w-2xl .px-3.py-2,
@@ -3338,10 +3137,6 @@ body [data-markdown-root] pre > .md-code-surface {
 .settings-modal-container .max-w-2xl [data-testid="telemetry-setting-row"] {
   padding: 8px !important;
   gap: 8px !important;
-}
-.settings-modal-container .max-w-2xl :has(> #mgy-desktop-conversation-order) {
-  margin-top: 0 !important;
-  margin-bottom: 16px !important;
 }
 .settings-modal-container .max-w-2xl .mt-auto.pt-4 {
   padding-top: 16px !important;
@@ -3805,32 +3600,9 @@ body.dark .agy-user-bubble {
   background-color: #263449 !important;
   border: 1px solid rgba(148, 179, 218, 0.28) !important;
 }
-/* Harmonize native conversation order select inside System Settings with Antigravity dropdown pills */
-#mgy-desktop-conversation-order {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  min-width: 112px;
-  height: 32px;
-  padding: 0 28px 0 12px !important;
-  border-radius: var(--agy-radius-field, 16px) !important;
-  border: 1px solid var(--border) !important;
-  background-color: var(--onyx-frame) !important;
-  color: var(--foreground) !important;
-  font-size: var(--text-sm, 13px) !important;
-  font-weight: 500 !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  cursor: pointer;
-  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-#mgy-desktop-conversation-order:hover {
-  border-color: var(--card-border) !important;
-}
-#mgy-desktop-conversation-order:focus {
-  outline: none !important;
-  border-color: var(--primary) !important;
-  box-shadow: 0 0 0 3px var(--accent) !important;
+/* Hide upstream auto-locale notification banner (AnGe-Gravity manages locale via sidebar switcher) */
+[data-testid="auto-locale-butter-bar"] {
+  display: none !important;
 }
 /* Clean inset workspace sheet border & subtle elevation */
 .agy-inset-shell .bg-background.rounded-xl,

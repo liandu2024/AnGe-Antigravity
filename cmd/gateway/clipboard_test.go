@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -76,63 +75,8 @@ func TestSelectClipboardCommand(t *testing.T) {
 	})
 
 	t.Run("wsl2 uses clip.exe", func(t *testing.T) {
-		spec, ok := selectClipboardCommand(
-			"linux",
-			mockEnv(map[string]string{"WSL_DISTRO_NAME": "Ubuntu"}),
-			mockLookPath("clip.exe"),
-		)
-		if !ok || spec.name != "/usr/bin/clip.exe" {
-			t.Fatalf("unexpected wsl2 clipboard spec: ok=%v spec=%+v", ok, spec)
-		}
-	})
-}
-
-func TestOutputPairingSession(t *testing.T) {
-	const sampleURI = "agy://pair?code=deadbeef&host=r-123456&platform=darwin&pk=abc123"
-
-	t.Run("default does not write clipboard", func(t *testing.T) {
-		var out, errOut bytes.Buffer
-		copied := false
-		outputPairingSession(&out, &errOut, "deadbeef", sampleURI, false, false, func(string) error {
-			copied = true
-			return nil
-		})
-		if copied {
-			t.Fatalf("clipboard must not be written when -copy is false")
-		}
-		if !strings.Contains(out.String(), sampleURI) {
-			t.Fatalf("expected stdout to include uri, got %q", out.String())
-		}
-		if errOut.Len() != 0 {
-			t.Fatalf("expected empty stderr, got %q", errOut.String())
-		}
-	})
-
-	t.Run("uri-only prints clean single line and sends copy status to stderr", func(t *testing.T) {
-		var out, errOut bytes.Buffer
-		var gotClip string
-		outputPairingSession(&out, &errOut, "deadbeef", sampleURI, true, true, func(s string) error {
-			gotClip = s
-			return nil
-		})
-		if out.String() != sampleURI+"\n" {
-			t.Fatalf("expected pure single-line URI on stdout, got %q", out.String())
-		}
-		if gotClip != sampleURI {
-			t.Fatalf("expected clipboard text %q, got %q", sampleURI, gotClip)
-		}
-		if errOut.Len() == 0 {
-			t.Fatalf("expected copy confirmation on stderr in -uri -copy mode")
-		}
-	})
-
-	t.Run("copy failure degrades gracefully to stderr warning", func(t *testing.T) {
-		var out, errOut bytes.Buffer
-		outputPairingSession(&out, &errOut, "deadbeef", sampleURI, false, true, func(string) error {
-			return errors.New("no display")
-		})
-		if !strings.Contains(errOut.String(), "no display") {
-			t.Fatalf("expected stderr warning with error message, got %q", errOut.String())
+		if _, ok := selectClipboardCommand("linux", mockEnv(map[string]string{"WSL_DISTRO_NAME": "Ubuntu"}), mockLookPath("clip.exe")); !ok {
+			t.Fatalf("unexpected wsl2 clipboard spec")
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
 	"antigravity-mobile/internal/proxy"
 )
@@ -116,6 +117,28 @@ type LiveActivityDispatcher struct {
 	activeStreamCheck   func(deviceID, cascadeID string) bool
 	coalesceInFlight map[string]bool
 	coalesceWorkers  int
+	usersStore       *auth.UsersStore
+	projectResolver  CascadeProjectResolver
+}
+
+// SetUsersStore attaches the v2.0.0 UsersStore so Live Activity updates respect per-user project ACLs.
+func (d *LiveActivityDispatcher) SetUsersStore(users *auth.UsersStore) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.usersStore = users
+	d.mu.Unlock()
+}
+
+// SetProjectResolver attaches a cascade-to-project lookup for Live Activity ACL filtering.
+func (d *LiveActivityDispatcher) SetProjectResolver(fn CascadeProjectResolver) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.projectResolver = fn
+	d.mu.Unlock()
 }
 
 // SetActiveStreamChecker registers a callback reporting whether deviceID is actively streaming cascadeID
@@ -704,6 +727,22 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 	}
 	d.mu.Unlock()
 
+	d.mu.Lock()
+	laUsers := d.usersStore
+	laResolver := d.projectResolver
+	d.mu.Unlock()
+	if laUsers != nil {
+		laPayload := PushPayload{
+			CascadeID: details.CascadeID,
+		}
+		allowedCandidates := make([]APNsLiveActivityTarget, 0, len(candidates))
+		for _, target := range candidates {
+			if CanDeliverPushToUser(laUsers, laResolver, target.UserID, laPayload) {
+				allowedCandidates = append(allowedCandidates, target)
+			}
+		}
+		candidates = allowedCandidates
+	}
 	if len(candidates) == 0 {
 		return
 	}

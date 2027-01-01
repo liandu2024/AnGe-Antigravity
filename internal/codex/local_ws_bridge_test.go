@@ -446,7 +446,7 @@ func TestLocalWSBridge_DetectTakeoverAndEliminateFakeGreenLight(t *testing.T) {
 	}
 
 	// Verify LaunchctlEnvRunner received both CODEX_APP_SERVER_USE_LOCAL_DAEMON and CODEX_APP_SERVER_WS_URL
-	wantWSURL := svc.LocalBridgeURL()
+	wantWSURL := svc.DesktopLaunchWSURL()
 	envMu.Lock()
 	var lastSet map[string]string
 	for _, c := range envCalls {
@@ -490,5 +490,67 @@ func TestLocalBridgeURLMatchesLoopbackFamily(t *testing.T) {
 		if !isStrictDirectLoopback(r) {
 			t.Fatalf("loopback rejected for %q", want)
 		}
+	}
+}
+
+func TestDesktopLaunchWSURL_UsesNativeLocalDaemonOnDarwinWithoutWSURL(t *testing.T) {
+	dataDir := t.TempDir()
+	shortCodexHome := "/Users/demo/.codex"
+
+	// Zero LocalBridgePort keeps unit tests isolated.
+	zeroSvc := NewService(ServiceConfig{
+		CodexHome:       shortCodexHome,
+		DataDir:         dataDir,
+		LocalBridgePort: 0,
+		GOOS:            "darwin",
+	})
+	if got := zeroSvc.DesktopLaunchWSURL(); got != "" {
+		t.Fatalf("expected empty DesktopLaunchWSURL when LocalBridgePort<=0, got %q", got)
+	}
+	if got := zeroSvc.DirectDaemonWSURL(); got != "" {
+		t.Fatalf("DirectDaemonWSURL() must be empty (ws+unix:// triggers ChatGPT.app socks5h://127.0.0.1:1080), got %q", got)
+	}
+
+	// On darwin, DesktopLaunchWSURL returns "" (so ChatGPT.app uses built-in CODEX_APP_SERVER_USE_LOCAL_DAEMON=1
+	// direct Unix-socket transport) while still provisioning 0600 codex_local_bridge.key for legacy clients.
+	darwinSvc := NewService(ServiceConfig{
+		CodexHome:       shortCodexHome,
+		DataDir:         dataDir,
+		LocalBridgePort: 58900,
+		GOOS:            "darwin",
+	})
+	if got := darwinSvc.DesktopLaunchWSURL(); got != "" {
+		t.Fatalf("DesktopLaunchWSURL(darwin) = %q, want empty", got)
+	}
+	keyPath := filepath.Join(dataDir, "codex_local_bridge.key")
+	if fi, err := os.Stat(keyPath); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatalf("DesktopLaunchWSURL must provision 0600 codex_local_bridge.key, err=%v", err)
+	}
+
+	// Verify setLaunchctlEnv sets CODEX_APP_SERVER_USE_LOCAL_DAEMON=1 and clears CODEX_APP_SERVER_WS_URL.
+	var captured map[string]string
+	darwinSvc.cfg.LaunchctlEnvRunner = func(_ context.Context, set bool, env map[string]string) error {
+		if set {
+			captured = env
+		}
+		return nil
+	}
+	if err := darwinSvc.setLaunchctlEnv(context.Background(), true); err != nil {
+		t.Fatalf("setLaunchctlEnv: %v", err)
+	}
+	if captured["CODEX_APP_SERVER_USE_LOCAL_DAEMON"] != "1" || captured["CODEX_APP_SERVER_WS_URL"] != "" {
+		t.Fatalf("setLaunchctlEnv got %+v, want USE_LOCAL_DAEMON=1 and empty WS_URL", captured)
+	}
+
+	// On non-darwin (e.g. windows), DesktopLaunchWSURL falls back to LocalBridgeURL().
+	winSvc := NewService(ServiceConfig{
+		CodexHome:       shortCodexHome,
+		DataDir:         t.TempDir(),
+		LocalBridgePort: 58900,
+		GOOS:            "windows",
+	})
+	wantFallback := winSvc.LocalBridgeURL()
+	if got := winSvc.DesktopLaunchWSURL(); got != wantFallback || !strings.HasPrefix(got, "ws://127.0.0.1:58900/internal/codex-daemon-rpc/") {
+		t.Fatalf("DesktopLaunchWSURL(windows) = %q, want fallback %q", got, wantFallback)
 	}
 }

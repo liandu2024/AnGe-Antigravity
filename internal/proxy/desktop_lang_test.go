@@ -16,6 +16,7 @@ import (
 	"testing"
 	"unicode"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
 )
 
@@ -111,55 +112,20 @@ func TestResolveDesktopLangPrecedence(t *testing.T) {
 	}
 }
 
-func TestLocalizeMainJSForLang_Trilingual(t *testing.T) {
+func TestPatchMainJS_LanguageIndependentRuntimePatchesOnly(t *testing.T) {
 	sample := []byte(`const a = "New Conversation"; const b = { text: "Settings", label: "Automations" }; const c = "This Computer"; const d = "@import url('https://fonts.googleapis.com/css2');"; this._disposeEntry(a)},3E4);`)
 
-	// English: patches applied, zero Chinese characters, native English preserved
-	enOut := LocalizeMainJSForLang(sample, i18n.LangEn)
-	if containsHan(enOut) {
-		t.Fatalf("EN bundle must contain zero Han chars, got: %s", string(enOut))
+	// PatchMainJS applies runtime patches while keeping upstream JS strings verbatim
+	// (Antigravity 2.41+ loads localized UI copy from /i18n/<locale>.json).
+	out := PatchMainJS(sample)
+	if containsHan(out) {
+		t.Fatalf("Patched main.js must not inject static Han translations, got: %s", string(out))
 	}
-	if !bytes.Contains(enOut, []byte(`"New Conversation"`)) || !bytes.Contains(enOut, []byte(`text: "Settings"`)) {
-		t.Fatalf("EN bundle should preserve native English strings, got: %s", string(enOut))
+	if !bytes.Contains(out, []byte(`"New Conversation"`)) || !bytes.Contains(out, []byte(`text: "Settings"`)) {
+		t.Fatalf("Patched main.js should preserve upstream string literals, got: %s", string(out))
 	}
-	if bytes.Contains(enOut, []byte(`fonts.googleapis.com`)) || !bytes.Contains(enOut, []byte(`this._disposeEntry(a)},0)`)) {
-		t.Fatalf("EN bundle must still apply runtime patches, got: %s", string(enOut))
-	}
-
-	// Japanese: Japanese strings applied, patches applied
-	jaOut := LocalizeMainJSForLang(sample, i18n.LangJa)
-	if !bytes.Contains(jaOut, []byte(`"新しい会話"`)) || !bytes.Contains(jaOut, []byte(`text: "設定"`)) || !bytes.Contains(jaOut, []byte(`"このPC"`)) {
-		t.Fatalf("JA bundle missing expected Japanese translations: %s", string(jaOut))
-	}
-	if bytes.Contains(jaOut, []byte(`新建会话`)) || bytes.Contains(jaOut, []byte(`系统设置`)) {
-		t.Fatalf("JA bundle leaked Chinese strings: %s", string(jaOut))
-	}
-
-	// Traditional Chinese: authentic Taiwan/HK strings applied, zero Simplified Chinese leakage
-	zhHantOut := LocalizeMainJSForLang(sample, i18n.LangZhHant)
-	if !bytes.Contains(zhHantOut, []byte(`"新增對話"`)) || !bytes.Contains(zhHantOut, []byte(`text: "系統設定"`)) || !bytes.Contains(zhHantOut, []byte(`"這部電腦"`)) {
-		t.Fatalf("ZH-HANT bundle missing expected Traditional Chinese translations: %s", string(zhHantOut))
-	}
-	if bytes.Contains(zhHantOut, []byte(`新建会话`)) || bytes.Contains(zhHantOut, []byte(`系统设置`)) {
-		t.Fatalf("ZH-HANT bundle leaked Simplified Chinese strings: %s", string(zhHantOut))
-	}
-
-	// Turkish: Turkish strings applied, patches applied, zero Chinese/Japanese leakage
-	trOut := LocalizeMainJSForLang(sample, i18n.LangTr)
-	if containsHan(trOut) {
-		t.Fatalf("TR bundle must contain zero Han chars, got: %s", string(trOut))
-	}
-	if !bytes.Contains(trOut, []byte(`"Yeni Sohbet"`)) || !bytes.Contains(trOut, []byte(`text: "Ayarlar"`)) || !bytes.Contains(trOut, []byte(`"Bu Bilgisayar"`)) {
-		t.Fatalf("TR bundle missing expected Turkish translations: %s", string(trOut))
-	}
-	if bytes.Contains(trOut, []byte(`fonts.googleapis.com`)) || !bytes.Contains(trOut, []byte(`this._disposeEntry(a)},0)`)) {
-		t.Fatalf("TR bundle must still apply runtime patches, got: %s", string(trOut))
-	}
-
-	// Chinese: existing behavior preserved
-	zhOut := LocalizeMainJSForLang(sample, i18n.LangZh)
-	if !bytes.Contains(zhOut, []byte(`"新建会话"`)) || !bytes.Contains(zhOut, []byte(`text: "系统设置"`)) {
-		t.Fatalf("ZH bundle missing expected Chinese translations: %s", string(zhOut))
+	if bytes.Contains(out, []byte(`fonts.googleapis.com`)) || !bytes.Contains(out, []byte(`this._disposeEntry(a)},0)`)) {
+		t.Fatalf("Patched main.js must still apply runtime patches, got: %s", string(out))
 	}
 }
 
@@ -221,10 +187,6 @@ func TestDesktopStaticTurkishHelpers(t *testing.T) {
 			t.Fatalf("TR splash missing %q: %s", want, splash)
 		}
 	}
-	inter := desktopTextInterceptorJS(i18n.LangTr)
-	if !strings.Contains(inter, `"Yeni Sohbet"`) || !strings.Contains(inter, `"Düşünüyor..."`) {
-		t.Fatalf("TR text interceptor mismatch: %s", inter)
-	}
 	switcher := desktopLangSwitcherJS(i18n.LangTr, i18n.LangTr)
 	for _, want := range []string{`["tr", "Türkçe"]`, `"Otomatik"`, `"Dil"`, `Ayarlar`} {
 		if !strings.Contains(switcher, want) {
@@ -233,26 +195,7 @@ func TestDesktopStaticTurkishHelpers(t *testing.T) {
 	}
 }
 
-func TestDesktopTextInterceptorSafetyAndThemePresetFix(t *testing.T) {
-	// T2-001: No createTextNode hijack, full ancestor closest() guard, no bare programming keywords in DOM interceptor dict
-	for _, lang := range []string{i18n.LangZh, i18n.LangZhHant, i18n.LangJa, i18n.LangTr} {
-		js := desktopTextInterceptorJS(lang)
-		if strings.Contains(js, "Document.prototype.createTextNode") {
-			t.Fatalf("desktopTextInterceptorJS(%q) must NOT hijack Document.prototype.createTextNode (T2-001)", lang)
-		}
-		if !strings.Contains(js, "el.closest(") || !strings.Contains(js, "[contenteditable='true']") || !strings.Contains(js, ".monaco-editor") {
-			t.Fatalf("desktopTextInterceptorJS(%q) missing full ancestor closest() safety guard (T2-001)", lang)
-		}
-		for _, forbiddenKey := range []string{`"None":`, `"Delete":`, `"Status":`, `"Read":`, `"Pin":`, `"Running":`, `"Created":`, `"Updated":`, `"Repo":`, `"Environment":`, `"Folders":`, `"Skills":`, `"Rules":`} {
-			if strings.Contains(js, forbiddenKey) {
-				t.Fatalf("desktopTextInterceptorJS(%q) must NOT include bare programming keyword %s in global DOM interceptor dict (T2-001)", lang, forbiddenKey)
-			}
-		}
-	}
-	if enJS := desktopTextInterceptorJS(i18n.LangEn); enJS != "" {
-		t.Fatalf("desktopTextInterceptorJS(en) must be empty, got %d bytes", len(enJS))
-	}
-
+func TestDesktopThemePresetFixAndLangSwitcherContracts(t *testing.T) {
 	// T2-003: desktopThemePresetFixJS only maps known legacy zh names and NEVER resets unknown/plugin presets to null
 	if strings.Contains(desktopThemePresetFixJS, "return null") {
 		t.Fatal("desktopThemePresetFixJS must NOT overwrite unknown/plugin theme presets to null (T2-003)")
@@ -330,6 +273,20 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 	p.activeToken = "tok"
 	p.mu.Unlock()
 
+	// Same language and upstream force the second request through the cache.
+	p.SetGatewayIdentity("gateway-test", "test")
+	for _, uid := range []string{"first-member", "next-member"} {
+		req := httptest.NewRequest(http.MethodGet, "/?lang=en", nil)
+		rec := httptest.NewRecorder()
+		pr := &auth.Principal{UserID: uid, ACLVersion: 7}
+		p.HandleDesktopIndex(rec, req.WithContext(auth.WithPrincipal(req.Context(), pr)))
+		body := rec.Body.String()
+		if !strings.Contains(body, `window.__MGY_DESKTOP_ACCOUNT_SCOPE__ = ["gateway-test","`+uid+`",7];`) ||
+			(uid == "next-member" && strings.Contains(body, "first-member")) {
+			t.Fatalf("desktop cache served wrong account scope for %s", uid)
+		}
+	}
+
 	for _, tc := range []struct {
 		lang         string
 		wantThemeFix bool
@@ -362,6 +319,12 @@ func TestHandleDesktopBundleAndIndexContracts(t *testing.T) {
 		hasThemeFix := strings.Contains(html, "LEGACY_ZH_TO_EN")
 		if hasThemeFix != tc.wantThemeFix {
 			t.Fatalf("HandleDesktopIndex(%s) hasThemeFix=%v, want %v (T2-003)", tc.lang, hasThemeFix, tc.wantThemeFix)
+		}
+		if strings.Contains(html, `Object.getOwnPropertyDescriptor(Node.prototype, "nodeValue")`) || strings.Contains(html, "__MGY_DESKTOP_HOST_I18N__") {
+			t.Fatalf("HandleDesktopIndex(%s) must NOT inject obsolete desktop DOM text interceptor or host-i18n MutationObserver", tc.lang)
+		}
+		if !strings.Contains(html, `[data-testid="auto-locale-butter-bar"]`) {
+			t.Fatalf("HandleDesktopIndex(%s) must hide upstream auto-locale-butter-bar banner", tc.lang)
 		}
 		if !strings.Contains(html, `.surface-composer > :has(~ .surface-composer-card) [data-testid="input-box-bottom-toolbar"]`) {
 			t.Fatalf("HandleDesktopIndex(%s) missing nested new-conversation context bar divider selector", tc.lang)
@@ -1032,6 +995,54 @@ func TestDesktopI18nCatalogStaticPathAndProxy(t *testing.T) {
 	}
 }
 
+func TestHandleDesktopStaticMainJSIsSingleSharedLanguageIndependentCache(t *testing.T) {
+	ClearDesktopStaticCache()
+	t.Cleanup(ClearDesktopStaticCache)
+
+	hits := 0
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/main.js" {
+			hits++
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte(`var x=uE("app.name","Antigravity");const s="New Conversation";`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	p := &Proxy{
+		mediumClient: upstream.Client(),
+		activePort:   upstream.Listener.Addr().(*net.TCPAddr).Port,
+		activeToken:  "tok-main",
+	}
+
+	var firstETag string
+	for _, lang := range []string{"zh", "en", "ja", "tr", "zh-Hant"} {
+		req := httptest.NewRequest(http.MethodGet, "/main.js?lang="+lang, nil)
+		rec := httptest.NewRecorder()
+		p.HandleDesktopStatic(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("[%s] /main.js status = %d", lang, rec.Code)
+		}
+		if gotVary := rec.Header().Get("Vary"); gotVary != "Accept-Encoding" {
+			t.Fatalf("[%s] /main.js Vary = %q, want Accept-Encoding", lang, gotVary)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `("app.name","AnGe-Gravity")`) || !strings.Contains(body, `"New Conversation"`) {
+			t.Fatalf("[%s] unexpected patched /main.js body: %s", lang, body)
+		}
+		if firstETag == "" {
+			firstETag = rec.Header().Get("ETag")
+		} else if rec.Header().Get("ETag") != firstETag {
+			t.Fatalf("[%s] expected shared ETag %q across locales, got %q", lang, firstETag, rec.Header().Get("ETag"))
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("expected /main.js to hit upstream once across all 5 locales, got %d", hits)
+	}
+}
+
 func TestHandleDesktopIndex_VersionedAssetsLocaleAndOfficialLabels(t *testing.T) {
 	ClearDesktopStaticCache()
 	t.Cleanup(ClearDesktopStaticCache)
@@ -1077,9 +1088,13 @@ func TestHandleDesktopIndex_VersionedAssetsLocaleAndOfficialLabels(t *testing.T)
 		if !strings.Contains(html, wantLocaleJSON) {
 			t.Fatalf("HandleDesktopIndex(%s) missing %s in __APP_CONFIG__", tc.lang, wantLocaleJSON)
 		}
-		wantMainSrc := fmt.Sprintf(`src="/main.js?v=2247c7df-%s&lang=%s"`, desktopAssetVersion, tc.lang)
+		wantPersistedLocale := fmt.Sprintf(`localStorage.setItem("agy.locale", %q)`, tc.wantLocale)
+		if !strings.Contains(html, wantPersistedLocale) {
+			t.Fatalf("HandleDesktopIndex(%s) missing %s sync for upstream 2.43 persisted locale", tc.lang, wantPersistedLocale)
+		}
+		wantMainSrc := fmt.Sprintf(`src="/main.js?v=2247c7df-%s"`, desktopAssetVersion)
 		if !strings.Contains(html, wantMainSrc) {
-			t.Fatalf("HandleDesktopIndex(%s) expected rewritten versioned main.js %q", tc.lang, wantMainSrc)
+			t.Fatalf("HandleDesktopIndex(%s) expected rewritten language-independent main.js %q", tc.lang, wantMainSrc)
 		}
 		for _, wantAsset := range []string{
 			fmt.Sprintf(`src="/prism_bundle.js?v=87de4f69-%s"`, desktopAssetVersion),
@@ -1106,24 +1121,6 @@ func TestHandleDesktopIndex_VersionedAssetsLocaleAndOfficialLabels(t *testing.T)
 }
 
 func TestUnifiedLocalHostLabelZh(t *testing.T) {
-	src := `const a = "This Computer"; const b = t?"This computer":"Local Computer"; const c = "Switch to This Computer"; const d = t?"Clone from This Computer":"Runs on this computer"; const e = "A label for this computer when you connect from another device. Changing it reconnects.";`
-	out := string(LocalizeMainJSForLang([]byte(src), i18n.LangZh))
-	for _, forbidden := range []string{"此计算机", "本机电脑", "这台电脑"} {
-		if strings.Contains(out, forbidden) {
-			t.Fatalf("LocalizeMainJSForLang(zh) must not emit %q: %s", forbidden, out)
-		}
-	}
-	for _, want := range []string{`"本机"`, `"切换到本机"`, `"从本机克隆"`, `"在本机运行"`, `用于标识本机的名称`} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("LocalizeMainJSForLang(zh) missing %s in: %s", want, out)
-		}
-	}
-
-	interceptor := desktopTextInterceptorJS(i18n.LangZh)
-	if !strings.Contains(interceptor, `"此计算机": "本机"`) || !strings.Contains(interceptor, `"本机电脑": "本机"`) || !strings.Contains(interceptor, `normalizeZhHostCompound`) {
-		t.Fatalf("desktopTextInterceptorJS(zh) missing unified host label overrides")
-	}
-
 	tasksJS := desktopTasksTabJS(i18n.LangZh)
 	if strings.Contains(tasksJS, "本机电脑") || !strings.Contains(tasksJS, `"本机"`) {
 		t.Fatalf("desktopTasksTabJS(zh) CtxThisComputer must be unified to '本机'")
@@ -1224,79 +1221,6 @@ func TestNormalizeZhLocalHostCompoundPhrasesAndRuntime(t *testing.T) {
 	if got := normalizePowertoolsZhHostSource(ptTwIn, "zh-TW"); got != ptTwIn {
 		t.Fatalf("normalizePowertoolsZhHostSource(zh-TW) should be untouched, got %s", got)
 	}
-
-	// Execute runtime desktopTextInterceptorJS(zh) in Node to verify DOM text & attribute normalization + markdown/code protection
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		return
-	}
-	interceptorJS := desktopTextInterceptorJS(i18n.LangZh)
-	script := `
-const assert = require("assert");
-class FakeNode {
-  constructor(nodeType, tag, parent) {
-    this.nodeType = nodeType;
-    this.tagName = tag || "";
-    this.parentElement = parent || null;
-    this.isContentEditable = false;
-    this.attrs = {};
-    this._nv = "";
-    this._tc = "";
-  }
-  closest(sel) {
-    let cur = this;
-    while (cur && cur.nodeType === 1) {
-      if (cur._unsafe && sel.includes(cur._unsafe)) return cur;
-      cur = cur.parentElement;
-    }
-    return null;
-  }
-  setAttribute(k, v) { this.attrs[k] = v; }
-}
-global.Node = FakeNode;
-global.Element = FakeNode;
-Object.defineProperty(FakeNode.prototype, "nodeValue", {
-  configurable: true,
-  get() { return this._nv; },
-  set(v) { this._nv = v; }
-});
-Object.defineProperty(FakeNode.prototype, "textContent", {
-  configurable: true,
-  get() { return this._tc; },
-  set(v) { this._tc = v; }
-});
-` + interceptorJS + `
-
-// 1. Safe UI element & text node normalize compound "此计算机" / "本机电脑" -> "本机"
-const uiSpan = new FakeNode(1, "SPAN", null);
-uiSpan.textContent = "Gemini 2.5 Pro · 此计算机 · 同一对话";
-assert.strictEqual(uiSpan.textContent, "Gemini 2.5 Pro · 本机 · 同一对话");
-
-const uiText = new FakeNode(3, "", uiSpan);
-uiText.nodeValue = "每天 09:00 在此计算机上的 AnGe-Gravity 中运行。";
-assert.strictEqual(uiText.nodeValue, "每天 09:00 在本机的 AnGe-Gravity 中运行。");
-
-uiSpan.setAttribute("title", "有一台远程设备已连接到本机电脑。");
-assert.strictEqual(uiSpan.attrs.title, "有一台远程设备已连接到本机。");
-
-// 2. Chat markdown & code blocks must NEVER be mutated
-const mdRoot = new FakeNode(1, "DIV", null);
-mdRoot._unsafe = "[data-markdown-root]";
-const mdP = new FakeNode(1, "P", mdRoot);
-mdP.textContent = "上游原词为“此计算机”与“本机电脑”";
-assert.strictEqual(mdP.textContent, "上游原词为“此计算机”与“本机电脑”");
-
-const codeEl = new FakeNode(1, "CODE", null);
-codeEl._unsafe = "code";
-codeEl.textContent = "$MODEL$ · 此计算机";
-assert.strictEqual(codeEl.textContent, "$MODEL$ · 此计算机");
-
-process.stdout.write("OK");
-`
-	outBytes, err := exec.Command(nodeBin, "-e", script).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(outBytes)) != "OK" {
-		t.Fatalf("desktopTextInterceptorJS(zh) Node verification failed: err=%v out=%s", err, string(outBytes))
-	}
 }
 
 func TestDesktopConnectingSplashFourRowLayout(t *testing.T) {
@@ -1362,8 +1286,8 @@ func TestDesktopConnectingSplashFourRowLayout(t *testing.T) {
 	if !(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4) {
 		t.Fatalf("web/admin.html #view-loading missing 4-row order (i1=%d i2=%d i3=%d i4=%d)", i1, i2, i3, i4)
 	}
-	if !strings.Contains(adminHTML, `href="/admin.css?v=13"`) || strings.Contains(adminHTML, `href="/admin.css?v=4"`) || strings.Contains(adminHTML, `href="/admin.css?v=5"`) || strings.Contains(adminHTML, `href="/admin.css?v=6"`) || strings.Contains(adminHTML, `href="/admin.css?v=7"`) || strings.Contains(adminHTML, `href="/admin.css?v=8"`) || strings.Contains(adminHTML, `href="/admin.css?v=9"`) || strings.Contains(adminHTML, `href="/admin.css?v=10"`) || strings.Contains(adminHTML, `href="/admin.css?v=11"`) || strings.Contains(adminHTML, `href="/admin.css?v=12"`) {
-		t.Fatalf("web/admin.html must reference cache-busted /admin.css?v=13 for SW Cache-First invalidation")
+	if !strings.Contains(adminHTML, `href="/admin.css?v=17"`) || strings.Contains(adminHTML, `href="/admin.css?v=4"`) || strings.Contains(adminHTML, `href="/admin.css?v=5"`) || strings.Contains(adminHTML, `href="/admin.css?v=6"`) || strings.Contains(adminHTML, `href="/admin.css?v=7"`) || strings.Contains(adminHTML, `href="/admin.css?v=8"`) || strings.Contains(adminHTML, `href="/admin.css?v=9"`) || strings.Contains(adminHTML, `href="/admin.css?v=10"`) || strings.Contains(adminHTML, `href="/admin.css?v=11"`) || strings.Contains(adminHTML, `href="/admin.css?v=12"`) || strings.Contains(adminHTML, `href="/admin.css?v=13"`) || strings.Contains(adminHTML, `href="/admin.css?v=14"`) || strings.Contains(adminHTML, `href="/admin.css?v=15"`) || strings.Contains(adminHTML, `href="/admin.css?v=16"`) {
+		t.Fatalf("web/admin.html must reference cache-busted /admin.css?v=17 for SW Cache-First invalidation")
 	}
 	if !strings.Contains(adminHTML, `src="/icons/icon.svg?v=6"`) || !strings.Contains(adminHTML, `正在连接…`) {
 		t.Fatalf("web/admin.html #view-loading missing official icon.svg or status text")
@@ -1807,5 +1731,14 @@ process.stdout.write("MOBILE_ENV_HIDE_OK");
 	out, err := exec.Command(nodeBin, "-e", script).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "MOBILE_ENV_HIDE_OK" {
 		t.Fatalf("TestMobileHideEnvironmentSelector Node verification failed: err=%v out=%s", err, string(out))
+	}
+}
+
+func TestPatchDesktopShowEmptySidebarProjects(t *testing.T) {
+	raw := []byte(`!pa.has(ya.id)&&(g==="project"||g==="repo")&&(!!ya.pinnedCount||Aa&&(Ca.has(ya.id)||k[Ea].items.length===0))`)
+	got := string(patchDesktopShowEmptySidebarProjects(raw))
+	want := `!pa.has(ya.id)&&(g==="project"||g==="repo")&&(!!ya.pinnedCount||(Ca.has(ya.id)&&k[Ea].items.length===0)||Aa&&(Ca.has(ya.id)||k[Ea].items.length===0))`
+	if got != want {
+		t.Fatalf("patchDesktopShowEmptySidebarProjects mismatch:\n got: %s\nwant: %s", got, want)
 	}
 }

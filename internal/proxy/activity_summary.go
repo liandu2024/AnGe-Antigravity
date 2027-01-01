@@ -350,3 +350,205 @@ func (p *Proxy) HandleAIAssistActivitySummary(w http.ResponseWriter, r *http.Req
 		Title:     title,
 	})
 }
+
+const shortConversationTitleTimeout = 8 * time.Second
+
+func unwrapUserPromptForShortTitle(raw string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(raw), "\r\n", "\n")
+	if s == "" {
+		return ""
+	}
+	// Strip native ChatGPT.app attachment/selection prompt wrapper before "## My request:"
+	for _, marker := range []string{"\n## My request for Codex:\n", "\n## My request:\n", "## My request for Codex:\n", "## My request:\n"} {
+		if idx := strings.LastIndex(s, marker); idx >= 0 {
+			tail := strings.TrimSpace(s[idx+len(marker):])
+			if tail != "" {
+				s = tail
+				break
+			}
+		}
+	}
+	// Strip Antigravity / Codex inline attachment footer block
+	for _, marker := range []string{"\n参考附件（已上传至宿主机，可直接读取）：", "\n📎 附件（已上传到本机，可直接读取）："} {
+		if idx := strings.Index(s, marker); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+	}
+	// Strip simple <user_request>...</user_request> envelope if present
+	low := strings.ToLower(s)
+	if start := strings.Index(low, "<user_request>"); start >= 0 {
+		if end := strings.Index(low[start:], "</user_request>"); end > len("<user_request>") {
+			inner := strings.TrimSpace(s[start+len("<user_request>") : start+end])
+			if inner != "" {
+				s = inner
+			}
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func containsHanRune(s string) bool {
+	for _, r := range s {
+		if (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildShortTitlePrompt(cleanPrompt string) string {
+	redacted := redactSensitiveForAI(cleanPrompt)
+	// Keep beginning of prompt (first 420 runes) since intent is usually stated up front,
+	// plus trailing 140 runes when the prompt is very long so final goal isn't missed.
+	runes := []rune(redacted)
+	snippet := redacted
+	if len(runes) > 560 {
+		snippet = string(runes[:420]) + "\n...\n" + string(runes[len(runes)-140:])
+	}
+	var sb strings.Builder
+	if containsHanRune(snippet) {
+		sb.WriteString("请将下面用户的对话需求总结为一个极简中文会话短标题（4 到 14 个汉字）。\n")
+		sb.WriteString("风格参考：全面审查项目、个人目标管理系统、修复天气图标显示、优化首屏加载性能。\n")
+		sb.WriteString("严格要求：只输出标题本身；不要带「标题：」前缀、引号、书名号、句号、问号、Markdown 或任何解释。\n\n")
+	} else {
+		sb.WriteString("Summarize the user's request below into ONE ultra-short conversation title (3 to 6 English words).\n")
+		sb.WriteString("Examples: Full Project Code Review, Personal Goal Tracker App, Fix Weather Icon Sync.\n")
+		sb.WriteString("Rules: Output ONLY the plain title. No quotes, no markdown, no trailing punctuation, no explanation.\n\n")
+	}
+	sb.WriteString("[User Request]\n")
+	sb.WriteString(snippet)
+	return sb.String()
+}
+
+func sanitizeShortConversationTitle(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexAny(s, "\r\n"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	s = strings.TrimLeft(s, "-*•#0123456789. \t")
+	for _, prefix := range []string{"标题：", "标题:", "会话标题：", "会话标题:", "Title:", "title:"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, prefix))
+		}
+	}
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "`", "")
+	s = strings.TrimRight(s, "。.!！?？…:;； ")
+	s = strings.Trim(s, "\"'“”‘’《》「」【】 ")
+	s = strings.TrimRight(s, "。.!！?？…:;； ")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	for _, bad := range []string{"no_title", "sorry", "cannot ", "i can't", "here is", "无法判断", "抱歉", "无法总结", "请提供"} {
+		if strings.Contains(low, bad) {
+			return ""
+		}
+	}
+	if containsHanRune(s) {
+		r := []rune(s)
+		if len(r) < 2 {
+			return ""
+		}
+		if len(r) > 22 {
+			return string(r[:21]) + "…"
+		}
+		return s
+	}
+	if len(s) < 3 {
+		return ""
+	}
+	if len(s) > 52 {
+		return strings.TrimSpace(s[:51]) + "…"
+	}
+	return s
+}
+
+func deriveFallbackShortTitle(cleanPrompt string) string {
+	s := strings.Join(strings.Fields(strings.TrimSpace(cleanPrompt)), " ")
+	if s == "" {
+		return ""
+	}
+	// Strip common spoken filler openers (especially voice-to-text transcripts)
+	fillers := []string{
+		"你好，", "你好,", "你好 ", "你好",
+		"您好，", "您好,", "您好 ", "您好",
+		"请问，", "请问,", "请问 ", "请问",
+		"麻烦你", "麻烦帮我", "请帮我", "帮我", "帮忙",
+		"我现在想", "我想", "我要", "我们需要", "我需要",
+		"这个", "那个", "就是",
+	}
+	for round := 0; round < 3; round++ {
+		trimmed := false
+		for _, f := range fillers {
+			if strings.HasPrefix(s, f) && utf8.RuneCountInString(s) > utf8.RuneCountInString(f)+4 {
+				s = strings.TrimSpace(strings.TrimPrefix(s, f))
+				trimmed = true
+				break
+			}
+		}
+		if !trimmed {
+			break
+		}
+	}
+	// Take first clause/sentence if it is meaningful
+	for _, sep := range []string{"。", "？", "！", "?", "!", "\n"} {
+		if idx := strings.Index(s, sep); idx > 0 {
+			cand := strings.TrimSpace(s[:idx])
+			if utf8.RuneCountInString(cand) >= 4 {
+				s = cand
+				break
+			}
+		}
+	}
+	s = strings.TrimRight(s, "，,、；;：:。！？?!")
+	r := []rune(strings.TrimSpace(s))
+	if len(r) == 0 {
+		return ""
+	}
+	if len(r) > 20 {
+		return string(r[:19]) + "…"
+	}
+	return string(r)
+}
+
+// GenerateShortConversationTitle produces a concise ChatGPT.app-style thread title for a Codex
+// conversation by reusing the gateway's existing AI Assist lightweight model channel, with a
+// deterministic fallback for very long (>24 rune) voice/text prompts when AI Assist is unavailable.
+func (p *Proxy) GenerateShortConversationTitle(ctx context.Context, rawPrompt string) (string, bool) {
+	cleanPrompt := unwrapUserPromptForShortTitle(rawPrompt)
+	if cleanPrompt == "" {
+		return "", false
+	}
+	if p != nil && p.IsAIAssistAvailable() {
+		callCtx := ctx
+		if callCtx == nil {
+			callCtx = context.Background()
+		}
+		callCtx, cancel := context.WithTimeout(callCtx, shortConversationTitleTimeout)
+		defer cancel()
+
+		startedAt := time.Now()
+		prompt := buildShortTitlePrompt(cleanPrompt)
+		rawOut, usedModel, err := p.CallLSModelResponse(callCtx, prompt, nil)
+		if err != nil {
+			slog.Warn("[AutoTitle] Codex short title model call failed",
+				"model", usedModel.ID,
+				"took_ms", time.Since(startedAt).Milliseconds(),
+				"err", err,
+			)
+		} else if title := sanitizeShortConversationTitle(rawOut); title != "" {
+			return title, true
+		}
+	}
+	if utf8.RuneCountInString(cleanPrompt) > 24 {
+		if fb := deriveFallbackShortTitle(cleanPrompt); fb != "" {
+			return fb, true
+		}
+	}
+	return "", false
+}

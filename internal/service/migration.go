@@ -412,13 +412,14 @@ func argsHaveLogFileFlag(args []string) bool {
 // =============================================================================
 
 type darwinPlistInspection struct {
-	label      string
-	managed    bool
-	progArgs   []string
-	workDir    string
-	homeEnv    string
-	stdOutPath string
-	stdErrPath string
+	label       string
+	managed     bool
+	progArgs    []string
+	workDir     string
+	homeEnv     string
+	stdOutPath  string
+	stdErrPath  string
+	processType string
 }
 
 func parseDarwinPlistInspection(raw []byte) (darwinPlistInspection, error) {
@@ -500,6 +501,15 @@ func parseDarwinPlistInspection(raw []byte) (darwinPlistInspection, error) {
 						}
 						depth--
 						info.stdErrPath = strings.TrimSpace(v)
+					}
+				case "ProcessType":
+					if se.Name.Local == "string" {
+						var v string
+						if err := dec.DecodeElement(&v, &se); err != nil {
+							return info, err
+						}
+						depth--
+						info.processType = strings.TrimSpace(v)
 					}
 				case "ProgramArguments":
 					if se.Name.Local == "array" {
@@ -652,7 +662,7 @@ func replacePlistDictStringKey(doc, keyName, newEscapedValue string) (string, er
 	return doc[:valStart] + newEscapedValue + doc[valEnd:], nil
 }
 
-func rewriteDarwinPlistForMigration(rawPlist, newBin string, updateBin, normalizeLabel bool, addLogFile string) (string, error) {
+func rewriteDarwinPlistForMigration(rawPlist, newBin string, updateBin, normalizeLabel bool, addLogFile string, upgradeProcessType bool) (string, error) {
 	updated := rawPlist
 
 	if updateBin {
@@ -725,6 +735,14 @@ func rewriteDarwinPlistForMigration(rawPlist, newBin string, updateBin, normaliz
 
 	if normalizeLabel {
 		updated = strings.Replace(updated, "<string>"+LegacyDarwinLabel+"</string>", "<string>"+DefaultDarwinLabel+"</string>", 1)
+	}
+
+	if upgradeProcessType {
+		var rErr error
+		updated, rErr = replacePlistDictStringKey(updated, "ProcessType", "Interactive")
+		if rErr != nil {
+			return "", rErr
+		}
 	}
 
 	if !strings.Contains(updated, "<key>MultigravityManaged</key>") {
@@ -911,8 +929,9 @@ func migrateDarwinInternal(ctx context.Context, env MigrationEnv) (MigrationRepo
 	oldBin := info.progArgs[0]
 	needBinUpdate := shouldMigrateBinaryPath(oldBin, e.NewBinaryPath, e.FileExists)
 	legacyLogPath, needLogMigration := isLegacyDefaultDarwinAppendLog(info)
+	needProcessTypeUpgrade := strings.EqualFold(strings.TrimSpace(info.processType), "Background")
 
-	if !isLegacyPath && !needBinUpdate && !needLogMigration {
+	if !isLegacyPath && !needBinUpdate && !needLogMigration && !needProcessTypeUpgrade {
 		return MigrationReport{
 			Migrated:      false,
 			OldBinaryPath: oldBin,
@@ -930,7 +949,7 @@ func migrateDarwinInternal(ctx context.Context, env MigrationEnv) (MigrationRepo
 	}
 
 	// Render and XML-validate the complete replacement manifest in memory BEFORE stopping the running service.
-	rewritten, err := rewriteDarwinPlistForMigration(string(origBytes), targetBin, needBinUpdate, isLegacyPath, legacyLogPath)
+	rewritten, err := rewriteDarwinPlistForMigration(string(origBytes), targetBin, needBinUpdate, isLegacyPath, legacyLogPath, needProcessTypeUpgrade)
 	if err != nil {
 		return MigrationReport{}, nil, err
 	}

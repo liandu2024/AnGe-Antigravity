@@ -2,93 +2,126 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/json"
-	"fmt"
+	"encoding/hex"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
-// AuthPolicy controls loopback-trust, LAN trust, Hub inter-node auth, and AUTH_DISABLED.
-// Zero value preserves historical local-dev behavior.
-type AuthPolicy struct {
-	TunnelEnabled         bool
-	ListenLoopback        bool
-	TrustLAN              bool
-	HubTokenValidator     func(token string) (string, bool)
-	AdminSessionValidator func(r *http.Request) bool
+var (
+	saltOnce   sync.Once
+	cachedSalt string
+)
+
+func getTokenSalt() string {
+	saltOnce.Do(func() {
+		if s := strings.TrimSpace(os.Getenv("AUTH_SALT")); s != "" {
+			cachedSalt = s
+			return
+		}
+		cachedSalt = loadOrCreateAuthSalt("")
+	})
+	return cachedSalt
+}
+
+func loadOrCreateAuthSalt(storePath string) string {
+	dir := ""
+	if storePath != "" {
+		dir = filepath.Dir(storePath)
+	} else {
+		dir = DefaultDataDir()
+	}
+	saltPath := filepath.Join(dir, "auth_salt")
+	if b, err := os.ReadFile(saltPath); err == nil {
+		if s := strings.TrimSpace(string(b)); s != "" {
+			return s
+		}
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		slog.Error("❌ [Auth] crypto/rand.Read failed to generate salt", "err", err)
+		return ""
+	}
+	s := hex.EncodeToString(raw)
+	_ = os.MkdirAll(dir, 0700)
+	_ = os.WriteFile(saltPath, []byte(s+"\n"), 0600)
+	return s
+}
+
+// HashToken computes a salted SHA-256 hash of a raw session/credential token.
+func HashToken(rawToken string) string {
+	salt := getTokenSalt()
+	h := sha256.New()
+	h.Write([]byte(salt))
+	h.Write([]byte(":"))
+	h.Write([]byte(rawToken))
+	return "s256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 type contextKey string
 
 const (
-	// DeviceContextKey is the context key for the authenticated PairedDevice.
 	DeviceContextKey contextKey = "auth_device"
+	DeviceCookieName            = "agy_dt"
+	SidecarSessionCookieName    = "agy_sidecar_st"
 )
 
-// ExtractToken retrieves the bearer token from the Authorization header,
-// or from query parameters for WebSocket upgrade and media download routes where custom headers cannot be set.
-func ExtractToken(r *http.Request) string {
-	// 1. Authorization: Bearer <token>
-	authHeader := r.Header.Get("Authorization")
-	if authHeader != "" {
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) == 2 && strings.EqualFold(parts[0], "bearer") {
-			return strings.TrimSpace(parts[1])
-		}
-	}
-
-	// 2. Cookie (HttpOnly session cookie - C-1)
-	if c, err := r.Cookie(DeviceCookieName); err == nil {
-		if tok := strings.TrimSpace(c.Value); tok != "" {
-			return tok
-		}
-	}
-
-	// 3. [DEPRECATED / L-1] Query parameter (?auth_token=... or ?token=...)
-	// Restricted strictly to:
-	// - WebSocket upgrade requests (browsers cannot set headers on WebSocket connections)
-	// - File/media raw download endpoints (e.g. <img> or file downloads where headers cannot be set)
-	// Clients are strongly urged to migrate to short-lived WS tickets or HttpOnly Cookie.
-	// Can be completely disabled via MULTIGRAVITY_DISABLE_QUERY_TOKEN=1 (M-4).
-	if IsQueryTokenDisabled() {
-		return ""
-	}
-
-	isWS := strings.Contains(strings.ToLower(r.Header.Get("Upgrade")), "websocket") ||
-		isWebSocketPath(r.URL.Path)
-	isRawFile := strings.HasPrefix(r.URL.Path, "/api/v1/files/raw") || strings.HasPrefix(r.URL.Path, "/api/v1/files/zip-entry")
-	if isWS || isRawFile {
-		token := strings.TrimSpace(r.URL.Query().Get("auth_token"))
-		if token == "" {
-			token = strings.TrimSpace(r.URL.Query().Get("token"))
-		}
-		if token != "" {
-			slog.Warn(fmt.Sprintf("⚠️  [Auth] 客户端 %s 在 URL Query 传递 Token (建议改用 Header 或 /ws-ticket)", ExtractClientIP(r)))
-			return token
-		}
-	}
-
-	return ""
+// PairedDevice is retained purely as a lightweight compatibility carrier attached alongside
+// Principal in request context so existing stream/push helpers can identify the caller session.
+type PairedDevice struct {
+	DeviceID   string    `json:"device_id"`
+	DeviceName string    `json:"device_name"`
+	Platform   string    `json:"platform"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	LastSeenIP string    `json:"last_seen_ip"`
 }
 
-// IsQueryTokenDisabled reports whether query string token authentication is disabled via environment variable (M-4).
-func IsQueryTokenDisabled() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("MULTIGRAVITY_DISABLE_QUERY_TOKEN")))
-	if v == "" {
-		v = strings.ToLower(strings.TrimSpace(os.Getenv("DISABLE_QUERY_TOKEN")))
+// DefaultDataDir returns the active configuration and data directory (~/.agy, AGY_DATA_DIR, or MULTIGRAVITY_DATA_DIR).
+func DefaultDataDir() string {
+	if custom := strings.TrimSpace(os.Getenv("AGY_DATA_DIR")); custom != "" {
+		return ResolvePath(custom)
 	}
-	return v == "1" || v == "true" || v == "yes"
+	if custom := strings.TrimSpace(os.Getenv("MULTIGRAVITY_DATA_DIR")); custom != "" {
+		return ResolvePath(custom)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ".agy"
+	}
+	return filepath.Join(home, ".agy")
 }
 
-const (
-	DeviceCookieName         = "agy_dt"
-	SidecarSessionCookieName = "agy_sidecar_st"
-)
+// ResolvePath resolves leading ~ to the current user's home directory.
+func ResolvePath(path string) string {
+	if strings.HasPrefix(path, "~/") || path == "~" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			if path == "~" {
+				return home
+			}
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
+}
+
+// CleanIP extracts the IP address from a remote address (which may contain a port).
+func CleanIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err == nil {
+		return host
+	}
+	return remoteAddr
+}
 
 // isDesktopI18nCatalogPath matches strict read-only Antigravity 2.41+ catalog paths (`/i18n/<locale>.json`).
 func isDesktopI18nCatalogPath(path string) bool {
@@ -108,57 +141,7 @@ func isDesktopI18nCatalogPath(path string) bool {
 	return true
 }
 
-// IsWhitelistedPath checks if a request path should bypass authentication.
-func IsWhitelistedPath(path string) bool {
-	// Root and standard static web files
-	if path == "/" || path == "/index.html" || path == "/desktop" || path == "/desktop/" ||
-		path == "/chatgpt" || path == "/chatgpt/" || strings.HasPrefix(path, "/_chatgpt/") ||
-		path == "/pwa" || path == "/pwa/" || path == "/onboarding" ||
-		path == "/manifest.json" || path == "/manifest-en.json" || path == "/manifest-ja.json" || path == "/manifest-zh-hant.json" || path == "/manifest-tr.json" ||
-		path == "/manifest-desktop.json" || path == "/manifest-desktop-en.json" || path == "/manifest-desktop-ja.json" || path == "/manifest-desktop-zh-hant.json" || path == "/manifest-desktop-tr.json" ||
-		path == "/sw.js" || strings.HasPrefix(path, "/js/") || path == "/favicon.ico" ||
-		strings.HasPrefix(path, "/c/") || path == "/history" {
-		return true
-	}
-
-	// Web directory and static assets (including read-only Desktop Workbench bundles so E2EE relay
-	// browsers can load JS/CSS/i18n catalogs without plaintext auth cookies; HTML/CSRF/APIs remain authenticated)
-	if strings.HasPrefix(path, "/web/") || strings.HasPrefix(path, "/icons/") ||
-		strings.HasPrefix(path, "/symbols-icons/") || isDesktopI18nCatalogPath(path) ||
-		path == "/main.js" || path == "/jetbox.css" || path == "/compiled_tailwind.css" ||
-		path == "/prism_bundle.js" || path == "/diff_worker.js" || path == "/audio_processor.js" ||
-		path == "/icon.png" {
-		return true
-	}
-
-	// Standalone /admin configuration console (uses its own independent salted password & HttpOnly session cookie)
-	if path == "/admin" || path == "/admin/" || path == "/admin.css" || path == "/admin.js" ||
-		strings.HasPrefix(path, "/api/v1/admin/") {
-		return true
-	}
-
-	// E2EE transport endpoints (authenticated cryptographically via AES-256-GCM + inner AuthMiddleware)
-	if path == "/api/v1/e2ee/rpc" || path == "/api/v1/e2ee/pair" || path == "/api/v1/e2ee/ws" {
-		return true
-	}
-
-	// Auth and device management endpoints (handled by AuthHandler / Hub / NodeAgent with their own strict permission & LAN checks)
-	if path == "/api/v1/auth/pair" || path == "/api/v1/auth/unpair" || path == "/api/v1/auth/logout" || path == "/api/v1/auth/session" || path == "/api/v1/auth/ws-ticket" || path == "/api/v1/auth/endpoints" ||
-		path == "/api/v1/devices" || path == "/api/v1/devices/" || strings.HasPrefix(path, "/api/v1/devices/") ||
-		path == "/api/v1/hub/register" ||
-		path == "/api/v1/hub/pair-request" || path == "/api/v1/hub/pair-confirm" || path == "/api/v1/hub/verify" {
-		return true
-	}
-
-	// Public health probe and version info. /gateway/status, cascade touch/invalidate require a device token.
-	if path == "/healthz" || path == "/readyz" || path == "/api/v1/version" {
-		return true
-	}
-
-	return false
-}
-
-// DeviceFromContext retrieves the authenticated PairedDevice from request context.
+// DeviceFromContext retrieves the compatibility device/session carrier from request context.
 func DeviceFromContext(ctx context.Context) (*PairedDevice, bool) {
 	dev, ok := ctx.Value(DeviceContextKey).(*PairedDevice)
 	return dev, ok
@@ -177,7 +160,7 @@ func BearerToken(r *http.Request) string {
 	return ""
 }
 
-// ConstantTimeTokenEquals compares two tokens in constant time without leaking token length (LOW-01).
+// ConstantTimeTokenEquals compares two tokens in constant time without leaking token length.
 func ConstantTimeTokenEquals(got, want string) bool {
 	if want == "" || got == "" {
 		return false
@@ -187,287 +170,15 @@ func ConstantTimeTokenEquals(got, want string) bool {
 	return subtle.ConstantTimeCompare(gotSum[:], wantSum[:]) == 1
 }
 
-// AuthDisabledRequested reports whether MULTIGRAVITY_AUTH_DISABLED (or AUTH_DISABLED) is set in the environment.
-func AuthDisabledRequested() bool {
-	v := os.Getenv("MULTIGRAVITY_AUTH_DISABLED")
-	if v == "" {
-		v = os.Getenv("AUTH_DISABLED")
-	}
-	return v == "true" || v == "1"
+func requestIsHTTPS(r *http.Request) bool {
+	return IsHTTPSRequest(r)
 }
 
-// AuthMiddleware creates an HTTP middleware that verifies device authentication.
-func AuthMiddleware(store *AuthStore, next http.Handler) http.Handler {
-	return AuthMiddlewareWithPolicy(store, next, AuthPolicy{})
-}
-
-// AuthMiddlewareWithPolicy is AuthMiddleware with explicit loopback/tunnel policy.
-func AuthMiddlewareWithPolicy(store *AuthStore, next http.Handler, policy AuthPolicy) http.Handler {
-	// AUTH_DISABLED only bypasses auth for genuine loopback listeners with no tunnel.
-	// RemoteAddr==127.0.0.1 is not sufficient: Tunnel/SSH -L makes internet clients look local.
-	authDisabled := AuthDisabledRequested()
-	effectiveDisabled := authDisabled && !policy.TunnelEnabled && policy.ListenLoopback
-	if authDisabled && !effectiveDisabled {
-		slog.Warn("⚠️  AUTH_DISABLED ignored: tunnel is enabled or gateway is not loopback-only")
+func setJSONReadDeadline(w http.ResponseWriter) {
+	if w == nil {
+		return
 	}
-	if effectiveDisabled {
-		slog.Warn("⚠️⚠️⚠️  WARNING: AUTH_DISABLED is set — authentication is bypassed for LOOPBACK requests only ⚠️⚠️⚠️")
-	}
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxied := IsProxiedRequest(r)
-		if effectiveDisabled && IsLoopbackAddr(r.RemoteAddr) && !proxied {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		path := r.URL.Path
-
-		// Whitelisted paths bypass authentication
-		if IsWhitelistedPath(path) {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		// 1. Genuine Localhost access (no pairing required)
-		// Implicit (address-based) trust is only granted when Host/Origin look legitimate AND no
-		// reverse-proxy forwarding headers are present (CRIT-01, HIGH-01).
-		implicitOK := ImplicitTrustRequestOK(r)
-		isLocalhost := implicitOK && IsLoopbackAddr(r.RemoteAddr) && !proxied
-
-		// 2. Genuine Private LAN access when policy.TrustLAN is enabled
-		isTrustedLAN := implicitOK && policy.TrustLAN && IsPrivateLANAddr(r.RemoteAddr) && !proxied
-
-		if isLocalhost || isTrustedLAN {
-			var autoDev *PairedDevice
-			if isLocalhost {
-				autoDev = &PairedDevice{
-					DeviceID:   "admin-local",
-					DeviceName: "Local Administrator",
-					Platform:   "local",
-					CreatedAt:  time.Now(),
-					LastSeenAt: time.Now(),
-					LastSeenIP: "127.0.0.1",
-				}
-			} else {
-				clientIP := ExtractClientIP(r)
-				autoDev = &PairedDevice{
-					DeviceID:   "lan-" + clientIP,
-					DeviceName: "LAN (" + clientIP + ")",
-					Platform:   "lan",
-					CreatedAt:  time.Now(),
-					LastSeenAt: time.Now(),
-					LastSeenIP: clientIP,
-				}
-			}
-
-			// CRIT-01: Never expose MULTIGRAVITY_ADMIN_TOKEN in browser cookies.
-			ctx := context.WithValue(r.Context(), DeviceContextKey, autoDev)
-			next.ServeHTTP(w, r.WithContext(ctx))
-			return
-		}
-
-		var device *PairedDevice
-		var ok bool
-
-		// Hub inter-node token authentication (validated in constant time via Hub/NodeAgent callback).
-		if policy.HubTokenValidator != nil {
-			hubTok := strings.TrimSpace(r.Header.Get("X-Mgy-Hub-Token"))
-			if hubTok == "" {
-				hubTok = BearerToken(r)
-			}
-			if hubTok != "" {
-				if hubID, valid := policy.HubTokenValidator(hubTok); valid {
-					// Subordinate Hub node tokens ("hub-node:*") may ONLY report internal
-					// node events back to the Hub; they must NEVER access client APIs or
-					// other nodes on the Hub. Controller tokens ("hub-controller:*", used
-					// when a Hub proxies client requests to a remote node) retain full access.
-					if strings.HasPrefix(hubID, "hub-node:") {
-						if r.Method != http.MethodPost || r.URL.Path != "/api/v1/hub/internal/event" {
-							auditWarn("HUB_NODE_TOKEN_SCOPE_DENIED", "ip", ExtractClientIP(r), "hub_id", hubID, "method", r.Method, "path", r.URL.Path)
-							w.Header().Set("Content-Type", "application/json")
-							w.WriteHeader(http.StatusForbidden)
-							_ = json.NewEncoder(w).Encode(map[string]string{
-								"error": "forbidden: hub node token is restricted to /api/v1/hub/internal/event",
-							})
-							return
-						}
-					}
-					device = &PairedDevice{
-						DeviceID:   hubID,
-						DeviceName: "Multigravity Hub",
-						Platform:   "hub",
-						CreatedAt:  time.Now(),
-						LastSeenAt: time.Now(),
-						LastSeenIP: ExtractClientIP(r),
-					}
-					ok = true
-				}
-			}
-		}
-
-		// S9: Support short-lived one-time ticket for WebSocket, raw file, sidecar UI, and MCP app frame requests
-		// to avoid putting long-lived device tokens into URLs/query strings.
-		isWS := strings.Contains(strings.ToLower(r.Header.Get("Upgrade")), "websocket") ||
-			isWebSocketPath(r.URL.Path)
-		isWSUpgrade := isWSUpgradeRequest(r)
-		isConnectWSPrime := r.URL.Path == "/connect-websocket" &&
-			(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			!isWSUpgrade
-		isRawFile := strings.HasPrefix(r.URL.Path, "/api/v1/files/raw") || strings.HasPrefix(r.URL.Path, "/api/v1/files/zip-entry")
-		isSidecarUI := strings.HasPrefix(r.URL.Path, "/gateway/sidecar-ui/")
-		isMcpAppFrame := r.URL.Path == "/gateway/mcp/app/frame"
-
-		if (isWS || isRawFile || isSidecarUI || isMcpAppFrame) && r.URL.Query().Get("ticket") != "" {
-			ticket := strings.TrimSpace(r.URL.Query().Get("ticket"))
-			device, ok = store.ValidateWSTicket(ticket)
-			if ok && device != nil && isSidecarUI {
-				// Mint a short-lived cookie strictly scoped to /gateway/sidecar-ui/ so subsequent
-				// CSS/JS/API sub-requests and refreshes inside SFSafariViewController / Custom Tabs succeed
-				// after the one-time ticket is consumed, without exposing the permanent device token.
-				if sidecarSess, err := store.IssueSidecarSession(device.DeviceID); err == nil && sidecarSess != "" {
-					isSSL := IsHTTPSRequest(r)
-					http.SetCookie(w, &http.Cookie{
-						Name:     SidecarSessionCookieName,
-						Value:    sidecarSess,
-						Path:     "/gateway/sidecar-ui/",
-						MaxAge:   int(SidecarSessionTTL.Seconds()),
-						HttpOnly: true,
-						Secure:   isSSL,
-						SameSite: http.SameSiteLaxMode,
-					})
-				}
-			}
-		}
-
-		if (!ok || device == nil) && isSidecarUI {
-			if c, err := r.Cookie(SidecarSessionCookieName); err == nil {
-				if sessTok := strings.TrimSpace(c.Value); sessTok != "" {
-					if !CookieWriteCSRFOK(r) || (isWS && !CookieWSOriginOK(r)) {
-						auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusForbidden)
-						json.NewEncoder(w).Encode(map[string]string{
-							"error": "forbidden: cross-origin cookie request rejected",
-						})
-						return
-					}
-					device, ok = store.ValidateSidecarSession(sessTok)
-				}
-			}
-		}
-
-		isAdminSharedGatewayAPI := r.URL.Path == "/gateway/ui-prefs" ||
-			r.URL.Path == "/gateway/ui-preferences" ||
-			r.URL.Path == "/gateway/file-limits" ||
-			r.URL.Path == "/gateway/self/update" ||
-			r.URL.Path == "/gateway/self/update/apply"
-		if (!ok || device == nil) && isAdminSharedGatewayAPI && policy.AdminSessionValidator != nil && policy.AdminSessionValidator(r) {
-			hasExplicitAdminHeader := strings.TrimSpace(r.Header.Get(AdminSessionHeaderName)) != ""
-			if (!hasExplicitAdminHeader && !CookieWriteCSRFOK(r)) || (hasExplicitAdminHeader && (r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "") && !CookieWriteCSRFOK(r)) {
-				auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusForbidden)
-				json.NewEncoder(w).Encode(map[string]string{
-					"error": "forbidden: cross-origin cookie request rejected",
-				})
-				return
-			}
-			device = &PairedDevice{
-				DeviceID:   "admin-session",
-				DeviceName: "Admin Console",
-				Platform:   "web",
-				CreatedAt:  time.Now(),
-				LastSeenAt: time.Now(),
-				LastSeenIP: ExtractClientIP(r),
-			}
-			ok = true
-		}
-
-		if !ok || device == nil {
-			token := ExtractToken(r)
-			if token == "" {
-				auditWarn("AUTH_FAILURE", "reason", "missing_token", "ip", ExtractClientIP(r), "path", r.URL.Path)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				json.NewEncoder(w).Encode(map[string]string{
-					"error": "unauthorized: missing authentication token",
-				})
-				return
-			}
-
-			// SEC-08 & HIGH-01: When authenticating via session cookie (no Authorization: Bearer header),
-			// enforce same-origin checks on state-changing HTTP methods AND on WebSocket upgrades
-			// (without query token) to block cross-site and sibling-subdomain CSWSH/CSRF.
-			if BearerToken(r) == "" {
-				hasQueryTok := !IsQueryTokenDisabled() &&
-					(strings.TrimSpace(r.URL.Query().Get("auth_token")) != "" || strings.TrimSpace(r.URL.Query().Get("token")) != "")
-				if isWS && !hasQueryTok {
-					if isConnectWSPrime {
-						if !cookieConnectWSPrimeOriginOK(r) {
-							auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-							w.Header().Set("Content-Type", "application/json")
-							w.WriteHeader(http.StatusForbidden)
-							json.NewEncoder(w).Encode(map[string]string{
-								"error": "forbidden: cross-origin websocket cookie request rejected",
-							})
-							return
-						}
-					} else if !CookieWSOriginOK(r) {
-						auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusForbidden)
-						json.NewEncoder(w).Encode(map[string]string{
-							"error": "forbidden: cross-origin websocket cookie request rejected",
-						})
-						return
-					}
-				}
-				if !isWS && !isRawFile && !CookieWriteCSRFOK(r) {
-					auditWarn("CSRF_REJECTED", "ip", ExtractClientIP(r), "path", r.URL.Path, "origin", r.Header.Get("Origin"))
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusForbidden)
-					json.NewEncoder(w).Encode(map[string]string{
-						"error": "forbidden: cross-origin cookie request rejected",
-					})
-					return
-				}
-			}
-
-			if adminTok := GetAdminToken(); adminTok != "" && ConstantTimeTokenEquals(token, adminTok) {
-				device = &PairedDevice{
-					DeviceID:   "admin-local",
-					DeviceName: "Local Administrator",
-					Platform:   "macos",
-					CreatedAt:  time.Now(),
-					LastSeenAt: time.Now(),
-					LastSeenIP: ExtractClientIP(r),
-				}
-				ok = true
-			} else {
-				device, ok = store.ValidateToken(token)
-			}
-		}
-
-		if !ok || device == nil {
-			auditWarn("AUTH_FAILURE", "reason", "invalid_or_revoked_token", "ip", ExtractClientIP(r), "path", r.URL.Path)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			json.NewEncoder(w).Encode(map[string]string{
-				"error": "unauthorized: invalid or revoked token",
-			})
-			return
-		}
-
-		// P5: non-blocking channel send to background worker — no goroutine spawn per request
-		if store != nil && device.DeviceID != "admin-session" {
-			store.EnqueueLastSeen(device.DeviceID, ExtractClientIP(r))
-		}
-
-		// Attach authenticated device to request context
-		ctx := context.WithValue(r.Context(), DeviceContextKey, device)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
 }
 
 type staticHeaderItem struct {
@@ -479,8 +190,7 @@ var defaultSecurityHeaders = []staticHeaderItem{
 	{"X-Content-Type-Options", "nosniff"},
 	{"X-Frame-Options", "DENY"},
 	{"Referrer-Policy", "strict-origin-when-cross-origin"},
-	{"Permissions-Policy", "camera=(self), microphone=(self), geolocation=()"}, // camera 仅本站可用：Web 配对页扫码需要；microphone 仅本站可用：实时语音通话与录音需要
-	// S4: Security policy supporting both desktop Monaco workbench (including Google MCP App / Stitch sandbox iframes and blob/data file downloads) and mobile PWA with WebSocket
+	{"Permissions-Policy", "camera=(self), microphone=(self), geolocation=()"},
 	{"Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: ws: wss: blob: data:; frame-src 'self' https://*.scf.usercontent.goog blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"},
 }
 
@@ -530,10 +240,10 @@ func SecurityHeadersMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// MaxBytesMiddleware wraps incoming request bodies with http.MaxBytesReader to mitigate OOM / body flooding attacks (L-4).
+// MaxBytesMiddleware wraps incoming request bodies with http.MaxBytesReader to mitigate OOM / body flooding attacks.
 func MaxBytesMiddleware(maxBytes int64, next http.Handler) http.Handler {
 	if maxBytes <= 0 {
-		maxBytes = 64 * 1024 * 1024 // 64MB default safety limit
+		maxBytes = 64 * 1024 * 1024
 	}
 	return MaxBytesMiddlewareFunc(func(*http.Request) int64 { return maxBytes }, next)
 }
@@ -548,8 +258,6 @@ func MaxBytesMiddlewareFunc(limitForRequest func(*http.Request) int64, next http
 			if limitForRequest != nil {
 				v := limitForRequest(r)
 				if v < 0 {
-					// Explicit negative limit signals an unlimited direct streaming endpoint
-					// (downstream handler enforces dynamic user-configured limits and disk quota).
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -564,7 +272,7 @@ func MaxBytesMiddlewareFunc(limitForRequest func(*http.Request) int64, next http
 }
 
 // isWebSocketPath reports whether path is a gateway WebSocket endpoint that may authenticate with a
-// one-time ticket or query token (browsers cannot set headers on WebSocket connections).
+// one-time ticket (browsers cannot set headers on WebSocket connections).
 func isWebSocketPath(path string) bool {
 	return path == "/connect-websocket" ||
 		path == "/voice/ws" ||
@@ -577,7 +285,7 @@ func isWebSocketPath(path string) bool {
 }
 
 // isWSUpgradeRequest reports whether r carries WebSocket upgrade indicators rather than being
-// a plain HTTP GET/HEAD health-priming probe (e.g. desktop main.js priming fetch to /connect-websocket).
+// a plain HTTP GET/HEAD health-priming probe.
 func isWSUpgradeRequest(r *http.Request) bool {
 	if r == nil {
 		return false
@@ -599,9 +307,7 @@ func isWSUpgradeRequest(r *http.Request) bool {
 }
 
 // cookieConnectWSPrimeOriginOK validates same-origin headers on a non-upgrade GET/HEAD priming
-// fetch to /connect-websocket. Browsers omit Origin on same-origin GET fetch(..., {mode:"no-cors"}),
-// while still sending Sec-Fetch-Site. Any cross-site Sec-Fetch-Site or non-empty untrusted Origin
-// is still rejected. Downstream HandleWebSocket never upgrades non-upgrade requests, so CSWSH cannot occur.
+// fetch to /connect-websocket.
 func cookieConnectWSPrimeOriginOK(r *http.Request) bool {
 	if r == nil {
 		return false

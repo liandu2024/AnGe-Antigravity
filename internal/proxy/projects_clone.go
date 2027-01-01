@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/procutil"
 )
 
@@ -149,8 +150,9 @@ type cloneRepoJob struct {
 	targetDir    string
 	targetKey    string
 	stagingDir   string
-	preExisted   bool
-	startSession bool
+	preExisted       bool
+	startSession     bool
+	creatorPrincipal *auth.Principal
 
 	status        string
 	phase         string
@@ -530,6 +532,11 @@ func (p *Proxy) resolveRecommendedDirs(ctx context.Context) (home string, defaul
 	return homeResolved, defaultDir, quickDirs, projectPathSet
 }
 
+func isProjectFileListing(r *http.Request) bool {
+	value := strings.TrimSpace(r.URL.Query().Get("includeFiles"))
+	return r.Method == http.MethodGet && (value == "1" || strings.EqualFold(value, "true"))
+}
+
 // HandleListLocalDirs handles GET /gateway/fs/dirs?path=...&showHidden=false.
 // Returns recommended project parent directories and subdirectories inside the requested path.
 func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
@@ -538,11 +545,68 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	home, defaultDir, quickDirs, projectPathSet := p.resolveRecommendedDirs(r.Context())
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	showHidden := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("showHidden")), "true")
-	rawIncludeFiles := strings.TrimSpace(r.URL.Query().Get("includeFiles"))
-	includeFiles := rawIncludeFiles == "1" || strings.EqualFold(rawIncludeFiles, "true")
+	includeFiles := isProjectFileListing(r)
+	projectTree := includeFiles && pr != nil && !pr.IsAdmin()
+	var home, defaultDir string
+	var quickDirs []LocalDirQuickItem
+	var projectPathSet map[string]bool
+	var restrictedRoots []string
+	if projectTree {
+		// The project tree never needs host recommendations, the home directory
+		// or a default location. Require an explicit, authorized project path.
+		if rawPath == "" || !pr.CanAccessPath(auth.LocalNodeID, rawPath) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权访问该目录或项目")
+			return
+		}
+		quickDirs = []LocalDirQuickItem{}
+	} else if pr != nil && !pr.IsAdmin() && pr.Permissions.ProjectMode == auth.ProjectModeSelected {
+		if users, _ := p.getAuthStores(); users != nil {
+			for _, rt := range users.AllowedProjectRoots() {
+				if cleanRt, rErr := validateWorkspaceDir(rt, true); rErr == nil {
+					restrictedRoots = append(restrictedRoots, cleanRt)
+				}
+			}
+		}
+		if len(restrictedRoots) == 0 {
+			writePolicyForbidden(w, "project_roots_unconfigured", "管理员尚未配置允许新建项目的根目录")
+			return
+		}
+		defaultDir = restrictedRoots[0]
+		quickDirs = make([]LocalDirQuickItem, 0, len(restrictedRoots))
+		for idx, rt := range restrictedRoots {
+			quickDirs = append(quickDirs, LocalDirQuickItem{
+				Path:        rt,
+				Name:        filepath.Base(rt),
+				DisplayPath: formatDisplayPath(rt, home),
+				IsDefault:   idx == 0,
+				Exists:      true,
+			})
+		}
+	} else {
+		home, defaultDir, quickDirs, projectPathSet = p.resolveRecommendedDirs(r.Context())
+	}
+
+	// Candidates are resolved real paths. Unlike creation, navigation may
+	// target the configured root itself, including via the Up button.
+	canBrowse := func(candidate string) bool {
+		if projectTree {
+			return pr.CanAccessPath(auth.LocalNodeID, candidate)
+		}
+		sep := string(filepath.Separator)
+		for _, root := range restrictedRoots {
+			if hasPathPrefixForOS(runtime.GOOS, candidate, root+sep, sep) {
+				return true
+			}
+		}
+		return len(restrictedRoots) == 0
+	}
 
 	var currentPath string
 	if rawPath == "" {
@@ -552,7 +616,7 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := os.Stat(currentPath); err != nil {
-			if home != "" {
+			if len(restrictedRoots) == 0 && home != "" {
 				currentPath = home
 			}
 		}
@@ -564,6 +628,10 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 				status = http.StatusBadRequest
 			}
 			writeRPCError(w, status, err.Error())
+			return
+		}
+		if !canBrowse(valid) {
+			writePolicyForbidden(w, "project_root_forbidden", "当前账号无权访问该目录或项目")
 			return
 		}
 		currentPath = valid
@@ -602,6 +670,12 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 
 		fullPath := filepath.Join(currentPath, name)
 		isSymlink := de.Type()&os.ModeSymlink != 0
+		if isSymlink {
+			target, err := filepath.EvalSymlinks(fullPath)
+			if err != nil || !canBrowse(target) {
+				continue
+			}
+		}
 		isDir := de.IsDir()
 		if !isDir && isSymlink {
 			if fi, sErr := os.Stat(fullPath); sErr == nil && fi.IsDir() {
@@ -664,7 +738,7 @@ func (p *Proxy) HandleListLocalDirs(w http.ResponseWriter, r *http.Request) {
 	parentPath := ""
 	canGoUp := false
 	candParent := filepath.Dir(currentPath)
-	if candParent != "" && candParent != currentPath && !isDriveRoot(candParent) && IsSafeFilePath(candParent) {
+	if candParent != "" && candParent != currentPath && !isDriveRoot(candParent) && IsSafeFilePath(candParent) && canBrowse(candParent) {
 		parentPath = candParent
 		canGoUp = true
 	}
@@ -742,6 +816,18 @@ func (p *Proxy) HandleCreateLocalDir(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = validTarget
+	}
+
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		if _, jErr := p.validateCreatePathForPrincipal(pr, target, true); jErr != nil {
+			writePolicyForbidden(w, "project_root_forbidden", jErr.Error())
+			return
+		}
 	}
 
 	alreadyExists := false
@@ -857,6 +943,12 @@ func (p *Proxy) HandleCloneGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+
 	validParent, wsErr := validateWorkspaceDir(parentDir, false)
 	if wsErr != nil {
 		writeRPCError(w, http.StatusForbidden, wsErr.Error())
@@ -867,6 +959,12 @@ func (p *Proxy) HandleCloneGitHubRepo(w http.ResponseWriter, r *http.Request) {
 	if tErr != nil {
 		writeRPCError(w, http.StatusForbidden, tErr.Error())
 		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		if _, jErr := p.validateCreatePathForPrincipal(pr, validTarget, pr.Permissions.ProjectMode == auth.ProjectModeSelected); jErr != nil {
+			writePolicyForbidden(w, "project_root_forbidden", jErr.Error())
+			return
+		}
 	}
 
 	// Pre-flight check on target directory
@@ -975,16 +1073,17 @@ func (p *Proxy) HandleCloneGitHubRepo(w http.ResponseWriter, r *http.Request) {
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), cloneJobTimeout)
 	job := &cloneRepoJob{
-		id:           jobID,
-		repoSlug:     slug,
-		cloneURL:     cloneURL,
-		parentDir:    validParent,
-		folderName:   folderName,
-		targetDir:    validTarget,
-		targetKey:    targetKey,
-		preExisted:   preExisted,
-		startSession: req.StartSession && !req.Async,
-		status:       "cloning",
+		id:               jobID,
+		repoSlug:         slug,
+		cloneURL:         cloneURL,
+		parentDir:        validParent,
+		folderName:       folderName,
+		targetDir:        validTarget,
+		targetKey:        targetKey,
+		preExisted:       preExisted,
+		startSession:     req.StartSession && !req.Async,
+		creatorPrincipal: pr,
+		status:           "cloning",
 		phase:        "cloning",
 		progress:     5,
 		message:      "正在连接 GitHub 并准备克隆…",
@@ -1219,6 +1318,7 @@ func (p *Proxy) executeCloneJob(ctx context.Context, job *cloneRepoJob, repoName
 		job.markFailed(fmt.Sprintf("仓库已克隆至 %s，但加入项目列表失败: %v", validCloned, regErr))
 		return
 	}
+	p.autoGrantCreatedProject(job.creatorPrincipal, auth.LocalNodeID, prj.Path)
 
 	cascadeID := ""
 	if job.startSession {

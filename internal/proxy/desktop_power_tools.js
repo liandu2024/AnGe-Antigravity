@@ -2788,18 +2788,22 @@
         user-select: none;
       }
       .mgy-sc-topbar-left {
+        grid-column: 1;
         display: inline-flex;
         align-items: center;
         gap: 8px;
         min-width: 0;
       }
       .mgy-sc-topbar-center {
+        grid-column: 2;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         min-width: 0;
       }
       .mgy-sc-topbar-right {
+        grid-column: 3;
+        justify-self: end;
         display: inline-flex;
         align-items: center;
         justify-content: flex-end;
@@ -3626,7 +3630,6 @@
       }
       .mgy-sc-row > .mgy-sc-select-trigger,
       .mgy-sc-row > div > .mgy-sc-select-trigger,
-      #mgy-desktop-conversation-order + .mgy-sc-select-trigger,
       .mgy-ai-row > .mgy-sc-select-trigger {
         width: auto;
         min-width: calc(140px * var(--app-font-scale, 1));
@@ -4332,9 +4335,18 @@
         .mgy-sc-topbar-left {
           display: none;
         }
+        .mgy-sc-non-admin .mgy-sc-topbar-left {
+          display: inline-flex;
+          grid-column: 1;
+        }
         .mgy-sc-topbar-center {
+          grid-column: 1;
           width: 100%;
           justify-content: stretch;
+        }
+        .mgy-sc-topbar-right {
+          grid-column: 2;
+          justify-self: end;
         }
         .mgy-sc-topbar-center .mgy-sc-seg {
           width: 100%;
@@ -8453,15 +8465,7 @@
   const DIRECT_STREAM_ARCHIVE_BIN_RE = /\.(gz|tgz|zip|tar|bz2|tbz|tbz2|xz|txz|zst|7z|rar|br|bin|exe|dll|so|dylib|o|a|class|pyc|pyo|wasm|pb|binpb|pftrace|parquet|feather|h5|hdf5|npy|npz|db|sqlite|sqlite3)$/i;
 
   function isRelayOriginDesktop() {
-    try {
-      if (window.__MGY_E2EE__ && typeof window.__MGY_E2EE__.isRelayOrigin === "function") {
-        return Boolean(window.__MGY_E2EE__.isRelayOrigin());
-      }
-      const h = String(window.location.hostname || "").toLowerCase();
-      return window.location.protocol === "https:" && h.startsWith("r-");
-    } catch (_) {
-      return false;
-    }
+    return false;
   }
 
   function formatFileLimitOption(v, isDownload) {
@@ -9479,7 +9483,7 @@
 
   function enhanceCustomSelects(root) {
     if (!root || !root.querySelectorAll) return;
-    const selects = root.querySelectorAll("select.mgy-sc-select, select.mgy-ai-select, select#mgy-desktop-conversation-order");
+    const selects = root.querySelectorAll("select.mgy-sc-select, select.mgy-ai-select");
     selects.forEach((sel) => {
       if (sel.dataset.mgyCustomSel === "1") {
         const nextTrig = sel.nextElementSibling;
@@ -9792,7 +9796,7 @@
     if (!el || el.nodeType !== 1) return false;
     const btn = el.tagName === "BUTTON" ? el : (el.closest ? el.closest("button") : null);
     if (!btn) return null;
-    if (btn.id === "mgy-desktop-lang-select" || btn.closest('[data-mgy-ai-ui="1"]') || btn.closest("#mgy-ag-engine-switcher") || btn.closest(".settings-modal-container")) {
+    if (btn.id === "mgy-desktop-lang-select" || btn.id === "mgy-desktop-account-btn" || btn.id === "mgy-desktop-logout-btn" || btn.getAttribute("data-mgy-footer-control") === "1" || btn.closest('[data-mgy-footer-control="1"]') || btn.closest('[data-mgy-ai-ui="1"]') || btn.closest("#mgy-ag-engine-switcher") || btn.closest(".settings-modal-container")) {
       return null;
     }
     const testid = String(btn.getAttribute("data-testid") || "").trim();
@@ -9814,7 +9818,7 @@
   }
 
   function findNativeSettingsButton() {
-    const inFooter = document.querySelector("#mgy-desktop-footer-row button:not(#mgy-desktop-lang-select)");
+    const inFooter = document.querySelector('#mgy-desktop-footer-row button:not(#mgy-desktop-lang-select):not(#mgy-desktop-account-btn):not(#mgy-desktop-logout-btn):not([data-mgy-footer-control="1"])');
     if (inFooter) return inFooter;
     const btns = document.querySelectorAll(".bg-sidebar button");
     for (let i = btns.length - 1; i >= 0; i--) {
@@ -9850,7 +9854,21 @@
     return null;
   }
 
+  function isCurrentUserAdminDesktop() {
+    const me = window.__MGY_AUTH_ME__;
+    if (me && me.user && typeof me.user.role === "string") {
+      return me.user.role === "admin";
+    }
+    return true;
+  }
+
+  function defaultGatewaySubTabDesktop() {
+    return isCurrentUserAdminDesktop() ? "engines" : "security";
+  }
+
   function isChatGPTPlatformEnabled() {
+    const me = window.__MGY_AUTH_ME__;
+    if (me && me.effective_platforms && me.effective_platforms.chatgpt === false) return false;
     const st = window.__mgyEnginesState;
     if (!st || typeof st !== "object") return false;
     if (st.chatgpt && typeof st.chatgpt.enabled === "boolean") return st.chatgpt.enabled;
@@ -10399,7 +10417,12 @@
     const pane = modal && modal.querySelector('[data-sc-pane="gateway"]');
     if (!pane) return;
     let frame = pane.querySelector('iframe[data-mgy-embed="gateway"]');
-    const sub = targetSubTab || cockpitState.gatewaySubTab || "engines";
+    const fallbackSub = defaultGatewaySubTabDesktop();
+    let sub = targetSubTab || cockpitState.gatewaySubTab || fallbackSub;
+    if (!isCurrentUserAdminDesktop() && (sub === "engines" || sub === "users" || sub === "oidc" || sub === "network")) {
+      sub = "security";
+    }
+    cockpitState.gatewaySubTab = sub;
     const desiredSrc = "/admin?embed=1&unified=1&tab=" + encodeURIComponent(sub);
     if (!frame) {
       frame = document.createElement("iframe");
@@ -10496,7 +10519,10 @@
 
   function switchUnifiedTopTab(modal, topTab, opts) {
     if (!modal || !modal.isConnected) return;
-    const valid = topTab === "gateway" || topTab === "chatgpt" ? topTab : "antigravity";
+    const isAdmin = isCurrentUserAdminDesktop();
+    const valid = !isAdmin && !IS_SETTINGS_EMBED_MODE
+      ? "gateway"
+      : (topTab === "gateway" || topTab === "chatgpt" ? topTab : "antigravity");
     const prevTop = cockpitState.topTab;
     cockpitState.topTab = valid;
     if (valid !== "antigravity") {
@@ -10534,20 +10560,37 @@
   }
 
   function parseOpenCockpitRequest(arg) {
+    const isAdmin = isCurrentUserAdminDesktop();
+    const defGw = defaultGatewaySubTabDesktop();
     const gwAlias = {
-      gateway: "engines",
-      engines: "engines",
-      pairing: "pairing",
-      network: "network",
-      devices: "devices",
+      gateway: defGw,
+      engines: isAdmin ? "engines" : "security",
+      users: isAdmin ? "users" : "security",
+      oidc: isAdmin ? "oidc" : "security",
+      network: isAdmin ? "network" : "security",
       appearance: "appearance",
       system: "system",
       notif: "system",
       roaming: "system",
       sync: "system",
       security: "security",
+      profile: "security",
+      me: "security",
+      account: "security",
+      password: "security",
       about: "about"
     };
+    if (!isAdmin && !IS_SETTINGS_EMBED_MODE) {
+      const rawSub = arg && typeof arg === "object"
+        ? String(arg.subTab || arg.section || arg.tab || "").trim()
+        : String(arg || "").trim();
+      return {
+        topTab: "gateway",
+        gatewaySubTab: gwAlias[rawSub] || "security",
+        agTab: cockpitState.tab || "accounts",
+        agSubMode: "enhanced"
+      };
+    }
     const agAlias = {
       accounts: "accounts",
       quota: "accounts",
@@ -10660,7 +10703,7 @@
 
     ensureCockpitShell(modal);
     ensureEnginesStatusFetched();
-    if (!cockpitState.quotas) loadCockpitQuotas(false);
+    if (isCurrentUserAdminDesktop() && !cockpitState.quotas) loadCockpitQuotas(false);
     switchUnifiedTopTab(modal, cockpitState.topTab, {
       subTab: cockpitState.topTab === "gateway" ? cockpitState.gatewaySubTab : cockpitState.tab,
       agSubMode: cockpitState.agSubMode
@@ -12883,11 +12926,38 @@
     if (!modal || !modal.isConnected) return;
     const pick = (zh, zht, en, ja, tr) => IS_TR ? (tr || en) : (IS_EN ? en : (IS_JA ? ja : (IS_ZH_HANT ? zht : zh)));
     const topTab = cockpitState.topTab || "antigravity";
+    const isAdmin = isCurrentUserAdminDesktop();
+    const me = window.__MGY_AUTH_ME__;
+    const allowChatGPT = isAdmin && !(me && me.effective_platforms && me.effective_platforms.chatgpt === false);
+    const titleBrandEl = modal.querySelector(".mgy-sc-brand-title");
+    if (titleBrandEl) {
+      titleBrandEl.textContent = isAdmin
+        ? pick("设置", "設定", "Settings", "設定", "Ayarlar")
+        : pick("个人设置", "個人設定", "Personal Settings", "個人設定", "Kişisel Ayarlar");
+    }
+    const portPill = modal.querySelector("[data-sc-port-pill]");
+    if (portPill) {
+      portPill.style.display = isAdmin ? "" : "none";
+    }
+    modal.classList.toggle("mgy-sc-non-admin", !isAdmin);
+    const topCenter = modal.querySelector(".mgy-sc-topbar-center");
+    if (topCenter) {
+      topCenter.style.display = isAdmin ? "" : "none";
+    }
     modal.querySelectorAll("[data-sc-top-tab]").forEach((b) => {
       const id = b.getAttribute("data-sc-top-tab");
       const active = id === topTab;
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", active ? "true" : "false");
+      if (id === "chatgpt") {
+        b.style.display = allowChatGPT ? "" : "none";
+      } else if (id === "antigravity") {
+        b.style.display = isAdmin ? "" : "none";
+      } else if (id === "gateway") {
+        b.textContent = isAdmin
+          ? pick("网关设置", "網關設定", "Gateway", "ゲートウェイ", "Ağ Geçidi")
+          : pick("个人设置", "個人設定", "Personal Settings", "個人設定", "Kişisel Ayarlar");
+      }
     });
     modal.querySelectorAll("[data-sc-pane]").forEach((p) => {
       p.classList.toggle("is-active", p.getAttribute("data-sc-pane") === topTab);
@@ -13310,6 +13380,7 @@
       }
 
       function connect() {
+        if (window.__MGY_DESKTOP_SESSION_ENDED__) return;
         if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
@@ -13330,8 +13401,11 @@
               try { fn(msg); } catch (_) {}
             });
           };
-          sock.onclose = () => {
-            if (ws === sock) ws = null;
+          sock.onclose = async () => {
+            if (ws !== sock) return;
+            ws = null;
+            const check = window.__MGY_CHECK_DESKTOP_SESSION__;
+            if (typeof check === "function" && !(await check())) return;
             scheduleReconnect();
           };
           sock.onerror = () => {
@@ -17679,7 +17753,18 @@
         return;
       }
       const target = name ? projJoinPath(parent || "~", name) : parent;
-      previewEl.textContent = projText("将创建于 ", "將建立於 ", "Will create at ", "作成先: ", "Konum: ") + projShortenDisplayPath(target);
+      const parentBase = parent ? projBaseName(parent) : "";
+      if (name && parentBase && parentBase.toLowerCase() === name.toLowerCase()) {
+        previewEl.textContent = projText(
+          "提示：当前位置已是「" + parentBase + "」，如要导入请切到「选择已有目录」，否则会创建 ",
+          "提示：目前位置已是「" + parentBase + "」，如要匯入請切到「選擇已有目錄」，否則會建立 ",
+          'Tip: already inside "' + parentBase + '" — switch to "Existing Folder" to import, or this creates ',
+          "ヒント: 既に「" + parentBase + "」内です。既存追加は「既存ディレクトリ」へ切替、または新規作成: ",
+          'İpucu: Zaten "' + parentBase + '" içindesiniz — içe aktarmak için "Mevcut Klasör" sekmesine geçin: '
+        ) + projShortenDisplayPath(target);
+      } else {
+        previewEl.textContent = projText("将创建于 ", "將建立於 ", "Will create at ", "作成先: ", "Konum: ") + projShortenDisplayPath(target);
+      }
     };
 
     const setMode = (nextMode) => {
@@ -17780,6 +17865,19 @@
         }
         if (rawName === "." || rawName === ".." || /[/\\\0]/.test(rawName)) {
           showUnifiedActionToast(projText("项目名称不能包含斜杠或非法路径字符", "專案名稱不能包含斜線或非法路徑字元", "Project name cannot contain path separators", "不正な文字が含まれています"), true);
+          return;
+        }
+        const parentBase = projBaseName(basePath);
+        if (parentBase && parentBase.toLowerCase() === rawName.toLowerCase()) {
+          showUnifiedActionToast(
+            projText(
+              "当前目录已是「" + parentBase + "」，导入已有目录请切到「选择已有目录」避免套娃新建",
+              "目前目錄已是「" + parentBase + "」，匯入已有目錄請切到「選擇已有目錄」避免巢狀新建",
+              'Current folder is already "' + parentBase + '" — switch to "Existing Folder" to import it',
+              "現在のフォルダは既に「" + parentBase + "」です。「既存ディレクトリ」に切り替えて追加してください"
+            ),
+            true
+          );
           return;
         }
         state.saving = true;
@@ -18089,6 +18187,13 @@
       }
       if (msg.type === "mgy:admin-close" && !IS_SETTINGS_EMBED_MODE) {
         closeCockpitModal();
+        return;
+      }
+      if (msg.type === "mgy:profile-updated" && msg.user && typeof msg.user === "object") {
+        if (window.__MGY_AUTH_ME__ && window.__MGY_AUTH_ME__.user) {
+          window.__MGY_AUTH_ME__.user = Object.assign({}, window.__MGY_AUTH_ME__.user, msg.user);
+          try { window.dispatchEvent(new CustomEvent("mgy-auth-me-updated", { detail: window.__MGY_AUTH_ME__ })); } catch (_) {}
+        }
         return;
       }
       if (msg.type === "mgy:admin-updated" && msg.kind === "file-limits" && msg.payload) {

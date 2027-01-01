@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/macosapp"
@@ -59,9 +60,10 @@ type ServiceConfig struct {
 	LocalBridgeHost  string
 	LocalBridgePort  int
 	GOOS             string
-	ChatGPTAppPath   string
-	GatewayVersion   string
-	SentinelInterval time.Duration
+	ChatGPTAppPath           string
+	GatewayVersion           string
+	SentinelInterval         time.Duration
+	DisableAutoRestartDaemon bool // never run `codex app-server daemon restart` automatically on startup/upgrade sentinel
 
 	OnActivityChange  func(active bool)
 	OnAlert           func(kind, rawThreadID, threadTitle, summary string, stepCount int, isHighRisk bool)
@@ -147,6 +149,11 @@ type Service struct {
 	taskReadsMu     sync.Mutex
 	taskReadsLoaded bool
 	taskReads       TaskReadsSnapshot
+	userTaskReads   map[string]*TaskReadsSnapshot
+
+	authMu       sync.RWMutex
+	usersStore   *auth.UsersStore
+	sessionStore *auth.SessionStore
 
 	mu                      sync.RWMutex
 	enabled                 bool
@@ -203,6 +210,11 @@ type Service struct {
 
 	subagentProbeMu    sync.Mutex
 	subagentProbeCache map[string]bool
+
+	autoTitleMu        sync.Mutex
+	autoTitleGen       func(ctx context.Context, prompt string) (string, bool)
+	autoTitleAttempted map[string]bool
+	autoTitleNamed     map[string]bool
 }
 
 // NewService creates a new Codex engine service (initially stopped until Start is called).
@@ -218,12 +230,14 @@ func NewService(cfg ServiceConfig) *Service {
 	}
 
 	s := &Service{
-		cfg:              cfg,
-		takeoverState:    TakeoverAppClosed,
-		reconnectCh:      make(chan bool, 1),
-		oversizedThreads: make(map[string]bool),
-		listFlights:      make(map[string]*listThreadsFlight),
-		resumeFlights:    make(map[string]*resumeThreadFlight),
+		cfg:                cfg,
+		takeoverState:      TakeoverAppClosed,
+		reconnectCh:        make(chan bool, 1),
+		oversizedThreads:   make(map[string]bool),
+		listFlights:        make(map[string]*listThreadsFlight),
+		resumeFlights:      make(map[string]*resumeThreadFlight),
+		autoTitleAttempted: make(map[string]bool),
+		autoTitleNamed:     make(map[string]bool),
 	}
 	s.state = NewStateStore(StateCallbacks{
 		OnActivityChange:  cfg.OnActivityChange,
@@ -248,6 +262,159 @@ func NewService(cfg ServiceConfig) *Service {
 // State returns the underlying StateStore.
 func (s *Service) State() *StateStore {
 	return s.state
+}
+
+// SetAutoTitleGenerator registers a callback that generates concise ChatGPT.app-style short titles
+// for newly created or recent unnamed long Codex conversations, persisting via thread/name/set.
+func (s *Service) SetAutoTitleGenerator(fn func(ctx context.Context, prompt string) (string, bool)) {
+	if s == nil {
+		return
+	}
+	s.autoTitleMu.Lock()
+	s.autoTitleGen = fn
+	s.autoTitleMu.Unlock()
+}
+
+func (s *Service) markThreadExplicitlyNamed(rawID string) {
+	if s == nil || rawID == "" {
+		return
+	}
+	s.autoTitleMu.Lock()
+	if s.autoTitleNamed == nil {
+		s.autoTitleNamed = make(map[string]bool)
+	}
+	if s.autoTitleAttempted == nil {
+		s.autoTitleAttempted = make(map[string]bool)
+	}
+	s.autoTitleNamed[rawID] = true
+	s.autoTitleAttempted[rawID] = true
+	s.autoTitleMu.Unlock()
+}
+
+func (s *Service) hasCachedThreadName(rawID string) bool {
+	if s == nil || rawID == "" {
+		return false
+	}
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
+	if !s.threadsCacheValid {
+		return false
+	}
+	for i := range s.threadsCacheData {
+		if RawThreadID(s.threadsCacheData[i].ID) == rawID {
+			return strings.TrimSpace(s.threadsCacheData[i].Name) != ""
+		}
+	}
+	return false
+}
+
+func extractTextFromTurnInputs(inputs []TurnInputItem) string {
+	var parts []string
+	for _, it := range inputs {
+		if it.Type == "text" {
+			if txt := strings.TrimSpace(it.Text); txt != "" {
+				parts = append(parts, txt)
+			}
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+func (s *Service) scheduleAutoThreadTitle(threadID, rawPrompt string) {
+	if s == nil {
+		return
+	}
+	rawID := RawThreadID(threadID)
+	prompt := strings.TrimSpace(rawPrompt)
+	if rawID == "" || prompt == "" {
+		return
+	}
+	s.autoTitleMu.Lock()
+	gen := s.autoTitleGen
+	if gen == nil || s.autoTitleNamed[rawID] || s.autoTitleAttempted[rawID] {
+		s.autoTitleMu.Unlock()
+		return
+	}
+	if s.autoTitleAttempted == nil {
+		s.autoTitleAttempted = make(map[string]bool)
+	}
+	s.autoTitleAttempted[rawID] = true
+	s.autoTitleMu.Unlock()
+
+	if s.hasCachedThreadName(rawID) {
+		s.markThreadExplicitlyNamed(rawID)
+		return
+	}
+
+	go func() {
+		genCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		shortTitle, ok := gen(genCtx, prompt)
+		shortTitle = strings.TrimSpace(shortTitle)
+		if !ok || shortTitle == "" {
+			return
+		}
+		// Never overwrite if the user or native ChatGPT.app named this thread while generation ran.
+		s.autoTitleMu.Lock()
+		alreadyNamed := s.autoTitleNamed[rawID]
+		s.autoTitleMu.Unlock()
+		if alreadyNamed || s.hasCachedThreadName(rawID) {
+			return
+		}
+		renameCtx, rCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer rCancel()
+		if err := s.RenameThread(renameCtx, rawID, shortTitle); err != nil {
+			slog.Warn("[Codex] auto short title rename failed", "threadId", rawID, "err", err)
+			return
+		}
+		slog.Info("[Codex] auto-titled conversation", "threadId", rawID, "title", shortTitle)
+	}()
+}
+
+// maybeAutoTitleRecentLongThreads gently backfills concise short titles for recent (<24h)
+// unnamed conversations whose raw preview exceeds 36 runes (e.g. long voice transcripts).
+func (s *Service) maybeAutoTitleRecentLongThreads(threads []ThreadDetail) {
+	if s == nil || len(threads) == 0 {
+		return
+	}
+	s.autoTitleMu.Lock()
+	hasGen := s.autoTitleGen != nil
+	s.autoTitleMu.Unlock()
+	if !hasGen {
+		return
+	}
+	cutoffMs := time.Now().Add(-24 * time.Hour).UnixMilli()
+	scheduled := 0
+	for i := range threads {
+		if scheduled >= 2 {
+			break
+		}
+		t := &threads[i]
+		rawID := RawThreadID(t.ID)
+		if rawID == "" {
+			continue
+		}
+		if strings.TrimSpace(t.Name) != "" {
+			s.markThreadExplicitlyNamed(rawID)
+			continue
+		}
+		preview := strings.TrimSpace(t.Preview)
+		if utf8.RuneCountInString(preview) <= 36 {
+			continue
+		}
+		if ts := threadLastActivityMs(t); ts > 0 && ts < cutoffMs {
+			continue
+		}
+		s.autoTitleMu.Lock()
+		skip := s.autoTitleNamed[rawID] || s.autoTitleAttempted[rawID]
+		s.autoTitleMu.Unlock()
+		if skip {
+			continue
+		}
+		s.scheduleAutoThreadTitle(rawID, preview)
+		scheduled++
+	}
 }
 
 // DroppedAlertCount returns the number of alert notifications evicted due to bounded queue saturation.
@@ -617,13 +784,11 @@ func (s *Service) broadcastStatusChanged() {
 func (s *Service) setLaunchctlEnv(ctx context.Context, set bool) error {
 	var wsURL string
 	if set {
-		wsURL = s.LocalBridgeURL()
+		wsURL = s.DesktopLaunchWSURL()
 	}
 	env := map[string]string{
 		"CODEX_APP_SERVER_USE_LOCAL_DAEMON": "1",
-	}
-	if wsURL != "" || !set {
-		env["CODEX_APP_SERVER_WS_URL"] = wsURL
+		"CODEX_APP_SERVER_WS_URL":           wsURL,
 	}
 	if s.cfg.LaunchctlEnvRunner != nil {
 		return s.cfg.LaunchctlEnvRunner(ctx, set, env)
@@ -634,10 +799,14 @@ func (s *Service) setLaunchctlEnv(ctx context.Context, set bool) error {
 	if s.cfg.GOOS != "darwin" || s.cfg.LocalBridgePort <= 0 {
 		return nil
 	}
-	if set && wsURL == "" {
-		return errors.New("cannot configure Codex launch environment without a bridge URL")
+	if !set {
+		return macosapp.ConfigureCodexBridge(ctx, s.cfg.DataDir, "")
 	}
-	return macosapp.ConfigureCodexBridge(ctx, s.cfg.DataDir, wsURL)
+	target := wsURL
+	if target == "" {
+		target = macosapp.NativeLocalDaemonTarget
+	}
+	return macosapp.ConfigureCodexBridge(ctx, s.cfg.DataDir, target)
 }
 
 func (s *Service) codexHome() string {
@@ -952,6 +1121,9 @@ func daemonAlignSignature(codexVer string, info daemonVersionInfo) string {
 }
 
 func (s *Service) shouldAutoAlignDaemon(codexVer string, info daemonVersionInfo) bool {
+	if s.cfg.DisableAutoRestartDaemon {
+		return false
+	}
 	if !daemonVersionNeedsRestart(codexVer, info) {
 		s.mu.Lock()
 		s.attemptedAlignSig = ""
@@ -1018,7 +1190,7 @@ func (s *Service) ensureDaemonReadyWithInfo(ctx context.Context, forceRestart bo
 	info = parseDaemonVersionInfo(dOut)
 	daemonVer = parsedDaemonVer
 
-	if forceRestart && activeTurns == 0 && pendingApprovals == 0 {
+	if forceRestart && !s.cfg.DisableAutoRestartDaemon && activeTurns == 0 && pendingApprovals == 0 {
 		preInfo := info
 		if _, rErr := runShortCommand(ctx, 6*time.Second, codexHome, binPath, "app-server", "daemon", "restart"); rErr != nil {
 			if _, sErr := runShortCommand(ctx, 6*time.Second, codexHome, binPath, "app-server", "daemon", "start"); sErr != nil {
@@ -1953,6 +2125,10 @@ func (s *Service) checkBundleAndSocketSentinel() {
 		s.mu.Unlock()
 	}
 
+	if binChanged && s.cfg.DisableAutoRestartDaemon && !sockChanged {
+		return
+	}
+
 	if !s.canSafelyRotateConn(conn) {
 		s.mu.Lock()
 		alreadyDraining := s.drainingForUpgrade
@@ -1966,9 +2142,10 @@ func (s *Service) checkBundleAndSocketSentinel() {
 		return
 	}
 
+	restartDaemon := binChanged && !s.cfg.DisableAutoRestartDaemon
 	slog.Info("[Codex] 检测到客户端二进制或共享 Socket 变更，立即热轮转连接",
-		"engine", EngineName, "bin_changed", binChanged, "sock_changed", sockChanged)
-	s.triggerReconnect(binChanged)
+		"engine", EngineName, "bin_changed", binChanged, "sock_changed", sockChanged, "restart_daemon", restartDaemon)
+	s.triggerReconnect(restartDaemon)
 }
 
 // TakeoverDesktop gracefully quits a standalone stdio `/Applications/ChatGPT.app` instance and
@@ -3492,6 +3669,7 @@ func (s *Service) fetchThreadsListSingleflight(ctx context.Context, conn *rpcCon
 	}
 	ApplyNativeProjectOverlay(out, s.ListNativeProjects(ctx))
 	sortThreadsByLastActivityDesc(out)
+	s.maybeAutoTitleRecentLongThreads(out)
 	return out, res.NextCursor, nil
 }
 
@@ -4111,6 +4289,9 @@ func (s *Service) StartThread(ctx context.Context, p CreateThreadParams, isGuest
 	}
 	s.upsertThreadIntoCache(td)
 	s.refreshThreadsCacheAsync(conn)
+	if len(inputs) > 0 && td.ID != "" && strings.TrimSpace(td.Name) == "" {
+		s.scheduleAutoThreadTitle(td.ID, extractTextFromTurnInputs(inputs))
+	}
 	return &td, firstTurn, nil
 }
 
@@ -4163,6 +4344,7 @@ func (s *Service) RenameThread(ctx context.Context, threadID, name string) error
 	}, &ignore); err != nil {
 		return err
 	}
+	s.markThreadExplicitlyNamed(rawID)
 	s.state.RememberThreadMeta(rawID, cleanName, "")
 	s.renameThreadInCache(rawID, cleanName)
 	s.state.broadcastImmediate(WSEvent{Type: "threads_changed", TS: time.Now().UnixMilli(), ThreadID: rawID})
@@ -4640,6 +4822,9 @@ func (s *Service) StartTurn(ctx context.Context, p StartTurnParams, isGuestLAN b
 	s.state.RememberThreadModelEffort(rawID, p.Model, p.Effort)
 	s.state.ApplyTurnStartReply(rawID, *validTurn, wmBefore, submissionID)
 	s.state.EndInFlightTurnWrite(writePermit, false)
+	if !s.hasCachedThreadName(rawID) {
+		s.scheduleAutoThreadTitle(rawID, extractTextFromTurnInputs(inputs))
+	}
 	return validTurn, nil
 }
 

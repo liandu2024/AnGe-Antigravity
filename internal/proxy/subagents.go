@@ -331,6 +331,9 @@ func (p *Proxy) HandleSubagentStop(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "conversation is not a subagent", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, live.Parent); !allowed {
+		return
+	}
 
 	stopped, err := p.callForceStopCascadeTree(id, port, token)
 	if err != nil {

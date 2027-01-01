@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/cockpit"
 	"antigravity-mobile/internal/inspector"
 	"antigravity-mobile/internal/localtls"
@@ -159,6 +160,8 @@ type Proxy struct {
 	streamClient *http.Client // 0 timeout, for long-lived ConnectRPC streaming subscriptions
 
 	mu                  sync.RWMutex
+	usersStore          *auth.UsersStore
+	sessionStore        *auth.SessionStore
 	agyEngineDisabled   bool
 	activeProxy         *httputil.ReverseProxy
 	activePort          int
@@ -170,6 +173,7 @@ type Proxy struct {
 	lastConnectedToken  string
 	modelsWarmCancel    context.CancelFunc
 	notifier            NotificationSink
+	projectResolver     alertProjectResolver
 	gatewayID           string
 	gatewayName         string
 	gatewayVersion      string
@@ -1238,6 +1242,12 @@ func (p *Proxy) updateUpstreamForEpoch(hasEpoch bool, pubEpoch uint64, info insp
 
 // ServeHTTP handles incoming HTTP requests.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if pr, ok := p.enforcePolicyGate(w, r); !ok {
+		return
+	} else if pr != nil {
+		r = r.WithContext(auth.WithPrincipal(r.Context(), pr))
+	}
+
 	// Gateway meta APIs
 	if r.URL.Path == "/gateway/status" {
 		p.handleStatus(w, r)

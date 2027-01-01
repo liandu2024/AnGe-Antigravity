@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"antigravity-mobile/internal/e2ee"
 )
 
 func setupInbox(t *testing.T) string {
@@ -598,30 +596,7 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 		t.Fatalf("direct document default limit = (%d, %v), want (0, false)", lim, capped)
 	}
 
-	relayReq := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", nil)
-	relayReq = relayReq.WithContext(e2ee.WithRelayTransport(relayReq.Context()))
-	if lim, capped := maxUploadBytesForRequest(relayReq, "video"); lim != 64*1024*1024 || !capped {
-		t.Fatalf("relay video limit = (%d, %v), want (64MB, true)", lim, capped)
-	}
-	if lim, capped := maxUploadBytesForRequest(relayReq, "document"); lim != 64*1024*1024 || !capped {
-		t.Fatalf("relay document limit = (%d, %v), want (64MB, true)", lim, capped)
-	}
-
-	// Declared Content-Length > 64MB on relay is rejected with relay-specific 413 message.
-	overRelay := httptest.NewRequest(http.MethodPost, "/api/v1/attachments", nil)
-	overRelay = overRelay.WithContext(e2ee.WithRelayTransport(overRelay.Context()))
-	overRelay.Header.Set("X-File-Name", "clip.mp4")
-	overRelay.ContentLength = 65 * 1024 * 1024
-	rec := httptest.NewRecorder()
-	(&Proxy{}).HandleAttachmentUpload(rec, overRelay)
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("relay 65MB status = %d, want 413", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "64 MB") {
-		t.Fatalf("relay 413 body missing expected 64 MB hint: %s", rec.Body.String())
-	}
-
-	// User configures MaxUploadMB = 20 (<64MB) via Gateway Settings -> applies to both direct & relay.
+	// User configures MaxUploadMB = 20 via Gateway Settings -> applies to uploads.
 	p := &Proxy{}
 	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(20)}); err != nil {
 		t.Fatal(err)
@@ -632,7 +607,7 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 	if lim, capped := maxUploadBytesForRequest(directReq, "video"); lim != 20*1024*1024 || capped {
 		t.Fatalf("direct video 20MB setting = (%d, %v), want (20MB, false)", lim, capped)
 	}
-	if lim, capped := maxUploadBytesForRequest(relayReq, "document"); lim != 20*1024*1024 || capped {
+	if lim, capped := maxUploadBytesForRequest(directReq, "document"); lim != 20*1024*1024 || capped {
 		t.Fatalf("relay document 20MB setting = (%d, %v), want (20MB, false)", lim, capped)
 	}
 
@@ -649,15 +624,15 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 		t.Fatalf("direct 413 body missing expected hint: %s", recDirect.Body.String())
 	}
 
-	// User configures MaxUploadMB = 500 (>64MB) -> direct uses 500MB, relay remains hard-capped at 64MB.
+	// User configures MaxUploadMB = 500 -> direct uses 500MB.
 	if _, err := p.ApplyFileTransferPrefsPatch(FileTransferPrefsPatch{MaxUploadMB: intPtr(500)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := DirectAttachmentRouteMaxBytes(); got != 500*1024*1024 {
 		t.Fatalf("DirectAttachmentRouteMaxBytes() with 500MB setting = %d, want 500MB", got)
 	}
-	if lim, capped := maxUploadBytesForRequest(relayReq, "video"); lim != 64*1024*1024 || !capped {
-		t.Fatalf("relay video with 500MB setting = (%d, %v), want (64MB, true)", lim, capped)
+	if lim, capped := maxUploadBytesForRequest(directReq, "video"); lim != 500*1024*1024 || capped {
+		t.Fatalf("direct video with 500MB setting = (%d, %v), want (500MB, false)", lim, capped)
 	}
 
 	// Explicit Gateway Setting MaxUploadMB=0 overrides env MGY_MAX_UPLOAD_MB=10.
@@ -667,30 +642,6 @@ func TestAttachmentUploadRelayVsDirectLimit(t *testing.T) {
 	}
 	if got := DirectAttachmentRouteMaxBytes(); got != -1 {
 		t.Fatalf("explicit MaxUploadMB=0 must override env, got DirectAttachmentRouteMaxBytes()=%d", got)
-	}
-}
-
-func TestExceedsRelayRawDownloadLimit(t *testing.T) {
-	const limit = 64 << 20
-	const fileSize = 150 << 20
-
-	if exceedsRelayRawDownloadLimit(32<<20, "", limit) {
-		t.Error("32MB file should not exceed 64MB relay download limit")
-	}
-	if exceedsRelayRawDownloadLimit(limit, "bytes=0-1048575", limit) {
-		t.Error("exact 64MB file with Range should be allowed")
-	}
-	if !exceedsRelayRawDownloadLimit(fileSize, "", limit) {
-		t.Error("150MB full download without Range should exceed 64MB limit")
-	}
-	if !exceedsRelayRawDownloadLimit(fileSize, "bytes=0-", limit) {
-		t.Error("open-ended Range bytes=0- on 150MB file should exceed 64MB limit")
-	}
-	if !exceedsRelayRawDownloadLimit(fileSize, "bytes=0-1048575", limit) {
-		t.Error("150MB file must remain blocked on relay even with bounded Range header")
-	}
-	if !exceedsRelayRawDownloadLimit(fileSize, "bytes=-1048576", limit) {
-		t.Error("150MB file must remain blocked on relay even with suffix Range header")
 	}
 }
 

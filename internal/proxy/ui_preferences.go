@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 	"encoding/json"
 	"io"
@@ -82,10 +83,8 @@ func defaultUIPreferences() UIPreferences {
 }
 
 var (
-	uiPrefsMu     sync.Mutex
-	uiPrefsLoaded bool
-	uiPrefsPath   string
-	uiPrefsState  = defaultUIPreferences()
+	uiPrefsMu         sync.Mutex
+	uiPrefsStatesByPt = make(map[string]UIPreferences)
 )
 
 func uiPrefsFilePath() string {
@@ -151,31 +150,26 @@ func normalizeAppTheme(v string) string {
 	}
 }
 
-func ensureUIPrefsLoadedLocked() {
-	wantPath := uiPrefsFilePath()
-	if uiPrefsLoaded && uiPrefsPath == wantPath {
-		return
+func loadUIPreferencesAtLocked(wantPath string) UIPreferences {
+	if cached, ok := uiPrefsStatesByPt[wantPath]; ok {
+		return cached
 	}
-	uiPrefsPath = wantPath
-	uiPrefsState = defaultUIPreferences()
-	uiPrefsLoaded = true
-
+	state := defaultUIPreferences()
 	data, err := os.ReadFile(wantPath)
-	if err != nil {
-		return
+	if err == nil {
+		var disk UIPreferencesPatch
+		if json.Unmarshal(data, &disk) == nil {
+			applyPatchToUIPrefs(&state, disk)
+			var meta struct {
+				UpdatedAtMs int64 `json:"updatedAtMs"`
+			}
+			if json.Unmarshal(data, &meta) == nil && meta.UpdatedAtMs > 0 {
+				state.UpdatedAtMs = meta.UpdatedAtMs
+			}
+		}
 	}
-	// Decode into a patch-like struct so missing fields on older disk snapshots inherit defaults safely.
-	var disk UIPreferencesPatch
-	if json.Unmarshal(data, &disk) != nil {
-		return
-	}
-	applyPatchToUIPrefs(&uiPrefsState, disk)
-	var meta struct {
-		UpdatedAtMs int64 `json:"updatedAtMs"`
-	}
-	if json.Unmarshal(data, &meta) == nil && meta.UpdatedAtMs > 0 {
-		uiPrefsState.UpdatedAtMs = meta.UpdatedAtMs
-	}
+	uiPrefsStatesByPt[wantPath] = state
+	return state
 }
 
 func applyPatchToUIPrefs(dst *UIPreferences, patch UIPreferencesPatch) {
@@ -226,77 +220,83 @@ func applyPatchToUIPrefs(dst *UIPreferences, patch UIPreferencesPatch) {
 	}
 }
 
-func saveUIPrefsLocked() error {
-	if uiPrefsPath == "" {
+func saveUIPrefsAtLocked(targetPath string, state UIPreferences) error {
+	if targetPath == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(uiPrefsPath), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(uiPrefsState, "", "  ")
+	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := uiPrefsPath + ".tmp"
+	tmp := targetPath + ".tmp"
 	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	_ = os.Chmod(tmp, 0o600)
-	if err := os.Rename(tmp, uiPrefsPath); err != nil {
+	if err := os.Rename(tmp, targetPath); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
+	uiPrefsStatesByPt[targetPath] = state
 	return nil
 }
 
 // GetActiveUIPreferences returns the current roaming UI preferences snapshot.
 func GetActiveUIPreferences() UIPreferences {
+	return getUIPreferencesAt(uiPrefsFilePath())
+}
+
+func getUIPreferencesAt(filePath string) UIPreferences {
 	uiPrefsMu.Lock()
 	defer uiPrefsMu.Unlock()
-	ensureUIPrefsLoadedLocked()
-	return uiPrefsState
+	return loadUIPreferencesAtLocked(filePath)
 }
 
 // ResetUIPreferencesCache reloads ui_preferences.json on next access (used in tests).
 func ResetUIPreferencesCache() {
 	uiPrefsMu.Lock()
-	uiPrefsLoaded = false
-	uiPrefsPath = ""
+	uiPrefsStatesByPt = make(map[string]UIPreferences)
 	uiPrefsMu.Unlock()
 }
 
 // ApplyUIPreferencesPatch merges partial updates into ~/.multigravity/ui_preferences.json.
 func (p *Proxy) ApplyUIPreferencesPatch(patch UIPreferencesPatch) (UIPreferences, bool, error) {
-	uiPrefsMu.Lock()
-	ensureUIPrefsLoadedLocked()
+	return p.applyUIPreferencesPatchAt(uiPrefsFilePath(), patch)
+}
 
-	if patch.IfUnsetOnly && uiPrefsState.UpdatedAtMs > 0 {
-		out := uiPrefsState
+func (p *Proxy) applyUIPreferencesPatchAt(filePath string, patch UIPreferencesPatch) (UIPreferences, bool, error) {
+	uiPrefsMu.Lock()
+	cur := loadUIPreferencesAtLocked(filePath)
+
+	if patch.IfUnsetOnly && cur.UpdatedAtMs > 0 {
 		uiPrefsMu.Unlock()
-		return out, false, nil
+		return cur, false, nil
 	}
 
-	before := uiPrefsState
-	applyPatchToUIPrefs(&uiPrefsState, patch)
-	changed := uiPrefsState != before || uiPrefsState.UpdatedAtMs == 0
+	before := cur
+	applyPatchToUIPrefs(&cur, patch)
+	changed := cur != before || cur.UpdatedAtMs == 0
 
 	if changed {
 		nowMs := time.Now().UnixMilli()
-		if nowMs <= uiPrefsState.UpdatedAtMs {
-			nowMs = uiPrefsState.UpdatedAtMs + 1
+		if nowMs <= cur.UpdatedAtMs {
+			nowMs = cur.UpdatedAtMs + 1
 		}
-		uiPrefsState.UpdatedAtMs = nowMs
-		if err := saveUIPrefsLocked(); err != nil {
+		cur.UpdatedAtMs = nowMs
+		if err := saveUIPrefsAtLocked(filePath, cur); err != nil {
 			uiPrefsMu.Unlock()
 			return UIPreferences{}, false, err
 		}
 	}
 
-	out := uiPrefsState
+	out := cur
 	uiPrefsMu.Unlock()
 
 	if changed && p != nil {
-		if before.AppLanguage != out.AppLanguage {
+		if before.AppLanguage != out.AppLanguage && filePath == uiPrefsFilePath() {
 			p.clearTitleTranslateBackoff()
 		}
 		p.events.NotifyUIPreferencesChanged()
@@ -307,16 +307,26 @@ func (p *Proxy) ApplyUIPreferencesPatch(patch UIPreferencesPatch) (UIPreferences
 
 // HandleUIPreferences serves GET and POST /gateway/ui-preferences.
 func (p *Proxy) HandleUIPreferences(w http.ResponseWriter, r *http.Request) {
+	var pr *auth.Principal
+	if p != nil {
+		var okPr bool
+		pr, okPr = p.resolveLivePrincipal(r)
+		if !okPr {
+			writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+			return
+		}
+	}
+	filePath := userScopedDataPath(pr, "ui_preferences.json")
 	switch r.Method {
 	case http.MethodGet:
-		writeJSONOK(w, GetActiveUIPreferences())
+		writeJSONOK(w, getUIPreferencesAt(filePath))
 	case http.MethodPost:
 		var patch UIPreferencesPatch
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&patch); err != nil {
 			writeJSONError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		updated, _, err := p.ApplyUIPreferencesPatch(patch)
+		updated, _, err := p.applyUIPreferencesPatchAt(filePath, patch)
 		if err != nil {
 			writeJSONError(w, "failed to persist ui preferences: "+err.Error(), http.StatusInternalServerError)
 			return

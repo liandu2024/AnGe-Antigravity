@@ -17,7 +17,7 @@ func review24URL(scheme, host string) string {
 }
 
 func TestReview24R4_F14_ImplicitDDNSWriteSetConflict(t *testing.T) {
-	ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 
 	slowPub := review24URL("https", "slow.example"+".org")
@@ -59,8 +59,8 @@ func TestReview24R4_F14_ImplicitDDNSWriteSetConflict(t *testing.T) {
 	if slowCode != http.StatusConflict {
 		t.Fatalf("slow implicit-ddns request expected 409 Conflict when ddns_host mutated concurrently, got %d", slowCode)
 	}
-	if got := handler.DDNSHost(); got != fastDDNS {
-		t.Fatalf("handler.DDNSHost() = %q, want %q", got, fastDDNS)
+	if got := ac.DDNSHost(); got != fastDDNS {
+		t.Fatalf("ac.DDNSHost() = %q, want %q", got, fastDDNS)
 	}
 	if got := os.Getenv("DDNS_HOST"); got != fastDDNS {
 		t.Fatalf("os.Getenv(DDNS_HOST) = %q, want %q", got, fastDDNS)
@@ -78,13 +78,13 @@ func TestReview24R4_F14_ImplicitDDNSWriteSetConflict(t *testing.T) {
 	if qrRec.Code != http.StatusOK {
 		t.Fatalf("qr_compat_mode update expected 200, got %d", qrRec.Code)
 	}
-	if got := handler.DDNSHost(); got != fastDDNS {
+	if got := ac.DDNSHost(); got != fastDDNS {
 		t.Fatalf("qr-only save clobbered ddns_host: got %q, want %q", got, fastDDNS)
 	}
 }
 
 func TestReview24R4_F14_EnvInterleavingDetectsExternalModification(t *testing.T) {
-	ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 
 	envPath := filepath.Join(dir, ".env")
@@ -109,13 +109,13 @@ func TestReview24R4_F14_EnvInterleavingDetectsExternalModification(t *testing.T)
 	if !strings.Contains(string(disk), "MULTIGRAVITY_PUBLIC_URL="+extURL) {
 		t.Fatalf("external .env edit overwritten:\n%s", string(disk))
 	}
-	if handler.PublicURL() == ourURL || os.Getenv("MULTIGRAVITY_PUBLIC_URL") == ourURL {
-		t.Fatalf("runtime/process diverged to rejected value: handler=%q env=%q", handler.PublicURL(), os.Getenv("MULTIGRAVITY_PUBLIC_URL"))
+	if ac.PublicURL() == ourURL || os.Getenv("MULTIGRAVITY_PUBLIC_URL") == ourURL {
+		t.Fatalf("runtime/process diverged to rejected value: console=%q env=%q", ac.PublicURL(), os.Getenv("MULTIGRAVITY_PUBLIC_URL"))
 	}
 }
 
 func TestReview24R4_F14_ConfigSymlinkPreserved(t *testing.T) {
-	ac, _, _, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 
 	target := filepath.Join(dir, "real-config.json")
@@ -158,7 +158,7 @@ func TestReview24R4_F14_ConfigSymlinkPreserved(t *testing.T) {
 }
 
 func TestReview24R4_F14_ExternalJSONModificationPreserved(t *testing.T) {
-	ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 
 	seedURL := review24URL("https", "seed.example"+".org")
@@ -198,33 +198,7 @@ func TestReview24R4_F14_ExternalJSONModificationPreserved(t *testing.T) {
 	if string(gotEnv) != string(seedEnv) {
 		t.Fatalf("expected .env rolled back to seed on external JSON conflict:\nwant=%q\ngot =%q", string(seedEnv), string(gotEnv))
 	}
-	if handler.PublicURL() != seedURL {
-		t.Fatalf("handler.PublicURL() = %q, want %q", handler.PublicURL(), seedURL)
-	}
-}
-
-func TestReview24R4_F13_QRCodeM01NumericLabelPublicDomains(t *testing.T) {
-	for _, host := range []string{
-		"10.edge.example" + ".com",
-		"192.168.proxy.example" + ".com",
-		"fdocs.example" + ".com",
-	} {
-		if isAmbiguousLocalPairingHost(host) {
-			t.Fatalf("isAmbiguousLocalPairingHost(%q) = true, want false", host)
-		}
-		uri := GeneratePairingURI(host, 443, "123456", true)
-		if strings.Contains(uri, "ssl=0") || strings.Contains(uri, "port=58900") {
-			t.Fatalf("public domain %q degraded in pairing URI: %s", host, uri)
-		}
-		params := BuildMultiHostPairingParams(host, 443, "123456", true)
-		if params.LANHost != "" {
-			t.Fatalf("BuildMultiHostPairingParams misclassified public domain %q as LANHost=%q", host, params.LANHost)
-		}
-	}
-	// Out-of-range 4-part numeric hostname like 10.20.30.300 is NOT a valid IPv4 literal.
-	badOctetHost := "10.20.30.300"
-	paramsBad := BuildMultiHostPairingParams(badOctetHost, 443, "123456", true)
-	if paramsBad.LANHost != "" || paramsBad.RelayHost != "" {
-		t.Fatalf("invalid IPv4 %q must not classify as LAN/Relay IP: %+v", badOctetHost, paramsBad)
+	if ac.PublicURL() != seedURL {
+		t.Fatalf("ac.PublicURL() = %q, want %q", ac.PublicURL(), seedURL)
 	}
 }

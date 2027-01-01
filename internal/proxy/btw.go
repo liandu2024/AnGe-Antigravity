@@ -774,6 +774,23 @@ func (p *Proxy) handleBtwStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parentID := strings.TrimSpace(req.ParentCascadeID)
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		cleanupStagedMediaPaths(msgMap)
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() {
+		if parentID != "" {
+			if !p.canPrincipalAccessCascadeID(pr, parentID) {
+				cleanupStagedMediaPaths(msgMap)
+				writePolicyForbidden(w, "project_forbidden", "当前账号无权在该会话下发起旁路提问")
+				return
+			}
+		} else if !pr.CanAccessUnassigned() {
+			cleanupStagedMediaPaths(msgMap)
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权发起无归属项目的旁路提问")
+			return
+		}
+	}
 	port, token := p.ActiveUpstream()
 	startPayload := map[string]interface{}{
 		"source":         "CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT",
@@ -990,6 +1007,9 @@ func (p *Proxy) handleBtwReply(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusBadRequest, "cascadeId is required")
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, sideID); !allowed {
+		return
+	}
 	text := strings.TrimSpace(firstNonEmpty(req.Message, req.Question))
 	if text == "" && len(req.Attachments) == 0 && len(req.Media) == 0 && len(req.ContextItems) == 0 {
 		writeRPCError(w, http.StatusBadRequest, "message is required")
@@ -1126,6 +1146,9 @@ func (p *Proxy) handleBtwCancel(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusBadRequest, "cascadeId is required")
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, sideID); !allowed {
+		return
+	}
 	raw, code, err := p.callUpstreamRPC(r.Context(), "CancelCascadeInvocation", map[string]interface{}{
 		"cascadeId": sideID,
 	})
@@ -1194,6 +1217,9 @@ func (p *Proxy) handleBtwList(w http.ResponseWriter, r *http.Request) {
 	parentID := strings.TrimSpace(r.URL.Query().Get("cascadeId"))
 	if parentID == "" {
 		writeRPCError(w, http.StatusBadRequest, "cascadeId is required")
+		return
+	}
+	if _, allowed := p.requireCascadeAccess(w, r, parentID); !allowed {
 		return
 	}
 

@@ -291,7 +291,7 @@ func TestDesktopControlCenterIconTooltipRadiusAndFontScale(t *testing.T) {
 		`installGlobalNativeSelectInterceptor();`,
 		`function installOverlayScrollbarGuard()`,
 		`installOverlayScrollbarGuard();`,
-		`select#mgy-desktop-conversation-order`,
+		`select.mgy-sc-select, select.mgy-ai-select`,
 	} {
 		if !strings.Contains(pt, needle) {
 			t.Fatalf("desktop_power_tools.js missing global tooltip/select takeover guard: %q", needle)

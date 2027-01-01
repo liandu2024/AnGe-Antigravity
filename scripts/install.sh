@@ -170,9 +170,9 @@ if [ "${SHOW_HELP}" = "true" ]; then
         "Usage: install.sh [--lang zh|en|ja] [--help]" \
         "使い方: install.sh [--lang zh|en|ja] [--help]"
     msg \
-        "环境变量: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1, FORCE_CONFIG=1" \
-        "Env vars: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1, FORCE_CONFIG=1" \
-        "環境変数: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1, FORCE_CONFIG=1"
+        "环境变量: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1" \
+        "Env vars: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1" \
+        "環境変数: MGY_LANG=zh|en|ja, MGY_USE_MIRROR=0|1"
     exit 0
 fi
 
@@ -291,14 +291,11 @@ if [ ! -f "${CONF_DIR}/.env" ]; then
 # 网关监听端口 (默认 58900)
 MULTIGRAVITY_PORT=58900
 
-# 🛡️ 局域网访问安全策略 (0: 需配对码; 1: 信任局域网免配对直达工作台)
-# 适合家庭纯净内网开启 (1)；办公/公共 Wi-Fi 网络保持标准配对 (0)
-MULTIGRAVITY_TRUST_LAN=0
+# 在 /admin 设置 admin 密码、管理成员和 OIDC。私网设备也需登录。
 
 # 🔀 反向代理配置（Nginx / Caddy / Traefik，可选）
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 ENVEOF
     elif [ "${UI_LANG}" = "ja" ]; then
         cat << 'ENVEOF' > "${CONF_DIR}/.env"
@@ -308,14 +305,11 @@ ENVEOF
 # ゲートウェイの待受ポート (デフォルト: 58900)
 MULTIGRAVITY_PORT=58900
 
-# 🛡️ LAN アクセスセキュリティ設定 (0: ペアリングコード必須 / 1: LAN を信頼してペアリング不要)
-# 自宅などの信頼できるプライベートネットワーク向け (1)。オフィスや公衆 Wi-Fi では標準 (0) を推奨
-MULTIGRAVITY_TRUST_LAN=0
+# /admin で admin パスワード、メンバー、OIDC を設定。LAN でもログインが必要です。
 
 # 🔀 リバースプロキシ設定 (Nginx / Caddy / Traefik, 任意)
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 ENVEOF
     else
         cat << 'ENVEOF' > "${CONF_DIR}/.env"
@@ -325,14 +319,11 @@ ENVEOF
 # Gateway listen port (default: 58900)
 MULTIGRAVITY_PORT=58900
 
-# 🛡️ LAN access security policy (0: pairing code required; 1: trust LAN without pairing)
-# Recommended: 1 for trusted home networks, 0 for office or public Wi-Fi
-MULTIGRAVITY_TRUST_LAN=0
+# Set the admin password and manage users and OIDC at /admin. LAN clients must also sign in.
 
 # 🔀 Reverse proxy configuration (Nginx / Caddy / Traefik, optional)
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 ENVEOF
     fi
     chmod 600 "${CONF_DIR}/.env" 2>/dev/null || true
@@ -854,101 +845,6 @@ if [[ ":${PATH}:" != *":${INSTALL_DIR}:"* ]]; then
     done
 fi
 
-# 8.5 首次安装交互式安全向导：局域网配对策略配置
-LAN_PREF_CONFIGURED=false
-if grep -q "^MULTIGRAVITY_TRUST_LAN=" "${CONF_DIR}/.env" 2>/dev/null && [ "${FORCE_CONFIG:-0}" != "1" ]; then
-    LAN_PREF_CONFIGURED=true
-fi
-
-# 检查是否支持交互式终端输入
-CAN_PROMPT=false
-if [ -t 0 ] || [ -c /dev/tty ]; then
-    CAN_PROMPT=true
-fi
-
-if [ "${LAN_PREF_CONFIGURED}" = "false" ] || [ "${FORCE_CONFIG:-0}" = "1" ]; then
-    if [ "${CAN_PROMPT}" = "true" ]; then
-        echo ""
-        echo "=================================================="
-        msg \
-            "⚙️  Multigravity 局域网访问安全偏好配置向导" \
-            "⚙️  Multigravity LAN Access Security Setup" \
-            "⚙️  Multigravity LAN アクセスセキュリティ設定"
-        echo "=================================================="
-        msg \
-            "当您在手机、iPad 或同局域网其他电脑访问本网关时，是否需要配对码？" \
-            "Require a pairing code when phones, iPads, or other devices on your LAN connect?" \
-            "スマートフォン・iPad・同一 LAN 内の他端末から接続する際、ペアリングコードを必須にしますか？"
-        echo ""
-        msg \
-            "  [1] 🔐 开启局域网配对校验（默认推荐）" \
-            "  [1] 🔐 Require LAN pairing code (Recommended)" \
-            "  [1] 🔐 LAN ペアリング認証を有効にする（推奨・デフォルト）"
-        msg \
-            "      适合办公网络、公共 Wi-Fi 或有多人/访客环境。" \
-            "      Best for office networks, public Wi-Fi, or shared environments." \
-            "      オフィス・公衆 Wi-Fi・共有ネットワーク環境に最適です。"
-        msg \
-            "      新设备首次接入必须输入配对码授权。" \
-            "      New devices must authorize with a pairing code on first connection." \
-            "      新しいデバイスは初回接続時にペアリングコードでの認可が必要です。"
-        echo ""
-        msg \
-            "  [2] 🚀 信任局域网免配对（极简直连）" \
-            "  [2] 🚀 Trust LAN without pairing (Instant access)" \
-            "  [2] 🚀 LAN を信頼してペアリング不要にする（ダイレクト接続）"
-        msg \
-            "      适合家庭纯净内网、私人可控网络。" \
-            "      Best for private, trusted home networks." \
-            "      自宅など完全に管理されたプライベートネットワーク向けです。"
-        msg \
-            "      同局域网设备打开网页即可直接进入桌面工作台，反向代理访问仍强制验证。" \
-            "      LAN devices connect directly; reverse-proxy access always requires pairing." \
-            "      同一 LAN からは即座に接続できます（リバースプロキシ経由は常に認証必須）。"
-        echo ""
-        LAN_CHOICE="1"
-        LAN_PROMPT="$(tr_str \
-            "请选择 [1-2] (默认: 1): " \
-            "Select [1-2] (default: 1): " \
-            "[1-2] を選択してください (デフォルト: 1): ")"
-        if [ -c /dev/tty ]; then
-            read -r -p "${LAN_PROMPT}" LAN_CHOICE </dev/tty || LAN_CHOICE="1"
-        elif [ -t 0 ]; then
-            read -r -p "${LAN_PROMPT}" LAN_CHOICE || LAN_CHOICE="1"
-        fi
-
-        case "${LAN_CHOICE}" in
-            2|yes|true)
-                sed -i.bak '/^MULTIGRAVITY_TRUST_LAN=/d' "${CONF_DIR}/.env" 2>/dev/null || true
-                rm -f "${CONF_DIR}/.env.bak" 2>/dev/null || true
-                echo "MULTIGRAVITY_TRUST_LAN=1" >> "${CONF_DIR}/.env"
-                msg \
-                    "✅ 已启用局域网信任免配对直连模式 (MULTIGRAVITY_TRUST_LAN=1)" \
-                    "✅ Enabled trusted LAN direct mode (MULTIGRAVITY_TRUST_LAN=1)" \
-                    "✅ 信頼済み LAN ダイレクト接続を有効にしました (MULTIGRAVITY_TRUST_LAN=1)"
-                ;;
-            *)
-                sed -i.bak '/^MULTIGRAVITY_TRUST_LAN=/d' "${CONF_DIR}/.env" 2>/dev/null || true
-                rm -f "${CONF_DIR}/.env.bak" 2>/dev/null || true
-                echo "MULTIGRAVITY_TRUST_LAN=0" >> "${CONF_DIR}/.env"
-                msg \
-                    "✅ 已保持标准安全配对模式 (MULTIGRAVITY_TRUST_LAN=0)" \
-                    "✅ Kept standard LAN pairing verification (MULTIGRAVITY_TRUST_LAN=0)" \
-                    "✅ 標準の LAN ペアリング認証を維持しました (MULTIGRAVITY_TRUST_LAN=0)"
-                ;;
-        esac
-        msg \
-            "💡 提示: 之后可随时在 ~/.agy/.env 中修改 MULTIGRAVITY_TRUST_LAN 的值" \
-            "💡 Tip: You can change MULTIGRAVITY_TRUST_LAN anytime in ~/.agy/.env" \
-            "💡 ヒント: MULTIGRAVITY_TRUST_LAN はいつでも ~/.agy/.env で変更できます"
-    else
-        # 非交互环境保持默认安全策略
-        if ! grep -q "^MULTIGRAVITY_TRUST_LAN=" "${CONF_DIR}/.env" 2>/dev/null; then
-            echo "MULTIGRAVITY_TRUST_LAN=0" >> "${CONF_DIR}/.env"
-        fi
-    fi
-fi
-
 # 8.8 若已注册本项目后台自启服务，通过新二进制安全迁移旧启动路径（如 agy/mgy/gateway）并重启生效
 HAS_MANAGED_BG_SERVICE=false
 if [ "${OS_TYPE}" = "darwin" ]; then
@@ -1030,25 +926,17 @@ msg \
     "   • Auto-start on boot:       aggy service install" \
     "   • 自動起動サービス登録:     aggy service install"
 msg \
-    "   • 终端打印配对码:   aggy pair" \
-    "   • Show pairing QR code:     aggy pair" \
-    "   • ペアリング QR を表示:     aggy pair"
+    "   • 重置账号密码    aggy reset-password [--user <username>]" \
+    "   • Reset password    aggy reset-password [--user <username>]" \
+    "   • パスワード再設定    aggy reset-password [--user <username>]"
 msg \
     "   • 配置座舱报表:     aggy cockpit" \
     "   • Configure Cockpit sync:   aggy cockpit" \
     "   • Cockpit レポート設定:     aggy cockpit"
 msg \
-    "   • 配置私网策略:     aggy lan" \
-    "   • Configure private LAN:    aggy lan" \
-    "   • プライベートLAN設定:      aggy lan"
-msg \
-    "   • 查看已连接设备:   aggy list" \
-    "   • List paired devices:      aggy list" \
-    "   • ペアリング済み端末一覧:   aggy list"
-msg \
-    "   • 清空已配对设备:   aggy clear all" \
-    "   • Revoke all devices:       aggy clear all" \
-    "   • 全ペアリング端末を解除:   aggy clear all"
+    "   • 紧急关闭 OIDC    aggy oidc disable" \
+    "   • Disable OIDC    aggy oidc disable" \
+    "   • OIDC を無効化    aggy oidc disable"
 msg \
     "   • 查看命令帮助:     aggy help" \
     "   • Show CLI help:            aggy help" \
@@ -1070,6 +958,10 @@ msg \
     "📱 Access & clients:" \
     "📱 アクセス方法:"
 msg \
+    "   • 首次启动后打开 http://127.0.0.1:58900/admin 设置 admin 密码，升级用户沿用原管理密码。" \
+    "   • Open http://127.0.0.1:58900/admin to set the admin password. Upgrading? Use the existing admin password." \
+    "   • http://127.0.0.1:58900/admin で admin のパスワードを設定。アップグレード時は従来の管理者パスワードを使用します。"
+msg \
     "   • Web / PWA:       通过私网地址 http://<本机IP>:58900 或反向代理域名直接访问" \
     "   • Web / PWA:       Open http://<LAN-IP>:58900 or your reverse-proxy URL in browser" \
     "   • Web / PWA:       http://<LAN-IP>:58900 またはリバースプロキシ URL をブラウザで開く"
@@ -1078,7 +970,7 @@ msg \
     "   • Releases:        https://github.com/${REPO}/releases/latest" \
     "   • リリース:        https://github.com/${REPO}/releases/latest"
 msg \
-    "   打开 App 扫描终端打印的二维码即可完成配对！" \
-    "   Open the app and scan the QR code printed in your terminal to pair!" \
-    "   アプリを開き、ターミナルに表示される QR コードを読み取ってペアリングしてください！"
+    "   • 请同步升级 iOS / Android 客户端，输入网关地址后用账号密码或已启用的 OIDC 登录。" \
+    "   • Update the iOS / Android app, enter the gateway URL and sign in with your password or configured OIDC provider." \
+    "   • iOS / Android アプリを更新し、ゲートウェイ URL を入力してパスワードまたは設定済みの OIDC でログインしてください。"
 echo "=================================================="

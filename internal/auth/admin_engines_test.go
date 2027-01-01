@@ -60,7 +60,7 @@ func TestNormalizeEngineConfig_MigrationValidationAndFallback(t *testing.T) {
 }
 
 func TestAdminConsole_EnginesPreflightGateHotToggleAndTakeover(t *testing.T) {
-	ac, _, _, dir := setupTestAdminConsole(t)
+	ac, dir := setupTestAdminConsole(t)
 
 	envCalled := false
 	ac.envUpdater = func(updates map[string]string) (string, error) {
@@ -205,7 +205,7 @@ func TestAdminConsole_EnginesPreflightGateHotToggleAndTakeover(t *testing.T) {
 	corrupted, _ := json.Marshal(rawMap)
 	_ = os.WriteFile(cfgPath, corrupted, 0600)
 
-	acReloaded, err := NewAdminConsole(dir, nil, 58900, "1.8.0-test")
+	acReloaded, err := NewAdminConsole(dir, 58900, "2.0.0-test")
 	if err != nil {
 		t.Fatalf("reload NewAdminConsole: %v", err)
 	}

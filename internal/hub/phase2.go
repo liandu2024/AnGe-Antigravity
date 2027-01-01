@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/proxy"
 )
 
@@ -368,8 +369,8 @@ func normalizeWorkspaceKey(raw string) string {
 
 func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, local http.Handler) {
 	multiNode := h.isMultiNode()
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation()
+	remoteNodes := h.filteredRemoteNodes(r)
+	includeLocal := h.includeLocalInAggregation(r)
 
 	type projResult struct {
 		nodeID   string
@@ -427,6 +428,16 @@ func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, l
 	}
 	wg.Wait()
 
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() && !pr.CanAccessPlatform(auth.EngineAntigravity) {
+		writeJSONError(w, http.StatusForbidden, "platform forbidden")
+		return
+	}
+
 	merged := make([]proxy.ProjectItem, 0, 32)
 	for _, res := range results {
 		for _, item := range res.items {
@@ -437,6 +448,9 @@ func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, l
 			}
 			if item.ID != "" {
 				h.indexProjectID(item.ID, res.nodeID)
+			}
+			if !canPrincipalAccessHubProjectItem(pr, res.nodeID, item) {
+				continue
 			}
 			item.NodeID = res.nodeID
 			item.NodeName = res.nodeName
@@ -479,6 +493,11 @@ func (h *Hub) handleAggregatedProjects(w http.ResponseWriter, r *http.Request, l
 }
 
 func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Request, local http.Handler) {
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeJSONError(w, http.StatusUnauthorized, "登录态已失效或账号已停用")
+		return
+	}
 	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "failed to read request body")
@@ -488,25 +507,54 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 		bodyBytes = []byte("{}")
 	}
 
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation()
+	var reqIDs struct {
+		IDs []string `json:"ids"`
+	}
+	_ = json.Unmarshal(bodyBytes, &reqIDs)
+
+	remoteNodes := h.filteredRemoteNodes(r)
+	includeLocal := h.includeLocalInAggregation(r)
 	multiNode := h.isMultiNode()
 
 	var allProjects []map[string]any
+	keptIDs := make(map[string]bool)
+	notFoundSet := make(map[string]bool)
+	var notFoundIDs []string
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
+	addNotFoundLocked := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || notFoundSet[id] {
+			return
+		}
+		notFoundSet[id] = true
+		notFoundIDs = append(notFoundIDs, id)
+	}
+
 	appendRaw := func(nodeID, nodeName string, raw []byte) {
 		var env struct {
-			Projects []map[string]any `json:"projects"`
+			Projects    []map[string]any `json:"projects"`
+			NotFoundIDs []string         `json:"notFoundIds"`
 		}
-		if json.Unmarshal(raw, &env) != nil || len(env.Projects) == 0 {
+		if json.Unmarshal(raw, &env) != nil {
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		for _, nf := range env.NotFoundIDs {
+			addNotFoundLocked(nf)
+		}
 		for _, prj := range env.Projects {
 			if prj == nil {
+				continue
+			}
+			rawID, _ := prj["id"].(string)
+			if strings.TrimSpace(rawID) == "" {
+				rawID, _ = prj["projectId"].(string)
+			}
+			if !canPrincipalAccessHubReadProjectMap(pr, nodeID, prj) {
+				addNotFoundLocked(rawID)
 				continue
 			}
 			prj["nodeId"] = nodeID
@@ -518,6 +566,13 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 				if nodeID != LocalNodeID {
 					prj["projectId"] = EncodeNodeProjectID(nodeID, pid)
 				}
+			}
+			if pid, _ := prj["id"].(string); pid != "" {
+				h.indexProjectID(pid, nodeID)
+				keptIDs[strings.TrimSpace(pid)] = true
+			}
+			if rawID != "" {
+				keptIDs[strings.TrimSpace(rawID)] = true
 			}
 			if uris, ok := prj["workspaceUris"].([]any); ok {
 				for idx, u := range uris {
@@ -575,7 +630,19 @@ func (h *Hub) handleAggregatedReadProjects(w http.ResponseWriter, r *http.Reques
 	if allProjects == nil {
 		allProjects = []map[string]any{}
 	}
-	respBytes, _ := json.Marshal(map[string]any{"projects": allProjects})
+	if pr != nil && !pr.IsAdmin() && pr.Permissions.ProjectMode != auth.ProjectModeAll {
+		for _, id := range reqIDs.IDs {
+			id = strings.TrimSpace(id)
+			if id != "" && !keptIDs[id] {
+				addNotFoundLocked(id)
+			}
+		}
+	}
+	payload := map[string]any{"projects": allProjects}
+	if len(notFoundIDs) > 0 {
+		payload["notFoundIds"] = notFoundIDs
+	}
+	respBytes, _ := json.Marshal(payload)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Connect-Protocol-Version", "1")
 	w.Header().Set("Content-Length", strconv.Itoa(len(respBytes)))
@@ -1331,7 +1398,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 				writeJSONError(w, http.StatusNotFound, fmt.Sprintf("cascade %s not found on any Hub node", cid))
 				return
 			} else {
-				remoteNode, useRemote = h.pickDefaultTarget()
+				remoteNode, useRemote = h.pickDefaultTarget(r)
 			}
 		} else {
 			isWriteOrGitOp := r.Method != http.MethodGet ||
@@ -1345,7 +1412,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 					writeJSONError(w, http.StatusConflict, "ambiguous workspace or project exists on multiple nodes; specify target node explicitly")
 					return
 				}
-				remoteNode, useRemote = h.pickDefaultTarget()
+				remoteNode, useRemote = h.pickDefaultTarget(r)
 			} else if hasSelector && h.isMultiNode() {
 				liveOwners, hadUnreachable := h.verifyWorkspaceOrProjectOwnersClusterWide(r.Context(), r.URL.Path, q, rawMap, local)
 				if len(liveOwners) > 1 {
@@ -1353,7 +1420,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 						writeJSONError(w, http.StatusConflict, "ambiguous workspace or project exists on multiple nodes; specify target node explicitly")
 						return
 					}
-					remoteNode, useRemote = h.pickDefaultTarget()
+					remoteNode, useRemote = h.pickDefaultTarget(r)
 				} else if hadUnreachable && isWriteOrGitOp {
 					writeJSONError(w, http.StatusServiceUnavailable, "unable to verify unique workspace ownership across Hub nodes (one or more nodes unreachable)")
 					return
@@ -1369,7 +1436,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 					writeJSONError(w, http.StatusConflict, "target node must be specified explicitly for workspace or git operations in multi-node Hub mode")
 					return
 				} else {
-					remoteNode, useRemote = h.pickDefaultTarget()
+					remoteNode, useRemote = h.pickDefaultTarget(r)
 				}
 			} else if len(candNodes) == 1 {
 				var errStatus int
@@ -1381,7 +1448,7 @@ func (h *Hub) handleWorkspaceOrCreationRoute(w http.ResponseWriter, r *http.Requ
 				}
 			} else {
 				// Pure chat creation or unscoped standalone call
-				remoteNode, useRemote = h.pickDefaultTarget()
+				remoteNode, useRemote = h.pickDefaultTarget(r)
 			}
 		}
 	}
@@ -1506,7 +1573,7 @@ func (h *Hub) handleHubFSRoute(w http.ResponseWriter, r *http.Request, local htt
 				return
 			}
 		} else {
-			remoteNode, useRemote = h.pickDefaultTarget()
+			remoteNode, useRemote = h.pickDefaultTarget(r)
 		}
 	}
 
@@ -1677,7 +1744,7 @@ func (h *Hub) handleHubAttachmentUpload(w http.ResponseWriter, r *http.Request, 
 			},
 		})
 		return
-	} else if h.opts.Headless && len(h.filteredRemoteNodes()) == 0 {
+	} else if h.opts.Headless && len(h.filteredRemoteNodes(r)) == 0 {
 		writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")
 		return
 	}
@@ -2052,7 +2119,7 @@ func (h *Hub) handleCrossNodeFile(w http.ResponseWriter, r *http.Request, local 
 	}
 
 	// Fallback parallel probe across online remote nodes
-	remoteNodes := h.filteredRemoteNodes()
+	remoteNodes := h.filteredRemoteNodes(r)
 	if len(remoteNodes) == 0 {
 		if !h.ensureLocalTargetAvailable(w, local) {
 			return
@@ -2132,8 +2199,8 @@ func (h *Hub) handleAggregatedSearch(w http.ResponseWriter, r *http.Request, loc
 	_ = json.Unmarshal(bodyBytes, &req)
 
 	multiNode := h.isMultiNode()
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation()
+	remoteNodes := h.filteredRemoteNodes(r)
+	includeLocal := h.includeLocalInAggregation(r)
 
 	var merged []proxy.ConversationSearchResult
 	seen := make(map[string]bool)
@@ -2217,8 +2284,8 @@ func (h *Hub) handleAggregatedSearch(w http.ResponseWriter, r *http.Request, loc
 
 func (h *Hub) handleAggregatedBackgroundTasks(w http.ResponseWriter, r *http.Request, local http.Handler) {
 	multiNode := h.isMultiNode()
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation()
+	remoteNodes := h.filteredRemoteNodes(r)
+	includeLocal := h.includeLocalInAggregation(r)
 
 	var merged []proxy.GlobalBackgroundTaskItem
 	var mu sync.Mutex
@@ -2358,7 +2425,7 @@ func (h *Hub) handleBackgroundTaskLogRoute(w http.ResponseWriter, r *http.Reques
 		local.ServeHTTP(w, r)
 		return
 	}
-	if remote, useRemote := h.pickDefaultTarget(); useRemote {
+	if remote, useRemote := h.pickDefaultTarget(r); useRemote {
 		h.forwardHTTPToNode(w, r, remote, "", overrideQuery, bodyBytes, nil)
 		return
 	}
@@ -2370,7 +2437,7 @@ func (h *Hub) handleBackgroundTaskLogRoute(w http.ResponseWriter, r *http.Reques
 
 func (h *Hub) handleHubPermissions(w http.ResponseWriter, r *http.Request, local http.Handler) {
 	if r.Method == http.MethodGet {
-		if remote, useRemote := h.pickDefaultTarget(); useRemote {
+		if remote, useRemote := h.pickDefaultTarget(r); useRemote {
 			h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
 			return
 		}
@@ -2445,7 +2512,7 @@ func (h *Hub) handleHubPermissions(w http.ResponseWriter, r *http.Request, local
 }
 
 func (h *Hub) handleHubAIAssistModels(w http.ResponseWriter, r *http.Request, local http.Handler) {
-	if remote, useRemote := h.pickDefaultTarget(); useRemote {
+	if remote, useRemote := h.pickDefaultTarget(r); useRemote {
 		h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
 		return
 	}
@@ -2457,7 +2524,7 @@ func (h *Hub) handleHubAIAssistModels(w http.ResponseWriter, r *http.Request, lo
 
 func (h *Hub) handleHubAIAssistPrefs(w http.ResponseWriter, r *http.Request, local http.Handler) {
 	if r.Method == http.MethodGet {
-		if remote, useRemote := h.pickDefaultTarget(); useRemote {
+		if remote, useRemote := h.pickDefaultTarget(r); useRemote {
 			h.forwardHTTPToNode(w, r, remote, "", nil, nil, nil)
 			return
 		}
@@ -2503,7 +2570,7 @@ func (h *Hub) handleHubAIAssistPrefs(w http.ResponseWriter, r *http.Request, loc
 			sensitiveCheck.NextPromptCustomModel != nil ||
 			sensitiveCheck.NextPromptCustomAPIKey != nil ||
 			(sensitiveCheck.TestConnection != nil && *sensitiveCheck.TestConnection)) {
-		if remote, useRemote := h.pickDefaultTarget(); useRemote {
+		if remote, useRemote := h.pickDefaultTarget(r); useRemote {
 			h.forwardHTTPToNode(w, cloneLocalRequest(r, bodyBytes), remote, "", nil, nil, nil)
 			return
 		}
@@ -2685,8 +2752,8 @@ func (h *Hub) handleHubSlashCommands(w http.ResponseWriter, r *http.Request, loc
 	}
 
 	// 2. Unscoped path: aggregate across all active nodes (respecting activeFilter)
-	includeLocal := h.includeLocalInAggregation() && local != nil
-	remoteNodes := h.filteredRemoteNodes()
+	includeLocal := h.includeLocalInAggregation(r) && local != nil
+	remoteNodes := h.filteredRemoteNodes(r)
 
 	if !includeLocal && len(remoteNodes) == 0 {
 		writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")

@@ -105,9 +105,11 @@ flowchart TD
 | :--- | :--- | :--- |
 | `~/.local/bin/aggy` | 网关主执行程序（内嵌 Web/PWA 静态资产） | `0755` |
 | `~/.agy/.env` | 全局环境变量配置文件 | `0600` |
-| `~/.agy/admin_token` | 管理员特权密钥（首次启动自动生成） | `0600` |
-| `~/.agy/auth_salt` | 配对设备 Token 加盐哈希 Salt | `0600` |
-| `~/.agy/auth_store.json` | 已授权配对设备清单（设备名、公钥、语言偏好、活跃时间） | `0600` |
+| `~/.agy/admin_token` | 本机运维令牌（默认首次启动生成） | `0600` |
+| `~/.agy/auth_salt` | 会话令牌哈希盐 | `0600` |
+| `~/.agy/users.json` | 账号、权限和 OIDC 配置 | `0600` |
+| `~/.agy/sessions.json` | 可撤销的登录会话 | `0600` |
+| `~/.agy/accounts.lock` | 运行中的网关或离线恢复命令持有的文件锁。请勿删除 | `0600` |
 | `~/.agy/hub_*.json` | 多机聚合 `aggy hub` / `aggy node` 节点与授权配置 | `0600` |
 | `~/.agy/logs/` | 后台服务轮转日志目录（`service.log`） | `0755` |
 
@@ -118,11 +120,10 @@ flowchart TD
 | `MULTIGRAVITY_PORT` | `58900` | 主 HTTP / WebSocket 监听端口 |
 | `MULTIGRAVITY_HOST` | `""` | 监听地址（默认全 IPv4 接口；`127.0.0.1` 仅限本机） |
 | `MGY_LANG` | 自动检测 | 终端与日志语言（`zh` / `zh-Hant` / `en` / `ja`） |
-| `MULTIGRAVITY_PUBLIC_URL` | 空 | 反向代理外部访问 URL（如 `https://agy.example.com` 或 `https://agy.example.com:8443`），用于配对二维码与 Origin 自动白名单 |
+| `MULTIGRAVITY_PUBLIC_URL` | 空 | 反向代理外部访问 URL（如 `https://agy.example.com` 或 `https://agy.example.com:8443`），用于 OIDC 回调与 Origin 自动白名单 |
 | `MULTIGRAVITY_TRUSTED_PROXIES` | 仅 loopback | 逗号分隔受信任反向代理 IP/CIDR（如 `192.168.1.1,172.17.0.0/16`），用于准确提取真实客户端 IP |
 | `MULTIGRAVITY_ENABLE_IPV6` | `0` | 设为 `1` 开启 IPv4/IPv6 双栈监听（详见 [反向代理与 IPv6 直连指南](ipv6_direct_guide.md)） |
 | `MGY_TLS_CERT` / `MGY_TLS_KEY` / `MGY_TLS_PORT` | 空 / `58943` | 网关原生 HTTPS 证书链、私钥与独立 TLS 端口 |
-| `MGY_FORCE_E2EE` | `0` | 设为 `1` 时对经反向代理到达的流量叠加应用层 AES-256-GCM 端到端加密 |
 | `APNS_ENABLED` / `APNS_RELAY_URL` | `0` / 空 | 默认关闭且零第三方外联；仅在配置自建私有 APNs 端点时启用 |
 | `MGY_PUSH_REDACT` | `0` | 设为 `1` 强脱敏推送正文（擦除标题、命令与路径） |
 | `MGY_PREVENT_SLEEP` | `1` | 任务执行期间动态防休眠守卫（允许熄屏，空闲 2 分钟自动释放） |
@@ -148,18 +149,17 @@ aggy
 预期结果：
 - 自动生成数据目录、`.env` 与 `admin_token`；
 - **零第三方公网穿透或中继外联**，仅监听本机/私网地址；
-- 控制台打印局域网 / Tailscale 地址（以及配置了 `MULTIGRAVITY_PUBLIC_URL` 时的反向代理地址）与一次性配对二维码。
+- 控制台打印网关地址。首次访问 `http://127.0.0.1:58900/admin` 设置 `admin` 密码。已有 v1.9 管理密码时沿用原密码。
 
 ### 场景三：私网直连与反向代理连通性验证
-1. **私网直连验证**：同局域网或 Tailscale（`100.64.0.0/10` / `*.ts.net`）设备打开终端输出的私网地址，扫码或输入 6 位配对码即可进入工作台；
+1. 用其他局域网或 Tailscale 设备打开网关地址，使用成员账号登录，确认能看到管理员分配的平台和项目。
 2. **反向代理验证**：在 `.env` 配置 `MULTIGRAVITY_PUBLIC_URL=https://agy.example.com`（跨机反代同时配置 `MULTIGRAVITY_TRUSTED_PROXIES`），打开浏览器访问反代地址并确认 WebSocket 终端/事件流与文件预览均正常；
-3. **可选反代 E2EE 加固验证**：若启用 `MGY_FORCE_E2EE=1`，验证未加密的非私网 API 请求会返回 `HTTP 426`，浏览器与客户端会自动通过 `/api/v1/e2ee/*` 加密通道通信。
+3. 若已启用 OIDC，核对回调地址，用测试账号登录。新账号等待管理员分配权限后再刷新。
 
 ### 场景四：常用 CLI 与开机后台守护验证
 ```bash
-aggy pair                   # 随时生成新的 5 分钟有效配对二维码与 6 位码（-hub 签发 Hub 码）
-aggy list                   # 查看已配对设备
-aggy clear all              # 解绑所有设备（或 aggy clear <dev_id>）
+aggy reset-password --help  # 查看密码恢复参数，重置成员密码需显式传入 --user
+aggy oidc --help            # 查看 OIDC 应急恢复命令
 aggy cockpit                # 配置 Cockpit 报表服务与低风控刷新策略
 aggy hub scan               # 扫描局域网可聚合的 aggy 设备
 
@@ -261,7 +261,7 @@ codesign -s - -f ~/.local/bin/aggy
 chmod +x ~/.local/bin/aggy
 ```
 
-### Q4: 手机扫码后连接超时，或反向代理出现 403 / WebSocket 断连？
+### Q4: 手机登录超时，或反向代理出现 403 / WebSocket 断连？
 1. **同局域网 / VPN 下**：确认手机与电脑在同一私网（LAN / Tailscale / WireGuard），路由器未开启 AP 隔离，且系统防火墙已放行 `58900` 端口；
 2. **反向代理下**：确认在 `.env` 中配置了 `MULTIGRAVITY_PUBLIC_URL=https://你的域名(:端口)`，反代正确透传 `Host: $http_host`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Upgrade` 与 `Connection` 头；若反代位于另一台主机/容器，同时配置 `MULTIGRAVITY_TRUSTED_PROXIES`；
 3. **更多反代与 IPv6 配置**：参见 [反向代理、IPv6 与原生 TLS 指南](ipv6_direct_guide.md)。

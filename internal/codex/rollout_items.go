@@ -536,10 +536,12 @@ func parseRolloutCompletedItem(raw json.RawMessage) (TurnItemSnapshot, bool) {
 
 	case "agentMessage":
 		var a struct {
-			ID      string `json:"id"`
-			Phase   string `json:"phase"`
-			Text    string `json:"text"`
-			Content []struct {
+			ID        string          `json:"id"`
+			Phase     string          `json:"phase"`
+			Delivery  string          `json:"delivery"`
+			Questions json.RawMessage `json:"questions"`
+			Text      string          `json:"text"`
+			Content   []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
@@ -561,6 +563,8 @@ func parseRolloutCompletedItem(raw json.RawMessage) (TurnItemSnapshot, bool) {
 			ID:        id,
 			Type:      "agentMessage",
 			Phase:     strings.TrimSpace(a.Phase),
+			Delivery:  strings.TrimSpace(a.Delivery),
+			Questions: normalizeAsyncQuestions(a.Questions),
 			Text:      text,
 			TextBytes: int64(len(text)),
 		}, true

@@ -65,6 +65,8 @@ var Features = []Feature{
 	{ID: "tasks", RPCs: []string{"CancelCascadeSteps", "ForceStopCascadeTree"}},
 	{ID: "manage", RPCs: []string{"DeleteCascadeTrajectory", "UpdateConversationAnnotations", "LoadTrajectory"}},
 	{ID: "projects", RPCs: []string{"ReadDir", "ReadProjects", "StatUri"}},
+	{ID: "projects_stream", RPCs: []string{"ListProjects", "ReadProject", "ProjectUpdatesStream"}},
+	{ID: "jetbox_state", RPCs: []string{"JetboxSubscribeToState"}},
 	{ID: "account", RPCs: []string{"GetUserStatus", "GetAuthStatus", "GetCascadeNuxes", "RetrieveUserQuotaSummary"}},
 	{ID: "mcp", RPCs: []string{"GetMcpServerStates", "GetAllSkills"}},
 	{ID: "chapters", RPCs: []string{"GetChapterTitles"}},

@@ -33,9 +33,9 @@ func TestThreadsHotCache_SubMillisecondHitLiveOverlayMutationsAndForceRefresh(t 
 	svc.mu.Unlock()
 
 	var (
-		listCalls atomic.Int32
-		writeMu   sync.Mutex
-		upstreamMu sync.Mutex
+		listCalls       atomic.Int32
+		writeMu         sync.Mutex
+		upstreamMu      sync.Mutex
 		upstreamThreads = []map[string]any{
 			{
 				"id":        "thr_hot_1",
@@ -313,5 +313,121 @@ func TestListThreadsPassesUpdatedAtSortKeyAndSortsDesc(t *testing.T) {
 	}
 	if len(cached) != 3 || cached[0].ID != "t_new" || cached[1].ID != "t_mid" || cached[2].ID != "t_old" {
 		t.Fatalf("expected cached threads sorted newest-to-oldest by updatedAt, got %+v", cached)
+	}
+}
+
+func TestAutoThreadShortTitle_StartAndRecentBackfillAndManualGuard(t *testing.T) {
+	nowSec := time.Now().Unix()
+	oldSec := time.Now().Add(-72 * time.Hour).Unix()
+	longVoice := "你好我现在想开发一个这个目标管理系统啊目标管理系统那么这个目标管理系统呢就是能够在手机上用的扫码就能用"
+
+	var mu sync.Mutex
+	renamed := make(map[string]string)
+	renameCh := make(chan string, 8)
+	manualHold := make(chan struct{})
+	manualEntered := make(chan struct{}, 1)
+
+	s := review23PipeService(t, func(e rpcEnvelope) string {
+		switch e.Method {
+		case "thread/start":
+			return `"result":{"thread":{"id":"thr_auto_new","cwd":"/tmp/target","preview":"` + longVoice + `"}}`
+		case "turn/start":
+			return `"result":{"turn":{"id":"turn_auto_1","status":"inProgress","clientSubmissionId":"sub_auto_1"}}`
+		case "thread/name/set":
+			var p struct {
+				ThreadID string `json:"threadId"`
+				Name     string `json:"name"`
+			}
+			_ = json.Unmarshal(e.Params, &p)
+			mu.Lock()
+			renamed[p.ThreadID] = p.Name
+			mu.Unlock()
+			select {
+			case renameCh <- p.ThreadID + "=" + p.Name:
+			default:
+			}
+			return `"result":{}`
+		case "thread/loaded/list":
+			return `"result":{"data":[]}`
+		case "thread/list":
+			payload, _ := json.Marshal(map[string]any{
+				"data": []map[string]any{
+					{"id": "thr_recent_long", "cwd": "/tmp/target", "preview": longVoice, "updatedAt": nowSec},
+					{"id": "thr_already_named", "name": "已有标题", "cwd": "/tmp/target", "preview": longVoice, "updatedAt": nowSec - 10},
+					{"id": "thr_old_long", "cwd": "/tmp/target", "preview": longVoice, "updatedAt": oldSec},
+				},
+			})
+			return `"result":` + string(payload)
+		}
+		return `"result":{}`
+	})
+
+	s.SetAutoTitleGenerator(func(ctx context.Context, prompt string) (string, bool) {
+		if strings.Contains(prompt, "manual-race-marker") {
+			select {
+			case manualEntered <- struct{}{}:
+			default:
+			}
+			<-manualHold
+			return "不该覆盖的自动标题", true
+		}
+		return "个人目标管理系统开发", true
+	})
+
+	// 1. StartThread with initial prompt auto-generates short title and persists via thread/name/set
+	if _, _, err := s.StartThread(context.Background(), CreateThreadParams{
+		Cwd:                "/tmp/target",
+		Prompt:             longVoice,
+		ClientSubmissionID: "sub_auto_1",
+	}, false); err != nil {
+		t.Fatalf("StartThread failed: %v", err)
+	}
+
+	// StartThread also refreshes the recent list asynchronously, so either
+	// RPC may arrive first. Require both specific titles, once each.
+	if _, _, err := s.ListThreadsWithOptions(context.Background(), 50, "", true); err != nil {
+		t.Fatalf("ListThreadsWithOptions failed: %v", err)
+	}
+	want := map[string]bool{
+		"thr_auto_new=个人目标管理系统开发":    true,
+		"thr_recent_long=个人目标管理系统开发": true,
+	}
+	deadline := time.After(3 * time.Second)
+	for len(want) > 0 {
+		select {
+		case got := <-renameCh:
+			if !want[got] {
+				t.Fatalf("unexpected auto rename event: %q", got)
+			}
+			delete(want, got)
+		case <-deadline:
+			t.Fatalf("missing automatic rename events: %v", want)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	if renamed["thr_already_named"] != "" || renamed["thr_old_long"] != "" {
+		mu.Unlock()
+		t.Fatalf("must NOT auto-rename already named or >24h old threads, got %+v", renamed)
+	}
+	mu.Unlock()
+
+	// 3. Manual RenameThread while auto-title is in-flight must NEVER be overwritten by slow auto-title
+	s.scheduleAutoThreadTitle("thr_manual_guard", "manual-race-marker "+longVoice)
+	select {
+	case <-manualEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for slow auto-title generator")
+	}
+	if err := s.RenameThread(context.Background(), "thr_manual_guard", "用户手动起的名字"); err != nil {
+		t.Fatalf("manual RenameThread failed: %v", err)
+	}
+	close(manualHold)
+	time.Sleep(60 * time.Millisecond)
+	mu.Lock()
+	gotManual := renamed["thr_manual_guard"]
+	mu.Unlock()
+	if gotManual != "用户手动起的名字" {
+		t.Fatalf("slow auto-title overwrote manual rename: got %q, want '用户手动起的名字'", gotManual)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"github.com/gorilla/websocket"
 )
 
@@ -164,6 +165,17 @@ func (p *Proxy) HandleRPCMux(w http.ResponseWriter, r *http.Request) {
 	mc := &muxConn{conn: conn}
 	connCtx, cancelAll := context.WithCancel(r.Context())
 	defer cancelAll()
+
+	// Register live WS with ActiveConnRegistry so session revocation / user disable / ACL change closes immediately.
+	if _, sessions := p.getAuthStores(); sessions != nil {
+		if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil && pr.SessionID != "" {
+			unreg := sessions.ActiveConns().Register(pr.UserID, pr.SessionID, func() {
+				cancelAll()
+				_ = conn.Close()
+			})
+			defer unreg()
+		}
+	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(muxReadTimeout))
 	conn.SetPongHandler(func(string) error {

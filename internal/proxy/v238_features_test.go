@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"antigravity-mobile/internal/i18n"
 )
 
 func TestV238_CapabilitiesRemainAvailableWithoutRemovedRPCs(t *testing.T) {
@@ -271,83 +269,6 @@ func TestV238_CortexStepTypeConfigHiddenFromMessagesStepPlanAndContext(t *testin
 	cat, _, _, tok := estimateSingleStepContribution(0, cfgStep, "en")
 	if tok != 0 || cat == "tools" {
 		t.Fatalf("CORTEX_STEP_TYPE_CONFIG must not contribute tool tokens, got cat=%q tok=%d", cat, tok)
-	}
-}
-
-func TestV238_DesktopConversationOrder238SignaturesAndDynamicIndented(t *testing.T) {
-	patchByName := map[string]desktopOrderPatch{}
-	for _, p := range desktopConversationOrderPatches {
-		patchByName[p.name] = p
-	}
-
-	// 1. Dynamic isIndented extraction for 2.38.0 (g) vs 2.37.0 (f)
-	hdr238 := `var oxd=F.memo(({cascadeId:a,variant:b="sidebar",surface:c="sidebar",customSubtitle:d,subtitleContext:f,isIndented:g,isScrolling:h})=>{`
-	if m := reConversationRowIndented.FindStringSubmatch(hdr238); len(m) != 2 || m[1] != "g" {
-		t.Fatalf("expected isIndented=g on 2.38.0 header, got %v", m)
-	}
-	hdr237 := `var nxd=F.memo(({cascadeId:a,variant:b="sidebar",surface:c="sidebar",subtitleContext:d,isIndented:f,isScrolling:g})=>{`
-	if m := reConversationRowIndented.FindStringSubmatch(hdr237); len(m) != 2 || m[1] != "f" {
-		t.Fatalf("expected isIndented=f on 2.37.0 header, got %v", m)
-	}
-
-	// 2. Verify all 6 previously drifted 2.38.0 signatures match cleanly and expand properly
-	cases := []struct {
-		name         string
-		sample       string
-		indentedVar  string
-		wantContains string
-	}{
-		{
-			name:         "sort_mode_change_callback",
-			sample:       "var qc=(0,F.useCallback)(nb=>{nb===\n\"custom\"&&wa.length===0&&oa(w5(ka,xa,wa).map(pb=>pb.cascadeId));na(nb)},[wa])",
-			wantContains: `mgyDesktopConversationOrder.changeMode("activity")`,
-		},
-		{
-			name:         "repo_group_sort_lock",
-			sample:       `h==="last_updated"||h==="last_user_prompt"?K.sort((W,X)=>W.lastUpdated!==X.lastUpdated?X.lastUpdated-W.lastUpdated:W.label.localeCompare(X.label)):K.sort((W,X)=>W.label.localeCompare(X.label));`,
-			wantContains: `mgyDesktopConversationOrder.lockFolderOrder||(`,
-		},
-		{
-			name:         "unindexed_folder_sort_lock",
-			sample:       "h===\"last_updated\"||h===\"last_user_prompt\"?D.sort((W,X)=>W.lastUpdated!==X.lastUpdated?X.lastUpdated-\nW.lastUpdated:V(W,X)):D.sort(V);",
-			wantContains: `mgyDesktopConversationOrder.sortUnindexedFolders(D,d)`,
-		},
-		{
-			name:         "pinned_row_subtitle_indented_guard",
-			sample:       `cc=vVc(a,ob&&!V&&b==="sidebar",f)`,
-			indentedVar:  "g",
-			wantContains: `cc=vVc(a,ob&&!g&&!V&&b==="sidebar",f)`,
-		},
-		{
-			name:         "pinned_row_indicator_indented",
-			sample:       `b==="sidebar"&&ob&&V&&F.createElement(dA,{name:"keep",size:14,className:"text-muted-foreground shrink-0","data-testid":"conversation-pinned-indicator"})`,
-			indentedVar:  "g",
-			wantContains: `b==="sidebar"&&ob&&(V||g)&&F.createElement(`,
-		},
-		{
-			name:         "folder_drag_collapse_all_guard",
-			sample:       "id=(0,F.useMemo)(()=>{if(Xb){var Ub={...Ha};for(var Wc of Ob)Ub[Wc]=!0;return Ub}if(!tb)return Ha;\nWc={...Ha};for(Ub of d)Wc[Ub.id]=!0;return Wc},[tb,Xb,Ob,Ha,d])",
-			wantContains: `new Proxy(Ub,`,
-		},
-	}
-
-	for _, tc := range cases {
-		p, ok := patchByName[tc.name]
-		if !ok {
-			t.Fatalf("missing patch %q", tc.name)
-		}
-		locs := p.re.FindAllSubmatchIndex([]byte(tc.sample), 2)
-		if len(locs) != 1 {
-			t.Fatalf("patch %s expected 1 match on 2.38.0 sample, got %d", tc.name, len(locs))
-		}
-		repl := p.repl
-		if tc.indentedVar != "" {
-			repl = strings.ReplaceAll(repl, "__MGY_INDENTED__", tc.indentedVar)
-		}
-		expanded := string(p.re.Expand(nil, []byte(repl), []byte(tc.sample), locs[0]))
-		if !strings.Contains(expanded, tc.wantContains) {
-			t.Fatalf("patch %s expanded unexpectedly:\n got: %s\nwant substring: %s", tc.name, expanded, tc.wantContains)
-		}
 	}
 }
 
@@ -649,26 +570,6 @@ func TestV238_HandleCascadeChangesPagination(t *testing.T) {
 	}
 	if pEmpty.Files == nil || len(pEmpty.Files) != 0 || pEmpty.FileCount != 0 || pEmpty.TotalFileCount != 3 || pEmpty.HasMore || !pEmpty.HasChanges {
 		t.Fatalf("unexpected empty page: %+v", pEmpty)
-	}
-}
-
-func TestV238_DesktopL10nNew238StringsAllFourLanguages(t *testing.T) {
-	sample := []byte(`var cfg=[{label:"Same conversation each run",description:"Hide your name, email, and profile photo from the greeting, settings, and feedback screens."},{title:"Gemini API Key",tooltip:"Good voice call",subtitle:"Runs on this machine"}];`)
-
-	expectations := map[string][]string{
-		i18n.LangZh:     {"每次运行复用同一会话", "在欢迎页、设置与反馈界面中隐藏您的姓名、邮箱和头像。", "Gemini API 密钥", "通话体验良好", "在本机运行"},
-		i18n.LangZhHant: {"每次執行沿用同一對話", "在歡迎畫面、設定與意見回饋頁面中隱藏您的姓名、電子郵件與大頭貼。", "Gemini API 金鑰", "通話體驗良好", "在本機執行"},
-		i18n.LangJa:     {"毎回同じ会話を使用", "挨拶画面、設定、フィードバック画面で名前、メールアドレス、プロフィール写真を非表示にします。", "Gemini API キー", "良い音声通話", "このマシンで実行"},
-		i18n.LangTr:     {"Her çalıştırmada aynı sohbet", "Karşılama, ayarlar ve geri bildirim ekranlarında adınızı, e-postanızı ve profil fotoğrafınızı gizleyin.", "Gemini API Anahtarı", "İyi sesli arama", "Bu makinede çalışır"},
-	}
-
-	for lang, wants := range expectations {
-		out := string(LocalizeMainJSForLang(sample, lang))
-		for _, want := range wants {
-			if !strings.Contains(out, want) {
-				t.Errorf("[%s] missing translated 2.38.0 string %q in:\n%s", lang, want, out)
-			}
-		}
 	}
 }
 

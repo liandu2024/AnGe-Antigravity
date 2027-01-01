@@ -401,6 +401,9 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing cascadeId", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+		return
+	}
 
 	format := r.URL.Query().Get("format")
 	clientType := r.URL.Query().Get("client")
@@ -444,6 +447,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	_ = clientConn.SetCompressionLevel(flate.BestSpeed)
 	defer clientConn.Close()
 	defer p.trackWSConn(clientConn)()
+	defer p.registerActiveWS(r, func() { _ = clientConn.Close() })()
 	defer p.trackDeviceStream(streamDeviceID, cascadeID)()
 
 	releaseReactive := p.agentStateHub.Acquire(p, cascadeID)
@@ -1012,6 +1016,9 @@ func (p *Proxy) HandleCascadeSteps(w http.ResponseWriter, r *http.Request) {
 	if cascadeID == "" {
 		w.Header().Set(HeaderMgyError, ErrCodeInvalidCascadeID)
 		http.Error(w, `{"error":"missing cascadeId"}`, http.StatusBadRequest)
+		return
+	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
 		return
 	}
 

@@ -118,11 +118,8 @@ MULTIGRAVITY_PORT=58900
 # 🔀 反向代理配置（Nginx / Caddy / Traefik，可选）
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 
-# 局域网免配对信任模式 (0: 需配对码[默认推荐], 1: 信任私网免配对直连)
-# 本机 127.0.0.1 始终免配对，经反向代理流量始终强制验证
-MULTIGRAVITY_TRUST_LAN=0
+# 在 /admin 设置 admin 密码、管理成员和 OIDC。私网设备也需登录。
 "@
     } elseif ($uiLang -eq "ja") {
         $defaultEnv = @"
@@ -138,11 +135,8 @@ MULTIGRAVITY_PORT=58900
 # 🔀 リバースプロキシ設定 (Nginx / Caddy / Traefik, 任意)
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 
-# LAN アクセスセキュリティ設定 (0: ペアリングコード必須 [推奨], 1: LAN を信頼してペアリング不要)
-# ローカル 127.0.0.1 は常にペアリング不要、リバースプロキシ経由は常に認証必須
-MULTIGRAVITY_TRUST_LAN=0
+# /admin で admin パスワード、メンバー、OIDC を設定。LAN でもログインが必要です。
 "@
     } else {
         $defaultEnv = @"
@@ -158,11 +152,8 @@ MULTIGRAVITY_PORT=58900
 # 🔀 Reverse proxy configuration (Nginx / Caddy / Traefik, optional)
 # MULTIGRAVITY_PUBLIC_URL=https://agy.example.com
 # MULTIGRAVITY_TRUSTED_PROXIES=127.0.0.1/32
-# MGY_FORCE_E2EE=0
 
-# LAN access security policy (0: pairing code required [recommended], 1: trust LAN without pairing)
-# Local 127.0.0.1 never requires pairing; reverse-proxied traffic always requires pairing
-MULTIGRAVITY_TRUST_LAN=0
+# Set the admin password and manage users and OIDC at /admin. LAN clients must also sign in.
 "@
     }
     [System.IO.File]::WriteAllText("$confDir\.env", $defaultEnv, [System.Text.Encoding]::UTF8)
@@ -593,111 +584,6 @@ try {
 # 刷新当前会话的 PATH
 $env:PATH = "$installDir;$env:PATH"
 
-# 8.5 首次安装交互式安全向导：局域网配对策略配置
-$envFile = "$confDir\.env"
-$lanPrefConfigured = $false
-if (Test-Path $envFile) {
-    $envContent = Get-Content $envFile -Raw -ErrorAction SilentlyContinue
-    if ($envContent -and ($envContent -match "(?m)^MULTIGRAVITY_TRUST_LAN=")) {
-        $lanPrefConfigured = $true
-    }
-}
-
-$isInteractive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
-if (-not $lanPrefConfigured -or ($env:FORCE_CONFIG -eq "1")) {
-    if ($isInteractive) {
-        Write-Host ""
-        Write-Host "==================================================" -ForegroundColor Cyan
-        Write-Host (Get-Msg `
-            "⚙️  Multigravity 局域网访问安全偏好配置向导" `
-            "⚙️  Multigravity LAN Access Security Setup" `
-            "⚙️  Multigravity LAN アクセスセキュリティ設定") -ForegroundColor Cyan
-        Write-Host "==================================================" -ForegroundColor Cyan
-        Write-Host (Get-Msg `
-            "当您在手机、iPad 或同局域网其他电脑访问本网关时，是否需要配对码？" `
-            "Require a pairing code when phones, iPads, or other devices on your LAN connect?" `
-            "スマートフォン・iPad・同一 LAN 内の他端末から接続する際、ペアリングコードを必須にしますか？")
-        Write-Host ""
-        Write-Host (Get-Msg `
-            "  [1] 🔐 开启局域网配对校验（默认推荐）" `
-            "  [1] 🔐 Require LAN pairing code (Recommended)" `
-            "  [1] 🔐 LAN ペアリング認証を有効にする（推奨・デフォルト）") -ForegroundColor Green
-        Write-Host (Get-Msg `
-            "      适合办公网络、公共 Wi-Fi 或有多人/访客环境。" `
-            "      Best for office networks, public Wi-Fi, or shared environments." `
-            "      オフィス・公衆 Wi-Fi・共有ネットワーク環境に最適です。") -ForegroundColor Gray
-        Write-Host (Get-Msg `
-            "      新设备首次接入必须输入配对码授权。" `
-            "      New devices must authorize with a pairing code on first connection." `
-            "      新しいデバイスは初回接続時にペアリングコードでの認可が必要です。") -ForegroundColor Gray
-        Write-Host ""
-        Write-Host (Get-Msg `
-            "  [2] 🚀 信任局域网免配对（极简直连）" `
-            "  [2] 🚀 Trust LAN without pairing (Instant access)" `
-            "  [2] 🚀 LAN を信頼してペアリング不要にする（ダイレクト接続）") -ForegroundColor Yellow
-        Write-Host (Get-Msg `
-            "      适合家庭纯净内网、私人可控网络。" `
-            "      Best for private, trusted home networks." `
-            "      自宅など完全に管理されたプライベートネットワーク向けです。") -ForegroundColor Gray
-        Write-Host (Get-Msg `
-            "      同局域网设备打开网页即可直接进入桌面工作台，反向代理访问仍强制验证。" `
-            "      LAN devices connect directly; reverse-proxy access always requires pairing." `
-            "      同一 LAN からは即座に接続できます（リバースプロキシ経由は常に認証必須）。") -ForegroundColor Gray
-        Write-Host ""
-
-        $lanChoice = Read-Host (Get-Msg `
-            "请选择 [1-2] (默认: 1)" `
-            "Select [1-2] (default: 1)" `
-            "[1-2] を選択してください (デフォルト: 1)")
-        if ($lanChoice -eq "2") {
-            $trustVal = "1"
-            Write-Host (Get-Msg `
-                "✅ 已启用局域网信任免配对直连模式 (MULTIGRAVITY_TRUST_LAN=1)" `
-                "✅ Enabled trusted LAN direct mode (MULTIGRAVITY_TRUST_LAN=1)" `
-                "✅ 信頼済み LAN ダイレクト接続を有効にしました (MULTIGRAVITY_TRUST_LAN=1)") -ForegroundColor Green
-        } else {
-            $trustVal = "0"
-            Write-Host (Get-Msg `
-                "✅ 已保持标准安全配对模式 (MULTIGRAVITY_TRUST_LAN=0)" `
-                "✅ Kept standard LAN pairing verification (MULTIGRAVITY_TRUST_LAN=0)" `
-                "✅ 標準の LAN ペアリング認証を維持しました (MULTIGRAVITY_TRUST_LAN=0)") -ForegroundColor Green
-        }
-
-        # 更新或追加到 .env
-        if (Test-Path $envFile) {
-            $lines = Get-Content $envFile
-            $newLines = @()
-            $found = $false
-            foreach ($line in $lines) {
-                if ($line -match "^MULTIGRAVITY_TRUST_LAN=") {
-                    $newLines += "MULTIGRAVITY_TRUST_LAN=$trustVal"
-                    $found = $true
-                } else {
-                    $newLines += $line
-                }
-            }
-            if (-not $found) {
-                $newLines += "MULTIGRAVITY_TRUST_LAN=$trustVal"
-            }
-            [System.IO.File]::WriteAllLines($envFile, $newLines, [System.Text.Encoding]::UTF8)
-        } else {
-            [System.IO.File]::WriteAllText($envFile, "MULTIGRAVITY_TRUST_LAN=$trustVal`n", [System.Text.Encoding]::UTF8)
-        }
-        Write-Host (Get-Msg `
-            "💡 提示: 之后可随时在 $confDir\.env 中修改 MULTIGRAVITY_TRUST_LAN 的值" `
-            "💡 Tip: You can change MULTIGRAVITY_TRUST_LAN anytime in $confDir\.env" `
-            "💡 ヒント: MULTIGRAVITY_TRUST_LAN はいつでも $confDir\.env で変更できます") -ForegroundColor Gray
-    } else {
-        # 非交互环境追加默认值
-        if (Test-Path $envFile) {
-            $raw = Get-Content $envFile -Raw -ErrorAction SilentlyContinue
-            if (-not ($raw -match "(?m)^MULTIGRAVITY_TRUST_LAN=")) {
-                [System.IO.File]::AppendAllText($envFile, "`nMULTIGRAVITY_TRUST_LAN=0`n", [System.Text.Encoding]::UTF8)
-            }
-        }
-    }
-}
-
 # 9. 验证与打印完成信息
 $installedVer = & "$installDir\aggy.exe" version 2>$null
 if (!$installedVer) { $installedVer = "AnGe-Gravity (aggy)" }
@@ -725,11 +611,9 @@ Write-Host ""
 Write-Host (Get-Msg "🚀 常用指令:" "🚀 Common commands:" "🚀 主なコマンド:") -ForegroundColor Yellow
 Write-Host (Get-Msg "   • 启动网关主服务:   aggy"                 "   • Start gateway server:     aggy"                 "   • ゲートウェイを起動:       aggy") -ForegroundColor White
 Write-Host (Get-Msg "   • 开机后台自动接管: aggy service install" "   • Auto-start on boot:       aggy service install" "   • 自動起動サービス登録:     aggy service install") -ForegroundColor White
-Write-Host (Get-Msg "   • 终端打印配对码:   aggy pair"            "   • Show pairing QR code:     aggy pair"            "   • ペアリング QR を表示:     aggy pair") -ForegroundColor White
+Write-Host (Get-Msg "   • 重置账号密码    aggy reset-password [--user <username>]" "   • Reset password    aggy reset-password [--user <username>]" "   • パスワード再設定    aggy reset-password [--user <username>]") -ForegroundColor White
 Write-Host (Get-Msg "   • 配置座舱报表:     aggy cockpit"    "   • Configure Cockpit sync:   aggy cockpit"    "   • Cockpit レポート設定:     aggy cockpit") -ForegroundColor White
-Write-Host (Get-Msg "   • 配置私网策略:     aggy lan" "   • Configure private LAN:    aggy lan" "   • プライベートLAN設定:      aggy lan") -ForegroundColor White
-Write-Host (Get-Msg "   • 查看已连接设备:   aggy list"       "   • List paired devices:      aggy list"       "   • ペアリング済み端末一覧:   aggy list") -ForegroundColor White
-Write-Host (Get-Msg "   • 清空已配对设备:   aggy clear all"  "   • Revoke all devices:       aggy clear all"  "   • 全ペアリング端末を解除:   aggy clear all") -ForegroundColor White
+Write-Host (Get-Msg "   • 紧急关闭 OIDC    aggy oidc disable" "   • Disable OIDC    aggy oidc disable" "   • OIDC を無効化    aggy oidc disable") -ForegroundColor White
 Write-Host (Get-Msg "   • 查看命令帮助:     aggy help"       "   • Show CLI help:            aggy help"       "   • コマンドヘルプを表示:     aggy help") -ForegroundColor White
 Write-Host (Get-Msg `
     "   💡 非 C 盘项目: 先在桌面端 Antigravity 打开一次，或在 $confDir\.env 配置 ALLOWED_WORKSPACE_ROOTS=~;D:\Projects" `
@@ -737,12 +621,10 @@ Write-Host (Get-Msg `
     "   💡 C ドライブ以外: デスクトップ版 Antigravity で一度開くか、$confDir\.env に ALLOWED_WORKSPACE_ROOTS=~;D:\Projects を設定") -ForegroundColor Gray
 Write-Host ""
 Write-Host (Get-Msg "📱 访问与客户端:" "📱 Access & clients:" "📱 アクセス方法:") -ForegroundColor Yellow
+Write-Host (Get-Msg "   • 首次启动后打开 http://127.0.0.1:58900/admin 设置 admin 密码，升级用户沿用原管理密码。" "   • Open http://127.0.0.1:58900/admin to set the admin password. Upgrading? Use the existing admin password." "   • http://127.0.0.1:58900/admin で admin のパスワードを設定。アップグレード時は従来の管理者パスワードを使用します。") -ForegroundColor White
 Write-Host (Get-Msg "   • Web / PWA:       通过私网地址 http://<本机IP>:58900 或反向代理域名直接访问" "   • Web / PWA:       Open http://<LAN-IP>:58900 or your reverse-proxy URL in browser" "   • Web / PWA:       http://<LAN-IP>:58900 またはリバースプロキシ URL をブラウザで開く") -ForegroundColor White
 Write-Host "   • Releases:        https://github.com/$repo/releases/latest" -ForegroundColor White
-Write-Host (Get-Msg `
-    "   打开 App 扫描终端打印的二维码即可完成配对！" `
-    "   Open the app and scan the QR code printed in your terminal to pair!" `
-    "   アプリを開き、ターミナルに表示される QR コードを読み取ってペアリングしてください！") -ForegroundColor White
+Write-Host (Get-Msg "   • 请同步升级 iOS / Android 客户端，输入网关地址后用账号密码或已启用的 OIDC 登录。" "   • Update the iOS / Android app, enter the gateway URL and sign in with your password or configured OIDC provider." "   • iOS / Android アプリを更新し、ゲートウェイ URL を入力してパスワードまたは設定済みの OIDC でログインしてください。") -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor Cyan
 
 # 清理临时文件

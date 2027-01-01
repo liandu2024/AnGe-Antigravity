@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 )
 
@@ -65,10 +66,31 @@ type ConversationOrderStatusResponse struct {
 }
 
 type conversationOrderPrefsStore struct {
-	mu     sync.Mutex
-	loaded bool
-	path   string
-	prefs  ConversationOrderPrefs
+	mu           sync.Mutex
+	loaded       bool
+	path         string
+	overridePath string
+	prefs        ConversationOrderPrefs
+}
+
+var (
+	userConvOrderMu     sync.Mutex
+	userConvOrderStores = make(map[string]*conversationOrderPrefsStore)
+)
+
+func (p *Proxy) conversationOrderStoreFor(pr *auth.Principal) *conversationOrderPrefsStore {
+	wantPath := userScopedDataPath(pr, "conversation_order_prefs.json")
+	if wantPath == conversationOrderPrefsFilePath() {
+		return &p.conversationOrder
+	}
+	userConvOrderMu.Lock()
+	defer userConvOrderMu.Unlock()
+	if st, ok := userConvOrderStores[wantPath]; ok {
+		return st
+	}
+	st := &conversationOrderPrefsStore{overridePath: wantPath}
+	userConvOrderStores[wantPath] = st
+	return st
 }
 
 func conversationOrderPrefsFilePath() string {
@@ -282,7 +304,10 @@ func applyFlatOrderToFolderMap(byFolder map[string][]string, flat []string) map[
 }
 
 func (s *conversationOrderPrefsStore) ensureLoadedLocked() {
-	wantPath := conversationOrderPrefsFilePath()
+	wantPath := s.overridePath
+	if wantPath == "" {
+		wantPath = conversationOrderPrefsFilePath()
+	}
 	if s.loaded && s.path == wantPath {
 		return
 	}
@@ -446,7 +471,10 @@ func buildConversationOrderStatusResponse(prefs ConversationOrderPrefs) Conversa
 }
 
 func (p *Proxy) GetConversationOrderStatus() ConversationOrderStatusResponse {
-	s := &p.conversationOrder
+	return p.getConversationOrderStatusFrom(&p.conversationOrder)
+}
+
+func (p *Proxy) getConversationOrderStatusFrom(s *conversationOrderPrefsStore) ConversationOrderStatusResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureLoadedLocked()
@@ -454,7 +482,10 @@ func (p *Proxy) GetConversationOrderStatus() ConversationOrderStatusResponse {
 }
 
 func (p *Proxy) ApplyConversationOrderPatch(patch ConversationOrderPatch) (ConversationOrderStatusResponse, bool, error) {
-	s := &p.conversationOrder
+	return p.applyConversationOrderPatchTo(&p.conversationOrder, patch)
+}
+
+func (p *Proxy) applyConversationOrderPatchTo(s *conversationOrderPrefsStore, patch ConversationOrderPatch) (ConversationOrderStatusResponse, bool, error) {
 	s.mu.Lock()
 	s.ensureLoadedLocked()
 
@@ -637,16 +668,22 @@ func (p *Proxy) SyncPinnedConversationFromAnnotation(cascadeIDs []string, pinned
 
 // HandleConversationOrder serves GET and POST /gateway/conversation-order.
 func (p *Proxy) HandleConversationOrder(w http.ResponseWriter, r *http.Request) {
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	store := p.conversationOrderStoreFor(pr)
 	switch r.Method {
 	case http.MethodGet:
-		writeJSONOK(w, p.GetConversationOrderStatus())
+		writeJSONOK(w, p.getConversationOrderStatusFrom(store))
 	case http.MethodPost:
 		var patch ConversationOrderPatch
 		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&patch); err != nil {
 			writeJSONError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		resp, _, err := p.ApplyConversationOrderPatch(patch)
+		resp, _, err := p.applyConversationOrderPatchTo(store, patch)
 		if err != nil {
 			writeJSONError(w, "failed to persist conversation order: "+err.Error(), http.StatusInternalServerError)
 			return

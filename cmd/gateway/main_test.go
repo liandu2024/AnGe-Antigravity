@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,33 +12,49 @@ import (
 	"time"
 
 	"antigravity-mobile/internal/auth"
-	"antigravity-mobile/internal/e2ee"
+	"antigravity-mobile/internal/config"
 	"antigravity-mobile/internal/i18n"
 	"antigravity-mobile/internal/inspector"
+	"antigravity-mobile/internal/notifier"
 	"antigravity-mobile/internal/proxy"
 	"antigravity-mobile/web"
-
-	"github.com/gorilla/websocket"
 )
+
+func newTestV2Auth(t *testing.T, dir string) (*auth.UsersStore, *auth.SessionStore, *auth.AccountHandler, *http.Cookie, string) {
+	t.Helper()
+	users, err := auth.NewUsersStore(dir)
+	if err != nil {
+		t.Fatalf("NewUsersStore: %v", err)
+	}
+	sessions, err := auth.NewSessionStore(dir)
+	if err != nil {
+		t.Fatalf("NewSessionStore: %v", err)
+	}
+	t.Cleanup(sessions.Close)
+
+	admin, err := users.InitAdmin("StrongAdmin#2026", "StrongAdmin#2026")
+	if err != nil {
+		t.Fatalf("InitAdmin: %v", err)
+	}
+	_, rawTok, err := sessions.CreateSession(admin.ID, "web", "TestBrowser", "test-ua", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	acctHandler := auth.NewAccountHandler(users, sessions, "2.0.0-test")
+	t.Cleanup(acctHandler.Close)
+	cookie := &http.Cookie{Name: auth.SessionCookieName, Value: rawTok}
+	return users, sessions, acctHandler, cookie, rawTok
+}
 
 func setupTestRouter(t *testing.T) http.Handler {
 	tmpDir := t.TempDir()
-	storePath := filepath.Join(tmpDir, "auth.json")
-	authStore, err := auth.NewAuthStore(storePath)
-	if err != nil {
-		t.Fatalf("failed to create auth store: %v", err)
-	}
-	t.Cleanup(authStore.Close)
-
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
+	users, sessions, acctHandler, _, _ := newTestV2Auth(t, tmpDir)
 	insp := inspector.NewInspector(10 * time.Second)
 	p := proxy.NewProxy(insp)
 	startTime := time.Now()
 	webHandler := web.Handler()
 
-	return buildRouter(authStore, authHandler, p, insp, startTime, webHandler, auth.AuthPolicy{})
+	return buildRouter(users, sessions, acctHandler, p, insp, startTime, webHandler, auth.AccountAuthPolicy{})
 }
 
 func TestHealthzEndpoint(t *testing.T) {
@@ -166,7 +178,7 @@ func TestUnauthorizedAPIRejected(t *testing.T) {
 func TestStaticWebAssetsAccessible(t *testing.T) {
 	router := setupTestRouter(t)
 
-	for _, p := range []string{"/js/e2ee.js", "/sw.js", "/manifest.json", "/manifest-en.json", "/manifest-desktop.json", "/favicon.ico", "/icons/icon-192.png"} {
+	for _, p := range []string{"/auth", "/auth.css", "/auth.js", "/js/toast.js", "/js/custom-select.js", "/sw.js", "/manifest.json", "/manifest-en.json", "/manifest-desktop.json", "/favicon.ico", "/icons/icon-192.png"} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, req)
@@ -227,22 +239,24 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 
 	lsPort := mockLS.Listener.Addr().(*net.TCPAddr).Port
 	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatalf("new auth store: %v", err)
-	}
-	t.Cleanup(authStore.Close)
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
+	users, sessions, acctHandler, adminCookie, _ := newTestV2Auth(t, tmpDir)
 
 	disc := &stubMatrixDiscoverer{}
 	p := proxy.NewProxy(disc)
 	t.Cleanup(p.Shutdown)
-	router := buildRouter(authStore, authHandler, p, disc, time.Now(), web.Handler(), auth.AuthPolicy{TrustLAN: true})
+	router := buildRouter(users, sessions, acctHandler, p, disc, time.Now(), web.Handler(), auth.AccountAuthPolicy{})
 
 	const pcUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	const mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+
+	// Unauthenticated GET / redirects 302 -> /auth
+	reqAnon := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
+	reqAnon.RemoteAddr = "127.0.0.1:50000"
+	rrAnon := httptest.NewRecorder()
+	router.ServeHTTP(rrAnon, reqAnon)
+	if rrAnon.Code != http.StatusFound || !strings.HasPrefix(rrAnon.Header().Get("Location"), "/auth") {
+		t.Fatalf("unauthenticated GET / expected 302 -> /auth, got %d loc=%q", rrAnon.Code, rrAnon.Header().Get("Location"))
+	}
 
 	modes := []struct {
 		name         string
@@ -285,6 +299,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 			reqPC := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 			reqPC.RemoteAddr = "127.0.0.1:50001"
 			reqPC.Header.Set("User-Agent", pcUA)
+			reqPC.AddCookie(adminCookie)
 			rrPC := httptest.NewRecorder()
 			router.ServeHTTP(rrPC, reqPC)
 			if rrPC.Code != http.StatusOK || !strings.Contains(rrPC.Body.String(), "/gateway/desktop-bundle.js") {
@@ -295,6 +310,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 			reqMob := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 			reqMob.RemoteAddr = "127.0.0.1:50002"
 			reqMob.Header.Set("User-Agent", mobileUA)
+			reqMob.AddCookie(adminCookie)
 			rrMob := httptest.NewRecorder()
 			router.ServeHTTP(rrMob, reqMob)
 			if rrMob.Code != http.StatusOK || !strings.Contains(rrMob.Body.String(), "/gateway/desktop-bundle.js") {
@@ -308,6 +324,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 				reqMissingWB := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/", nil)
 				reqMissingWB.RemoteAddr = "127.0.0.1:50004"
 				reqMissingWB.Header.Set("User-Agent", pcUA)
+				reqMissingWB.AddCookie(adminCookie)
 				rrMissingWB := httptest.NewRecorder()
 				router.ServeHTTP(rrMissingWB, reqMissingWB)
 				if rrMissingWB.Code != http.StatusServiceUnavailable {
@@ -326,6 +343,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 	reqMobRoot.RemoteAddr = "127.0.0.1:50010"
 	reqMobRoot.Header.Set("User-Agent", mobileUA)
 	reqMobRoot.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	reqMobRoot.AddCookie(adminCookie)
 	rrMobRoot := httptest.NewRecorder()
 	router.ServeHTTP(rrMobRoot, reqMobRoot)
 	if rrMobRoot.Code != http.StatusOK ||
@@ -338,6 +356,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 	reqMobConvo := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/c/conv-1", nil)
 	reqMobConvo.RemoteAddr = "127.0.0.1:50011"
 	reqMobConvo.Header.Set("User-Agent", mobileUA)
+	reqMobConvo.AddCookie(adminCookie)
 	rrMobConvo := httptest.NewRecorder()
 	router.ServeHTTP(rrMobConvo, reqMobConvo)
 	if rrMobConvo.Code != http.StatusOK || !strings.Contains(rrMobConvo.Body.String(), "/gateway/desktop-bundle.js") {
@@ -347,6 +366,7 @@ func TestRootRouteThreeModeMatrix(t *testing.T) {
 	reqLegacyPWA := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:58900/pwa", nil)
 	reqLegacyPWA.RemoteAddr = "127.0.0.1:50012"
 	reqLegacyPWA.Header.Set("User-Agent", pcUA)
+	reqLegacyPWA.AddCookie(adminCookie)
 	rrLegacyPWA := httptest.NewRecorder()
 	router.ServeHTTP(rrLegacyPWA, reqLegacyPWA)
 	if rrLegacyPWA.Code != http.StatusFound || rrLegacyPWA.Header().Get("Location") != "/" {
@@ -417,35 +437,16 @@ func TestOnboardingRedirect(t *testing.T) {
 
 func TestNoCloudURLHeaderLeaked(t *testing.T) {
 	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(authStore.Close)
-	devToken := "paired-device-secret-token"
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev-rp-test",
-		DeviceName: "iPhone",
-		Platform:   "ios",
-		TokenHash:  auth.HashToken(devToken),
-		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
-	authHandler.SetPublicAccess("https://agy.example.com", true)
+	users, sessions, acctHandler, adminCookie, _ := newTestV2Auth(t, tmpDir)
 	insp := inspector.NewInspector(10 * time.Second)
 	p := proxy.NewProxy(insp)
-	router := buildRouter(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{})
+	router := buildRouter(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), auth.AccountAuthPolicy{})
 
 	for _, withAuth := range []bool{false, true} {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.RemoteAddr = "203.0.113.10:54321"
 		if withAuth {
-			req.Header.Set("Authorization", "Bearer "+devToken)
+			req.AddCookie(adminCookie)
 		}
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, req)
@@ -514,50 +515,79 @@ func TestExtractLangFlag(t *testing.T) {
 	}
 }
 
-func TestPushTokenCrossDeviceProtection(t *testing.T) {
+func TestPushTokenCrossUserProtection(t *testing.T) {
 	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
+	users, sessions, acctHandler, _, _ := newTestV2Auth(t, tmpDir)
+
+	userA, err := users.CreateUser(auth.CreateUserInput{
+		Username: "alice",
+		Password: "AlicePassword#123",
+		Permissions: auth.UserPermissions{
+			Platforms: auth.PlatformPermissions{Antigravity: true},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(authStore.Close)
-
-	tokA := "tok_device_a_secret"
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev_a",
-		DeviceName: "Phone A",
-		Platform:   "ios",
-		TokenHash:  auth.HashToken(tokA),
-		CreatedAt:  time.Now(),
-	}); err != nil {
+	userB, err := users.CreateUser(auth.CreateUserInput{
+		Username: "bob",
+		Password: "BobPassword#123",
+		Permissions: auth.UserPermissions{
+			Platforms: auth.PlatformPermissions{Antigravity: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tokB, err := sessions.CreateSession(userB.ID, "ios", "Bob iPhone", "ios-ua", "127.0.0.1")
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
+	pushStore, err := notifier.NewPushDeviceStore(filepath.Join(tmpDir, "push_devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pushStore.UpsertAlertToken("dev_a", "ios", strings.Repeat("ab", 32), "production", nil, nil)
+	_ = pushStore.BindOwner("dev_a", userA.ID, "sess_a")
+
+	notif := notifier.NewNotifier(config.NotificationConfig{APNSEnabled: true})
+	notif.AttachPushStore(pushStore)
+	notif.AttachAPNsClient(notifier.NewAPNsRelayClient("https://apns.mock.invalid", pushStore), false)
+
 	insp := inspector.NewInspector(10 * time.Second)
 	p := proxy.NewProxy(insp)
-	router := buildRouter(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{TrustLAN: true})
+	router := buildRouterWithOptions(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), auth.AccountAuthPolicy{}, routerOptions{
+		Notifier: notif,
+	})
 
-	// 1. Paired device dev_a attempting to modify dev_b's push token -> 403 Forbidden (LOW-01)
-	postCross := httptest.NewRequest(http.MethodPost, "/api/v1/device/push-token", strings.NewReader(`{"platform":"ios","token_type":"alert","device_id":"dev_b","token":"abcd"}`))
+	// 1. User B attempting to modify User A's push device dev_a -> 403 Forbidden
+	postCross := httptest.NewRequest(http.MethodPost, "/api/v1/device/push-token", strings.NewReader(`{"platform":"ios","token_type":"alert","device_id":"dev_a","token":"abcd"}`))
 	postCross.RemoteAddr = "203.0.113.10:12345"
-	postCross.Header.Set("Authorization", "Bearer "+tokA)
+	postCross.Header.Set("Authorization", "Bearer "+tokB)
 	rrCross := httptest.NewRecorder()
 	router.ServeHTTP(rrCross, postCross)
 	if rrCross.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for cross-device push token update, got %d: %s", rrCross.Code, rrCross.Body.String())
+		t.Fatalf("expected 403 for cross-user push token update, got %d: %s", rrCross.Code, rrCross.Body.String())
 	}
 
-	// 2. Unpaired TrustLAN synthetic caller attempting to delete dev_a's push token -> 403 Forbidden
-	delLAN := httptest.NewRequest(http.MethodDelete, "/api/v1/device/push-token?device_id=dev_a", nil)
-	delLAN.RemoteAddr = "192.168.1.88:5555"
-	delLAN.Host = "192.168.1.1:58900"
-	rrLAN := httptest.NewRecorder()
-	router.ServeHTTP(rrLAN, delLAN)
-	if rrLAN.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for TrustLAN push token deletion, got %d: %s", rrLAN.Code, rrLAN.Body.String())
+	// 2. User B attempting to delete User A's push device dev_a -> 403 Forbidden
+	delCross := httptest.NewRequest(http.MethodDelete, "/api/v1/device/push-token?device_id=dev_a", nil)
+	delCross.RemoteAddr = "192.168.1.88:5555"
+	delCross.Header.Set("Authorization", "Bearer "+tokB)
+	rrDel := httptest.NewRecorder()
+	router.ServeHTTP(rrDel, delCross)
+	if rrDel.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-user push token deletion, got %d: %s", rrDel.Code, rrDel.Body.String())
+	}
+
+	// 3. Unauthenticated LAN caller attempting to delete dev_a -> 401 Unauthorized
+	delAnon := httptest.NewRequest(http.MethodDelete, "/api/v1/device/push-token?device_id=dev_a", nil)
+	delAnon.RemoteAddr = "192.168.1.88:5555"
+	rrAnon := httptest.NewRecorder()
+	router.ServeHTTP(rrAnon, delAnon)
+	if rrAnon.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated LAN push token deletion, got %d: %s", rrAnon.Code, rrAnon.Body.String())
 	}
 }
 
@@ -584,464 +614,115 @@ func TestNormalizeTopLevelCommand(t *testing.T) {
 	}
 }
 
-func TestHealthz_HidesPubKeyOnlyWhenRelayAndDisableWeb(t *testing.T) {
+func TestV2AuthModeRetiredEndpointsAndRoleGating(t *testing.T) {
 	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(authStore.Close)
+	users, sessions, acctHandler, adminCookie, _ := newTestV2Auth(t, tmpDir)
 
-	e2eeID, err := e2ee.LoadOrCreateIdentity(tmpDir)
+	// Create a ChatGPT-only user and a zero-permission user
+	gptUser, err := users.CreateUser(auth.CreateUserInput{
+		Username: "gptonly",
+		Password: "UserPass#2026",
+		Permissions: auth.UserPermissions{
+			Platforms: auth.PlatformPermissions{Antigravity: false, ChatGPT: true},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
-	authHandler.SetE2EEIdentity(e2eeID)
+	_, gptTok, err := sessions.CreateSession(gptUser.ID, "web", "Chrome", "ua", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gptCookie := &http.Cookie{Name: auth.SessionCookieName, Value: gptTok}
+
+	zeroUser, err := users.CreateUser(auth.CreateUserInput{
+		Username: "pendinguser",
+		Password: "UserPass#2026",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, zeroTok, err := sessions.CreateSession(zeroUser.ID, "web", "Chrome", "ua", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeroCookie := &http.Cookie{Name: auth.SessionCookieName, Value: zeroTok}
 
 	insp := inspector.NewInspector(10 * time.Second)
 	p := proxy.NewProxy(insp)
-
-	// 1. Default relay (web enabled): /healthz MUST keep e2ee_pub for Web/PWA pairing.
-	routerWebOn := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{}, routerOptions{
-		RelayDisableWeb: false,
-	})
-	reqRelayOn := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	reqRelayOn = reqRelayOn.WithContext(e2ee.WithRelayTransport(reqRelayOn.Context()))
-	rrOn := httptest.NewRecorder()
-	routerWebOn.ServeHTTP(rrOn, reqRelayOn)
-	if rrOn.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rrOn.Code)
-	}
-	var bodyOn map[string]any
-	if err := json.NewDecoder(rrOn.Body).Decode(&bodyOn); err != nil {
-		t.Fatal(err)
-	}
-	if bodyOn["e2ee_pub"] != e2eeID.PublicKeyB64() {
-		t.Fatalf("expected e2ee_pub to remain visible when web enabled on relay, got %+v", bodyOn)
-	}
-	if bodyOn["e2ee_required"] != true {
-		t.Fatalf("expected e2ee_required=true on relay transport, got %+v", bodyOn)
-	}
-
-	// 2. MGY_RELAY_DISABLE_WEB=1 on relay transport: hide e2ee_pub, version, os, platform; keep caps & e2ee=true.
-	routerWebOff := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{}, routerOptions{
-		RelayDisableWeb: true,
-	})
-	reqRelayOff := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	reqRelayOff = reqRelayOff.WithContext(e2ee.WithRelayTransport(reqRelayOff.Context()))
-	rrOff := httptest.NewRecorder()
-	routerWebOff.ServeHTTP(rrOff, reqRelayOff)
-	if rrOff.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rrOff.Code)
-	}
-	if hdr := rrOff.Header().Get(e2ee.HeaderE2EECaps); hdr != e2ee.SupportedCaps {
-		t.Fatalf("expected %s=%q, got %q", e2ee.HeaderE2EECaps, e2ee.SupportedCaps, hdr)
-	}
-	var bodyOff map[string]any
-	if err := json.NewDecoder(rrOff.Body).Decode(&bodyOff); err != nil {
-		t.Fatal(err)
-	}
-	for _, hidden := range []string{"e2ee_pub", "version", "os", "platform"} {
-		if _, exists := bodyOff[hidden]; exists {
-			t.Fatalf("expected %q hidden on relay /healthz when MGY_RELAY_DISABLE_WEB=1, got %+v", hidden, bodyOff)
-		}
-	}
-	if bodyOff["e2ee"] != true || bodyOff["e2ee_required"] != true {
-		t.Fatalf("expected e2ee=true and e2ee_required=true, got %+v", bodyOff)
-	}
-
-	// 3. Direct LAN/loopback request with MGY_RELAY_DISABLE_WEB=1 still exposes normal /healthz fields.
-	reqLocal := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	rrLocal := httptest.NewRecorder()
-	routerWebOff.ServeHTTP(rrLocal, reqLocal)
-	var bodyLocal map[string]any
-	if err := json.NewDecoder(rrLocal.Body).Decode(&bodyLocal); err != nil {
-		t.Fatal(err)
-	}
-	if bodyLocal["e2ee_pub"] != e2eeID.PublicKeyB64() {
-		t.Fatalf("local /healthz should keep e2ee_pub even when MGY_RELAY_DISABLE_WEB=1, got %+v", bodyLocal)
-	}
-}
-
-func TestWrapForceE2EEHandler_AllowsLocalLanTailscale_BlocksProxiedAndSupportsWS(t *testing.T) {
-	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(authStore.Close)
-
-	e2eeID, err := e2ee.LoadOrCreateIdentity(tmpDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	devID := "dev-force-e2ee"
-	devTok := "tok-force-e2ee-secret"
-	devKey := bytes.Repeat([]byte{0x42}, 32)
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   devID,
-		DeviceName: "iPhone",
-		Platform:   "ios",
-		TokenHash:  auth.HashToken(devTok),
-		E2EEKeyB64: base64.RawURLEncoding.EncodeToString(devKey),
-		E2EEReady:  true,
-		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
-	authHandler.SetE2EEIdentity(e2eeID)
-	authHandler.SetForceE2EE(true)
-
-	insp := inspector.NewInspector(10 * time.Second)
-	p := proxy.NewProxy(insp)
-
-	// Start isolated internal loopback WS listener just like runGatewayServerWithMode does when MGY_FORCE_E2EE=1.
-	innerLn, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = innerLn.Close() })
-
-	router := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{TrustLAN: true}, routerOptions{
-		LocalWSAddr:     func() string { return innerLn.Addr().String() },
-		RelayDisableWeb: true,
+	router := buildRouterWithOptions(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), auth.AccountAuthPolicy{}, routerOptions{
+		EngineConfigFn: func() auth.EngineRuntimeConfig {
+			return auth.EngineRuntimeConfig{
+				AntigravityEnabled:     true,
+				ChatGPTEnabled:         true,
+				DefaultEngine:          auth.EngineAntigravity,
+				EffectiveDefaultEngine: auth.EngineAntigravity,
+			}
+		},
 	})
 
-	// Serve a simple WS echo endpoint on innerLn alongside raw router to prove e2ee.HandleWS dials without 426.
-	innerMux := http.NewServeMux()
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	innerMux.HandleFunc("/gateway/events", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
+	// 1. /api/v1/version & /healthz advertise auth_mode=accounts_v2 and min_client_version=2.0.0
+	for _, ep := range []string{"/api/v1/version", "/healthz"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ep, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", ep, rec.Code)
 		}
-		defer conn.Close()
-		mt, msg, err := conn.ReadMessage()
-		if err == nil {
-			_ = conn.WriteMessage(mt, append([]byte("echo:"), msg...))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", ep, err)
 		}
-	})
-	innerMux.Handle("/", router)
-	innerSrv := &http.Server{Handler: innerMux}
-	go innerSrv.Serve(innerLn)
-	t.Cleanup(func() { _ = innerSrv.Close() })
-
-	forced := wrapForceE2EEHandler(router, true)
-
-	// 1. Direct loopback CLI request passes without 426.
-	reqLoop := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-	reqLoop.RemoteAddr = "127.0.0.1:54321"
-	rrLoop := httptest.NewRecorder()
-	forced.ServeHTTP(rrLoop, reqLoop)
-	if rrLoop.Code != http.StatusOK {
-		t.Fatalf("expected 200 for loopback request, got %d", rrLoop.Code)
-	}
-
-	// 2. Direct LAN and Tailscale CGNAT requests pass without 426.
-	for _, addr := range []string{"192.168.50.10:12345", "100.100.42.5:12345"} {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-		req.RemoteAddr = addr
-		rr := httptest.NewRecorder()
-		forced.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("expected 200 for direct private/Tailscale addr %s, got %d", addr, rr.Code)
+		if body["auth_mode"] != auth.AuthModeAccountsV2 || body["min_client_version"] != auth.MinClientVersionV2 {
+			t.Fatalf("%s missing v2 auth metadata: %+v", ep, body)
 		}
 	}
 
-	// 3. Proxied plaintext API request gets 426 Upgrade Required.
-	reqProxied := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-	reqProxied.RemoteAddr = "127.0.0.1:54321"
-	reqProxied.Header.Set("X-Forwarded-For", "198.51.100.9")
-	reqProxied.Header.Set("X-Forwarded-Proto", "https")
-	rrProxied := httptest.NewRecorder()
-	forced.ServeHTTP(rrProxied, reqProxied)
-	if rrProxied.Code != http.StatusUpgradeRequired {
-		t.Fatalf("expected 426 for proxied plaintext API under ForceE2EE, got %d body=%s", rrProxied.Code, rrProxied.Body.String())
-	}
-
-	// 4. Proxied static web shell gets 403 when RelayDisableWeb=true.
-	reqWeb := httptest.NewRequest(http.MethodGet, "/index.html", nil)
-	reqWeb.RemoteAddr = "198.51.100.9:443"
-	rrWeb := httptest.NewRecorder()
-	forced.ServeHTTP(rrWeb, reqWeb)
-	if rrWeb.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for public web shell when RelayDisableWeb=true, got %d", rrWeb.Code)
-	}
-
-	// 5. E2EE WS tunnel through the ForceE2EE outer server succeeds because HandleWS dials isolated innerWSServer.
-	outerSrv := httptest.NewServer(forced)
-	t.Cleanup(outerSrv.Close)
-	wsURL := "ws" + strings.TrimPrefix(outerSrv.URL, "http") + "/api/v1/e2ee/ws?d=" + devID
-	hdr := http.Header{
-		"X-Forwarded-For":   []string{"198.51.100.9"},
-		"X-Forwarded-Proto": []string{"https"},
-	}
-	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, hdr)
-	if err != nil {
-		t.Fatalf("dial /api/v1/e2ee/ws under ForceE2EE failed: %v (resp=%v)", err, resp)
-	}
-	defer conn.Close()
-
-	openPayload, _ := json.Marshal(e2ee.WSOpenFrame{
-		Path:    "/gateway/events",
-		Headers: map[string]string{"Authorization": "Bearer " + devTok},
-		Seq:     "v1",
-		TSMs:    time.Now().UnixMilli(),
-		ReqID:   "ws-force-e2ee-test-01",
-	})
-	encOpen, err := e2ee.Encrypt(devKey, openPayload, e2ee.FrameAAD(devID, "ws-open"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.WriteMessage(websocket.BinaryMessage, encOpen); err != nil {
-		t.Fatal(err)
-	}
-	c2sPlain := append([]byte{byte(websocket.TextMessage)}, []byte("ping")...)
-	c2sEnc, err := e2ee.Encrypt(devKey, c2sPlain, e2ee.FrameSeqAAD(devID, "ws-c2s", 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.WriteMessage(websocket.BinaryMessage, c2sEnc); err != nil {
-		t.Fatal(err)
-	}
-	_, encReply, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("read encrypted ws reply failed: %v", err)
-	}
-	plainReply, err := e2ee.Decrypt(devKey, encReply, e2ee.FrameSeqAAD(devID, "ws-s2c", 0))
-	if err != nil {
-		t.Fatalf("decrypt ws reply with seq=0 failed: %v", err)
-	}
-	if got := string(plainReply[1:]); got != "echo:ping" {
-		t.Fatalf("expected echo:ping, got %q", got)
-	}
-}
-
-func TestRenderDesktopPairingHTML_FourLanguages(t *testing.T) {
-	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
-	proxy.ResetUIPreferencesCache()
-	t.Cleanup(proxy.ResetUIPreferencesCache)
-
-	zhHantHTML := renderDesktopPairingHTML("zh-TW")
-	for _, want := range []string{
-		`<html lang="zh-Hant"`,
-		`id="langTrigger"`,
-		`id="langMenu"`,
-		`role="listbox"`,
-		`data-lang="zh-Hant"><span>繁體中文</span>`,
-		`需要配對此裝置`,
-		`區域網路`,
-		`電腦終端機`,
-		`var curLang = "zh-Hant";`,
-		`var(--agy-radius-panel`,
-		`var(--agy-radius-field`,
-		`#err:empty, #bootErr:empty { display: none; }`,
+	// 2. Retired QR pairing, legacy devices, and E2EE relay endpoints return 410 Gone
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/auth/pair"},
+		{http.MethodPost, "/api/v1/e2ee/rpc"},
+		{http.MethodGet, "/api/v1/e2ee/ws"},
+		{http.MethodGet, "/api/v1/devices"},
 	} {
-		if !strings.Contains(zhHantHTML, want) {
-			t.Errorf("zh-TW pairing HTML missing %q", want)
-		}
-	}
-	for _, forbidden := range []string{"局域网", "终端查看", "配对链接", "#0a84ff", "#4f46e5", "#6366f1", "#131313", "#1e1e20"} {
-		if strings.Contains(zhHantHTML, forbidden) {
-			t.Errorf("zh-TW pairing HTML leaked forbidden text/color %q", forbidden)
-		}
-	}
-
-	for lang, wantHTML := range map[string]string{
-		i18n.LangZh: `<html lang="zh-CN"`,
-		i18n.LangEn: `<html lang="en"`,
-		i18n.LangJa: `<html lang="ja"`,
-		i18n.LangTr: `<html lang="tr"`,
-	} {
-		got := renderDesktopPairingHTML(lang)
-		if !strings.Contains(got, wantHTML) {
-			t.Errorf("pairing HTML for %q missing %q", lang, wantHTML)
-		}
-		if !strings.Contains(got, `data-lang="tr"><span>Türkçe</span>`) {
-			t.Errorf("pairing HTML for %q missing Turkish option inside language dropdown", lang)
-		}
-		if !strings.Contains(got, `data-lang="auto">`) {
-			t.Errorf("pairing HTML for %q missing Auto option inside language dropdown", lang)
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusGone {
+			t.Fatalf("%s %s expected 410 Gone, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
 	}
 
-	trHTML := renderDesktopPairingHTML("tr-TR")
-	for _, want := range []string{
-		`<html lang="tr"`,
-		`data-lang="tr"><span>Türkçe</span>`,
-		`Bu Cihazı Eşleştir`,
-		`Eşleştir ve Devam Et`,
-		`var curLang = "tr";`,
-	} {
-		if !strings.Contains(trHTML, want) {
-			t.Errorf("tr-TR pairing HTML missing %q", want)
+	// 3. ChatGPT-only user hitting / or /desktop redirects to /chatgpt
+	for _, path := range []string{"/", "/desktop"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(gptCookie)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/chatgpt" {
+			t.Fatalf("gpt-only user GET %s expected 302 -> /chatgpt, got %d loc=%q", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 
-	trShell := renderDesktopRelayShellHTML("tr")
-	for _, want := range []string{
-		`<html lang="tr"`,
-		`id="langTrigger"`,
-		`data-lang="tr"><span>Türkçe</span>`,
-		`Çalışma Alanına Bağlanılıyor…`,
-		`Tarayıcıyı Yeniden Eşleştir`,
-		`var curLang = "tr";`,
-		`#131c2e`,
-		`#2dd4bf`,
-	} {
-		if !strings.Contains(trShell, want) {
-			t.Errorf("tr relay shell HTML missing %q", want)
-		}
-	}
-	for _, forbidden := range []string{"#4f46e5", "#6366f1", ".lang-bar"} {
-		if strings.Contains(trShell, forbidden) {
-			t.Errorf("tr relay shell HTML leaked legacy selector/color %q", forbidden)
-		}
+	// 4. Zero-permission user hitting / redirects to /auth?pending=1
+	reqZero := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqZero.AddCookie(zeroCookie)
+	recZero := httptest.NewRecorder()
+	router.ServeHTTP(recZero, reqZero)
+	if recZero.Code != http.StatusFound || !strings.HasPrefix(recZero.Header().Get("Location"), "/auth") {
+		t.Fatalf("zero-perm user GET / expected 302 -> /auth, got %d loc=%q", recZero.Code, recZero.Header().Get("Location"))
 	}
 
-	// Verify Accept-Language: tr-TR resolves to Turkish desktop pairing page when AnGe-Gravity appLanguage is "system".
-	req := httptest.NewRequest(http.MethodGet, "/desktop", nil)
-	req.Header.Set("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8")
-	rec := httptest.NewRecorder()
-	serveDesktopPairingPage(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<html lang="tr"`) || !strings.Contains(rec.Body.String(), `Bu Cihazı Eşleştir`) || !strings.Contains(rec.Body.String(), `data-lang-pref="auto"`) {
-		t.Errorf("serveDesktopPairingPage with Accept-Language tr-TR returned status=%d without Turkish HTML/auto pref", rec.Code)
-	}
-}
-
-func TestDesktopPairingPage_FollowsAnGeGravityLanguageRadiusAndThemeSettings(t *testing.T) {
-	dataDir := t.TempDir()
-	t.Setenv("MULTIGRAVITY_DATA_DIR", dataDir)
-	proxy.ResetUIPreferencesCache()
-	t.Cleanup(proxy.ResetUIPreferencesCache)
-
-	// Persist AnGe-Gravity globalCornerRadius = 14, appLanguage = "ja", appTheme = "dark"
-	if err := os.WriteFile(filepath.Join(dataDir, "ui_prefs.json"), []byte(`{"version":1,"completedTaskDismissMinutes":30,"globalCornerRadius":14,"updatedAt":1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "ui_preferences.json"), []byte(`{"appLanguage":"ja","appTheme":"dark","updatedAtMs":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	proxy.ResetUIPreferencesCache()
-
-	// Even with Accept-Language: en-US, pairing page defaults to persisted AnGe-Gravity settings (ja + dark + 14px radius)
-	req := httptest.NewRequest(http.MethodGet, "/desktop", nil)
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	rec := httptest.NewRecorder()
-	serveDesktopPairingPage(rec, req)
-	body := rec.Body.String()
-	for _, want := range []string{
-		`<html lang="ja" data-theme="dark" style="--agy-radius-base:14px;--agy-radius-field:14px;--agy-radius-card:15px;--agy-radius-panel:17px;--agy-radius-micro:6px">`,
-		`data-lang-pref="ja"`,
-		`id="langLabel">日本語</span>`,
-		`このデバイスをペアリング`,
-		`var serverTheme = "dark";`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("serveDesktopPairingPage missing persisted AnGe-Gravity preference %q", want)
-		}
-	}
-
-	// Explicit mgy_lang=auto cookie overrides gateway fixed language back to browser Accept-Language
-	reqAuto := httptest.NewRequest(http.MethodGet, "/desktop", nil)
-	reqAuto.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	reqAuto.AddCookie(&http.Cookie{Name: proxy.DesktopLangCookieName, Value: "auto"})
-	recAuto := httptest.NewRecorder()
-	serveDesktopPairingPage(recAuto, reqAuto)
-	if !strings.Contains(recAuto.Body.String(), `<html lang="zh-CN" data-theme="dark"`) || !strings.Contains(recAuto.Body.String(), `data-lang-pref="auto"`) {
-		t.Errorf("expected explicit mgy_lang=auto cookie to restore browser language negotiation")
-	}
-
-	// Verify 0px global corner radius + light theme on relay shell page
-	if err := os.WriteFile(filepath.Join(dataDir, "ui_prefs.json"), []byte(`{"version":1,"completedTaskDismissMinutes":30,"globalCornerRadius":0,"updatedAt":2}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "ui_preferences.json"), []byte(`{"appLanguage":"zh-CN","appTheme":"light","updatedAtMs":2}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Trigger reload on new path by using a fresh temp dir for ui_prefs cache isolation
-	dataDir0 := t.TempDir()
-	t.Setenv("MULTIGRAVITY_DATA_DIR", dataDir0)
-	if err := os.WriteFile(filepath.Join(dataDir0, "ui_prefs.json"), []byte(`{"version":1,"completedTaskDismissMinutes":30,"globalCornerRadius":0,"updatedAt":2}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir0, "ui_preferences.json"), []byte(`{"appLanguage":"zh-CN","appTheme":"light","updatedAtMs":2}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	proxy.ResetUIPreferencesCache()
-
-	recShell := httptest.NewRecorder()
-	serveDesktopRelayShellPage(recShell, httptest.NewRequest(http.MethodGet, "/desktop", nil))
-	shellBody := recShell.Body.String()
-	for _, want := range []string{
-		`<html lang="zh-CN" data-theme="light" style="--agy-radius-base:0px;--agy-radius-field:0px;--agy-radius-card:0px;--agy-radius-panel:0px;--agy-radius-micro:0px">`,
-		`data-lang-pref="zh"`,
-		`id="langLabel">简体中文</span>`,
-		`var serverTheme = "light";`,
-	} {
-		if !strings.Contains(shellBody, want) {
-			t.Errorf("serveDesktopRelayShellPage missing 0px/light/zh persisted preference %q", want)
-		}
-	}
-}
-
-func TestResolvePairedStreamDeviceID_TrustLANAndLocalhost(t *testing.T) {
-	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(authStore.Close)
-
-	tokIOS := "tok_lan_ios_secret"
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev_ios_real",
-		DeviceName: "iPhone",
-		Platform:   "ios",
-		TokenHash:  auth.HashToken(tokIOS),
-		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. TrustLAN synthetic context ("lan-...") with explicit Bearer token -> resolves real paired device ID.
-	lanReq := httptest.NewRequest(http.MethodGet, "/gateway/cascade/stream?cascadeId=c1", nil)
-	lanReq.Header.Set("Authorization", "Bearer "+tokIOS)
-	lanReq = lanReq.WithContext(context.WithValue(lanReq.Context(), auth.DeviceContextKey, &auth.PairedDevice{DeviceID: "lan-192.168.1.42"}))
-	if got := resolvePairedStreamDeviceID(lanReq, authStore); got != "dev_ios_real" {
-		t.Fatalf("TrustLAN Bearer resolved %q, want dev_ios_real", got)
-	}
-
-	// 2. Localhost synthetic context ("admin-local") with WS ticket -> resolves real paired device ID.
-	ticket, err := authStore.IssueWSTicket("dev_ios_real")
-	if err != nil {
-		t.Fatalf("IssueWSTicket: %v", err)
-	}
-	localTicketReq := httptest.NewRequest(http.MethodGet, "/gateway/cascade/stream?cascadeId=c1&ticket="+ticket, nil)
-	localTicketReq = localTicketReq.WithContext(context.WithValue(localTicketReq.Context(), auth.DeviceContextKey, &auth.PairedDevice{DeviceID: "admin-local"}))
-	if got := resolvePairedStreamDeviceID(localTicketReq, authStore); got != "dev_ios_real" {
-		t.Fatalf("Localhost WS ticket resolved %q, want dev_ios_real", got)
-	}
-
-	// 3. Real paired device already in context (e.g. via E2EE relay) -> returned directly without touching store.
-	relayReq := httptest.NewRequest(http.MethodGet, "/gateway/cascade/stream?cascadeId=c1", nil)
-	relayReq = relayReq.WithContext(context.WithValue(relayReq.Context(), auth.DeviceContextKey, &auth.PairedDevice{DeviceID: "dev_ios_real"}))
-	if got := resolvePairedStreamDeviceID(relayReq, authStore); got != "dev_ios_real" {
-		t.Fatalf("Relay context resolved %q, want dev_ios_real", got)
-	}
-
-	// 4. Unpaired LAN browser without token -> falls back to synthetic LAN ID.
-	anonLanReq := httptest.NewRequest(http.MethodGet, "/gateway/cascade/stream?cascadeId=c1", nil)
-	anonLanReq = anonLanReq.WithContext(context.WithValue(anonLanReq.Context(), auth.DeviceContextKey, &auth.PairedDevice{DeviceID: "lan-192.168.1.99"}))
-	if got := resolvePairedStreamDeviceID(anonLanReq, authStore); got != "lan-192.168.1.99" {
-		t.Fatalf("Anonymous LAN fallback resolved %q, want lan-192.168.1.99", got)
+	// 5. Non-admin hitting /api/v1/cockpit/quotas receives 403 Forbidden
+	reqQuota := httptest.NewRequest(http.MethodGet, "/api/v1/cockpit/quotas", nil)
+	reqQuota.AddCookie(gptCookie)
+	recQuota := httptest.NewRecorder()
+	router.ServeHTTP(recQuota, reqQuota)
+	if recQuota.Code != http.StatusForbidden {
+		t.Fatalf("non-admin GET /api/v1/cockpit/quotas expected 403, got %d: %s", recQuota.Code, recQuota.Body.String())
 	}
 }
 
@@ -1133,31 +814,12 @@ func TestStandaloneHubStatusAndVoiceAndStepsRouting(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	authStore, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer authStore.Close()
-
-	const testTok = "tok-standalone-route-test"
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev-route-test",
-		DeviceName: "TestMac",
-		Platform:   "web",
-		TokenHash:  auth.HashToken(testTok),
-		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatalf("AddDevice: %v", err)
-	}
+	users, sessions, acctHandler, _, testTok := newTestV2Auth(t, tmp)
 
 	insp := noopInspector{}
 	p := proxy.NewProxy(insp)
-	pairingMgr := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pairingMgr, "127.0.0.1", 58900, false)
-	defer authHandler.Close()
 
-	policy := auth.AuthPolicy{TrustLAN: true, ListenLoopback: true}
-	router := buildRouterWithHub(authStore, authHandler, p, insp, time.Now(), web.Handler(), policy, nil, nil)
+	router := buildRouter(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), auth.AccountAuthPolicy{})
 
 	// 1. Standalone /gateway/hub/status returns 200 JSON (not 404)
 	hubReq := httptest.NewRequest(http.MethodGet, "/gateway/hub/status", nil)
@@ -1213,14 +875,7 @@ func TestRouter_DesktopI18nCatalogRouting(t *testing.T) {
 
 	lsPort := mockLS.Listener.Addr().(*net.TCPAddr).Port
 	tmpDir := t.TempDir()
-	authStore, err := auth.NewAuthStore(filepath.Join(tmpDir, "auth.json"))
-	if err != nil {
-		t.Fatalf("new auth store: %v", err)
-	}
-	t.Cleanup(authStore.Close)
-	pm := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pm, "127.0.0.1", 58900, false)
-	t.Cleanup(authHandler.Close)
+	users, sessions, acctHandler, _, testTok := newTestV2Auth(t, tmpDir)
 
 	disc := &stubMatrixDiscoverer{}
 	p := proxy.NewProxy(disc)
@@ -1229,7 +884,7 @@ func TestRouter_DesktopI18nCatalogRouting(t *testing.T) {
 		PID: 9201, Port: lsPort, CSRFToken: "tok-i18n", IsHealthy: true,
 		Version: "2.41.1", AppDataDir: filepath.Join(tmpDir, ".gemini", "antigravity"),
 	})
-	router := buildRouter(authStore, authHandler, p, disc, time.Now(), web.Handler(), auth.AuthPolicy{TrustLAN: true})
+	router := buildRouter(users, sessions, acctHandler, p, disc, time.Now(), web.Handler(), auth.AccountAuthPolicy{})
 
 	// Valid i18n catalog MUST return upstream JSON, never SPA index.html.
 	req := httptest.NewRequest(http.MethodGet, "/i18n/zh-CN.json?v=2247c7df", nil)
@@ -1255,16 +910,6 @@ func TestRouter_DesktopI18nCatalogRouting(t *testing.T) {
 		t.Fatalf("unauthenticated GET /i18n/nested/en.json expected 401, got %d", unauthBadRec.Code)
 	}
 
-	const testTok = "tok-i18n-route-test"
-	if err := authStore.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev-i18n-test",
-		DeviceName: "TestMac",
-		Platform:   "web",
-		TokenHash:  auth.HashToken(testTok),
-		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatalf("AddDevice: %v", err)
-	}
 	badReq := httptest.NewRequest(http.MethodGet, "/i18n/nested/en.json", nil)
 	badReq.RemoteAddr = "127.0.0.1:50000"
 	badReq.Header.Set("Authorization", "Bearer "+testTok)

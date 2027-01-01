@@ -448,6 +448,18 @@ function makeSandbox(opts = {}) {
   assert.strictEqual(sharedLS.getItem("mgy_draft_device_id"), null, "DEVICE_ID must live in sessionStorage, not shared localStorage");
   assert.strictEqual(tabA.wsInstances.length, 1, "power_tools + drafts_sync must share ONE /gateway/events WebSocket, got: " + tabA.wsInstances.length);
   assert.strictEqual(tabA.sandbox.window.__MGY_GET_EVENTS_BUS__().isOpen(), true);
+  let sessionChecks = 0;
+  tabB.sandbox.window.__MGY_CHECK_DESKTOP_SESSION__ = async () => {
+    sessionChecks++;
+    tabB.sandbox.window.__MGY_DESKTOP_SESSION_ENDED__ = true;
+    return false;
+  };
+  tabB.wsInstances[0].close();
+  await tabB.wsInstances[0].onclose();
+  tabB.triggerWinEvent("online");
+  tabB.sandbox.window.__MGY_GET_EVENTS_BUS__().reconnect();
+  assert.strictEqual(sessionChecks, 1, "disconnect must recheck the account before retrying");
+  assert.strictEqual(tabB.wsInstances.length, 1, "expired session must stop reconnects");
 
   // 2. T3-002: applyTextToLiveEditor on Lexical 2.37.0 without parseEditorState
   const api = tabA.sandbox.window.__MGY_DESKTOP_DRAFTS__;
@@ -2234,12 +2246,6 @@ const assert = require("assert");
 const fs = require("fs");
 const vm = require("vm");
 const src = fs.readFileSync("desktop_drafts_sync.js", "utf8");
-const e2eeSrc = fs.readFileSync("../../web/js/e2ee.js", "utf8");
-
-assert.ok(
-  e2eeSrc.includes("window.__MGY_ON_WS_SEND__"),
-  "web/js/e2ee.js E2EEWebSocket.prototype.send must invoke window.__MGY_ON_WS_SEND__ before AES-GCM encryption"
-);
 
 function createSelectorMatcher() {
   return function matchesSingle(node, singleSel) {

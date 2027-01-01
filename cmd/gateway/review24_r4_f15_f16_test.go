@@ -293,22 +293,25 @@ func TestR4F16_BumpVersionAtomicConsistentRules(t *testing.T) {
 	})
 }
 
-func TestR4F16_DesktopPairingUsesTopCenterFloatingToastWithoutInlineErr(t *testing.T) {
-	directHTML := renderDesktopPairingHTML("zh")
-	relayHTML := renderDesktopRelayShellHTML("zh")
-
-	for name, html := range map[string]string{"direct": directHTML, "relay": relayHTML} {
-		for _, want := range []string{
-			`id="toast-container"`,
-			`/js/toast.js`,
-			`showToast(`,
-		} {
-			if !strings.Contains(html, want) {
-				t.Fatalf("%s pairing HTML missing %q", name, want)
-			}
+func TestR4F16_UnifiedAuthUsesTopCenterFloatingToastWithoutInlineErr(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authHTML, err := os.ReadFile(filepath.Join(repoRoot, "web", "auth.html"))
+	if err != nil {
+		t.Fatalf("read web/auth.html: %v", err)
+	}
+	authJS, err := os.ReadFile(filepath.Join(repoRoot, "web", "auth.js"))
+	if err != nil {
+		t.Fatalf("read web/auth.js: %v", err)
+	}
+	for _, want := range []string{`/js/toast.js`, `/auth.js`} {
+		if !strings.Contains(string(authHTML), want) {
+			t.Fatalf("web/auth.html missing %q", want)
 		}
-		if strings.Contains(html, `if (!code) { err.textContent =`) {
-			t.Fatalf("%s pairing HTML still writes inline err.textContent on empty input instead of floating toast", name)
-		}
+	}
+	if !strings.Contains(string(authJS), `showToast(`) {
+		t.Fatalf("web/auth.js must use showToast() top-center floating toast")
 	}
 }

@@ -214,6 +214,8 @@ func TestReview23_C03_ConcurrentLateTurnDeltaCompletionAndEpochIsolation(t *test
 }
 
 func TestReview23_C04_TurnStartAttributionAndPartialThreadRecovery(t *testing.T) {
+	// The in-memory peer deliberately drops only the turn/start reply.
+	// Allow preceding thread/start and thread/resume to complete under -race.
 	t.Run("unrelated_desktop_turn_returns_unknown_error_while_syncing_running_state", func(t *testing.T) {
 		s := review23PipeService(t, func(e rpcEnvelope) string {
 			switch e.Method {
@@ -226,7 +228,7 @@ func TestReview23_C04_TurnStartAttributionAndPartialThreadRecovery(t *testing.T)
 			}
 			return `"result":{}`
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		got, err := s.StartTurn(ctx, StartTurnParams{ThreadID: "a", Prompt: "USER MOBILE REQUEST"}, false)
 		if err == nil {
@@ -255,7 +257,7 @@ func TestReview23_C04_TurnStartAttributionAndPartialThreadRecovery(t *testing.T)
 			return `"result":{}`
 		})
 		h := NewHandler(s)
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		req := httptest.NewRequest(http.MethodPost, "/gateway/codex/threads", strings.NewReader(`{"cwd":"/repo","prompt":"init project"}`)).WithContext(ctx)
 		rec := httptest.NewRecorder()

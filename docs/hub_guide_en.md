@@ -2,9 +2,9 @@
 
 > 🌐 [简体中文](hub_guide.md) | **English**
 
-**AnGe-Antigravity Hub (`aggy hub`)** aggregates multiple computers on the same private network (LAN / Tailscale / WireGuard)—such as your primary MacBook, Mac Mini, Windows desktop, and Linux workstation—behind **one unified gateway entry point**. Clients pair once with the Hub to manage conversations, projects, and approvals across every machine behind a single private or reverse-proxy URL (`MULTIGRAVITY_PUBLIC_URL`).
+**AnGe-Antigravity Hub (`aggy hub`)** aggregates multiple computers on the same private network (LAN / Tailscale / WireGuard)—such as your primary MacBook, Mac Mini, Windows desktop, and Linux workstation—behind **one unified gateway entry point**. Clients sign in once to the Hub to manage conversations, projects, and approvals across every machine behind a single private or reverse-proxy URL (`MULTIGRAVITY_PUBLIC_URL`).
 
-At the same time, every ordinary `aggy` host attached to the Hub **retains its full standalone gateway functionality**: another phone can still pair with and connect to that individual machine directly with zero conflict.
+At the same time, every ordinary `aggy` host attached to the Hub **retains its full standalone gateway functionality**: another phone can sign in directly on that host.
 
 > **Recommended version**: Update all participating hosts to the latest stable release (`aggy update`).
 
@@ -26,7 +26,7 @@ At the same time, every ordinary `aggy` host attached to the Hub **retains its f
 
 ```text
                            ┌──[LAN Auth Token]──▶ Host A (ordinary aggy; still standalone)
-Phone (iOS / Android / PWA)┼─[Single E2EE Relay]─▶ aggy hub (primary host or NAS -headless)
+Phone (iOS / Android / PWA)┼─[Gateway session]─▶ aggy hub (primary host or NAS -headless)
                            └──[LAN Auth Token]──▶ Host B (ordinary aggy or aggy node)
 ```
 
@@ -35,7 +35,7 @@ AnGe-Gravity supports two complementary multi-machine patterns that can also be 
 | Dimension | `aggy hub` (Server-Side LAN Aggregation) | App Multi-Host Switching (Swipe Title / Switcher) |
 | :--- | :--- | :--- |
 | **Network Topology** | Multiple computers on the same LAN | Independent computers across networks (Home / Office / Cloud) |
-| **Phone Pairings** | **Pair once with the Hub** (one QR code & push channel) | Pair each computer independently (isolated data & E2EE keys) |
+| **Phone sign-in** | Sign in to the Hub once to see authorized projects | Sign in to each host separately |
 | **Conversation View** | **Unified screen** with `[HostName]` prefixes and `filter` switching | One active host at a time; swipe the title bar to switch instantly |
 | **Combined Usage** | Aggregate home workstations under one `aggy hub`, then bind your office computer separately in the mobile app to switch between "Home Cluster ↔ Office Host" |
 
@@ -61,7 +61,7 @@ aggy
   ```bash
   aggy hub -name HomeHub
   ```
-- **Always-on NAS / Linux server as Headless Hub** (no local Antigravity required; serves as aggregator, E2EE tunnel, and push relay):
+- **Always-on NAS / Linux server as Headless Hub** (no local Antigravity required; serves as aggregator and push relay):
   ```bash
   aggy hub -headless -name HomeHub
   ```
@@ -110,17 +110,17 @@ aggy hub pair http://192.168.50.99:58910 -name LivingRoomMini
    aggy hub pair http://192.168.50.99:58900 -code A7K9P2
    ```
 
-### Step 4: Pair Your Phone with the Hub
+### Step 4: Sign In to the Hub on Your Phone
 
-Scan the QR code displayed by the **Hub** (or run `aggy pair` on the Hub). All sessions and workspaces from attached hosts appear automatically prefixed with `[MacMini]`, `[WinPC]`, etc.
+Set the initial administrator password and assign member permissions at the Hub’s `/admin`. Save the Hub URL on your phone. Sign in with a local account or the configured OIDC provider to see authorized projects and conversations.
 
-> **Standalone compatibility**: An attached ordinary `aggy` host can still pair directly with another phone (`aggy pair` on that host) without conflicting with the Hub.
+> To connect to an individual host directly, save that host’s URL separately and sign in with an account on that host.
 
 ---
 
 ## 3. Advanced Onboarding: Dedicated `aggy node` & Shared Cluster Secret
 
-For dedicated LAN workers that **do not need their own startup QR code**, use `aggy node`:
+Use `aggy node` for dedicated LAN workers.
 
 ### Method A: 6-Char Hub Join Code
 
@@ -153,7 +153,7 @@ aggy hub -headless -no-discovery \
   -nodes M1=http://192.168.50.12:58900,M2=http://192.168.50.13:58900
 ```
 
-> **Tip**: Run `aggy pair` on a node anytime if that node also needs direct standalone pairing with a phone.
+> For direct access, save the node’s own gateway URL on your phone and sign in.
 
 ---
 
@@ -178,7 +178,7 @@ aggy hub -headless -no-discovery \
 | :--- | :--- |
 | `aggy pair -hub [-copy]` | Issue a 6-char LAN Hub confirmation code (for daemon / `tmux` hosts) |
 | `aggy hub links` | List all Hubs authorized to access this host (works offline) |
-| `aggy hub unlink <hub_id\|name>` | Immediately revoke a Hub's authorization (leaves directly paired phones intact) |
+| `aggy hub unlink <hub_id\|name>` | Immediately revoke a Hub's authorization (leaves direct phone sessions intact) |
 
 *(Append `-port <port>` to any subcommand if the gateway does not run on default port `58900`.)*
 
@@ -212,7 +212,7 @@ aggy hub -headless -no-discovery \
 2. **Strict Private Network Origin Enforcement**: Pairing & verification endpoints (`/api/v1/hub/pair-request`, `/api/v1/hub/pair-confirm`, `/api/v1/hub/verify`) strictly require a direct private network (LAN / Tailscale) or loopback source IP and reject proxied requests with `HTTP 403`.
 3. **Brute-Force & Rate-Limit Protection**: 6-char unambiguous alphanumeric codes (32⁶ ≈ 1.07 billion combinations), 120s TTL, burned immediately after 3 failed attempts, limited to 2 pairing requests/minute per IP, and bound to the requesting `HubID`.
 4. **DHCP IP-Change Hijack Protection**: When a paired node's LAN IP changes, the Hub **never sends `nodeToken` to the new IP directly**—it first sends a random `nonce` and verifies `HMAC-SHA256(nodeToken, nonce)` via `/api/v1/hub/verify` before updating `BaseURL`.
-5. **Auditable & One-Way Revocable**: Target hosts can inspect or revoke any Hub authorization anytime via `aggy hub links` / `aggy hub unlink` without disturbing directly paired mobile devices.
+5. **Auditable & One-Way Revocable**: Target hosts can inspect or revoke any Hub authorization anytime via `aggy hub links` / `aggy hub unlink` without disturbing direct mobile sessions.
 
 ---
 
@@ -224,8 +224,8 @@ aggy hub -headless -no-discovery \
   3. Verify macOS **Local Network** permission or Windows Firewall allows `aggy` (TCP `58900` and UDP `58901`), and check whether TUN proxy tools (Clash/Surge) hijack LAN routes;
   4. Even when UDP broadcast is blocked, pair directly by IP: `aggy hub pair 192.168.50.99`.
 
-- **What happens if the same phone pairs with both the Hub and one of the attached ordinary `aggy` hosts?**
-  Both connections work, but notifications from that ordinary host will be delivered **twice** (once directly and once via the Hub). Pair a single phone only with the Hub; different phones connecting directly to individual hosts do not interfere.
+- **What happens if the same phone signs in to both the Hub and an attached host?**
+  Alerts may arrive twice if both connections deliver push notifications. Use just the Hub on that phone to avoid duplicates.
 
 - **How do I hide my local `aggy` from LAN discovery on public Wi-Fi or corporate networks?**
   Launch with `-no-discovery`, or set `MGY_DISABLE_DISCOVERY=1` in `~/.agy/.env`.

@@ -10,7 +10,6 @@
   const DEFAULT_SIDEBAR_WIDTH_PX = 256;
   const MIN_SIDEBAR_WIDTH_PX = 200;
   const MAX_SIDEBAR_WIDTH_CAP_PX = 480;
-  const LS_COLLAPSED_PROJECTS = "cx_collapsed_projects_v1";
   const LS_EXPANDED_PROJECTS = "cx_expanded_projects_v1";
   const LS_HIDDEN_PROJECTS = "cx_hidden_projects_v1";
   const LS_QUOTA_COLLAPSED = "cx_quota_collapsed_v1";
@@ -39,20 +38,29 @@
     return String(window.__MGY_GATEWAY_ID__ || "").trim();
   }
 
+  // Unscoped v1 records have no reliable owner. Leave them intact, but never
+  // use them to seed a signed-in account, including when a Hub node is offline.
+  function accountPartition(me) {
+    if (!me?.user?.id || !me.gateway_id || !Number.isSafeInteger(me.user.acl_version)) return "";
+    return JSON.stringify([me.gateway_id, me.user.id, me.user.acl_version]);
+  }
+
+  function accountStorageKey(name, explicitGw) {
+    const partition = accountPartition(state.authMe);
+    if (!partition) throw new Error("尚未确认当前账号");
+    const gw = explicitGw == null ? currentGatewayKey() : String(explicitGw).trim();
+    return "agy:cx:" + partition + ":" + JSON.stringify(gw) + ":" + name;
+  }
+
   function lastCwdStorageKeys(explicitGw) {
-    const gw = String(explicitGw != null ? explicitGw : currentGatewayKey()).trim();
-    if (!gw) {
-      return { cwdKey: LS_LAST_CWD, nodeKey: LS_LAST_CWD_NODE };
-    }
     return {
-      cwdKey: LS_LAST_CWD + "::gw:" + gw,
-      nodeKey: LS_LAST_CWD_NODE + "::gw:" + gw,
+      cwdKey: accountStorageKey(LS_LAST_CWD, explicitGw),
+      nodeKey: accountStorageKey(LS_LAST_CWD_NODE, explicitGw),
     };
   }
 
   function threadsSnapshotStorageKey(explicitGw) {
-    const gw = String(explicitGw != null ? explicitGw : currentGatewayKey()).trim();
-    return gw ? LS_THREADS_SNAPSHOT + "::gw:" + gw : LS_THREADS_SNAPSHOT;
+    return accountStorageKey(LS_THREADS_SNAPSHOT, explicitGw);
   }
 
   function normalizeApprovalNodeKey(nodeId) {
@@ -135,6 +143,8 @@
   }
 
   const state = {
+    authMe: null,
+    sessionEnded: false,
     engines: {
       enabledEngines: ["chatgpt"],
       defaultEngine: "chatgpt",
@@ -477,14 +487,14 @@
 
   function getOrCreateDraftDeviceId() {
     try {
-      let id = localStorage.getItem("agy_e2ee_device_id") || localStorage.getItem(LS_DEVICE_ID) || "";
+      let id = localStorage.getItem(accountStorageKey(LS_DEVICE_ID)) || "";
       if (!id) {
         const bytes = new Uint8Array(8);
         if (window.crypto && window.crypto.getRandomValues) {
           window.crypto.getRandomValues(bytes);
         }
         id = "web-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-        localStorage.setItem(LS_DEVICE_ID, id);
+        localStorage.setItem(accountStorageKey(LS_DEVICE_ID), id);
       }
       return id;
     } catch (_) {
@@ -501,19 +511,6 @@
     }
     if (!state.draftSessionId) {
       state.draftSessionId = createDraftWriterId();
-    }
-  }
-
-  function getStoredBearerToken() {
-    try {
-      return (
-        localStorage.getItem("agy_device_token") ||
-        localStorage.getItem("mgy_device_token") ||
-        localStorage.getItem("agy_e2ee_bearer") ||
-        ""
-      ).trim();
-    } catch (_) {
-      return "";
     }
   }
 
@@ -555,6 +552,92 @@
     return { element: el, dismiss };
   }
 
+  let sessionCheck = null;
+
+  function leaveWorkbench(destination) {
+    if (state.sessionEnded) return;
+    // Stop pending reconnects before closing sockets, including pending ticket requests.
+    state.sessionEnded = true;
+    ++codexWSConnectEpoch;
+    clearTimeout(codexReconnectTimer);
+    clearTimeout(eventsReconnectTimer);
+    clearTimeout(state.draftTimer);
+    clearTimeout(state.remoteDraftGraceTimer);
+    for (const buf of state.composerBuffers.values()) clearTimeout(buf.retryTimerId);
+    for (const ws of [state.codexWS, state.eventsWS]) {
+      if (ws) {
+        ws.__mgySuperseded = true;
+        try { ws.close(); } catch (_) {}
+      }
+    }
+    state.codexWS = state.eventsWS = null;
+    let target = window;
+    if (state.isSettingsEmbed && window.parent && window.parent !== window) {
+      try {
+        if (window.parent.location.origin === window.location.origin) target = window.parent;
+      } catch (_) {}
+    }
+    const loc = target.location;
+    if (destination === "reload") {
+      if (typeof loc.reload === "function") loc.reload();
+      else loc.replace(loc.href);
+      return;
+    }
+    const current = new URL(loc.href, window.location.origin || "http://local-gw");
+    const next = current.pathname + current.search + current.hash;
+    loc.replace(destination || "/auth?next=" + encodeURIComponent(next));
+  }
+
+  // The cookie can change in another tab or while the page is suspended.
+  // Never retarget an existing composer, pending send or WS to a new account.
+  function checkWorkbenchSession() {
+    if (state.sessionEnded) return Promise.resolve(false);
+    if (sessionCheck) return sessionCheck;
+    sessionCheck = (async () => {
+      const resp = await fetch("/api/v1/auth/me", { credentials: "same-origin", cache: "no-store" });
+      if (resp.status === 401) {
+        leaveWorkbench();
+        return false;
+      }
+      if (!resp.ok) return false;
+      const me = await resp.json();
+      if (state.sessionEnded || !accountPartition(me)) return false;
+      if (!state.isSettingsEmbed && (me.has_any_access === false || me.effective_platforms?.chatgpt === false)) {
+        leaveWorkbench(me.effective_platforms?.antigravity ? "/desktop" : "/auth");
+        return false;
+      }
+      if (state.authMe && (accountPartition(state.authMe) !== accountPartition(me) ||
+          state.authMe.session_id !== me.session_id)) {
+        leaveWorkbench("reload");
+        return false;
+      }
+      state.authMe = me;
+      window.__MGY_AUTH_ME__ = me;
+      if (typeof syncFooterAccountUI === "function") syncFooterAccountUI();
+      return true;
+    })().catch(() => false).finally(() => { sessionCheck = null; });
+    return sessionCheck;
+  }
+
+  async function gatewayFetch(url, options) {
+    // On a tab switch, hold writes (including queued drafts) until the cookie
+    // has been checked. Initial status and thread reads can still run in parallel.
+    if (sessionCheck && options?.method && options.method !== "GET" && !await sessionCheck) {
+      throw new Error("暂时无法确认登录状态");
+    }
+    if (state.sessionEnded) throw new Error("登录会话已结束");
+    const resp = await fetch(url, options);
+    if (resp.status === 401) {
+      // A remote engine may also report 401. Only end the gateway session
+      // on an explicit auth failure or a failed /me verification.
+      if (url === "/api/v1/auth/ws-ticket") leaveWorkbench();
+      else await checkWorkbenchSession();
+    }
+    if (sessionCheck) await sessionCheck;
+    if (state.sessionEnded && resp.status !== 401) throw new Error("登录会话已结束");
+    return resp;
+  }
+
   async function apiFetch(url, options) {
     const opts = Object.assign(
       {
@@ -564,10 +647,6 @@
       },
       options || {}
     );
-    const bearer = getStoredBearerToken();
-    if (bearer && !opts.headers["Authorization"]) {
-      opts.headers["Authorization"] = "Bearer " + bearer;
-    }
     if (
       opts.body &&
       typeof opts.body !== "string" &&
@@ -578,7 +657,7 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(opts.body);
     }
-    const resp = await fetch(url, opts);
+    const resp = await gatewayFetch(url, opts);
     let data = {};
     try {
       data = await resp.json();
@@ -741,7 +820,7 @@
       scSecPlugins: "已配置插件 ([plugins])",
       scSecSkills: "本地技能库 (~/.codex/skills · 只读摘要)",
       scConfigFileLocation: "本地配置文件",
-      mobileGatewayEntry: "AI 网关设置（外观、平台与扫码）",
+      mobileGatewayEntry: "AI 网关设置（外观、平台与账号）",
       themeMode: "主题模式",
       themeModeDesc: "浅色与 4 层深灰蓝暗色主题，自动跨端同步",
       themeSystem: "跟随系统",
@@ -764,11 +843,11 @@
       daemonAndTakeover: "守护连接与桌面接管",
       oneClickTakeover: "一键接管桌面",
       aiGatewaySettings: "AI 网关设置",
-      aiGatewaySettingsSub: "外观、接入平台与扫码配对",
-      ptGatewayEntrySub: "外观、平台与扫码",
+      aiGatewaySettingsSub: "外观、接入平台与账号",
+      ptGatewayEntrySub: "外观、平台与账号",
       openGatewayModalBtn: "打开 AI 网关设置",
       gatewayAdminTitle: "网关配置台",
-      gatewayAdminDesc: "管理外观与任务、双引擎开关、移动端扫码配对、局域网/中继地址与设备会话",
+      gatewayAdminDesc: "管理外观与任务、双引擎开关、账号、网络地址与登录会话",
       openAdminConsole: "打开 AI 网关设置",
       runtimeVersion: "守护版本",
       heroTitle: "我们要构建什么？",
@@ -1033,7 +1112,7 @@
       scSecPlugins: "Configured Plugins ([plugins])",
       scSecSkills: "Local Skills (~/.codex/skills · Read-only)",
       scConfigFileLocation: "Local Configuration Files",
-      mobileGatewayEntry: "AI Gateway Settings (Appearance, Engines & QR)",
+      mobileGatewayEntry: "AI Gateway Settings (Appearance, Engines & Accounts)",
       themeMode: "Theme",
       themeModeDesc: "Light and 4-layer Deep Slate-Blue dark theme synced across devices",
       themeSystem: "System",
@@ -1056,11 +1135,11 @@
       daemonAndTakeover: "Daemon & Desktop Takeover",
       oneClickTakeover: "Take Over Desktop",
       aiGatewaySettings: "AI Gateway Settings",
-      aiGatewaySettingsSub: "Appearance, engines & pairing",
-      ptGatewayEntrySub: "Appearance, engines & QR",
+      aiGatewaySettingsSub: "Appearance, engines & accounts",
+      ptGatewayEntrySub: "Appearance, engines & accounts",
       openGatewayModalBtn: "Open AI Gateway Settings",
       gatewayAdminTitle: "Gateway Console",
-      gatewayAdminDesc: "Configure appearance & tasks, dual engines, QR pairing, LAN/relay addresses, and sessions",
+      gatewayAdminDesc: "Configure appearance & tasks, dual engines, accounts, network addresses, and sessions",
       openAdminConsole: "Open AI Gateway Settings",
       runtimeVersion: "Runtime Version",
       heroTitle: "What should we build?",
@@ -1246,6 +1325,25 @@
   function cleanThreadTitle(rawTitle) {
     let s = String(rawTitle == null ? "" : rawTitle).trim();
     if (!s) return uiText("unnamedTask");
+    if (typeof parseSendUserMessageQuestionReply === "function") {
+      const qReplies = parseSendUserMessageQuestionReply(s);
+      if (qReplies && qReplies.length > 0) {
+        const picked = qReplies.map((r) => String(r.answer || r.question || "").trim()).filter(Boolean).join(" / ");
+        if (picked) {
+          s = picked.replace(/\s+/g, " ").trim();
+        }
+      }
+    }
+    if (typeof unwrapMultiUserEnvelope === "function") {
+      const mu = unwrapMultiUserEnvelope(s);
+      if (mu && mu.message) s = String(mu.message).replace(/\s+/g, " ").trim();
+    }
+    if (typeof unwrapAutomationUserEnvelope === "function") {
+      const autoEnv = unwrapAutomationUserEnvelope(s);
+      if (autoEnv && (autoEnv.title || autoEnv.message)) {
+        s = String(autoEnv.title || autoEnv.message).replace(/\s+/g, " ").trim();
+      }
+    }
     if (typeof unwrapNativeCodexUserText === "function" && /(?:#\s*(?:Files mentioned by the user|Files pasted by the user|Selected text|Browser comments|Failing PR checks|Diff comments|Response annotations):|<page-comment-context>|##\s*My request(?:\s+for Codex)?:)/i.test(s)) {
       const unwrapped = unwrapNativeCodexUserText(s);
       if (unwrapped && unwrapped.unwrapped && unwrapped.text) {
@@ -2345,7 +2443,7 @@
         if (expectedCols && cells.length !== expectedCols) return null;
         const aligns = [];
         for (const c of cells) {
-          if (!/^:?-{3,}:?$/.test(c)) return null;
+          if (!/^:?-{1,}:?$/.test(c)) return null;
           const left = c.startsWith(":");
           const right = c.endsWith(":");
           aligns.push(left && right ? "center" : right ? "right" : left ? "left" : "");
@@ -2813,7 +2911,7 @@
 
   function tabDraftRecordId(compKey) {
     try {
-      return window.sessionStorage?.getItem(LS_UNSYNCED_DRAFTS + "/" + compKey) || "";
+      return window.sessionStorage?.getItem(accountStorageKey(LS_UNSYNCED_DRAFTS) + "/" + compKey) || "";
     } catch (_) {
       return "";
     }
@@ -2824,7 +2922,8 @@
   const volatileSubmissions = new Map();
 
   function readPendingSubmissionsStore() {
-    const store = storedRecords(LS_PENDING_SUBMISSIONS);
+    if (!state.authMe) return {};
+    const store = storedRecords(accountStorageKey(LS_PENDING_SUBMISSIONS));
     for (const [id, entry] of volatileSubmissions) store[id] = entry;
     return store;
   }
@@ -2835,7 +2934,7 @@
       attachments: cloneAttachmentArray(record.attachments),
       updatedAtMs: Date.now(),
     });
-    const saved = saveRecord(LS_PENDING_SUBMISSIONS, entry.submissionId, entry);
+    const saved = saveRecord(accountStorageKey(LS_PENDING_SUBMISSIONS), entry.submissionId, entry);
     if (saved) volatileSubmissions.delete(entry.submissionId);
     else if (entry.status !== "draft") volatileSubmissions.set(entry.submissionId, entry);
     if (saved || entry.status !== "draft") state.pendingSubmissions.set(entry.submissionId, entry);
@@ -2852,7 +2951,7 @@
 
   function removePendingSubmissionFromLocal(submissionId) {
     if (!submissionId) return;
-    if (!saveRecord(LS_PENDING_SUBMISSIONS, submissionId, null) && !volatileSubmissions.has(submissionId)) return false;
+    if (!saveRecord(accountStorageKey(LS_PENDING_SUBMISSIONS), submissionId, null) && !volatileSubmissions.has(submissionId)) return false;
     volatileSubmissions.delete(submissionId);
     state.pendingSubmissions.delete(submissionId);
     return true;
@@ -2895,14 +2994,14 @@
   function clearUnsyncedDraftFromLocal(compKey, opts = {}) {
     if (!compKey || !state.writerId) return;
     const id = draftRecordId(compKey, state.writerId);
-    const index = storedObject(LS_UNSYNCED_DRAFTS);
-    const record = storedObject(LS_UNSYNCED_DRAFTS + "/" + id);
+    const index = storedObject(accountStorageKey(LS_UNSYNCED_DRAFTS));
+    const record = storedObject(accountStorageKey(LS_UNSYNCED_DRAFTS) + "/" + id);
     const matches = entry => entry && entry.writerId === state.writerId &&
       (opts.maxEditVersion === undefined || entry.editVersion <= opts.maxEditVersion) &&
       (!opts.onlyIfMatchesSnapshot || (String(entry.text || "") === String(opts.text || "") &&
         attachmentsEqualShallow(entry.attachments, opts.attachments)));
-    if (matches(record)) saveRecord(LS_UNSYNCED_DRAFTS, id, null);
-    if (matches(index[compKey])) saveRecord(LS_UNSYNCED_DRAFTS, compKey, null);
+    if (matches(record)) saveRecord(accountStorageKey(LS_UNSYNCED_DRAFTS), id, null);
+    if (matches(index[compKey])) saveRecord(accountStorageKey(LS_UNSYNCED_DRAFTS), compKey, null);
   }
 
   function persistUnsyncedDraftToLocal(compKey, scopeKey, buf, cwd) {
@@ -2946,24 +3045,24 @@
       updatedAtMs: Date.now(),
     };
     const id = draftRecordId(compKey, state.writerId);
-    if (!saveRecord(LS_UNSYNCED_DRAFTS, id, entry)) return false;
+    if (!saveRecord(accountStorageKey(LS_UNSYNCED_DRAFTS), id, entry)) return false;
     try {
       // A tab remembers which writer's copy to restore across a reload.
-      window.sessionStorage?.setItem(LS_UNSYNCED_DRAFTS + "/" + compKey, id);
+      window.sessionStorage?.setItem(accountStorageKey(LS_UNSYNCED_DRAFTS) + "/" + compKey, id);
     } catch (_) {}
     if (typeof localStorage.key !== "function") {
-      const index = storedObject(LS_UNSYNCED_DRAFTS);
+      const index = storedObject(accountStorageKey(LS_UNSYNCED_DRAFTS));
       index[compKey] = entry;
-      try { localStorage.setItem(LS_UNSYNCED_DRAFTS, JSON.stringify(index)); } catch (_) {}
+      try { localStorage.setItem(accountStorageKey(LS_UNSYNCED_DRAFTS), JSON.stringify(index)); } catch (_) {}
     }
     return true;
   }
 
   function restoreUnsyncedDraftFromLocalIfNeeded(compKey, buf) {
-    if (!compKey || !buf) return false;
+    if (!state.authMe || !compKey || !buf) return false;
     loadPendingSubmissionsFromLocalForScope(compKey);
     if (buf.hasLocalState || buf.editVersion > 0) return false;
-    const store = storedRecords(LS_UNSYNCED_DRAFTS);
+    const store = storedRecords(accountStorageKey(LS_UNSYNCED_DRAFTS));
     const previousId = tabDraftRecordId(compKey);
     // A remembered but cleared copy means this tab already synced its draft.
     // Do not resurrect a different tab's unsaved work over the server copy.
@@ -3008,8 +3107,8 @@
     if (previousId && previousId === draftRecordId(compKey, entry.writerId) &&
         persistUnsyncedDraftToLocal(compKey, entry.scopeKey, buf, entry.cwd) &&
         previousId !== tabDraftRecordId(compKey) &&
-        JSON.stringify(storedObject(LS_UNSYNCED_DRAFTS + "/" + previousId)) === JSON.stringify(entry)) {
-      saveRecord(LS_UNSYNCED_DRAFTS, previousId, null);
+        JSON.stringify(storedObject(accountStorageKey(LS_UNSYNCED_DRAFTS) + "/" + previousId)) === JSON.stringify(entry)) {
+      saveRecord(accountStorageKey(LS_UNSYNCED_DRAFTS), previousId, null);
     }
     return true;
   }
@@ -3065,7 +3164,7 @@
   }
 
   function isComposerReadyForCurrentScope() {
-    if (state.routeNodeConflict) return false;
+    if (state.routeNodeConflict || state.sessionEnded) return false;
     if (!state.composerReady) return false;
     const curComp = currentCompositeScopeKey();
     if (!state.composerBoundScope || state.composerBoundScope !== curComp) {
@@ -3420,6 +3519,7 @@
   }
 
   function bindComposerToCurrentScope(expectedGen) {
+    if (!state.authMe || state.sessionEnded) return false;
     if (expectedGen !== undefined && state.switchGeneration !== expectedGen) return false;
     syncSettingsOwner();
     const compKey = currentCompositeScopeKey();
@@ -3530,6 +3630,10 @@
   }
 
   window.__agyOpenCascade = function (cid, secondArg, thirdArg) {
+    if (state.sessionEnded) return Promise.resolve(false);
+    if (!state.authMe) {
+      return checkWorkbenchSession().then(ready => ready && window.__agyOpenCascade(cid, secondArg, thirdArg));
+    }
     const clean = String(cid || "").trim();
     if (!clean) return Promise.resolve(false);
     const normTid = clean.startsWith("cx_") ? clean.slice(3).trim() : clean;
@@ -3701,6 +3805,7 @@
   let codexReconnectTimer = null;
 
   async function connectCodexWS() {
+    if (state.sessionEnded) return;
     const targetWSNodeId = desiredCodexWSNodeId();
     if (
       !codexWSInFlightPromise &&
@@ -3797,14 +3902,16 @@
   }
 
   function scheduleCodexReconnect() {
+    if (state.sessionEnded) return;
     if (codexReconnectTimer) {
       clearTimeout(codexReconnectTimer);
       codexReconnectTimer = null;
     }
     const delay = state.codexRetryMs;
     state.codexRetryMs = Math.min(8000, Math.round(state.codexRetryMs * 1.8));
-    codexReconnectTimer = setTimeout(() => {
+    codexReconnectTimer = setTimeout(async () => {
       codexReconnectTimer = null;
+      if (!await checkWorkbenchSession()) return scheduleCodexReconnect();
       connectCodexWS();
       if (state.codexStatus && state.codexStatus.healthy === false) {
         state.pendingResyncOnHealthy = true;
@@ -3817,11 +3924,15 @@
     }, delay);
   }
 
+  let eventsReconnectTimer = null;
+
   async function connectGatewayEventsWS() {
-    if (state.eventsWS && (state.eventsWS.readyState === WebSocket.OPEN || state.eventsWS.readyState === WebSocket.CONNECTING)) {
+    if (state.sessionEnded) return;
+    if (isWSOpenOrConnecting(state.eventsWS)) {
       return;
     }
     const ticket = await mintWSTicket();
+    if (state.sessionEnded || isWSOpenOrConnecting(state.eventsWS)) return;
     let ws;
     try {
       ws = new WebSocket(buildWSURL("/gateway/events", ticket));
@@ -3836,6 +3947,7 @@
     });
 
     ws.addEventListener("message", (ev) => {
+      if (state.eventsWS !== ws || state.sessionEnded) return;
       let msg;
       try {
         msg = JSON.parse(typeof ev.data === "string" ? ev.data : "");
@@ -3846,44 +3958,14 @@
         applyEnginesStatus(msg.engines);
       } else if (msg.type === "drafts_changed" && msg.draft) {
         handleRemoteDraftChanged(msg.draft);
-      } else if (msg.type === "alert" && msg.alert && state.eventsWS === ws) {
-        // Direct Android connections use GatewayNotificationService. A relay
-        // has only the workbench's encrypted event stream, even in foreground.
-        if (window.__AGY_NATIVE_APP__?.platform !== "android" ||
-            typeof window.__AGY_NATIVE_NOTIFY__ !== "function" ||
-            !(window.__MGY_FORCE_E2EE__ === true || window.__MGY_E2EE__?.isRelayOrigin?.())) return;
-        const alert = msg.alert;
-        const identity = (...aliases) => {
-          const values = new Set();
-          for (const part of [msg, alert]) {
-            for (const key of aliases) {
-              if (Object.prototype.hasOwnProperty.call(part, key)) values.add(typeof part[key] === "string" ? part[key].trim() : "");
-            }
-          }
-          return values.size > 1 ? null : [...values][0] || "";
-        };
-        const gatewayId = identity("gatewayId", "gateway_id", "gw");
-        const nodeId = identity("sourceNodeId", "source_node_id", "nodeId", "node_id", "node");
-        const cascadeId = identity("cascadeId", "cascade_id");
-        const eventId = identity("eventId", "event_id");
-        const kind = alert.kind;
-        if (!gatewayId || !nodeId || !cascadeId || eventId === null || !["done", "action", "error"].includes(kind)) return;
-        if (window.__MGY_GATEWAY_ID__ && window.__MGY_GATEWAY_ID__ !== gatewayId) return;
-        const title = String(alert.title || alert.conversationTitle || "AnGe-Gravity");
-        const body = String(alert.body || alert.summary || "");
-        const key = JSON.stringify([gatewayId, nodeId, cascadeId, eventId || [kind, title, body]]);
-        const seen = state.nativeRelayAlerts || (state.nativeRelayAlerts = new Map());
-        const now = Date.now();
-        if (seen.has(key) && now - seen.get(key) < (eventId ? 120000 : 3500)) return;
-        window.__AGY_NATIVE_NOTIFY__({ title, body, kind, cascadeId, gatewayId, nodeId, eventId });
-        seen.delete(key);
-        seen.set(key, now);
-        if (seen.size > 256) seen.delete(seen.keys().next().value);
       }
+      // Direct account connections use the native notification service.
+      // Forwarding alert frames from the WebView would deliver them twice.
     });
 
     ws.addEventListener("close", () => {
-      if (state.eventsWS === ws) state.eventsWS = null;
+      if (state.eventsWS !== ws || state.sessionEnded) return;
+      state.eventsWS = null;
       scheduleEventsReconnect();
     });
 
@@ -3893,9 +3975,12 @@
   }
 
   function scheduleEventsReconnect() {
+    if (state.sessionEnded || eventsReconnectTimer) return;
     const delay = state.eventsRetryMs;
     state.eventsRetryMs = Math.min(10000, Math.round(state.eventsRetryMs * 1.8));
-    setTimeout(() => {
+    eventsReconnectTimer = setTimeout(async () => {
+      eventsReconnectTimer = null;
+      if (!await checkWorkbenchSession()) return scheduleEventsReconnect();
       connectGatewayEventsWS();
     }, delay);
   }
@@ -4501,12 +4586,14 @@
           trailing: buildModelPopoverFastToggleButton(),
         },
         items: step1Items,
-        footer: {
-          label: uiText("viewQuotaUsage"),
-          onClick: () => {
-            if (typeof openSettingsModal === "function") openSettingsModal("quota");
-          },
-        },
+        footer: isCurrentUserAdmin()
+          ? {
+              label: uiText("viewQuotaUsage"),
+              onClick: () => {
+                if (typeof openSettingsModal === "function") openSettingsModal("quota");
+              },
+            }
+          : null,
         onSelect: (pickedModel, rawItem) => {
           const itemEfforts = rawItem && Array.isArray(rawItem.effortOpts)
             ? rawItem.effortOpts
@@ -4634,12 +4721,65 @@
 
   const LS_PREFERRED_SANDBOX = "mgy_cx_preferred_sandbox_v1";
 
+  function sandboxRank(mode) {
+    if (mode === "read-only") return 0;
+    if (mode === "danger-full-access") return 2;
+    return 1;
+  }
+
+  function isCurrentUserAdmin() {
+    if (state.authMe && state.authMe.user && typeof state.authMe.user.role === "string") {
+      return state.authMe.user.role === "admin";
+    }
+    if (state.codexStatus && typeof state.codexStatus.isAdmin === "boolean") {
+      return state.codexStatus.isAdmin;
+    }
+    return true;
+  }
+
+  function canCurrentUserCreateProject() {
+    if (state.authMe && typeof state.authMe.can_create_project === "boolean") {
+      return state.authMe.can_create_project;
+    }
+    if (state.codexStatus && typeof state.codexStatus.canCreateProject === "boolean") {
+      return state.codexStatus.canCreateProject;
+    }
+    return true;
+  }
+
+  function isAntigravityAllowedForUser() {
+    if (state.authMe && state.authMe.effective_platforms && typeof state.authMe.effective_platforms.antigravity === "boolean") {
+      return state.authMe.effective_platforms.antigravity;
+    }
+    return true;
+  }
+
+  function getUserMaxSandbox() {
+    const raw =
+      (state.authMe && state.authMe.codex_max_sandbox) ||
+      (state.codexStatus && state.codexStatus.userMaxSandbox) ||
+      "danger-full-access";
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "read-only" || s === "workspace-write" || s === "danger-full-access") return s;
+    return "danger-full-access";
+  }
+
+  function clampSandboxToUserCeiling(mode) {
+    const norm =
+      mode === "read-only" || mode === "workspace-write" || mode === "danger-full-access"
+        ? mode
+        : "workspace-write";
+    const cap = getUserMaxSandbox();
+    return sandboxRank(norm) > sandboxRank(cap) ? cap : norm;
+  }
+
   function normalizeSandboxModeValue(raw) {
     const s = String(raw || "").trim().toLowerCase();
-    if (s === "read-only" || s === "workspace-write" || s === "danger-full-access") {
-      return s;
-    }
-    return "workspace-write";
+    const base =
+      s === "read-only" || s === "workspace-write" || s === "danger-full-access"
+        ? s
+        : "workspace-write";
+    return clampSandboxToUserCeiling(base);
   }
 
   function syncSandboxTriggerVisual(val) {
@@ -4651,15 +4791,17 @@
     return mode;
   }
 
-  function resolveEffectiveApprovalPolicyForSandbox(sandbox) {
+  function resolveEffectiveApprovalPolicyForSandbox(sandbox, queuedPolicy) {
+    if (queuedPolicy) {
+      return queuedPolicy === "never" && getUserMaxSandbox() !== "danger-full-access" ? "on-request" : queuedPolicy;
+    }
     const mode = normalizeSandboxModeValue(sandbox);
     if (mode === "danger-full-access") {
       return "never";
     }
     if (!state.codexSettingsLoaded || state.settingsOwner !== targetSettingsKey()) return "on-request";
-    const configured = String(
-      (state.codexSettings && state.codexSettings.permissions && state.codexSettings.permissions.approvalPolicy) || ""
-    ).trim().toLowerCase();
+    const configured = String(state.codexSettings?.permissions?.approvalPolicy || "").trim().toLowerCase();
+    if (configured === "never" && getUserMaxSandbox() !== "danger-full-access") return "on-request";
     if (configured === "untrusted" || configured === "on-failure" || configured === "on-request" || configured === "never") {
       return configured;
     }
@@ -4667,7 +4809,10 @@
   }
 
   function getSandboxPickerOptions() {
-    return [
+    const maxRank = sandboxRank(getUserMaxSandbox());
+    const isEn = typeof resolveEffectiveUILang === "function" && resolveEffectiveUILang() === "en";
+    const capBadge = isEn ? "Admin cap" : "管理员上限";
+    const opts = [
       {
         value: "workspace-write",
         label: uiText("sandboxWrite"),
@@ -4687,6 +4832,46 @@
         description: uiText("sandboxFullAccessDesc"),
       },
     ];
+    return opts.map((opt) => {
+      if (sandboxRank(opt.value) > maxRank) {
+        return Object.assign({}, opt, { disabled: true, badge: capBadge });
+      }
+      return opt;
+    });
+  }
+
+  function savedSandboxMode() {
+    if (state.authMe) {
+      try {
+        return String(localStorage.getItem(accountStorageKey(LS_PREFERRED_SANDBOX)) || "").trim();
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function applyUserRoleAndPermissionUI(restorePreference = false) {
+    const admin = isCurrentUserAdmin();
+    const navAuto = $("cx-nav-automations-btn");
+    const navPlug = $("cx-nav-plugins-btn");
+    if (navAuto) navAuto.classList.toggle("hidden", !admin);
+    if (navPlug) navPlug.classList.toggle("hidden", !admin);
+    const curSbEl = $("cx-sandbox-select");
+    const curSb = normalizeSandboxModeValue(
+      (restorePreference && !state.composerChoices.has("sandbox") && savedSandboxMode()) ||
+      (state.sandboxPicker && typeof state.sandboxPicker.getValue === "function" && state.sandboxPicker.getValue()) ||
+        (curSbEl && curSbEl.value) ||
+        "workspace-write"
+    );
+    if (state.sandboxPicker && typeof state.sandboxPicker.setOptions === "function") {
+      state.sandboxPicker.setOptions(getSandboxPickerOptions(), curSb);
+    } else if (curSbEl) {
+      curSbEl.value = curSb;
+      curSbEl.setAttribute?.("data-value", curSb);
+    }
+    syncSandboxTriggerVisual(curSb);
+    if (typeof syncUnifiedSettingsChromeForRole === "function") {
+      syncUnifiedSettingsChromeForRole();
+    }
   }
 
   function mountComposerPickersIfAvailable() {
@@ -4709,12 +4894,15 @@
           state.composerChoices.add("model");
           syncEffortPickerForModel(pickedModel, { reason: "model_switch" });
         },
-        footer: () => ({
-          label: uiText("viewQuotaUsage"),
-          onClick: () => {
-            if (typeof openSettingsModal === "function") openSettingsModal("quota");
-          },
-        }),
+        footer: () =>
+          isCurrentUserAdmin()
+            ? {
+                label: uiText("viewQuotaUsage"),
+                onClick: () => {
+                  if (typeof openSettingsModal === "function") openSettingsModal("quota");
+                },
+              }
+            : null,
       });
     }
     const effortEl = $("cx-effort-select");
@@ -4747,12 +4935,8 @@
     }
     const sandboxEl = $("cx-sandbox-select");
     if (sandboxEl && !state.sandboxPicker) {
-      let savedSandbox = "";
-      try {
-        savedSandbox = String(localStorage.getItem(LS_PREFERRED_SANDBOX) || "").trim();
-      } catch (_) {}
       const initSandboxVal = normalizeSandboxModeValue(
-        savedSandbox ||
+        savedSandboxMode() ||
           sandboxEl.value ||
           (sandboxEl.getAttribute && sandboxEl.getAttribute("data-value")) ||
           "workspace-write"
@@ -4774,7 +4958,7 @@
           state.composerChoices.add("sandbox");
           const norm = syncSandboxTriggerVisual(nextVal);
           try {
-            localStorage.setItem(LS_PREFERRED_SANDBOX, norm);
+            localStorage.setItem(accountStorageKey(LS_PREFERRED_SANDBOX), norm);
           } catch (_) {}
         },
       });
@@ -4842,6 +5026,7 @@
       });
     }
     renderTopbarState();
+    applyUserRoleAndPermissionUI();
     renderTelemetryPill();
     if (typeof renderQuotaCard === "function") renderQuotaCard();
     if (typeof renderSettingsModalDynamicSections === "function") renderSettingsModalDynamicSections();
@@ -4915,7 +5100,9 @@
     const otherBadge = $("cx-other-pending-badge");
     const agSwitchBtn = $("cx-switch-to-antigravity");
     const agInfo = eng.antigravity || {};
-    const agEnabled = Boolean(dualEnabled || agInfo.enabled || enabledList.includes("antigravity"));
+    const agEnabled =
+      isAntigravityAllowedForUser() &&
+      Boolean(dualEnabled || agInfo.enabled || enabledList.includes("antigravity"));
     const agPending = agEnabled ? Number(agInfo.pendingApprovals || 0) : 0;
 
     if (trigger) trigger.classList.toggle("is-static", !agEnabled);
@@ -4959,7 +5146,7 @@
     const daemonPill = $("cx-daemon-pill");
     setTip(takeoverPillBtn, uiText("tipTakeover"));
     setTip(daemonPill, uiText("tipDaemonStatus"));
-    if (takeoverState === "unattached_stdio") {
+    if (takeoverState === "unattached_stdio" && isCurrentUserAdmin()) {
       takeoverPillBtn.classList.remove("hidden");
       daemonPill.classList.add("hidden");
     } else {
@@ -5137,6 +5324,8 @@
   }
 
   const THREADS_REFRESH_COOLDOWN_MS = 180;
+  const THREADS_REFRESH_MAX_PAGES = 4;
+  let threadListContinuation = null;
   let threadsRefreshInFlightPromise = null;
   let threadsRefreshPendingTrailing = false;
   let threadsRefreshPendingAutoSelect = false;
@@ -5331,9 +5520,40 @@
             prevMap.set(k, oldT);
           });
         }
-        const data = await apiFetch("/gateway/codex/threads?limit=50");
-        if (gateway !== currentGatewayKey() || !Array.isArray(data?.threads)) return;
-        const failed = new Set(Array.isArray(data.partialNodes) ? data.partialNodes : []);
+        // Always check the latest page. Resume only when its cursor and the
+        // account/ACL/gateway still match. A later refresh starts over after
+        // a match, so newly visible rows in previously empty pages are found.
+        const failed = new Set();
+        let scan;
+        let cursor = "";
+        let data;
+        for (let page = 1; ; page++) {
+          const path = "/gateway/codex/threads?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+          data = await apiFetch(path);
+          if (!state.authMe || state.sessionEnded || gateway !== currentGatewayKey() || !Array.isArray(data?.threads)) return;
+          if (Array.isArray(data.partialNodes)) data.partialNodes.forEach(id => failed.add(id));
+          const next = typeof data.nextCursor === "string" ? data.nextCursor : "";
+          if (page === 1) {
+            const scope = threadsSnapshotStorageKey(gateway);
+            const pending = threadListContinuation;
+            threadListContinuation = null;
+            scan = pending?.scope === scope && pending.first === next
+              ? pending : { scope, first: next, seen: new Set() };
+          }
+          if (data.threads.length || !next) break;
+          cursor = page === 1 && scan.resume ? scan.resume : next;
+          if (scan.seen.has(cursor)) break;
+          if (page === THREADS_REFRESH_MAX_PAGES) {
+            threadListContinuation = { ...scan, resume: cursor };
+            // An unfinished scan cannot invalidate the last good snapshot.
+            state.threadsLoaded = true;
+            renderThreadsSidebar();
+            return;
+          }
+          // Bound memory even if an upstream produces an endless cursor stream.
+          if (scan.seen.size >= 64) scan.seen.delete(scan.seen.values().next().value);
+          scan.seen.add(cursor);
+        }
         const retained = failed.size
           ? state.threads.filter(t => t && failed.has(String(t.nodeId || "").trim() || "local"))
           : [];
@@ -5407,6 +5627,23 @@
           }
         }
         renderThreadsSidebar();
+        // Sync updated authoritative thread title (e.g. background auto short-title or native rename)
+        // directly into the active topbar without interrupting an in-progress inline edit.
+        if (state.activeThread && state.activeThreadId) {
+          const activeTid = rawThreadId(state.activeThreadId);
+          const activeNode = String(state.activeThreadNodeId || "").trim();
+          const matchedActive = state.threads.find((t) => {
+            if (!t || rawThreadId(t.id) !== activeTid) return false;
+            const rn = String(t.nodeId || "").trim();
+            return !activeNode || !rn || rn === activeNode;
+          });
+          const nextName = matchedActive ? String(matchedActive.name || "").trim() : "";
+          if (nextName && nextName !== String(state.activeThread.name || "").trim() && !inlineTitleEditing) {
+            state.activeThread.name = nextName;
+            state.activeThread.title = nextName;
+            renderActiveThreadHeader();
+          }
+        }
         // If the currently open thread still thinks it is running locally, yet the authoritative
         // thread list already reports it idle (with no newer local WS watermark), reconcile detail
         // immediately so completed turns and queued follow-ups never stall.
@@ -5431,8 +5668,10 @@
           }
         }
       } catch (_) {
-        state.threadsLoaded = true;
-        renderThreadsSidebar();
+        if (state.authMe && !state.sessionEnded) {
+          state.threadsLoaded = true;
+          renderThreadsSidebar();
+        }
       } finally {
         threadsRefreshInFlightPromise = null;
         if (!threadsRefreshCooldownTimer) {
@@ -5514,10 +5753,10 @@
   }
 
   function ensureTaskReadsLocalLoaded() {
-    if (state.taskReadsLoaded) return;
+    if (!state.authMe || state.taskReadsLoaded) return;
     state.taskReadsLoaded = true;
     try {
-      const raw = localStorage.getItem(LS_TASK_READS);
+      const raw = localStorage.getItem(accountStorageKey(LS_TASK_READS));
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return;
@@ -5561,7 +5800,7 @@
         };
       });
       localStorage.setItem(
-        LS_TASK_READS,
+        accountStorageKey(LS_TASK_READS),
         JSON.stringify({
           baselineMs: state.taskReadsBaselineMs || 0,
           reads: readsObj,
@@ -5757,11 +5996,11 @@
   }
 
   function ensureCollapsedProjectsLoaded() {
-    if (state.expandedProjectsLoaded) return;
+    if (!state.authMe || state.expandedProjectsLoaded) return;
     state.expandedProjectsLoaded = true;
     state.collapsedProjectsLoaded = true;
     try {
-      const raw = localStorage.getItem(LS_EXPANDED_PROJECTS);
+      const raw = localStorage.getItem(accountStorageKey(LS_EXPANDED_PROJECTS));
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) {
@@ -5775,7 +6014,7 @@
 
   function persistCollapsedProjects() {
     try {
-      localStorage.setItem(LS_EXPANDED_PROJECTS, JSON.stringify(Array.from(state.expandedProjects)));
+      localStorage.setItem(accountStorageKey(LS_EXPANDED_PROJECTS), JSON.stringify(Array.from(state.expandedProjects)));
     } catch (_) {}
   }
 
@@ -5882,7 +6121,6 @@
     const nameEl = document.createElement("div");
     nameEl.className = "cx-thread-item-name";
     nameEl.textContent = cleanedTitle;
-    setTip(nameEl, cleanedTitle);
 
     top.appendChild(nameEl);
     row.appendChild(top);
@@ -5979,7 +6217,6 @@
     const nameEl = document.createElement("div");
     nameEl.className = "cx-thread-item-name";
     nameEl.textContent = cleanedTitle;
-    setTip(nameEl, cleanedTitle);
     top.appendChild(nameEl);
     body.appendChild(top);
 
@@ -6349,8 +6586,8 @@
         if (state.sidebarTab === "projects") renderThreadsSidebar();
       });
     }
-    const needsGatewayProjects = !state.codexHasNativeProjects ||
-      [...state.codexNativeByNode.values()].some((entry) => !entry.hasNativeProjects);
+    const needsGatewayProjects = isAntigravityAllowedForUser() && (!state.codexHasNativeProjects ||
+      [...state.codexNativeByNode.values()].some((entry) => !entry.hasNativeProjects));
     if (needsGatewayProjects && !Array.isArray(state.projectsCache) && !state.projectsInFlight) {
       fetchProjectsForPicker(false).then(() => {
         if (state.sidebarTab === "projects") renderThreadsSidebar();
@@ -8979,10 +9216,8 @@
       const mySeq = ++np.reqSeq;
 
       const headers = { "Content-Type": "application/json" };
-      const bearer = getStoredBearerToken();
-      if (bearer) headers["Authorization"] = "Bearer " + bearer;
 
-      fetch("/gateway/ai-assist/next-prompt", {
+      gatewayFetch("/gateway/ai-assist/next-prompt", {
         method: "POST",
         credentials: "same-origin",
         headers,
@@ -9788,6 +10023,304 @@
   }
 
   // 1:1 ChatGPT.app (module 5904) native prompt envelope unwrapper:
+  // ---- Native ChatGPT.app Envelope Parsers & Output Sanitizers (1:1 Grdb/GuqL/rLVM/G938/DnHK) ----
+  function unescapeXmlEntities(raw) {
+    return String(raw == null ? "" : raw)
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&");
+  }
+
+  function unwrapMultiUserEnvelope(rawText) {
+    const src = String(rawText || "");
+    if (!src) return null;
+    const fromMatch = /^\[from:\s*([^\]\r\n]+)\](?:\r?\n|$)/.exec(src);
+    if (fromMatch) {
+      let senderName = fromMatch[1];
+      try {
+        senderName = decodeURIComponent(senderName);
+      } catch (_) {}
+      return {
+        message: src.slice(fromMatch[0].length),
+        sender: { accountUserId: senderName, email: senderName, name: senderName },
+      };
+    }
+    const openTag = "<codex_multi_user_message>";
+    const closeTag = "</codex_multi_user_message>";
+    const startIdx = src.lastIndexOf(openTag);
+    const endIdx = startIdx >= 0 ? src.indexOf(closeTag, startIdx) : -1;
+    if (startIdx < 0 || endIdx < 0) return null;
+    const endAfter = endIdx + closeTag.length;
+    const block = src.slice(startIdx, endAfter);
+    const readTag = (tag) => {
+      const m = new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">", "i").exec(block);
+      return m ? unescapeXmlEntities(m[1]) : null;
+    };
+    const body = readTag("body");
+    if (body == null) return null;
+    return {
+      message: src.slice(0, startIdx) + body + src.slice(endAfter),
+      sender: {
+        accountUserId: readTag("account_user_id") || "",
+        name: readTag("name") || "",
+        email: readTag("email") || "",
+      },
+    };
+  }
+
+  function unwrapAutomationUserEnvelope(rawText) {
+    const trimmed = String(rawText || "").trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("<codex_automation_message>")) {
+      const m =
+        /^<codex_automation_message>\s*<automation_id>([^<]*)<\/automation_id>\s*(?:<run_id>[^<]*<\/run_id>\s*)?<title>([^<]*)<\/title>\s*<body>([\s\S]*?)<\/body>\s*(?:<hidden_context>[\s\S]*?<\/hidden_context>\s*)?<\/codex_automation_message>$/i.exec(
+          trimmed
+        );
+      if (m) {
+        return {
+          kind: "cron",
+          automationId: unescapeXmlEntities(m[1]).trim(),
+          title: unescapeXmlEntities(m[2]).trim(),
+          message: unescapeXmlEntities(m[3]).trim(),
+        };
+      }
+    }
+    if (trimmed.startsWith("<heartbeat>") && trimmed.endsWith("</heartbeat>")) {
+      const inner = trimmed.slice("<heartbeat>".length, -"</heartbeat>".length).trim();
+      const instMatch = /<instructions>([\s\S]*?)<\/instructions>/i.exec(inner);
+      return {
+        kind: "heartbeat",
+        title: "",
+        message: instMatch ? unescapeXmlEntities(instMatch[1]).trim() : inner,
+      };
+    }
+    return null;
+  }
+
+  function buildAsyncQuestionItemId(sourceItemId, questionIndex) {
+    return JSON.stringify(["request_user_input_async", String(sourceItemId || ""), Number(questionIndex || 0)]);
+  }
+
+  function formatQuestionReplyEnvelope(replies) {
+    return (
+      "<send_user_message_question_reply>\n" +
+      JSON.stringify(replies) +
+      "\n</send_user_message_question_reply>"
+    );
+  }
+
+  function parseSendUserMessageQuestionReply(rawText) {
+    const src = String(rawText || "");
+    if (!src) return null;
+    if (!src.includes("send_user_message_question_reply") && !src.includes("send\\_user\\_message\\_question\\_reply")) {
+      return null;
+    }
+    let candidate = src.replace(/\r\n/g, "\n").trim();
+    const reqRe = /\n##\s*My request(?:\s+for Codex)?:\s*\n/gi;
+    let lastReqEnd = -1;
+    let rm;
+    while ((rm = reqRe.exec(candidate)) !== null) {
+      lastReqEnd = rm.index + rm[0].length;
+    }
+    if (lastReqEnd >= 0) {
+      candidate = candidate.slice(lastReqEnd).trim();
+    }
+    const mu = unwrapMultiUserEnvelope(candidate);
+    if (mu && mu.message) {
+      candidate = String(mu.message).trim();
+    }
+    if (candidate.startsWith("\\<send\\_user\\_message\\_question\\_reply>")) {
+      candidate = candidate.replace(/\\([_[\]<>*])/g, "$1").trim();
+    }
+    const openTag = "<send_user_message_question_reply>";
+    const closeTag = "</send_user_message_question_reply>";
+    if (!candidate.startsWith(openTag) || !candidate.endsWith(closeTag)) {
+      return null;
+    }
+    const jsonBody = candidate.slice(openTag.length, -closeTag.length).trim();
+    if (!jsonBody) return null;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(jsonBody);
+    } catch (_) {
+      return null;
+    }
+    const arr = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" ? [parsed] : null;
+    if (!arr || arr.length === 0) return null;
+    const replies = [];
+    for (let i = 0; i < arr.length; i++) {
+      const entry = arr[i];
+      if (!entry || typeof entry !== "object") return null;
+      if (typeof entry.question !== "string" || typeof entry.answer !== "string") return null;
+      replies.push({
+        questionItemId: typeof entry.questionItemId === "string" ? entry.questionItemId : String(i),
+        question: entry.question,
+        answer: entry.answer,
+        questionFormat: typeof entry.questionFormat === "string" ? entry.questionFormat : "",
+      });
+    }
+    return replies.length > 0 ? replies : null;
+  }
+
+  function formatQuestionRepliesCopyText(replies) {
+    if (!Array.isArray(replies) || replies.length === 0) return "";
+    return replies
+      .map((r) => {
+        const q = String((r && r.question) || "").trim();
+        const a = String((r && r.answer) || "").trim();
+        if (q && a) return q + "\n" + a;
+        return a || q;
+      })
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  function isQuestionReplyUserMessage(item) {
+    if (!item || item.type !== "userMessage") return false;
+    const payload = extractUserMessagePayload(item);
+    return Array.isArray(payload.questionReplies) && payload.questionReplies.length > 0;
+  }
+
+  function isAsyncQuestionAgentMessage(item) {
+    if (!item || item.type !== "agentMessage") return false;
+    if (String(item.delivery || "").trim().toLowerCase() === "async") return true;
+    return Array.isArray(item.questions) && item.questions.length > 0;
+  }
+
+  function collectAnsweredQuestionItemIds(items) {
+    const answered = new Set();
+    if (!Array.isArray(items)) return answered;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || it.type !== "userMessage") continue;
+      const payload = extractUserMessagePayload(it);
+      if (Array.isArray(payload.questionReplies)) {
+        payload.questionReplies.forEach((r) => {
+          if (r && r.questionItemId) answered.add(String(r.questionItemId));
+        });
+      }
+    }
+    return answered;
+  }
+
+  function isAsyncQuestionAnswered(item, answeredSet) {
+    if (!item || !answeredSet || answeredSet.size === 0) return false;
+    if (item.id && answeredSet.has(String(item.id))) return true;
+    const qs = Array.isArray(item.questions) ? item.questions : [];
+    if (qs.length > 0) {
+      return qs.every((q, idx) => {
+        if (q && q.id && answeredSet.has(String(q.id))) return true;
+        return answeredSet.has(buildAsyncQuestionItemId(item.id, idx));
+      });
+    }
+    return answeredSet.has(buildAsyncQuestionItemId(item.id, 0));
+  }
+
+  // Strip internal memory citations, proposed_plan wrappers, CDATA envelopes, external tool sentinels,
+  // and commentary subagent_notification JSON envelopes (1:1 ChatGPT.app G938.D) while protecting code spans.
+  function stripOaiMemCitationsOutsideCode(text) {
+    if (!text || !text.includes("oai-mem-citation")) return text;
+    const codeSlots = [];
+    let masked = text.replace(/(`{3,})[\s\S]*?\1|`[^`\n]+`/g, (m) => {
+      const idx = codeSlots.length;
+      codeSlots.push(m);
+      return "\u0000OAI_CODE_" + idx + "\u0000";
+    });
+    masked = masked.replace(
+      /(?:<oai-mem-citation>|\[oai-mem-citation\])(?:(?!(?:<oai-mem-citation>|\[oai-mem-citation\])).)*?<\/oai-mem-citation>/gs,
+      ""
+    );
+    const unclosedIdx = masked.search(/<oai-mem-citation>|\[oai-mem-citation\]/);
+    if (unclosedIdx >= 0) {
+      masked = masked.slice(0, unclosedIdx);
+    }
+    return masked.replace(/\u0000OAI_CODE_(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || "");
+  }
+
+  function sanitizeNativeAssistantText(rawText, phase) {
+    let s = String(rawText == null ? "" : rawText);
+    if (!s) return "";
+    const orig = s;
+    const cdataMatch = /^<!\[CDATA\[ ([\s\S]*) \]\]>$/.exec(s);
+    if (cdataMatch) {
+      s = cdataMatch[1] || "";
+    }
+    if (s.includes("[external_agent_tool_")) {
+      const lines = s.split(/\r?\n/);
+      const kept = [];
+      let closingTag = null;
+      let inFence = false;
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i];
+        const trimmed = ln.trim();
+        if (/^`{3,}/.test(trimmed)) {
+          inFence = !inFence;
+          kept.push(ln);
+          continue;
+        }
+        if (inFence) {
+          kept.push(ln);
+          continue;
+        }
+        if (closingTag) {
+          if (trimmed === closingTag) closingTag = null;
+          continue;
+        }
+        const m = /^\[external_agent_tool_(call|result)(?::[^\]]*)?\]$/.exec(trimmed);
+        if (m) {
+          closingTag = "[/external_agent_tool_" + m[1] + "]";
+          continue;
+        }
+        kept.push(ln);
+      }
+      s = kept.join("\n");
+    }
+    if (String(phase || "").trim().toLowerCase() === "commentary" && s.includes('{"author":"/root/')) {
+      s = s.replace(/^\{[^\n]*\n?/gm, (line) => {
+        if (!line.startsWith('{"author":"/root/')) return line;
+        try {
+          const obj = JSON.parse(line);
+          if (
+            obj &&
+            typeof obj.author === "string" &&
+            obj.author.startsWith("/root/") &&
+            obj.recipient === "/root" &&
+            Array.isArray(obj.other_recipients) &&
+            obj.other_recipients.length === 0 &&
+            obj.trigger_turn === false &&
+            typeof obj.content === "string" &&
+            obj.content.startsWith("<subagent_notification>") &&
+            obj.content.trim().endsWith("</subagent_notification>")
+          ) {
+            return "";
+          }
+        } catch (_) {}
+        return line;
+      });
+    }
+    s = stripOaiMemCitationsOutsideCode(s);
+    const trimmedStart = s.trimStart();
+    const trimmedAll = trimmedStart.trimEnd();
+    if (
+      trimmedAll === "<EXTERNAL SESSION IMPORTED>" ||
+      trimmedStart.startsWith("[external tool call:") ||
+      trimmedStart.startsWith("[external tool result]") ||
+      trimmedStart.startsWith("[external tool result:")
+    ) {
+      return "";
+    }
+    const planOpenRe = /^<proposed_plan>[ \t]*(?:\r?(?:\n|$)|(?=#{1,6}(?:[ \t\r\n]|$)))/;
+    const planCloseRe = /(?:^|\r?\n)<\/proposed_plan>\s*$/;
+    if (planOpenRe.test(s) && planCloseRe.test(s)) {
+      s = s.replace(planOpenRe, "").replace(planCloseRe, "");
+    } else if (s !== orig) {
+      s = s.replace(/\n{3,}/g, "\n\n").trim();
+    }
+    return s;
+  }
+
   // Strips system-generated attachment/selection/browser headers before "## My request:" / "## My request for Codex:"
   // while extracting any mentioned image/file paths so user bubbles stay clean like native ChatGPT desktop.
   function unwrapNativeCodexUserText(rawText) {
@@ -9984,16 +10517,29 @@
         }
       });
     }
-    const splitFiles = extractAttachedFilesFromUserText(text);
-    if (splitFiles.files.length > 0) {
-      text = splitFiles.text;
-      splitFiles.files.forEach((f) => {
-        if (!images.includes(f.path)) {
-          addFile(f);
-        }
-      });
+    const multiUser = unwrapMultiUserEnvelope(text);
+    if (multiUser && typeof multiUser.message === "string") {
+      text = multiUser.message;
     }
-    return { text, rawText, images, files, mentions };
+    const autoEnv = unwrapAutomationUserEnvelope(text);
+    if (autoEnv && typeof autoEnv.message === "string") {
+      text = autoEnv.message;
+    }
+    const questionReplies = parseSendUserMessageQuestionReply(text) || [];
+    if (questionReplies.length > 0) {
+      text = formatQuestionRepliesCopyText(questionReplies);
+    } else {
+      const splitFiles = extractAttachedFilesFromUserText(text);
+      if (splitFiles.files.length > 0) {
+        text = splitFiles.text;
+        splitFiles.files.forEach((f) => {
+          if (!images.includes(f.path)) {
+            addFile(f);
+          }
+        });
+      }
+    }
+    return { text, rawText, images, files, mentions, questionReplies };
   }
 
   // ---- 1:1 ChatGPT.app (Codex) Native Output Helpers ----
@@ -10687,12 +11233,10 @@
     state.activitySummaryLastReqAt.set(segBaseKey, { at: now, actionCount: Number(actionCount) || 0 });
 
     const headers = { "Content-Type": "application/json" };
-    const bearer = typeof getStoredBearerToken === "function" ? getStoredBearerToken() : "";
-    if (bearer) headers["Authorization"] = "Bearer " + bearer;
 
     Promise.resolve()
       .then(() =>
-        fetch("/gateway/ai-assist/activity-summary", {
+        gatewayFetch("/gateway/ai-assist/activity-summary", {
           method: "POST",
           credentials: "same-origin",
           headers,
@@ -11463,45 +12007,58 @@
     const turnRunning = !turnTerminal;
     const turnFailed = isTurnFailedStatus(turn.status);
     const activeGroupIds = new Set();
+    const answeredQuestionIds = collectAnsweredQuestionItemIds(items);
     let topCursor = null;
 
-    // 1:1 Native ChatGPT Desktop Collapsed Work Summary for completed successful turns:
-    // Collapse ALL intermediate steps (commands, tools, reasoning, fileChanges, subagents, commentary updates)
-    // into a single clean "用时 X分钟 Y秒 >" toggle, keeping only user messages (incl. mid-turn interjections),
-    // an optional opening ack before mid-turn interjection, and the final_answer directly visible.
+    // 1:1 Native ChatGPT.app (IZT1 / IrVX / z6yH) Completed Turn Disclosure & Slice Retention:
+    // - Only normal user prompts ("bubble") start a new slice; <send_user_message_question_reply>
+    //   user messages have role "keep" (stay directly visible without starting a new slice).
+    // - Async request_user_input_async agentMessages (delivery==="async" / questions) fold into
+    //   work steps on completed turns so they never duplicate the clean question-reply bubble or
+    //   pretend to be final_answer.
+    // - Within each slice, non-async final_answer supersedes earlier commentary; slices without a
+    //   final_answer retain their first non-empty commentary reply.
+    // - contextCompaction and all folded intermediate steps collapse into ONE single turn-level
+    //   "用时 X分钟 Y秒 >" disclosure right after the first user prompt (z6yH headerAfter).
     if (turnTerminal && !turnFailed) {
       const nonEmptyAgents = [];
       const explicitFinalIds = new Set();
-      const userMsgIndices = [];
+      const sliceBubbleIndices = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
         if (!it || !it.id) continue;
         if (it.type === "userMessage") {
-          userMsgIndices.push(i);
-        } else if (it.type === "agentMessage" && String(it.text || "").trim()) {
+          if (!isQuestionReplyUserMessage(it)) {
+            sliceBubbleIndices.push(i);
+          }
+        } else if (it.type === "agentMessage") {
+          if (isAsyncQuestionAgentMessage(it)) continue;
+          const cleanTxt = sanitizeNativeAssistantText(it.text || "", it.phase).trim();
+          if (!cleanTxt) continue;
           nonEmptyAgents.push({ idx: i, item: it });
           if (String(it.phase || "").toLowerCase() === "final_answer") {
             explicitFinalIds.add(it.id);
           }
         }
       }
-      // 1:1 ChatGPT.app (module 13355 N.k) slice-based reply retention for completed turns:
-      // Partition the turn into slices delimited by each userMessage (including every mid-turn steer).
-      // Within each slice, keep the final_answer (non-commentary reply) if present; otherwise keep the
-      // first non-empty commentary reply (or, for a single-user turn with zero non-commentary replies,
-      // the final non-empty commentary) so NO mid-turn Q&A reply is ever swallowed into a work-group fold.
+      // 1:1 ChatGPT.app (IZT1.k) slice-based reply retention for completed turns:
+      // Partition ONLY on normal user prompt bubbles (NOT <send_user_message_question_reply>).
       const keepVisibleAgentIds = new Set(explicitFinalIds);
-      if (userMsgIndices.length >= 2) {
+      if (sliceBubbleIndices.length >= 2) {
         const keptBySlice = new Map(); // sliceIdx -> itemId
         let sliceIdx = 0;
         for (let i = 0; i < items.length; i++) {
           const it = items[i];
           if (!it || !it.id) continue;
           if (it.type === "userMessage") {
-            sliceIdx += 1;
+            if (!isQuestionReplyUserMessage(it)) {
+              sliceIdx += 1;
+            }
             continue;
           }
-          if (it.type === "agentMessage" && String(it.text || "").trim()) {
+          if (it.type === "agentMessage" && !isAsyncQuestionAgentMessage(it)) {
+            const cleanTxt = sanitizeNativeAssistantText(it.text || "", it.phase).trim();
+            if (!cleanTxt) continue;
             const phaseLow = String(it.phase || "").trim().toLowerCase();
             if (phaseLow !== "commentary") {
               keptBySlice.set(sliceIdx, it.id);
@@ -11523,7 +12080,7 @@
           it &&
           it.type === "agentMessage" &&
           keepVisibleAgentIds.has(it.id) &&
-          /!\[[^\]]*\]\([^)]+\)/.test(String(it.text || ""))
+          /!\[[^\]]*\]\([^)]+\)/.test(sanitizeNativeAssistantText(it.text || "", it.phase))
       );
       const keepVisibleGenImgIds = new Set();
       if (!visibleAgentHasMdImg) {
@@ -11549,7 +12106,8 @@
           continue;
         }
         if (it.type === "agentMessage") {
-          if (!String(it.text || "").trim()) {
+          const cleanTxt = sanitizeNativeAssistantText(it.text || "", it.phase).trim();
+          if (!cleanTxt && !isAsyncQuestionAgentMessage(it)) {
             const emptyAg = typeof turnEl.querySelector === "function"
               ? turnEl.querySelector('[data-item-id="' + CSS.escape(it.id) + '"]')
               : null;
@@ -11653,6 +12211,7 @@
               deferFoldedOutput: true,
               historical: Boolean(opts?.historical),
               turn,
+              answeredQuestionIds,
             });
             const stepEl = typeof wgBody.querySelector === "function"
               ? wgBody.querySelector('[data-item-id="' + CSS.escape(stepItem.id) + '"]')
@@ -11674,6 +12233,7 @@
             deferFoldedOutput: true,
             historical: Boolean(opts?.historical),
             turn,
+            answeredQuestionIds,
           });
           const curTop = typeof turnEl.querySelector === "function"
             ? turnEl.querySelector('[data-item-id="' + CSS.escape(item.id) + '"]')
@@ -11683,82 +12243,31 @@
           }
         };
 
-        if (userMsgIndices.length <= 1) {
-          const firstUserIdx = userMsgIndices.length > 0 ? userMsgIndices[0] : -1;
-          let groupMounted = false;
-          const mountUnifiedWorkGroup = () => {
-            if (groupMounted) return;
-            groupMounted = true;
-            const turnDurMs = computeEffectiveTurnDurationMs(turn, items);
-            mountWorkGroupItems("wg_turn_" + turn.id, workStepItems, turnDurMs);
-          };
-          if (firstUserIdx < 0) {
+        // Unified single turn-level disclosure anchored right after the first user prompt bubble
+        // (1:1 ChatGPT.app z6yH headerAfter), keeping every visible user bubble, question reply,
+        // slice reply, and final_answer in strict chronological order without fragmented timers.
+        const firstUserIdx = sliceBubbleIndices.length > 0 ? sliceBubbleIndices[0] : -1;
+        let groupMounted = false;
+        const mountUnifiedWorkGroup = () => {
+          if (groupMounted) return;
+          groupMounted = true;
+          const turnDurMs = computeEffectiveTurnDurationMs(turn, items);
+          mountWorkGroupItems("wg_turn_" + turn.id, workStepItems, turnDurMs);
+        };
+        if (firstUserIdx < 0) {
+          mountUnifiedWorkGroup();
+        }
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (!item || !item.id || workStepIdSet.has(item.id)) continue;
+          if (item.type === "reasoning" && !extractReasoningPlainText(item)) continue;
+          if (item.type === "agentMessage" && !sanitizeNativeAssistantText(item.text || "", item.phase).trim()) continue;
+          mountTopItem(item);
+          if (i === firstUserIdx) {
             mountUnifiedWorkGroup();
           }
-          for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (!item || !item.id || workStepIdSet.has(item.id)) continue;
-            if (item.type === "reasoning" && !extractReasoningPlainText(item)) continue;
-            if (item.type === "agentMessage" && !String(item.text || "").trim()) continue;
-            mountTopItem(item);
-            if (i === firstUserIdx) {
-              mountUnifiedWorkGroup();
-            }
-          }
-          mountUnifiedWorkGroup();
-        } else {
-          // Mid-turn interjections (>= 2 userMessages in one completed turn):
-          // Keep each userMessage's work strictly scoped to its own chronological phase
-          // so post-steer steps never leak above the steer userMessage and pre-steer commentary stays in order.
-          let pendingSteps = [];
-          let phaseIdx = 0;
-          const flushPhaseSteps = (nextBoundaryItem) => {
-            if (pendingSteps.length === 0) return;
-            const batch = pendingSteps;
-            pendingSteps = [];
-            const batchId = "wg_turn_" + turn.id + "_p" + phaseIdx;
-            phaseIdx += 1;
-            let phaseStartMs = 0;
-            let phaseEndMs = 0;
-            for (let b = 0; b < batch.length; b++) {
-              const tMs = resolveItemChronoMsClient(batch[b]);
-              if (tMs > 0) {
-                if (phaseStartMs === 0 || tMs < phaseStartMs) phaseStartMs = tMs;
-                if (tMs > phaseEndMs) phaseEndMs = tMs;
-              }
-            }
-            const nextMs = resolveItemChronoMsClient(nextBoundaryItem);
-            if (nextMs > phaseEndMs) phaseEndMs = nextMs;
-            const spanMs = phaseStartMs > 0 && phaseEndMs > phaseStartMs ? phaseEndMs - phaseStartMs : 0;
-            mountWorkGroupItems(batchId, batch, spanMs);
-          };
-          for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (!item || !item.id) continue;
-            if (item.type === "contextCompaction") {
-              flushPhaseSteps(item);
-              const staleComp =
-                typeof turnEl.querySelector === "function"
-                  ? turnEl.querySelector('[data-item-id="' + CSS.escape(item.id) + '"]')
-                  : null;
-              if (staleComp && staleComp.id !== "sub" && typeof staleComp.remove === "function") staleComp.remove();
-              const compGroupId = "wg_compact_" + item.id;
-              activeGroupIds.add(compGroupId);
-              const compEl = ensureCompactionNoteElement(turnEl, compGroupId);
-              topCursor = placeChildAfterCursor(turnEl, compEl, topCursor);
-              continue;
-            }
-            if (workStepIdSet.has(item.id)) {
-              pendingSteps.push(item);
-              continue;
-            }
-            if (item.type === "reasoning" && !extractReasoningPlainText(item)) continue;
-            if (item.type === "agentMessage" && !String(item.text || "").trim()) continue;
-            flushPhaseSteps(item);
-            mountTopItem(item);
-          }
-          flushPhaseSteps(null);
         }
+        mountUnifiedWorkGroup();
 
         if (typeof turnEl.querySelectorAll === "function") {
           const allGroups = turnEl.querySelectorAll("[data-work-group-id]") || [];
@@ -11783,7 +12292,12 @@
       if (!it || !it.id) return false;
       const t = it.type || "agentMessage";
       if (t === "userMessage" || t === "plan" || t === "contextCompaction") return true;
-      if (t === "agentMessage") return Boolean(String(it.text || "").trim());
+      if (t === "agentMessage") {
+        if (isAsyncQuestionAgentMessage(it)) {
+          return !isAsyncQuestionAnswered(it, answeredQuestionIds);
+        }
+        return Boolean(sanitizeNativeAssistantText(it.text || "", it.phase).trim());
+      }
       return false;
     };
 
@@ -11925,7 +12439,10 @@
       if (seg.kind === "boundary") {
         const item = seg.item;
         if (item.type === "agentMessage" || item.type === "userMessage") {
-          const cleanBoundaryTxt = String(item.text || "").trim();
+          const cleanBoundaryTxt =
+            item.type === "userMessage"
+              ? String((extractUserMessagePayload(item) || {}).text || "").trim()
+              : sanitizeNativeAssistantText(item.text || "", item.phase).trim();
           if (cleanBoundaryTxt) {
             lastContextText = cleanBoundaryTxt.slice(0, 260);
           }
@@ -11954,6 +12471,7 @@
           deferFoldedOutput: true,
           historical: Boolean(opts?.historical),
           turn,
+          answeredQuestionIds,
         });
         const curTop =
           typeof turnEl.querySelector === "function"
@@ -12310,12 +12828,32 @@
           "</div>" +
           "</div>";
       }
+      const questionReplies = Array.isArray(payload.questionReplies) ? payload.questionReplies : [];
+      const isQuestionReply = questionReplies.length > 0;
       const rawUserText = String(payload.text || "");
       const lineCount = rawUserText ? rawUserText.replace(/\r\n/g, "\n").split("\n").length : 0;
-      const isLongUserMsg = lineCount > 6 || rawUserText.length > 380;
+      const isLongUserMsg = !isQuestionReply && (lineCount > 6 || rawUserText.length > 380);
       const isExpandedUser = state.expandedUserBubbles.has(itemKey);
-      const renderedUserHTML = renderMarkdownSafe(rawUserText, { richCodePreview: false });
-      const userMentions = Array.isArray(payload.mentions) ? payload.mentions : [];
+      let renderedUserHTML = "";
+      if (isQuestionReply) {
+        const replyRowsHTML = questionReplies
+          .map((qr) => {
+            const qText = String(qr.question || "").trim();
+            const aText = String(qr.answer || "").trim();
+            const qHtml = qText
+              ? '<div class="cx-question-reply-q">' + escapeHTML(qText) + "</div>"
+              : "";
+            const aHtml = aText
+              ? '<div class="cx-question-reply-a">' + renderMarkdownSafe(aText, { richCodePreview: false }) + "</div>"
+              : "";
+            return '<div class="cx-question-reply-item">' + qHtml + aHtml + "</div>";
+          })
+          .join("");
+        renderedUserHTML = '<div class="cx-question-reply-list">' + replyRowsHTML + "</div>";
+      } else {
+        renderedUserHTML = renderMarkdownSafe(rawUserText, { richCodePreview: false });
+      }
+      const userMentions = isQuestionReply ? [] : Array.isArray(payload.mentions) ? payload.mentions : [];
       let mentionsBlockHTML = "";
       let bodyWithMentionsHTML = renderedUserHTML;
       if (userMentions.length > 0) {
@@ -12356,6 +12894,7 @@
       );
       if (el.classList && typeof el.classList.toggle === "function") {
         el.classList.toggle("is-pending-steer", isPendingSteer);
+        el.classList.toggle("is-question-reply", isQuestionReply);
       }
       const userTsMs = resolveTurnTimestampMs(opts && opts.turn, "user", item);
       const userTimeText = userTsMs ? formatNativeChatTimestamp(userTsMs, "user") : "";
@@ -12367,6 +12906,18 @@
         item.status === "sending_steer"
           ? (isEn ? "Sending follow-up…" : "正在发送插队指令…")
           : (isEn ? "Sent · will apply after current step" : "已发送 · 等待当前步骤完成后生效");
+      const reuseBtnHTML = isQuestionReply
+        ? ""
+        : '<button type="button" class="cx-msg-footer-btn" data-cx-reuse-user="' +
+          userRefAttr +
+          '" data-mgy-tip="' +
+          editTip +
+          '" aria-label="' +
+          editTip +
+          '">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>' +
+          "</svg></button>";
       const userFooterHTML = isPendingSteer
         ? '<div class="cx-msg-footer cx-user-footer-bar is-pending-steer-footer">' +
           '<span class="cx-pending-steer-dot" aria-hidden="true"></span>' +
@@ -12392,20 +12943,11 @@
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
           '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>' +
           "</svg></button>" +
-          '<button type="button" class="cx-msg-footer-btn" data-cx-reuse-user="' +
-          userRefAttr +
-          '" data-mgy-tip="' +
-          editTip +
-          '" aria-label="' +
-          editTip +
-          '">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>' +
-          "</svg></button>" +
+          reuseBtnHTML +
           "</div>";
       const hasBubbleContent = Boolean(mentionsBlockHTML || String(textBodyHTML || "").trim());
       const bubbleHTML = hasBubbleContent
-        ? '<div class="cx-user-bubble">' + mentionsBlockHTML + textBodyHTML + "</div>"
+        ? '<div class="cx-user-bubble' + (isQuestionReply ? " cx-question-reply-bubble" : "") + '">' + mentionsBlockHTML + textBodyHTML + "</div>"
         : "";
       const nextUserHTML = mediaHTML + bubbleHTML + userFooterHTML;
       if (el.__lastUserHTML !== nextUserHTML) {
@@ -12416,16 +12958,162 @@
     }
 
     if (type === "agentMessage") {
+      const isLiveUnansweredAsyncQ =
+        isAsyncQuestionAgentMessage(item) &&
+        Array.isArray(item.questions) &&
+        item.questions.length > 0 &&
+        opts &&
+        opts.turn &&
+        !isTerminalTurnStatus(opts.turn.status) &&
+        !isAsyncQuestionAnswered(item, opts.answeredQuestionIds);
+      if (isLiveUnansweredAsyncQ) {
+        const qSig = JSON.stringify(item.questions);
+        if (!el || !el.classList || !el.classList.contains("cx-async-question-card")) {
+          if (el && typeof el.remove === "function") el.remove();
+          el = document.createElement("div");
+          el.className = "cx-async-question-card";
+          el.setAttribute("data-item-id", item.id);
+          turnEl.appendChild(el);
+        }
+        if (el.__lastAsyncQSig !== qSig) {
+          el.__lastAsyncQSig = qSig;
+          clearElementChildren(el);
+          const isEn = resolveEffectiveUILang() === "en";
+          const drafts = new Map();
+          item.questions.forEach((q, qIdx) => {
+            const qItemId = (q && q.id) ? String(q.id) : buildAsyncQuestionItemId(item.id, qIdx);
+            const qTitle = String((q && q.title) || "").trim();
+            const qDesc = String((q && q.description) || "").trim();
+            const fullQText = [qTitle, qDesc].filter(Boolean).join("\n\n");
+            const block = document.createElement("div");
+            block.className = "cx-question-block";
+            const titleEl = document.createElement("div");
+            titleEl.className = "cx-question-title";
+            titleEl.textContent = qTitle || (isEn ? "Question " + (qIdx + 1) : "请确认选项 " + (qIdx + 1));
+            block.appendChild(titleEl);
+            if (qDesc) {
+              const descEl = document.createElement("div");
+              descEl.className = "cx-approval-sync-note";
+              descEl.textContent = qDesc;
+              block.appendChild(descEl);
+            }
+            const optsList = Array.isArray(q && q.options) ? q.options : [];
+            const optsWrap = document.createElement("div");
+            optsWrap.className = "cx-question-options";
+            const writeIn = document.createElement("input");
+            writeIn.type = "text";
+            writeIn.className = "cx-text-input";
+            writeIn.placeholder = optsList.length > 0
+              ? (isEn ? "Or type a custom answer…" : "或输入自定义回答…")
+              : (isEn ? "Type your answer…" : "请输入回答…");
+            optsList.forEach((optText) => {
+              const val = String(optText || "").trim();
+              if (!val) return;
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "cx-option-choice";
+              btn.textContent = val;
+              btn.addEventListener("click", () => {
+                optsWrap.querySelectorAll(".cx-option-choice").forEach((b) => b.classList.remove("is-picked"));
+                btn.classList.add("is-picked");
+                writeIn.value = "";
+                drafts.set(qItemId, { questionItemId: qItemId, question: fullQText || qTitle, answer: val });
+              });
+              optsWrap.appendChild(btn);
+            });
+            if (optsList.length > 0) block.appendChild(optsWrap);
+            writeIn.addEventListener("input", () => {
+              const v = writeIn.value.trim();
+              if (v) {
+                optsWrap.querySelectorAll(".cx-option-choice").forEach((b) => b.classList.remove("is-picked"));
+                drafts.set(qItemId, { questionItemId: qItemId, question: fullQText || qTitle, answer: v });
+              } else {
+                drafts.delete(qItemId);
+              }
+            });
+            block.appendChild(writeIn);
+            el.appendChild(block);
+          });
+          const submitBtn = document.createElement("button");
+          submitBtn.type = "button";
+          submitBtn.className = "cx-approve-primary-btn";
+          submitBtn.textContent = isEn ? "Submit answer" : "提交回答";
+          submitBtn.addEventListener("click", async () => {
+            if (submitBtn.disabled) return;
+            const replies = Array.from(drafts.values()).filter((r) => r && r.answer);
+            if (replies.length === 0) {
+              showToast(isEn ? "Select or enter an answer first" : "请先选择或输入回答", true);
+              return;
+            }
+            const tid = rawThreadId(state.activeThreadId);
+            if (!tid) return;
+            submitBtn.disabled = true;
+            submitBtn.textContent = isEn ? "Submitting…" : "提交中…";
+            const envelope = formatQuestionReplyEnvelope(replies);
+            const targetNode = currentTargetCodexNodeId();
+            const cid = "cxs-qreply-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+            try {
+              const steerRes = await apiFetch(
+                withNodeQuery("/gateway/codex/threads/" + encodeURIComponent(tid) + "/steer", targetNode),
+                {
+                  method: "POST",
+                  body: {
+                    expectedTurnId: turnId,
+                    input: [{ type: "text", text: envelope }],
+                    clientUserMessageId: cid,
+                  },
+                }
+              );
+              if (!steerRes || steerRes.ok !== true || steerRes.error) {
+                throw new Error((steerRes && steerRes.error) || "提交失败");
+              }
+              showToast(isEn ? "Answer submitted" : "已提交回答", false);
+            } catch (err) {
+              submitBtn.disabled = false;
+              submitBtn.textContent = isEn ? "Submit answer" : "提交回答";
+              showToast((isEn ? "Failed to submit answer: " : "提交回答失败：") + (err && err.message ? err.message : String(err)), true);
+            }
+          });
+          el.appendChild(submitBtn);
+        }
+        return;
+      }
+
+      if (el && el.classList && el.classList.contains("cx-async-question-card")) {
+        if (typeof el.remove === "function") el.remove();
+        el = null;
+      }
       if (!el) {
         el = document.createElement("div");
         el.className = "cx-agent-prose";
         el.setAttribute("data-item-id", item.id);
         turnEl.appendChild(el);
       }
-      const rawText = item.text || "";
+      const rawText = sanitizeNativeAssistantText(item.text || "", item.phase);
       if (el.__lastRawText !== rawText) {
         el.__lastRawText = rawText;
         setRichMarkdownHTML(el, rawText, itemKey);
+      }
+      return;
+    }
+
+    if (type === "contextCompaction") {
+      const isEn = resolveEffectiveUILang() === "en";
+      const label = isEn ? "Context compacted automatically" : "上下文已自动压缩";
+      if (!el || !el.classList || !el.classList.contains("cx-compaction-note")) {
+        if (el && typeof el.remove === "function") el.remove();
+        el = document.createElement("div");
+        el.className = "cx-compaction-note";
+        el.setAttribute("data-item-id", item.id);
+        el.innerHTML =
+          '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>' +
+          "<span>" +
+          escapeHTML(label) +
+          "</span>";
+        turnEl.appendChild(el);
+      } else {
+        const sp = el.querySelector("span");
+        if (sp && sp.textContent !== label) sp.textContent = label;
       }
       return;
     }
@@ -13276,10 +13964,10 @@
     const allParts = [];
     for (const it of turn.items) {
       if (!it || it.type !== "agentMessage") continue;
-      const txt = String(it.text || "").trim();
+      const txt = sanitizeNativeAssistantText(it.text || "", it.phase).trim();
       if (!txt) continue;
       allParts.push(txt);
-      if (String(it.phase || "").toLowerCase() === "final_answer") {
+      if (String(it.phase || "").toLowerCase() === "final_answer" && !isAsyncQuestionAgentMessage(it)) {
         finalParts.push(txt);
       }
     }
@@ -14903,20 +15591,6 @@
   }
 
   // ---- Attachments Upload (`POST /api/v1/attachments`) ----
-  const RELAY_MAX_UPLOAD_MB = 64;
-
-  function isRelayOriginForCodexUploads() {
-    try {
-      if (window.__MGY_E2EE__ && typeof window.__MGY_E2EE__.isRelayOrigin === "function") {
-        return Boolean(window.__MGY_E2EE__.isRelayOrigin());
-      }
-      const h = String((window.location && window.location.hostname) || "").toLowerCase();
-      return Boolean(window.location && window.location.protocol === "https:" && h.startsWith("r-"));
-    } catch (_) {
-      return false;
-    }
-  }
-
   function applyGatewayFileLimits(d) {
     if (!d || typeof d !== "object") return;
     if (typeof d.maxUploadMB === "number" && (d.maxUploadMB === 0 || d.maxUploadMB >= 5)) {
@@ -14934,12 +15608,7 @@
 
   function getEffectiveCodexUploadLimitBytes() {
     const raw = Number(state.fileLimits && state.fileLimits.maxUploadMB);
-    const onRelay = isRelayOriginForCodexUploads();
-    if (!Number.isFinite(raw) || raw <= 0) {
-      return onRelay ? RELAY_MAX_UPLOAD_MB * 1024 * 1024 : Number.MAX_SAFE_INTEGER;
-    }
-    const effMB = onRelay ? Math.min(raw, RELAY_MAX_UPLOAD_MB) : raw;
-    return effMB * 1024 * 1024;
+    return Number.isFinite(raw) && raw > 0 ? raw * 1024 * 1024 : Number.MAX_SAFE_INTEGER;
   }
 
   async function handleFilesSelected(fileList) {
@@ -14949,8 +15618,6 @@
 
     const limitBytes = getEffectiveCodexUploadLimitBytes();
     const hasLimit = Number.isFinite(limitBytes) && limitBytes > 0 && limitBytes < Number.MAX_SAFE_INTEGER;
-    const onRelay = isRelayOriginForCodexUploads();
-    const configuredMB = Number(state.fileLimits && state.fileLimits.maxUploadMB) || 0;
     const files = [];
     for (const file of rawFiles) {
       const sz = Number((file && file.size) || 0);
@@ -14958,21 +15625,12 @@
         const sizeMB = Math.max(1, Math.ceil(sz / 1048576));
         const capMB = Math.max(1, Math.round(limitBytes / 1048576));
         const isEn = resolveEffectiveUILang() === "en";
-        if (onRelay && (configuredMB <= 0 || configuredMB > RELAY_MAX_UPLOAD_MB) && sz > RELAY_MAX_UPLOAD_MB * 1048576) {
-          showToast(
-            isEn
-              ? `File (${sizeMB} MB) exceeds the 64 MB E2EE relay upload limit. Switch to direct LAN/reverse proxy.`
-              : `文件（${sizeMB} MB）超过 E2EE 中继 64 MB 单文件上传上限，请切换局域网/反代直连后上传`,
-            true
-          );
-        } else {
-          showToast(
-            isEn
-              ? `File (${sizeMB} MB) exceeds your ${capMB} MB upload limit. Adjust it in Gateway Settings → Alerts & File Limits.`
-              : `文件（${sizeMB} MB）超过当前单文件上传上限（${capMB} MB），可在「网关设置 → 提醒与文件限制」调整`,
-            true
-          );
-        }
+        showToast(
+          isEn
+            ? `File (${sizeMB} MB) exceeds your ${capMB} MB upload limit. Adjust it in Gateway Settings → Alerts & File Limits.`
+            : `文件（${sizeMB} MB）超过当前单文件上传上限（${capMB} MB），可在「网关设置 → 提醒与文件限制」调整`,
+          true
+        );
         continue;
       }
       files.push(file);
@@ -15002,10 +15660,8 @@
         const headers = {
           "X-File-Name": encodeURIComponent(file.name || "attachment"),
         };
-        const bearer = getStoredBearerToken();
-        if (bearer) headers["Authorization"] = "Bearer " + bearer;
 
-        const resp = await fetch(withNodeQuery("/api/v1/attachments", uploadNodeId), {
+        const resp = await gatewayFetch(withNodeQuery("/api/v1/attachments", uploadNodeId), {
           method: "POST",
           credentials: "same-origin",
           headers,
@@ -17120,24 +17776,29 @@
     const isPlan = state.composerCollabMode === "plan";
     const effortLabel = formatCurrentEffortDisplayLabel();
 
+    const adminUser = isCurrentUserAdmin();
     const builtins = [
-      {
-        id: "slash:mcp",
-        group: "",
-        icon: PALETTE_ICONS.mcp,
-        title: "MCP",
-        desc:
-          mcpList.length > 0
-            ? (isEn ? `Show MCP servers (${connectedMcpCount}/${mcpList.length} enabled)` : `显示 MCP 服务器状态（${connectedMcpCount}/${mcpList.length} 已启用）`)
-            : (isEn ? "Show MCP server status" : "显示 MCP 服务器状态"),
-        keywords: ["mcp", "server", "服务器", "工具", "extensions"],
-        rightHtml: PALETTE_ICONS.chevronRight,
-        action: () => {
-          replaceComposerTriggerToken("");
-          closeComposerPalette();
-          openSettingsModal("extensions");
-        },
-      },
+      ...(adminUser
+        ? [
+            {
+              id: "slash:mcp",
+              group: "",
+              icon: PALETTE_ICONS.mcp,
+              title: "MCP",
+              desc:
+                mcpList.length > 0
+                  ? (isEn ? `Show MCP servers (${connectedMcpCount}/${mcpList.length} enabled)` : `显示 MCP 服务器状态（${connectedMcpCount}/${mcpList.length} 已启用）`)
+                  : (isEn ? "Show MCP server status" : "显示 MCP 服务器状态"),
+              keywords: ["mcp", "server", "服务器", "工具", "extensions"],
+              rightHtml: PALETTE_ICONS.chevronRight,
+              action: () => {
+                replaceComposerTriggerToken("");
+                closeComposerPalette();
+                openSettingsModal("extensions");
+              },
+            },
+          ]
+        : []),
       {
         id: "slash:persistent",
         group: "",
@@ -17154,19 +17815,23 @@
           togglePersistentEffortFromPalette();
         },
       },
-      {
-        id: "slash:usage",
-        group: "",
-        icon: PALETTE_ICONS.quota,
-        title: isEn ? "Usage & Billing" : "使用情况和计费",
-        desc: isEn ? "Open usage and quota settings" : "打开用量和账单设置",
-        keywords: ["usage", "billing", "quota", "额度", "用量", "计费", "账单"],
-        action: () => {
-          replaceComposerTriggerToken("");
-          closeComposerPalette();
-          openSettingsModal("quota");
-        },
-      },
+      ...(adminUser
+        ? [
+            {
+              id: "slash:usage",
+              group: "",
+              icon: PALETTE_ICONS.quota,
+              title: isEn ? "Usage & Billing" : "使用情况和计费",
+              desc: isEn ? "Open usage and quota settings" : "打开用量和账单设置",
+              keywords: ["usage", "billing", "quota", "额度", "用量", "计费", "账单"],
+              action: () => {
+                replaceComposerTriggerToken("");
+                closeComposerPalette();
+                openSettingsModal("quota");
+              },
+            },
+          ]
+        : []),
       {
         id: "slash:init",
         group: "",
@@ -18421,8 +19086,8 @@
         input: built.inputs,
         model: entry.model || "",
         effort: entry.effort || "high",
-        sandbox: entry.sandbox || "workspace-write",
-        approvalPolicy: entry.approvalPolicy || resolveEffectiveApprovalPolicyForSandbox(entry.sandbox || "workspace-write"),
+        sandbox: normalizeSandboxModeValue(entry.sandbox),
+        approvalPolicy: resolveEffectiveApprovalPolicyForSandbox(entry.sandbox, entry.approvalPolicy),
         clientSubmissionId,
       };
       if (entry.serviceTier) turnBody.serviceTier = entry.serviceTier;
@@ -19939,7 +20604,7 @@
   // Codex groups include directories with no Antigravity project ID. Hiding a
   // group affects this browser's Projects tab only; it never archives threads.
   function hiddenProjectKey(path, node) {
-    return LS_HIDDEN_PROJECTS + JSON.stringify([currentGatewayKey(), node || "local", normalizeWorkspacePathForCompare(path)]);
+    return accountStorageKey(LS_HIDDEN_PROJECTS) + JSON.stringify([node || "local", normalizeWorkspacePathForCompare(path)]);
   }
 
   function isProjectHidden(path, node) {
@@ -20146,7 +20811,7 @@
     }
 
     try {
-      const projects = await apiFetch("/gateway/projects");
+      const projects = isAntigravityAllowedForUser() ? await apiFetch("/gateway/projects") : await fetchCodexNativeProjects(false);
       if (Array.isArray(projects)) {
         const validProjects = projects.filter(
           (p) =>
@@ -20420,7 +21085,7 @@
         );
         let finalPath = createdPath;
         let finalName = rawName;
-        if (hasNativeProjectsOnNode(effPostNode)) {
+        if (!isAntigravityAllowedForUser() || hasNativeProjectsOnNode(effPostNode)) {
           const codexRes = await apiFetch(withNodeQuery("/gateway/codex/projects/create", effPostNode), {
             method: "POST",
             body: { path: createdPath, name: rawName },
@@ -20469,7 +21134,7 @@
       let finalPath = normalizeWorkspacePathForCompare(picked);
       let finalName = projectDisplayNameFromPath(finalPath, "");
       try {
-        if (hasNativeProjectsOnNode(effPostNode)) {
+        if (!isAntigravityAllowedForUser() || hasNativeProjectsOnNode(effPostNode)) {
           const codexRes = await apiFetch(withNodeQuery("/gateway/codex/projects/create", effPostNode), {
             method: "POST",
             body: { path: finalPath },
@@ -21651,6 +22316,7 @@
   }
 
   function fetchProjectsForPicker(force) {
+    if (!isAntigravityAllowedForUser()) return fetchCodexNativeProjects(force);
     const fresh =
       Array.isArray(state.projectsCache) &&
       state.projectsLoadedAt > 0 &&
@@ -21851,6 +22517,25 @@
     };
 
     const mountPopoverWithItems = (itemsList, autoFocus, replaceOpen, initialSearch, noProjSelected, selectedVal) => {
+      const footerItems = [];
+      if (canCurrentUserCreateProject()) {
+        footerItems.push({
+          label: uiText("createNewProject"),
+          leadingIcon: PROJECT_CREATE_ICON_SVG,
+          hideArrow: true,
+          testId: "project-select-create",
+          onClick: () => openCreateProjectModal(),
+        });
+      }
+      footerItems.push({
+        divider: footerItems.length > 0,
+        label: uiText("noProject"),
+        leadingIcon: PROJECT_NONE_ICON_SVG,
+        hideArrow: true,
+        selected: Boolean(noProjSelected),
+        testId: "project-select-none",
+        onClick: () => selectNoProjectMode(),
+      });
       window.AgySelect.open({
         trigger: triggerEl,
         preferPlacement: preferPlacement || "top",
@@ -21867,24 +22552,7 @@
         autoFocus,
         replaceOpen: Boolean(replaceOpen),
         ariaLabel: uiText("wsModalTitle"),
-        footer: [
-          {
-            label: uiText("createNewProject"),
-            leadingIcon: PROJECT_CREATE_ICON_SVG,
-            hideArrow: true,
-            testId: "project-select-create",
-            onClick: () => openCreateProjectModal(),
-          },
-          {
-            divider: true,
-            label: uiText("noProject"),
-            leadingIcon: PROJECT_NONE_ICON_SVG,
-            hideArrow: true,
-            selected: Boolean(noProjSelected),
-            testId: "project-select-none",
-            onClick: () => selectNoProjectMode(),
-          },
-        ],
+        footer: footerItems,
         onSelect: handleSelectProject,
       });
     };
@@ -24248,6 +24916,7 @@
   }
 
   function isAntigravityPlatformEnabled() {
+    if (!isAntigravityAllowedForUser()) return false;
     const eng = state.engines || {};
     const enabledList = Array.isArray(eng.enabledEngines) ? eng.enabledEngines : [];
     return Boolean((eng.antigravity && eng.antigravity.enabled) || enabledList.includes("antigravity"));
@@ -24275,10 +24944,70 @@
     Array.from(frames).forEach((fr) => postThemeAndRadiusToFrame(fr));
   }
 
+  function syncFooterAccountUI() {
+    const me = state.authMe || (typeof window !== "undefined" && window.__MGY_AUTH_ME__);
+    const u = me && me.user;
+    if (!u) return;
+    const dn = String(u.display_name || u.username || "").trim() || "账号";
+    const uname = String(u.username || "").trim();
+    const av = $("mgy-footer-acct-avatar");
+    if (av) av.textContent = dn.slice(0, 1).toUpperCase() || "U";
+    const nm = $("mgy-footer-acct-name");
+    if (nm) nm.textContent = dn;
+    const btn = $("mgy-desktop-account-btn");
+    if (btn) {
+      const tip = dn + (uname && uname !== dn ? " (@" + uname + ")" : "") + " · 我的信息";
+      if (btn.setAttribute) {
+        btn.setAttribute("data-mgy-tip", tip);
+        btn.setAttribute("aria-label", tip);
+      }
+    }
+  }
+
+  function syncUnifiedSettingsChromeForRole() {
+    const admin = isCurrentUserAdmin();
+    const isEn = typeof resolveEffectiveUILang === "function" && resolveEffectiveUILang() === "en";
+    const titleEl = $("mgy-pt-title");
+    if (titleEl) {
+      titleEl.textContent = admin ? (isEn ? "Settings" : "设置") : (isEn ? "Personal Settings" : "个人设置");
+    }
+    const portPill = $("mgy-pt-port-pill");
+    if (portPill && portPill.classList) {
+      portPill.classList.toggle("hidden", !admin);
+    }
+    const ptModal = $("mgy-pt-modal");
+    if (ptModal && ptModal.classList) {
+      ptModal.classList.toggle("mgy-sc-non-admin", !admin);
+    }
+    const topCenter = $("mgy-pt-top-center");
+    if (topCenter && topCenter.classList) {
+      topCenter.classList.toggle("hidden", !admin);
+    }
+    if (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
+      const allowAg = admin && isAntigravityAllowedForUser();
+      Array.from(document.querySelectorAll("[data-sc-top-tab]") || []).forEach((btn) => {
+        const key = btn.getAttribute && btn.getAttribute("data-sc-top-tab");
+        if (key === "antigravity") {
+          btn.classList.toggle("hidden", !allowAg);
+        } else if (key === "chatgpt") {
+          btn.classList.toggle("hidden", !admin);
+        } else if (key === "gateway") {
+          btn.textContent = admin
+            ? uiText("gatewaySettings")
+            : (isEn ? "Personal Settings" : "个人设置");
+        }
+      });
+    }
+  }
+
   function syncGatewayEmbedFrame(targetSubTab) {
     const pane = $("mgy-sc-pane-gateway");
     if (!pane) return;
-    const sub = String(targetSubTab || state.ptGatewaySubTab || "engines").trim() || "engines";
+    const defSub = isCurrentUserAdmin() ? "engines" : "security";
+    let sub = String(targetSubTab || state.ptGatewaySubTab || defSub).trim() || defSub;
+    if (!isCurrentUserAdmin() && (sub === "engines" || sub === "users" || sub === "oidc" || sub === "network")) {
+      sub = "security";
+    }
     state.ptGatewaySubTab = sub;
     let frame = pane.querySelector ? pane.querySelector('iframe[data-mgy-embed="gateway"]') : null;
     const desiredSrc = "/admin?embed=1&unified=1&tab=" + encodeURIComponent(sub);
@@ -24369,8 +25098,12 @@
   }
 
   function switchUnifiedTopTab(topTab, opts) {
-    const validTop = topTab === "gateway" || topTab === "antigravity" ? topTab : "chatgpt";
+    const admin = isCurrentUserAdmin();
+    const validTop = !admin && !state.isSettingsEmbed
+      ? "gateway"
+      : (topTab === "gateway" || topTab === "antigravity" ? topTab : "chatgpt");
     state.ptTopTab = state.isSettingsEmbed ? "chatgpt" : validTop;
+    syncUnifiedSettingsChromeForRole();
     updateUnifiedPortPill();
     if (typeof document !== "undefined" && document && typeof document.querySelectorAll === "function") {
       Array.from(document.querySelectorAll("[data-sc-top-tab]") || []).forEach((btn) => {
@@ -24384,7 +25117,7 @@
       });
     }
     if (state.ptTopTab === "gateway") {
-      syncGatewayEmbedFrame((opts && opts.subTab) || state.ptGatewaySubTab || "engines");
+      syncGatewayEmbedFrame((opts && opts.subTab) || state.ptGatewaySubTab || (admin ? "engines" : "security"));
       return;
     }
     if (state.ptTopTab === "antigravity") {
@@ -24401,17 +25134,29 @@
   }
 
   function parseOpenSettingsRequest(initialArg) {
+    const admin = isCurrentUserAdmin();
+    const defGw = admin ? "engines" : "security";
     const gwAlias = {
-      gateway: "engines",
-      engines: "engines",
-      pairing: "pairing",
-      network: "network",
-      devices: "devices",
+      gateway: defGw,
+      engines: admin ? "engines" : "security",
+      users: admin ? "users" : "security",
+      oidc: admin ? "oidc" : "security",
+      network: admin ? "network" : "security",
       appearance: "appearance",
       system: "system",
       security: "security",
+      profile: "security",
+      me: "security",
+      account: "security",
+      password: "security",
       about: "about",
     };
+    if (!admin) {
+      const rawSub = initialArg && typeof initialArg === "object"
+        ? String(initialArg.subTab || initialArg.section || initialArg.tab || "").trim()
+        : String(initialArg || "").trim();
+      return { topTab: "gateway", subTab: gwAlias[rawSub] || "security" };
+    }
     if (initialArg && typeof initialArg === "object") {
       const top =
         initialArg.topTab === "gateway" || initialArg.topTab === "antigravity" || initialArg.topTab === "chatgpt"
@@ -24420,11 +25165,11 @@
       const rawSub = String(initialArg.subTab || initialArg.section || initialArg.tab || "").trim();
       return {
         topTab: top,
-        subTab: top === "gateway" ? (gwAlias[rawSub] || "engines") : rawSub,
+        subTab: top === "gateway" ? (gwAlias[rawSub] || defGw) : rawSub,
       };
     }
     const requested = String(initialArg || "").trim();
-    if (!requested) return { topTab: "gateway", subTab: "engines" };
+    if (!requested) return { topTab: "gateway", subTab: defGw };
     if (requested === "antigravity") return { topTab: "antigravity", subTab: "" };
     if (gwAlias[requested]) return { topTab: "gateway", subTab: gwAlias[requested] };
     return { topTab: "chatgpt", subTab: requested };
@@ -24436,12 +25181,17 @@
     ensureMaskEmailLoaded();
     const req = parseOpenSettingsRequest(initialArg);
     modal.classList.remove("hidden");
-    mountSettingsCenterPickers();
+    syncUnifiedSettingsChromeForRole();
+    if (isCurrentUserAdmin() || state.isSettingsEmbed) {
+      mountSettingsCenterPickers();
+    }
     switchUnifiedTopTab(req.topTab, { subTab: req.subTab });
-    renderSettingsModalState();
-    renderSettingsModalDynamicSections();
-    renderCodexSettingsToDOM();
-    loadCodexSettings(true);
+    if (isCurrentUserAdmin() || state.isSettingsEmbed) {
+      renderSettingsModalState();
+      renderSettingsModalDynamicSections();
+      renderCodexSettingsToDOM();
+      loadCodexSettings(true);
+    }
     scheduleNextFrame(updateSettingsNavIndicator);
   }
 
@@ -24709,16 +25459,17 @@
       touchSandbox &&
       (perm.sandboxMode === "read-only" || perm.sandboxMode === "workspace-write" || perm.sandboxMode === "danger-full-access")
     ) {
+      const clampedSandbox = normalizeSandboxModeValue(perm.sandboxMode);
       if (state.sandboxPicker) {
-        state.sandboxPicker.setOptions(getSandboxPickerOptions(), perm.sandboxMode);
+        state.sandboxPicker.setOptions(getSandboxPickerOptions(), clampedSandbox);
       } else {
         const sbEl = $("cx-sandbox-select");
         if (sbEl) {
-          sbEl.value = perm.sandboxMode;
-          sbEl.setAttribute?.("data-value", perm.sandboxMode);
+          sbEl.value = clampedSandbox;
+          sbEl.setAttribute?.("data-value", clampedSandbox);
         }
       }
-      syncSandboxTriggerVisual(perm.sandboxMode);
+      syncSandboxTriggerVisual(clampedSandbox);
     }
   }
 
@@ -25610,6 +26361,7 @@
               value: "create_project",
               label: uiText("createNewProject") + "…",
               leadingIcon: PROJECT_CREATE_ICON_SVG,
+              disabled: !canCurrentUserCreateProject(),
               hideCheck: true,
             },
             {
@@ -25727,6 +26479,34 @@
     if (footerLangBtn) {
       footerLangBtn.addEventListener("click", () => openLanguageSelectPopover(footerLangBtn, "top"));
     }
+    const footerAccountBtn = $("mgy-desktop-account-btn");
+    if (footerAccountBtn) {
+      footerAccountBtn.addEventListener("click", () => {
+        closeMobileDrawer();
+        openSettingsModal({ topTab: "gateway", subTab: "security" });
+      });
+    }
+    const footerLogoutBtn = $("mgy-desktop-logout-btn");
+    if (footerLogoutBtn) {
+      footerLogoutBtn.addEventListener("click", async () => {
+        if (footerLogoutBtn.disabled) return;
+        footerLogoutBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin" });
+          let data = {};
+          try { data = await resp.json(); } catch (_) {}
+          if (resp.status !== 401 && (!resp.ok || !data || !data.ok)) {
+            throw new Error((data && (data.message || data.error)) || "退出登录失败，请重试");
+          }
+          try { localStorage.setItem("agy_account_changed_v2", String(Date.now())); } catch (_) {}
+          leaveWorkbench("/auth");
+        } catch (err) {
+          footerLogoutBtn.disabled = false;
+          showToast((err && err.message) || "退出登录失败，请重试", true);
+        }
+      });
+    }
+    if (typeof syncFooterAccountUI === "function") syncFooterAccountUI();
 
     // Unified Settings Center Modal Events (#mgy-pt-modal)
     const ptModal = $("mgy-pt-modal");
@@ -26519,10 +27299,23 @@
     $("cx-recovery-btn").addEventListener("click", openRecoveryModal);
     $("cx-recovery-close").addEventListener("click", closeRecoveryModal);
     window.addEventListener?.("storage", event => {
-      if (!event.key || event.key.startsWith(LS_PENDING_SUBMISSIONS)) {
+      if (event.key === "agy_account_changed_v2") {
+        // An outstanding /me or boot snapshot may belong to the old cookie.
+        if (sessionCheck || !state.authMe) leaveWorkbench("reload");
+        else checkWorkbenchSession().then(ready => { if (!ready) leaveWorkbench("reload"); });
+        return;
+      }
+      if (state.authMe && (!event.key || event.key.startsWith(accountStorageKey(LS_PENDING_SUBMISSIONS)))) {
         renderRecoveryTrigger();
         if (!$("cx-recovery-modal").classList.contains("hidden")) openRecoveryModal();
       }
+    });
+
+    window.addEventListener?.("pageshow", (event) => {
+      if (event.persisted) checkWorkbenchSession();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && state.authMe) checkWorkbenchSession();
     });
 
     // Sidebar & Workspace Picker
@@ -27470,6 +28263,16 @@
         closeSettingsModal();
         return;
       }
+      if (msg.type === "mgy:profile-updated" && msg.user && typeof msg.user === "object") {
+        if (state.authMe && state.authMe.user) {
+          state.authMe.user = Object.assign({}, state.authMe.user, msg.user);
+        }
+        if (typeof window !== "undefined" && window.__MGY_AUTH_ME__ && window.__MGY_AUTH_ME__.user) {
+          window.__MGY_AUTH_ME__.user = Object.assign({}, window.__MGY_AUTH_ME__.user, msg.user);
+        }
+        if (typeof syncFooterAccountUI === "function") syncFooterAccountUI();
+        return;
+      }
       if (msg.type === "mgy:admin-updated") {
         if ((msg.kind === "engines" || msg.kind === "takeover") && msg.payload) {
           applyEnginesStatus(msg.payload);
@@ -27521,11 +28324,12 @@
     ensurePreferredServiceTierLoaded();
     syncFastModeUI();
     syncSendingStateForCurrentScope();
-    ensureDraftClientIdentity();
+    const accountReady = checkWorkbenchSession();
     const route = parseRouteQueryParams(window.location.href);
     const bridgeGw = String(window.__MGY_GATEWAY_ID__ || "").trim();
     if (!route.gw) route.gw = bridgeGw;
     if (route.conflict || (bridgeGw && bridgeGw !== route.gw)) {
+      if (!await accountReady) return;
       enterRouteNodeConflictState();
       try {
         const gwStatus = await apiFetch("/gateway/status");
@@ -27547,6 +28351,21 @@
       syncMobileViewBodyClass();
     }
 
+    // Keep initial list/status requests parallel with identity verification.
+    // Cached titles, workspace paths and drafts require the confirmed account.
+    const gwStatusPromise = apiFetch("/gateway/status").catch(() => null);
+    const threadsPromise = refreshThreadsList(false);
+    renderThreadsSidebar();
+    if (!await accountReady) {
+      if (!state.sessionEnded) {
+        showToast("暂时无法确认登录状态，正在重试", true);
+        setTimeout(() => { if (!state.sessionEnded) bootstrap(); }, 3000);
+      }
+      return;
+    }
+    ensureDraftClientIdentity();
+    renderTopbarState();
+    applyUserRoleAndPermissionUI(true);
     restoreSavedSidebarWidth();
     try {
       if (!isMobileViewport() && localStorage.getItem(LS_SIDEBAR_COLLAPSED) === "1") {
@@ -27590,7 +28409,7 @@
       if (titleEl) titleEl.textContent = "正在加载会话…";
     }
 
-    // 0ms SWR instant task list render (or loading state before first response)
+    // Hydrate only this account while the live thread list is pending.
     ensureTaskReadsLocalLoaded();
     hydrateThreadsSnapshotLocal(route.gw);
     renderThreadsSidebar();
@@ -27599,10 +28418,7 @@
       updateNewThreadHeaderAndLabels();
     }
 
-    // Launch threads, task-reads, gateway status, codex status, models, and WebSockets in parallel at 0ms
-    const gwStatusPromise = apiFetch("/gateway/status").catch(() => null);
     const initialBootNode = urlNode;
-    const threadsPromise = refreshThreadsList(false);
     const taskReadsPromise = syncTaskReadsFromServer();
     fetchCodexNativeProjects(false);
     apiFetch(withNodeQuery("/gateway/codex/status", initialBootNode))
@@ -27647,7 +28463,7 @@
         let remembered = "";
         try { remembered = localStorage.getItem(LS_ACTIVE_ENGINE) || ""; } catch (_) {}
         if (
-          remembered === "antigravity" &&
+          remembered === "antigravity" && isAntigravityAllowedForUser() &&
           gwStatus.engines.antigravity &&
           gwStatus.engines.antigravity.enabled
         ) {

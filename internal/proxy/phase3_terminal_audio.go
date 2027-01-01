@@ -315,6 +315,9 @@ func (p *Proxy) HandleSubagentMessage(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusBadRequest, "缺少 recipient 或 content")
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, recipient); !allowed {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	body, status, err := p.callUpstreamRPC(ctx, "SendAgentMessage", map[string]interface{}{

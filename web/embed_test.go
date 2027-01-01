@@ -24,12 +24,12 @@ func get(t *testing.T, h http.Handler, path string, hdr map[string]string) *http
 func TestHandlerETagAndGzip(t *testing.T) {
 	h := Handler()
 
-	plain := get(t, h, "/js/e2ee.js", nil)
+	plain := get(t, h, "/js/custom-select.js", nil)
 	if plain.Code != 200 || plain.Header().Get("ETag") == "" || plain.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("plain: code=%d etag=%q enc=%q", plain.Code, plain.Header().Get("ETag"), plain.Header().Get("Content-Encoding"))
 	}
 
-	gz := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip"})
+	gz := get(t, h, "/js/custom-select.js", map[string]string{"Accept-Encoding": "gzip"})
 	if gz.Header().Get("Content-Encoding") != "gzip" || gz.Header().Get("Content-Length") == "" {
 		t.Fatalf("gzip headers: %v", gz.Header())
 	}
@@ -46,13 +46,13 @@ func TestHandlerETagAndGzip(t *testing.T) {
 	}
 
 	// Conditional request -> 304 with no body.
-	cond := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gz.Header().Get("ETag")})
+	cond := get(t, h, "/js/custom-select.js", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gz.Header().Get("ETag")})
 	if cond.Code != http.StatusNotModified || cond.Body.Len() != 0 {
 		t.Fatalf("conditional: code=%d bodyLen=%d", cond.Code, cond.Body.Len())
 	}
 
 	// Range bypasses gzip.
-	rng := get(t, h, "/js/e2ee.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
+	rng := get(t, h, "/js/custom-select.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
 	if rng.Code != http.StatusPartialContent || rng.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("range: code=%d enc=%q", rng.Code, rng.Header().Get("Content-Encoding"))
 	}
@@ -70,12 +70,12 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		t.Fatalf("sw.js code=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
 	} else {
 		swBody := rec.Body.String()
-		if !containsAll(swBody, `ange-gravity-v67`, `/js/e2ee.js?v=6`, `application/json`, `Response.redirect(resp.url, 302)`) {
-			t.Fatalf("sw.js must bump cache version to v11, cache e2ee.js?v=6, normalize redirected navigation responses, and guard JSON assets against poisoned HTML caching")
+		if !containsAll(swBody, `ange-gravity-v71`, `application/json`, `Response.redirect(resp.url, 302)`) {
+			t.Fatalf("sw.js must bump cache version to v70, normalize redirected navigation responses, and guard JSON assets against poisoned HTML caching")
 		}
-	}
-	if rec := get(t, h, "/js/e2ee.js", nil); rec.Code != http.StatusOK || !containsAll(rec.Body.String(), `pathname.startsWith("/i18n/")`) {
-		t.Fatalf("e2ee.js must bypass /i18n/ public static catalogs")
+		if strings.Contains(swBody, "/js/e2ee.js") || strings.Contains(swBody, "fetchViaRelayE2EE") {
+			t.Fatalf("sw.js must not reference retired E2EE relay script or bridge")
+		}
 	}
 	for _, p := range []string{
 		"/manifest.json",
@@ -88,7 +88,6 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		"/manifest-desktop-en.json",
 		"/manifest-desktop-ja.json",
 		"/manifest-desktop-tr.json",
-		"/js/e2ee.js",
 		"/js/toast.js",
 		"/js/ui-prefs.js",
 		"/js/tooltip.js",
@@ -98,6 +97,9 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 		"/js/attachment-reorder.js",
 		"/favicon.ico",
 		"/icons/icon-192.png",
+		"/auth.html",
+		"/auth.css",
+		"/auth.js",
 		"/admin.html",
 		"/admin.css",
 		"/admin.js",
@@ -121,33 +123,42 @@ func TestHandlerManifestsAnd404(t *testing.T) {
 func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 	h := Handler()
 
-	// 1. /admin console DOM hooks, symmetric 2x2 cards, password eye+copy controls, and zero noise pills
+	// 1. /admin console DOM hooks (v2.0.0 multi-user RBAC & OIDC), password/secret eye+copy controls, and zero noise pills
 	adminHTML := get(t, h, "/admin.html", nil).Body.String()
 	if !containsAll(
 		adminHTML,
-		`网关设置`,
-		`id="device-tab-count"`,
+		`网关管理`,
 		`id="admin-nav-wrap"`,
 		`data-gw-tab="engines"`,
-		`data-gw-tab="pairing"`,
+		`data-gw-tab="users"`,
+		`data-gw-tab="oidc"`,
 		`data-gw-tab="network"`,
-		`data-gw-tab="devices"`,
 		`data-gw-tab="appearance"`,
 		`data-gw-tab="system"`,
 		`data-gw-tab="security"`,
 		`data-gw-tab="about"`,
 		`接入平台`,
-		`扫码配对`,
+		`用户与权限`,
+		`OIDC 登录`,
 		`网络地址`,
-		`已配对设备`,
 		`外观与任务`,
 		`提醒与文件限制`,
-		`安全与密码`,
+		`我的信息`,
+		`id="profile-form"`,
+		`id="me-profile-display-name"`,
+		`id="me-profile-email"`,
+		`id="me-oidc-goto-config-btn"`,
+		`id="sidebar-acct-footer"`,
+		`id="sidebar-acct-btn"`,
+		`id="sidebar-logout-btn"`,
 		`id="card-appearance"`,
-		`/admin.css?v=13`,
-		`/admin.js?v=13`,
+		`id="card-users"`,
+		`id="card-oidc"`,
+		`id="user-drawer-backdrop"`,
+		`id="create-user-modal"`,
+		`/admin.css?v=17`,
+		`/admin.js?v=17`,
 		`id="sys-upload-limit-select"`,
-		`/js/e2ee.js?v=6`,
 		`/js/ui-prefs.js?v=6`,
 		`/js/custom-select.js?v=10`,
 		`<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />`,
@@ -158,25 +169,40 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`id="chatgpt-takeover-btn"`,
 		`id="takeover-confirm-modal"`,
 		`id="change-password-form"`,
-		`data-toggle-pwd="setup-password"`,
-		`data-copy-pwd="setup-password"`,
-		`data-toggle-pwd="setup-confirm"`,
-		`data-copy-pwd="setup-confirm"`,
-		`data-toggle-pwd="login-password"`,
-		`data-copy-pwd="login-password"`,
 		`data-toggle-pwd="cur-pwd"`,
 		`data-copy-pwd="cur-pwd"`,
 		`data-toggle-pwd="new-pwd"`,
 		`data-copy-pwd="new-pwd"`,
 		`data-toggle-pwd="new-pwd-confirm"`,
 		`data-copy-pwd="new-pwd-confirm"`,
+		`id="oidc-reveal-secret-btn"`,
+		`id="oidc-copy-secret-btn"`,
 	) {
-		t.Fatal("admin.html missing required unified sidebar gateway settings or password eye+copy hooks")
+		t.Fatal("admin.html missing required unified sidebar gateway settings, v2 RBAC/OIDC, or password/secret eye+copy hooks")
 	}
-	for _, bannedNoise := range []string{"GATEWAY /", "HOT-RELOAD", "SESSION REVOCATION"} {
+	for _, bannedNoise := range []string{"GATEWAY /", "HOT-RELOAD", "SESSION REVOCATION", "/js/e2ee.js", `data-gw-tab="pairing"`, `data-gw-tab="devices"`} {
 		if strings.Contains(adminHTML, bannedNoise) {
-			t.Fatalf("admin.html still contains legacy noise %q", bannedNoise)
+			t.Fatalf("admin.html still contains legacy noise or retired v1 hook %q", bannedNoise)
 		}
+	}
+
+	// 1b. /auth unified login/setup/pending page contracts
+	authHTML := get(t, h, "/auth.html", nil).Body.String()
+	if !containsAll(
+		authHTML,
+		`id="setup-form"`,
+		`id="login-form"`,
+		`id="view-pending"`,
+		`id="oidc-login-btn"`,
+		`data-toggle-pwd="setup-password"`,
+		`data-copy-pwd="setup-password"`,
+		`data-toggle-pwd="setup-confirm"`,
+		`data-copy-pwd="setup-confirm"`,
+		`data-toggle-pwd="login-password"`,
+		`data-copy-pwd="login-password"`,
+		`/js/toast.js`,
+	) {
+		t.Fatal("auth.html missing unified setup/login/pending or password eye+copy hooks")
 	}
 
 	adminJS := get(t, h, "/admin.js", nil).Body.String()
@@ -184,12 +210,14 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		adminJS,
 		`/api/v1/admin/engines/preflight`,
 		`/api/v1/admin/engines/chatgpt/takeover`,
+		`/api/v1/admin/users`,
+		`/api/v1/admin/oidc/reveal-secret`,
 		`至少需保留一个启用中的平台`,
 		`antigravityEnabled`,
 		`chatgptEnabled`,
 		`defaultEngine`,
 	) {
-		t.Fatal("admin.js missing preflight gate, takeover, or engine config persistence hooks")
+		t.Fatal("admin.js missing preflight gate, takeover, RBAC users, OIDC reveal-secret, or engine config persistence hooks")
 	}
 
 	// 2. /chatgpt self-hosted workbench contracts (Phase 2 Antigravity 1:1 parity & zero native controls)
@@ -207,9 +235,11 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 	if strings.Contains(lowerChatgptHTML, "title=") {
 		t.Fatal("chatgpt.html must contain zero native title= attributes")
 	}
+	if strings.Contains(chatgptHTML, "/js/e2ee.js") {
+		t.Fatal("chatgpt.html must not load retired /js/e2ee.js")
+	}
 
 	scriptOrder := []string{
-		`<script src="/js/e2ee.js`,
 		`<script src="/js/toast.js`,
 		`<script src="/js/ui-prefs.js`,
 		`<script src="/js/tooltip.js`,
@@ -229,8 +259,8 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 	}
 	if !containsAll(
 		chatgptHTML,
-		`/_chatgpt/assets/app.css?v=55`,
-		`/_chatgpt/assets/app.js?v=66`,
+		`/_chatgpt/assets/app.css?v=58`,
+		`/_chatgpt/assets/app.js?v=72`,
 		`/js/lightbox.js?v=10`,
 		`/js/next-prompt-bar.js?v=1`,
 		`/js/attachment-reorder.js?v=1`,
@@ -254,7 +284,6 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		`id="cx-search-sheet-grip"`,
 		`data-ios-standalone`,
 		`data-sc-val="danger-full-access"`,
-		`/js/e2ee.js?v=6`,
 		`/js/ui-prefs.js?v=6`,
 		`/js/custom-select.js?v=10`,
 		`<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />`,
@@ -331,6 +360,9 @@ func TestStitchV2AdminAndChatGPTWorkbenchContracts(t *testing.T) {
 		"/js/tooltip.js",
 		"/js/custom-select.js",
 		"/js/lightbox.js",
+		"/auth.html",
+		"/auth.css",
+		"/auth.js",
 		"/admin.html",
 		"/admin.css",
 		"/admin.js",

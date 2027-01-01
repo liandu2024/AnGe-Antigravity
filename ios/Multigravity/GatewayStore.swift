@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+import Security
 
 struct GatewayProfile: Identifiable, Codable, Equatable, Sendable {
     let id: String
@@ -9,9 +10,8 @@ struct GatewayProfile: Identifiable, Codable, Equatable, Sendable {
     var fallbackURL: String?
     var extraURLs: [String]
     var gatewayID: String?
-    // Older profiles may contain a display name or an origin fallback. Only a
-    // successful pairing response establishes a notification identity.
     var gatewayIDVerified: Bool?
+    var loggedInUsername: String?
     var verifiedGatewayID: String? { gatewayIDVerified == true ? gatewayID : nil }
     var lastUsedAt: Date
 
@@ -22,6 +22,8 @@ struct GatewayProfile: Identifiable, Codable, Equatable, Sendable {
         fallbackURL: String? = nil,
         extraURLs: [String] = [],
         gatewayID: String? = nil,
+        gatewayIDVerified: Bool? = nil,
+        loggedInUsername: String? = nil,
         lastUsedAt: Date = Date()
     ) {
         self.id = id
@@ -30,6 +32,8 @@ struct GatewayProfile: Identifiable, Codable, Equatable, Sendable {
         self.fallbackURL = fallbackURL
         self.extraURLs = extraURLs
         self.gatewayID = gatewayID
+        self.gatewayIDVerified = gatewayIDVerified
+        self.loggedInUsername = loggedInUsername
         self.lastUsedAt = lastUsedAt
     }
 
@@ -45,35 +49,189 @@ struct GatewayProfile: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-struct ParsedPairingLink: Equatable, Sendable {
+struct ParsedGatewayAddress: Equatable, Sendable {
     let name: String
     let primaryURL: String
     let fallbackURL: String?
     let extraURLs: [String]
-    let pairCode: String?
     let gatewayID: String?
 
     nonisolated init(
         name: String,
         primaryURL: String,
-        fallbackURL: String?,
-        extraURLs: [String],
-        pairCode: String?,
+        fallbackURL: String? = nil,
+        extraURLs: [String] = [],
         gatewayID: String? = nil
     ) {
         self.name = name
         self.primaryURL = primaryURL
         self.fallbackURL = fallbackURL
         self.extraURLs = extraURLs
-        self.pairCode = pairCode
         let cleanGw = gatewayID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.gatewayID = (cleanGw?.isEmpty == false) ? cleanGw : nil
     }
 }
 
+struct PKCEPair: Equatable, Sendable {
+    let verifier: String
+    let challenge: String
+}
+
+enum PKCEHelper {
+    nonisolated static func generate() -> PKCEPair {
+        var raw = [UInt8](repeating: 0, count: 48)
+        let status = SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw)
+        if status != errSecSuccess {
+            for idx in raw.indices {
+                raw[idx] = UInt8.random(in: 0...255)
+            }
+        }
+        let verifier = base64URLEncode(Data(raw))
+        let challenge = computeChallenge(verifier: verifier)
+        return PKCEPair(verifier: verifier, challenge: challenge)
+    }
+
+    nonisolated static func computeChallenge(verifier: String) -> String {
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        return base64URLEncode(Data(digest))
+    }
+
+    nonisolated static func base64URLEncode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+final class GatewayLocalNetworkSession: NSObject, URLSessionDelegate {
+    static let sharedDelegate = GatewayLocalNetworkSession()
+    static let shared: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 12
+        return URLSession(configuration: config, delegate: sharedDelegate, delegateQueue: nil)
+    }()
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust,
+           PairingLinkParser.isPrivateOrLocalHost(challenge.protectionSpace.host)
+        {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
+}
+
+struct GatewayProbeResult: Equatable, Sendable {
+    let baseURL: String
+    let reachable: Bool
+    let isAccountsV2: Bool
+    let isLegacyV1: Bool
+    let initialized: Bool
+    let authenticated: Bool
+    let oidcEnabled: Bool
+    let oidcDisplayName: String?
+    let gatewayID: String?
+    let gatewayName: String?
+    let version: String?
+    let errorMessage: String?
+
+    var statusSummary: String {
+        if !reachable {
+            return errorMessage ?? "无法连接到该网关地址"
+        }
+        if isLegacyV1 {
+            return "检测到旧版 v1 网关，请先将服务端升级至 v2.0.0+"
+        }
+        let verLabel = (version?.isEmpty == false) ? "v\(version!.trimmingCharacters(in: CharacterSet(charactersIn: "vV")))" : "v2.0"
+        if !initialized {
+            return "已检测到网关 · \(verLabel) · 待初始化管理员密码"
+        }
+        if oidcEnabled {
+            let idp = oidcDisplayName?.isEmpty == false ? oidcDisplayName! : "OIDC"
+            return "已检测到网关 · \(verLabel) · 支持密码与 \(idp) 登录"
+        }
+        return "已检测到网关 · \(verLabel) · 支持账号密码登录"
+    }
+}
+
+enum GatewayProber {
+    static func probe(baseURL: String) async -> GatewayProbeResult {
+        let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let statusURL = URL(string: cleanBase + "/api/v1/auth/status") else {
+            return GatewayProbeResult(
+                baseURL: cleanBase, reachable: false, isAccountsV2: false, isLegacyV1: false,
+                initialized: false, authenticated: false, oidcEnabled: false, oidcDisplayName: nil,
+                gatewayID: nil, gatewayName: nil, version: nil, errorMessage: "地址格式无效"
+            )
+        }
+        var req = URLRequest(url: statusURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        req.httpMethod = "GET"
+        do {
+            let (data, resp) = try await GatewayLocalNetworkSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                return GatewayProbeResult(
+                    baseURL: cleanBase, reachable: false, isAccountsV2: false, isLegacyV1: false,
+                    initialized: false, authenticated: false, oidcEnabled: false, oidcDisplayName: nil,
+                    gatewayID: nil, gatewayName: nil, version: nil, errorMessage: "无有效 HTTP 响应"
+                )
+            }
+            if http.statusCode == 404 || http.statusCode == 410 {
+                return GatewayProbeResult(
+                    baseURL: cleanBase, reachable: true, isAccountsV2: false, isLegacyV1: true,
+                    initialized: false, authenticated: false, oidcEnabled: false, oidcDisplayName: nil,
+                    gatewayID: nil, gatewayName: nil, version: nil, errorMessage: nil
+                )
+            }
+            guard http.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else {
+                return GatewayProbeResult(
+                    baseURL: cleanBase, reachable: false, isAccountsV2: false, isLegacyV1: false,
+                    initialized: false, authenticated: false, oidcEnabled: false, oidcDisplayName: nil,
+                    gatewayID: nil, gatewayName: nil, version: nil, errorMessage: "网关返回异常状态 (\(http.statusCode))"
+                )
+            }
+            let authMode = (obj["auth_mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let isV2 = (authMode == "accounts_v2") || (obj["initialized"] is Bool)
+            let gwID = (obj["gateway_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let gwName = (obj["gateway_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ver = (obj["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let oidcName = (obj["oidc_display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return GatewayProbeResult(
+                baseURL: cleanBase,
+                reachable: true,
+                isAccountsV2: isV2,
+                isLegacyV1: !isV2,
+                initialized: (obj["initialized"] as? Bool) ?? false,
+                authenticated: (obj["authenticated"] as? Bool) ?? false,
+                oidcEnabled: (obj["oidc_enabled"] as? Bool) ?? false,
+                oidcDisplayName: (oidcName?.isEmpty == false) ? oidcName : nil,
+                gatewayID: (gwID?.isEmpty == false) ? gwID : nil,
+                gatewayName: (gwName?.isEmpty == false) ? gwName : nil,
+                version: (ver?.isEmpty == false) ? ver : nil,
+                errorMessage: nil
+            )
+        } catch {
+            return GatewayProbeResult(
+                baseURL: cleanBase, reachable: false, isAccountsV2: false, isLegacyV1: false,
+                initialized: false, authenticated: false, oidcEnabled: false, oidcDisplayName: nil,
+                gatewayID: nil, gatewayName: nil, version: nil, errorMessage: "无法连接：\(error.localizedDescription)"
+            )
+        }
+    }
+}
+
 enum PairingLinkParser {
     private nonisolated static let schemeSeparator = ":" + "//"
-    private nonisolated static let supportedSchemes: Set<String> = ["agy", "multigravity", "antigravity"]
+    private nonisolated static let retiredSchemes: Set<String> = ["agy", "multigravity", "antigravity"]
 
     nonisolated static func deriveEndpointGatewayID(_ primaryURL: String) -> String {
         "origin:" + primaryURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -232,102 +390,6 @@ enum PairingLinkParser {
         return groupCount == 8
     }
 
-    private nonisolated static func wrapBareIPv6IfNeeded(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isValidBareIPv6Literal(trimmed) {
-            return "[\(trimmed)]"
-        }
-        return trimmed
-    }
-
-    private nonisolated static func isPairingURIChar(_ scalar: UnicodeScalar) -> Bool {
-        switch scalar.value {
-        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A:
-            return true
-        case 0x2D, 0x2E, 0x5F, 0x7E,
-             0x25, 0x2B, 0x26, 0x3D,
-             0x3A, 0x2F, 0x3F, 0x5B, 0x5D:
-            return true
-        default:
-            return false
-        }
-    }
-
-    private nonisolated static func startsWithSupportedPairingScheme(_ raw: String) -> Bool {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        for scheme in supportedSchemes {
-            if lower.hasPrefix(scheme + schemeSeparator) {
-                return true
-            }
-        }
-        return false
-    }
-
-    /// Tolerantly extracts the first pairing URI even when copied from wrapped terminal output.
-    nonisolated static func extractPairingURI(from rawText: String) -> String? {
-        let normalized = rawText
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let lines = normalized.components(separatedBy: "\n")
-        let prefixes = supportedSchemes.map { $0 + schemeSeparator + "pair?" }
-
-        var matchLineIndex: Int?
-        var matchRange: Range<String.Index>?
-        for (idx, line) in lines.enumerated() {
-            let lower = line.lowercased()
-            for prefix in prefixes {
-                if let range = lower.range(of: prefix),
-                   matchRange == nil || range.lowerBound < matchRange!.lowerBound
-                {
-                    matchLineIndex = idx
-                    matchRange = range
-                }
-            }
-            if matchLineIndex != nil { break }
-        }
-
-        guard let startIdx = matchLineIndex, let startRange = matchRange else {
-            return nil
-        }
-
-        let firstLine = lines[startIdx]
-        let lowerFirst = firstLine.lowercased()
-        let offset = lowerFirst.distance(from: lowerFirst.startIndex, to: startRange.lowerBound)
-        guard let originalStart = firstLine.index(firstLine.startIndex, offsetBy: offset, limitedBy: firstLine.endIndex) else {
-            return nil
-        }
-
-        let tail = firstLine[originalStart...]
-        var uriEnd = tail.startIndex
-        while uriEnd < tail.endIndex, tail[uriEnd].unicodeScalars.allSatisfy(isPairingURIChar) {
-            uriEnd = tail.index(after: uriEnd)
-        }
-
-        var result = String(tail[..<uriEnd])
-        let remainder = tail[uriEnd...].trimmingCharacters(in: .whitespacesAndNewlines)
-        if remainder.isEmpty {
-            var prevLen = firstLine.trimmingCharacters(in: .whitespacesAndNewlines).count
-            var nextIdx = startIdx + 1
-            while nextIdx < lines.count {
-                let nextLine = lines[nextIdx].trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !nextLine.isEmpty, nextLine.unicodeScalars.allSatisfy(isPairingURIChar) else {
-                    break
-                }
-                let lowerAcc = result.lowercased()
-                let missingCore = !lowerAcc.contains("host=") || !lowerAcc.contains("code=")
-                let continuesQuery = nextLine.hasPrefix("&") || nextLine.contains("=")
-                if missingCore || continuesQuery || prevLen >= 32 {
-                    result += nextLine
-                    prevLen = nextLine.count
-                    nextIdx += 1
-                } else {
-                    break
-                }
-            }
-        }
-        return result.isEmpty ? nil : result
-    }
-
     nonisolated static func formatBaseURL(host: String, port: Int, ssl: Bool) -> String {
         let scheme = (ssl ? "https" : "http") + schemeSeparator
         let bareHost = host
@@ -340,311 +402,41 @@ enum PairingLinkParser {
         return "\(scheme)\(cleanHost):\(port)"
     }
 
-    private nonisolated static func normalizeEndpointString(
-        _ raw: String,
-        defaultPort: Int,
-        defaultSSL: Bool,
-        explicitPortOverride: Int? = nil
-    ) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let lower = trimmed.lowercased()
-        let httpPrefix = "http" + schemeSeparator
-        let httpsPrefix = "https" + schemeSeparator
-
-        if lower.hasPrefix(httpPrefix) || lower.hasPrefix(httpsPrefix) {
-            guard let components = URLComponents(string: trimmed),
-                  let host = components.host,
-                  !host.isEmpty
-            else {
-                return nil
+    nonisolated static func isRetiredPairingScheme(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for scheme in retiredSchemes {
+            if lower.hasPrefix(scheme + schemeSeparator + "pair") {
+                return true
             }
-            let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            if bare.contains(":"), !isValidBareIPv6Literal(bare) {
-                return nil
-            }
-            let ssl = components.scheme?.lowercased() == "https"
-            let port: Int
-            if let inlinePort = components.port {
-                guard (1...65535).contains(inlinePort) else { return nil }
-                if let overridePort = explicitPortOverride, overridePort != inlinePort {
-                    return nil
-                }
-                port = inlinePort
-            } else if let overridePort = explicitPortOverride {
-                guard (1...65535).contains(overridePort) else { return nil }
-                port = overridePort
-            } else {
-                port = ssl ? 443 : 80
-            }
-            return formatBaseURL(host: bare, port: port, ssl: ssl)
         }
-
-        guard !trimmed.contains(schemeSeparator) else {
-            return nil
-        }
-
-        let splitIdx = trimmed.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? trimmed.endIndex
-        let rawAuthority = String(trimmed[..<splitIdx])
-        let suffix = String(trimmed[splitIdx...])
-        guard !rawAuthority.isEmpty else { return nil }
-        let authority = wrapBareIPv6IfNeeded(rawAuthority)
-        let synthetic = (defaultSSL ? httpsPrefix : httpPrefix) + authority + suffix
-        guard let components = URLComponents(string: synthetic),
-              let host = components.host,
-              !host.isEmpty
-        else {
-            return nil
-        }
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        if bare.contains(":"), !isValidBareIPv6Literal(bare) {
-            return nil
-        }
-        let port: Int
-        if let inlinePort = components.port {
-            guard (1...65535).contains(inlinePort) else { return nil }
-            if let overridePort = explicitPortOverride, overridePort != inlinePort {
-                return nil
-            }
-            port = inlinePort
-        } else if let overridePort = explicitPortOverride {
-            guard (1...65535).contains(overridePort) else { return nil }
-            port = overridePort
-        } else {
-            port = defaultPort
-        }
-        return formatBaseURL(host: bare, port: port, ssl: defaultSSL)
+        return false
     }
 
-    private nonisolated static func extractAuthorityHostForLocality(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let httpPrefix = "http" + schemeSeparator
-        let httpsPrefix = "https" + schemeSeparator
-        if lower.hasPrefix(httpPrefix) || lower.hasPrefix(httpsPrefix) {
-            return URLComponents(string: trimmed)?.host ?? trimmed
-        }
-        let splitIdx = trimmed.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? trimmed.endIndex
-        let authority = String(trimmed[..<splitIdx])
-        if authority.hasPrefix("["), let closeIdx = authority.firstIndex(of: "]") {
-            return String(authority[authority.index(after: authority.startIndex)..<closeIdx])
-        }
-        if !isValidBareIPv6Literal(authority),
-           authority.filter({ $0 == ":" }).count == 1,
-           let colonIdx = authority.lastIndex(of: ":")
-        {
-            return String(authority[..<colonIdx])
-        }
-        return authority
-    }
-
-    private nonisolated static func displayName(host: String, platform: String?, explicitName: String?) -> String {
-        if let name = explicitName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return name
-        }
-        let cleanHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        switch platform?.lowercased() {
-        case "darwin", "macos", "mac":
-            return "Mac · \(cleanHost)"
-        case "windows", "win":
-            return "Windows · \(cleanHost)"
-        case "linux":
-            return "Linux · \(cleanHost)"
-        default:
-            return cleanHost
-        }
-    }
-
-    // Bare QR codes also parse as single-label hostnames. Only interpret them
-    // as codes in the scanner flow. Manual address entry still supports hosts.
-    nonisolated static func isBareScanCode(_ raw: String) -> Bool {
-        raw.lowercased() != "localhost" && raw.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
-    }
-
-    /// Parses pairing URIs, full http(s) URLs, or bare `host[:port]` (including bare IPv6)
-    /// into a normalized gateway configuration. Recognized pairing schemes fail closed without
-    /// falling back to direct host synthesis.
-    nonisolated static func parse(_ rawInput: String, overrideCode: String? = nil) -> ParsedPairingLink? {
-        let trimmedOverride = overrideCode?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let explicitCode = (trimmedOverride?.isEmpty == false) ? trimmedOverride : nil
-
+    /// Parses full `http(s)://...` URLs or bare `host[:port]` (including bare IPv6)
+    /// into a normalized gateway address. Retired pairing URI schemes fail closed.
+    nonisolated static func parseGatewayURL(_ rawInput: String) -> ParsedGatewayAddress? {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        if startsWithSupportedPairingScheme(trimmed) {
-            if let pairingURI = extractPairingURI(from: rawInput) {
-                return parsePairingURI(pairingURI, explicitCode: explicitCode)
-            }
-            return parsePairingURI(trimmed, explicitCode: explicitCode)
+        guard !trimmed.isEmpty, !trimmed.contains("\n"), !trimmed.contains("\r") else { return nil }
+        if isRetiredPairingScheme(trimmed) {
+            return nil
         }
 
         let lower = trimmed.lowercased()
-        if (lower.hasPrefix("http" + schemeSeparator) || lower.hasPrefix("https" + schemeSeparator)),
-           !trimmed.contains("\n"),
-           !trimmed.contains("\r")
-        {
-            return parseDirectURL(trimmed, explicitCode: explicitCode)
-        }
-
-        if let pairingURI = extractPairingURI(from: rawInput) {
-            return parsePairingURI(pairingURI, explicitCode: explicitCode)
-        }
-
-        return parseDirectURL(trimmed, explicitCode: explicitCode)
-    }
-
-    private nonisolated static func parsePairingURI(_ uriString: String, explicitCode: String?) -> ParsedPairingLink? {
-        guard let url = URL(string: uriString),
-              let scheme = url.scheme?.lowercased(),
-              supportedSchemes.contains(scheme),
-              url.host?.lowercased() == "pair",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let items = components.queryItems
-        else {
-            return nil
-        }
-
-        var host: String?
-        var port: Int?
-        var sslExplicit: Bool?
-        var code: String?
-        var lanHost: String?
-        var ddnsHost: String?
-        var relayHost: String?
-        var platform: String?
-        var explicitName: String?
-        var explicitGatewayID: String?
-
-        for item in items {
-            let value = item.value?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let value, !value.isEmpty else { continue }
-            switch item.name.lowercased() {
-            case "host", "public":
-                host = value
-            case "port":
-                guard let parsedPort = Int(value), (1...65535).contains(parsedPort) else {
-                    return nil
-                }
-                port = parsedPort
-            case "ssl", "https", "tls":
-                let lower = value.lowercased()
-                sslExplicit = (lower == "1" || lower == "true" || lower == "yes")
-            case "code", "pair_code":
-                code = value
-            case "lan":
-                lanHost = value
-            case "ddns":
-                ddnsHost = value
-            case "relay":
-                relayHost = value
-            case "platform", "os":
-                platform = value
-            case "name":
-                explicitName = value
-            case "gw", "gateway_id", "gatewayid":
-                explicitGatewayID = value
-            default:
-                break
-            }
-        }
-
-        guard let rawHost = host ?? lanHost ?? relayHost ?? ddnsHost else {
-            return nil
-        }
-
-        let lowerRawHost = rawHost.lowercased()
-        let rawHostHasHTTPS = lowerRawHost.hasPrefix("https" + schemeSeparator)
-        let rawHostHasHTTP = lowerRawHost.hasPrefix("http" + schemeSeparator)
-        let isLocalPrimary = isPrivateOrLocalHost(extractAuthorityHostForLocality(rawHost))
-        let effectivePort: Int
-        if let port {
-            effectivePort = port
-        } else if rawHostHasHTTPS {
-            effectivePort = 443
-        } else if rawHostHasHTTP {
-            effectivePort = 80
-        } else if sslExplicit == true {
-            effectivePort = 443
-        } else if sslExplicit == false {
-            effectivePort = isLocalPrimary ? 58900 : 80
-        } else {
-            effectivePort = isLocalPrimary ? 58900 : 443
-        }
-        let effectiveSSL: Bool
-        if rawHostHasHTTPS {
-            effectiveSSL = true
-        } else if rawHostHasHTTP {
-            effectiveSSL = false
-        } else if let sslExplicit {
-            effectiveSSL = sslExplicit
-        } else {
-            effectiveSSL = (effectivePort == 443)
-        }
-
-        guard let primaryURL = normalizeEndpointString(
-            rawHost,
-            defaultPort: effectivePort,
-            defaultSSL: effectiveSSL,
-            explicitPortOverride: port
-        ) else {
-            return nil
-        }
-
-        var alternates: [String] = []
-        if let lan = lanHost {
-            // M01: Full `http(s)://...` LAN URLs preserve their own scheme & port;
-            // legacy bare `lan=<host>` (or `host:port`) defaults to plain HTTP + 58900,
-            // never copying a public reverse proxy's HTTPS or custom public port.
-            if let lanURL = normalizeEndpointString(lan, defaultPort: 58900, defaultSSL: false),
-               lanURL != primaryURL,
-               !alternates.contains(lanURL)
-            {
-                alternates.append(lanURL)
-            }
-        }
-        if let relay = relayHost,
-           let relayURL = normalizeEndpointString(relay, defaultPort: 443, defaultSSL: true),
-           relayURL != primaryURL,
-           !alternates.contains(relayURL)
-        {
-            alternates.append(relayURL)
-        }
-        if let ddns = ddnsHost,
-           let ddnsURL = normalizeEndpointString(ddns, defaultPort: effectivePort, defaultSSL: effectiveSSL),
-           ddnsURL != primaryURL,
-           !alternates.contains(ddnsURL)
-        {
-            alternates.append(ddnsURL)
-        }
-
-        let primaryHostLabel = URL(string: primaryURL)?.host ?? rawHost
-        return ParsedPairingLink(
-            name: displayName(host: primaryHostLabel, platform: platform, explicitName: explicitName),
-            primaryURL: primaryURL,
-            fallbackURL: alternates.first,
-            extraURLs: Array(alternates.dropFirst()),
-            pairCode: explicitCode ?? code,
-            gatewayID: explicitGatewayID
-        )
-    }
-
-    private nonisolated static func parseDirectURL(_ raw: String, explicitCode: String?) -> ParsedPairingLink? {
-        let lower = raw.lowercased()
         let httpPrefix = "http" + schemeSeparator
         let httpsPrefix = "https" + schemeSeparator
         let hasScheme = lower.hasPrefix(httpPrefix) || lower.hasPrefix(httpsPrefix)
-        var working = raw
+        var working = trimmed
 
         if !hasScheme {
-            guard !raw.contains(schemeSeparator) else {
+            guard !trimmed.contains(schemeSeparator) else {
                 return nil
             }
-            let splitIndex = raw.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? raw.endIndex
-            let hostPart = String(raw[..<splitIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let splitIndex = trimmed.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? trimmed.endIndex
+            let hostPart = String(trimmed[..<splitIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !hostPart.isEmpty else {
                 return nil
             }
-            let rawSuffix = String(raw[splitIndex...])
+            let rawSuffix = String(trimmed[splitIndex...])
             let suffix = (rawSuffix.hasPrefix("?") || rawSuffix.hasPrefix("#")) ? "/\(rawSuffix)" : rawSuffix
 
             if isValidBareIPv6Literal(hostPart) {
@@ -674,13 +466,9 @@ enum PairingLinkParser {
                     return nil
                 }
                 let isLocal = isPrivateOrLocalHost(bareHost)
-                if isLocal {
-                    working = hasPort
-                        ? "\(httpPrefix)\(hostPart)\(suffix)"
-                        : "\(httpPrefix)\(hostPart):58900\(suffix)"
-                } else {
-                    working = "\(httpsPrefix)\(hostPart)\(suffix)"
-                }
+                working = isLocal
+                    ? (hasPort ? "\(httpPrefix)\(hostPart)\(suffix)" : "\(httpPrefix)\(hostPart):58900\(suffix)")
+                    : "\(httpsPrefix)\(hostPart)\(suffix)"
             } else {
                 guard !hostPart.contains("["), !hostPart.contains("]") else {
                     return nil
@@ -703,13 +491,9 @@ enum PairingLinkParser {
                     hasPort = false
                 }
                 let isLocal = isPrivateOrLocalHost(bareHost)
-                if isLocal {
-                    working = hasPort
-                        ? "\(httpPrefix)\(hostPart)\(suffix)"
-                        : "\(httpPrefix)\(hostPart):58900\(suffix)"
-                } else {
-                    working = "\(httpsPrefix)\(hostPart)\(suffix)"
-                }
+                working = isLocal
+                    ? (hasPort ? "\(httpPrefix)\(hostPart)\(suffix)" : "\(httpPrefix)\(hostPart):58900\(suffix)")
+                    : "\(httpsPrefix)\(hostPart)\(suffix)"
             }
         }
 
@@ -737,82 +521,18 @@ enum PairingLinkParser {
         }
         let primaryURL = formatBaseURL(host: bareHost, port: port, ssl: ssl)
 
-        let queryCode = components.queryItems?.first(where: {
-            let key = $0.name.lowercased()
-            return key == "pair_code" || key == "code"
-        })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
         let queryGw = components.queryItems?.first(where: {
             let key = $0.name.lowercased()
             return key == "gw" || key == "gateway_id" || key == "gatewayid"
         })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let resolvedCode = explicitCode ?? ((queryCode?.isEmpty == false) ? queryCode : nil)
-
-        return ParsedPairingLink(
+        return ParsedGatewayAddress(
             name: bareHost,
             primaryURL: primaryURL,
             fallbackURL: nil,
             extraURLs: [],
-            pairCode: resolvedCode,
             gatewayID: (queryGw?.isEmpty == false) ? queryGw : nil
         )
-    }
-}
-
-enum LaunchURLNavigationPolicy {
-    private nonisolated static func effectivePort(for components: URLComponents, scheme: String) -> Int {
-        if let port = components.port {
-            return port
-        }
-        return scheme == "https" ? 443 : 80
-    }
-
-    private nonisolated static func normalizedPath(_ rawPath: String) -> String {
-        rawPath.isEmpty ? "/" : rawPath
-    }
-
-    /// Returns `true` when `nextURL` differs from `previousURL` solely by stripping the consumed
-    /// `pair_code` query parameter while `reloadToken` is unchanged and no main-frame load error is active.
-    nonisolated static func shouldSkipReloadAfterPairCodeRemoval(
-        previousURL: URL?,
-        previousToken: UUID?,
-        nextURL: URL,
-        nextToken: UUID,
-        hasLoadError: Bool,
-        verifiedGatewayID: String? = nil
-    ) -> Bool {
-        guard !hasLoadError,
-              let previousURL,
-              let previousToken,
-              previousToken == nextToken,
-              let prevComp = URLComponents(url: previousURL, resolvingAgainstBaseURL: false),
-              let nextComp = URLComponents(url: nextURL, resolvingAgainstBaseURL: false),
-              let prevScheme = prevComp.scheme?.lowercased(),
-              let nextScheme = nextComp.scheme?.lowercased(),
-              prevScheme == nextScheme,
-              let prevHost = PairingLinkParser.normalizeHostKey(prevComp.host),
-              let nextHost = PairingLinkParser.normalizeHostKey(nextComp.host),
-              prevHost == nextHost,
-              effectivePort(for: prevComp, scheme: prevScheme) == effectivePort(for: nextComp, scheme: nextScheme),
-              normalizedPath(prevComp.path) == normalizedPath(nextComp.path),
-              (prevComp.fragment ?? "") == (nextComp.fragment ?? "")
-        else {
-            return false
-        }
-
-        let prevItems = prevComp.queryItems ?? []
-        let nextItems = nextComp.queryItems ?? []
-
-        let prevHadPairCode = prevItems.contains { $0.name.lowercased() == "pair_code" }
-        let nextHasPairCode = nextItems.contains { $0.name.lowercased() == "pair_code" }
-        guard prevHadPairCode, !nextHasPairCode else {
-            return false
-        }
-
-        let prevRemaining = prevItems.filter { $0.name.lowercased() != "pair_code" }
-        if prevRemaining == nextItems { return true }
-        guard let verifiedGatewayID, !verifiedGatewayID.isEmpty, prevRemaining.isEmpty else { return false }
-        return nextItems == [URLQueryItem(name: "gw", value: verifiedGatewayID)]
     }
 }
 
@@ -997,7 +717,7 @@ struct CascadeNavigationTracker: Sendable {
         return true
     }
 
-    private nonisolated static func jsStringLiteral(_ value: String) -> String {
+    nonisolated static func jsStringLiteral(_ value: String) -> String {
         var out = "\""
         for scalar in value.unicodeScalars {
             switch scalar.value {
@@ -1033,77 +753,16 @@ struct CascadeNavigationTracker: Sendable {
     }
 }
 
-struct GatewayWebAuthSnapshot: Equatable, Sendable {
-    let e2eeDeviceID: String?
-    let e2eeKeyB64: String?
-    let bearerToken: String?
-    let preferEncryptedChannel: Bool
-
-    nonisolated init(
-        e2eeDeviceID: String? = nil,
-        e2eeKeyB64: String? = nil,
-        bearerToken: String? = nil,
-        preferEncryptedChannel: Bool = false
-    ) {
-        let cleanDev = e2eeDeviceID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanKey = e2eeKeyB64?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanBearer = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.e2eeDeviceID = (cleanDev?.isEmpty == false) ? cleanDev : nil
-        self.e2eeKeyB64 = (cleanKey?.isEmpty == false) ? cleanKey : nil
-        self.bearerToken = (cleanBearer?.isEmpty == false) ? cleanBearer : nil
-        self.preferEncryptedChannel = preferEncryptedChannel
-    }
-
-    nonisolated static func fromJavaScriptResult(_ raw: Any?) -> GatewayWebAuthSnapshot? {
-        guard let dict = raw as? [String: Any] else { return nil }
-        return GatewayWebAuthSnapshot(
-            e2eeDeviceID: dict["deviceId"] as? String,
-            e2eeKeyB64: dict["keyB64"] as? String,
-            bearerToken: dict["bearer"] as? String,
-            preferEncryptedChannel: (dict["preferEncrypted"] as? Bool) ?? false
-        )
-    }
-}
-
 enum GatewayPushRegistrationBuilder {
-    enum Transport: Sendable {
-        case directHTTP
-        case encryptedE2EE(deviceID: String, keyData: Data)
-    }
+    nonisolated static let sessionCookieName = "agy_sess"
 
     struct PreparedRequest: Sendable {
         let urlRequest: URLRequest
-        let transport: Transport
     }
 
     enum VerificationOutcome: Equatable, Sendable {
         case succeeded
-        case retryEncrypted
-        case retryClockSkew(serverTimestampMs: Int64)
         case failed
-    }
-
-    private nonisolated static let uiPreferenceCookieNames: Set<String> = [
-        "mgy_lang",
-        "mgy_theme",
-        "mgy_active_engine"
-    ]
-
-    nonisolated static let webAuthSnapshotScript: String = """
-    (function(){try{var d="",k="",b="",p=false;if(window.__MGY_E2EE__&&typeof window.__MGY_E2EE__.getCreds==="function"){var c=window.__MGY_E2EE__.getCreds();if(c){d=String(c.deviceId||"");k=String(c.keyB64||"");b=String(c.bearer||"");}}if(window.localStorage){if(!d)d=String(localStorage.getItem("agy_e2ee_device_id")||"");if(!k)k=String(localStorage.getItem("agy_e2ee_key_b64")||"");if(!b)b=String(localStorage.getItem("agy_e2ee_bearer")||localStorage.getItem("agy_device_token")||localStorage.getItem("mgy_device_token")||"");}if(window.__MGY_FORCE_E2EE__===true||(window.__MGY_E2EE__&&typeof window.__MGY_E2EE__.isRelayOrigin==="function"&&window.__MGY_E2EE__.isRelayOrigin())){p=true;}return {deviceId:d,keyB64:k,bearer:b,preferEncrypted:p};}catch(_){return {};}})()
-    """
-
-    nonisolated static func decodeBase64Flexible(_ raw: String) -> Data? {
-        var normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        guard !normalized.isEmpty else { return nil }
-        let rem = normalized.count % 4
-        if rem > 0 {
-            normalized += String(repeating: "=", count: 4 - rem)
-        }
-        return Data(base64Encoded: normalized)
     }
 
     nonisolated static func matchingCookies(from cookies: [HTTPCookie], forHost host: String) -> [HTTPCookie] {
@@ -1121,16 +780,9 @@ enum GatewayPushRegistrationBuilder {
 
     nonisolated static func hasAuthenticatedSessionCookie(_ matchingCookies: [HTTPCookie]) -> Bool {
         matchingCookies.contains { cookie in
-            !uiPreferenceCookieNames.contains(cookie.name.lowercased())
+            cookie.name.lowercased() == sessionCookieName &&
+                !cookie.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-    }
-
-    private nonisolated static func randomHex16Bytes() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        for idx in bytes.indices {
-            bytes[idx] = UInt8.random(in: 0...255)
-        }
-        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     nonisolated static func buildRequest(
@@ -1138,10 +790,7 @@ enum GatewayPushRegistrationBuilder {
         token: String,
         apnsEnv: String,
         lang: String,
-        cookies: [HTTPCookie],
-        webAuth: GatewayWebAuthSnapshot?,
-        forceEncrypted: Bool = false,
-        clockOffsetMs: Int64 = 0
+        cookies: [HTTPCookie]
     ) -> PreparedRequest? {
         let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !cleanToken.isEmpty,
@@ -1154,22 +803,11 @@ enum GatewayPushRegistrationBuilder {
         }
 
         let matchedCookies = matchingCookies(from: cookies, forHost: host)
-        let hasSessionCookie = hasAuthenticatedSessionCookie(matchedCookies)
-        let bearer = webAuth?.bearerToken
-        let e2eeKeyData: Data?
-        if let keyB64 = webAuth?.e2eeKeyB64, let decoded = decodeBase64Flexible(keyB64), decoded.count == 32 {
-            e2eeKeyData = decoded
-        } else {
-            e2eeKeyData = nil
-        }
-        let hasValidE2EE = (webAuth?.e2eeDeviceID != nil && e2eeKeyData != nil)
-
-        // Do not send unauthenticated push registration while the WebView is still on an unpaired login screen.
-        guard hasValidE2EE || (bearer != nil) || hasSessionCookie else {
+        guard hasAuthenticatedSessionCookie(matchedCookies) else {
             return nil
         }
 
-        var payload: [String: Any] = [
+        let payload: [String: Any] = [
             "platform": "ios",
             "token_type": "alert",
             "token": cleanToken,
@@ -1178,62 +816,8 @@ enum GatewayPushRegistrationBuilder {
             "live_activities_enabled": false,
             "lang": String(lang.prefix(12))
         ]
-        if let devID = webAuth?.e2eeDeviceID {
-            payload["device_id"] = devID
-        }
         guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
             return nil
-        }
-
-        let shouldUseEncrypted = hasValidE2EE && (
-            forceEncrypted ||
-            (webAuth?.preferEncryptedChannel == true) ||
-            !hasSessionCookie
-        )
-
-        if shouldUseEncrypted,
-           let deviceID = webAuth?.e2eeDeviceID,
-           let keyData = e2eeKeyData
-        {
-            var rpcComps = URLComponents()
-            rpcComps.scheme = scheme
-            rpcComps.host = host
-            rpcComps.port = pageURL.port
-            rpcComps.path = "/api/v1/e2ee/rpc"
-            guard let rpcURL = rpcComps.url else { return nil }
-
-            var innerHeaders: [String: String] = [
-                "Content-Type": "application/json"
-            ]
-            if let bearer, !bearer.isEmpty {
-                innerHeaders["Authorization"] = "Bearer \(bearer)"
-            }
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000) + clockOffsetMs
-            let innerEnvelope: [String: Any] = [
-                "m": "POST",
-                "p": "/api/v1/device/push-token",
-                "h": innerHeaders,
-                "ts": nowMs,
-                "id": randomHex16Bytes(),
-                "b": bodyData.base64EncodedString()
-            ]
-            guard let innerPlain = try? JSONSerialization.data(withJSONObject: innerEnvelope) else {
-                return nil
-            }
-            let symKey = SymmetricKey(data: keyData)
-            let aad = Data("mgy-e2ee-v1:\(deviceID):c2s".utf8)
-            guard let sealed = try? AES.GCM.seal(innerPlain, using: symKey, nonce: AES.GCM.Nonce(), authenticating: aad),
-                  let combined = sealed.combined
-            else {
-                return nil
-            }
-
-            var req = URLRequest(url: rpcURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-            req.httpMethod = "POST"
-            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            req.setValue(deviceID, forHTTPHeaderField: "X-Mgy-E2EE-Device")
-            req.httpBody = combined
-            return PreparedRequest(urlRequest: req, transport: .encryptedE2EE(deviceID: deviceID, keyData: keyData))
         }
 
         var directComps = URLComponents()
@@ -1246,84 +830,32 @@ enum GatewayPushRegistrationBuilder {
         var req = URLRequest(url: directURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let bearer, !bearer.isEmpty {
-            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        }
-        if !matchedCookies.isEmpty,
-           let cookieHeader = HTTPCookie.requestHeaderFields(with: matchedCookies)["Cookie"],
+        req.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
+        if let cookieHeader = HTTPCookie.requestHeaderFields(with: matchedCookies)["Cookie"],
            !cookieHeader.isEmpty
         {
             req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-            var originComps = URLComponents()
-            originComps.scheme = scheme
-            originComps.host = host
-            originComps.port = pageURL.port
-            if let origin = originComps.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
-                req.setValue(origin, forHTTPHeaderField: "Origin")
-            }
+        }
+        var originComps = URLComponents()
+        originComps.scheme = scheme
+        originComps.host = host
+        originComps.port = pageURL.port
+        if let origin = originComps.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
+            req.setValue(origin, forHTTPHeaderField: "Origin")
         }
         req.httpBody = bodyData
-        return PreparedRequest(urlRequest: req, transport: .directHTTP)
+        return PreparedRequest(urlRequest: req)
     }
 
     nonisolated static func verifyResponse(
         data: Data?,
         response: URLResponse?,
-        error: Error?,
-        transport: Transport
+        error: Error?
     ) -> VerificationOutcome {
         guard error == nil, let http = response as? HTTPURLResponse else {
             return .failed
         }
-        switch transport {
-        case .directHTTP:
-            if http.statusCode == 426 {
-                return .retryEncrypted
-            }
-            return (200...299).contains(http.statusCode) ? .succeeded : .failed
-
-        case .encryptedE2EE(let deviceID, let keyData):
-            if http.statusCode == 401,
-               let data,
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               (obj["error"] as? String) == "e2ee_replay_clock_skew",
-               let serverTs = (obj["server_ts_ms"] as? NSNumber)?.int64Value,
-               serverTs > 0
-            {
-                return .retryClockSkew(serverTimestampMs: serverTs)
-            }
-            guard http.statusCode == 200, let data, data.count >= 28 else {
-                return .failed
-            }
-            let symKey = SymmetricKey(data: keyData)
-            let aad = Data("mgy-e2ee-v1:\(deviceID):s2c".utf8)
-            guard let box = try? AES.GCM.SealedBox(combined: data),
-                  let plain = try? AES.GCM.open(box, using: symKey, authenticating: aad),
-                  !plain.isEmpty
-            else {
-                return .failed
-            }
-            if plain[plain.startIndex] == 0x01 {
-                guard plain.count >= 7 else { return .failed }
-                let b1 = UInt32(plain[plain.startIndex + 1]) << 24
-                let b2 = UInt32(plain[plain.startIndex + 2]) << 16
-                let b3 = UInt32(plain[plain.startIndex + 3]) << 8
-                let b4 = UInt32(plain[plain.startIndex + 4])
-                let metaLen = Int(b1 | b2 | b3 | b4)
-                guard metaLen >= 2, 5 + metaLen <= plain.count else { return .failed }
-                let metaSlice = plain.subdata(in: 5..<(5 + metaLen))
-                guard let meta = try? JSONSerialization.jsonObject(with: metaSlice) as? [String: Any] else {
-                    return .failed
-                }
-                let innerStatus = (meta["s"] as? Int) ?? 200
-                return (200...299).contains(innerStatus) ? .succeeded : .failed
-            }
-            guard let decoded = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
-                return .failed
-            }
-            let innerStatus = (decoded["s"] as? Int) ?? 200
-            return (200...299).contains(innerStatus) ? .succeeded : .failed
-        }
+        return (200...299).contains(http.statusCode) ? .succeeded : .failed
     }
 }
 
@@ -1335,14 +867,11 @@ final class GatewayStore: ObservableObject {
     @Published private(set) var profiles: [GatewayProfile] = []
     @Published private(set) var activeProfileID: String?
     @Published private(set) var activeEndpointOverride: String?
-    @Published var pendingPairCode: String?
-    private var expectedPairGatewayID: String?
-    private var pendingProfileUpdate: GatewayProfile?
-    private var completedPairAttempt: UUID?
-    private var failedEndpoints = Set<String>()
     @Published var pendingDeepLinkPath: String?
     @Published var reloadToken = UUID()
+    @Published var retiredLinkNotice: String?
 
+    private var failedEndpoints = Set<String>()
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -1374,44 +903,56 @@ final class GatewayStore: ObservableObject {
         return hosts
     }
 
-    func connect(parsed: ParsedPairingLink) {
+    func clearRetiredLinkNotice() {
+        retiredLinkNotice = nil
+    }
+
+    func connectHost(
+        primaryURL: String,
+        fallbackURL: String? = nil,
+        name: String? = nil,
+        gatewayID: String? = nil,
+        verified: Bool = false
+    ) {
         let now = Date()
-        pendingProfileUpdate = nil
-        let matches = profiles.indices.filter { idx in
-            let profile = profiles[idx]
-            return PairingLinkParser.sameOrigin(URL(string: profile.primaryURL), URL(string: parsed.primaryURL)) &&
-                (parsed.gatewayID == nil || profile.verifiedGatewayID == nil || profile.verifiedGatewayID == parsed.gatewayID)
-        }
-        if let idx = matches.first(where: { profiles[$0].verifiedGatewayID != nil }) ?? matches.first {
-            var proposed = profiles[idx]
-            proposed.name = parsed.name
-            if parsed.fallbackURL != nil || proposed.verifiedGatewayID == nil {
-                proposed.fallbackURL = parsed.fallbackURL
+        let cleanPrimary = primaryURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPrimary.isEmpty else { return }
+        let cleanFallback = fallbackURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveFallback = (cleanFallback?.isEmpty == false && cleanFallback != cleanPrimary) ? cleanFallback : nil
+        let cleanGw = gatewayID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveGw = (cleanGw?.isEmpty == false) ? cleanGw : nil
+        let fallbackHostLabel = URL(string: cleanPrimary)?.host ?? cleanPrimary
+        let cleanName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveName = (cleanName?.isEmpty == false) ? cleanName! : fallbackHostLabel
+
+        if let idx = profiles.firstIndex(where: {
+            PairingLinkParser.sameOrigin(URL(string: $0.primaryURL), URL(string: cleanPrimary))
+        }) {
+            var updated = profiles[idx]
+            if let cleanName, !cleanName.isEmpty {
+                updated.name = cleanName
             }
-            if !parsed.extraURLs.isEmpty || proposed.verifiedGatewayID == nil {
-                proposed.extraURLs = parsed.extraURLs
+            if let effectiveFallback {
+                updated.fallbackURL = effectiveFallback
             }
-            let existingGw = proposed.gatewayID?.trimmingCharacters(in: .whitespacesAndNewlines)
-            proposed.gatewayID = parsed.gatewayID
-                ?? ((existingGw?.isEmpty == false) ? existingGw : nil)
-                ?? PairingLinkParser.deriveEndpointGatewayID(parsed.primaryURL)
-            proposed.gatewayIDVerified = false
-            proposed.lastUsedAt = now
-            // Keep the old identity and trusted endpoints on disk until the
-            // current pairing succeeds. Abandoning a scan drops the proposal.
-            if profiles[idx].verifiedGatewayID != nil {
-                if parsed.pairCode != nil { pendingProfileUpdate = proposed }
-            } else {
-                profiles[idx] = proposed
+            if let effectiveGw {
+                updated.gatewayID = effectiveGw
+                if verified {
+                    updated.gatewayIDVerified = true
+                }
             }
-            activeProfileID = profiles[idx].id
+            updated.lastUsedAt = now
+            profiles[idx] = updated
+            activeProfileID = updated.id
         } else {
             let profile = GatewayProfile(
-                name: parsed.name,
-                primaryURL: parsed.primaryURL,
-                fallbackURL: parsed.fallbackURL,
-                extraURLs: parsed.extraURLs,
-                gatewayID: parsed.gatewayID ?? PairingLinkParser.deriveEndpointGatewayID(parsed.primaryURL),
+                name: effectiveName,
+                primaryURL: cleanPrimary,
+                fallbackURL: effectiveFallback,
+                extraURLs: [],
+                gatewayID: effectiveGw ?? PairingLinkParser.deriveEndpointGatewayID(cleanPrimary),
+                gatewayIDVerified: verified && effectiveGw != nil,
+                loggedInUsername: nil,
                 lastUsedAt: now
             )
             profiles.insert(profile, at: 0)
@@ -1419,37 +960,53 @@ final class GatewayStore: ObservableObject {
         }
 
         activeEndpointOverride = nil
-        pendingPairCode = parsed.pairCode
-        expectedPairGatewayID = parsed.gatewayID ?? activeProfile?.verifiedGatewayID
         pendingDeepLinkPath = nil
         sortProfiles()
         save()
         triggerReload()
     }
 
-    @discardableResult
-    func completePairing(attempt: UUID, pageURL: URL, gatewayID: String) -> Bool {
-        let gw = gatewayID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard reloadToken == attempt, completedPairAttempt != attempt, !gw.isEmpty,
+    func recordAuthSession(
+        attempt: UUID,
+        pageURL: URL,
+        gatewayID: String?,
+        gatewayName: String?,
+        username: String?,
+        authenticated: Bool
+    ) {
+        guard reloadToken == attempt,
               let base = currentBaseURLString,
               PairingLinkParser.sameOrigin(pageURL, URL(string: base)),
-              let index = profiles.firstIndex(where: { $0.id == activeProfileID }),
-              profiles[index].verifiedGatewayID == nil || profiles[index].verifiedGatewayID == gw,
-              pendingPairCode == nil || expectedPairGatewayID == nil || expectedPairGatewayID == gw
-        else { return false }
-        var verified = profiles[index]
-        if pendingPairCode != nil, let proposed = pendingProfileUpdate, proposed.id == verified.id {
-            verified = proposed
+              let idx = profiles.firstIndex(where: { $0.id == activeProfileID })
+        else {
+            return
         }
-        verified.gatewayID = gw
-        verified.gatewayIDVerified = true
-        profiles[index] = verified
-        pendingProfileUpdate = nil
-        completedPairAttempt = attempt
-        expectedPairGatewayID = nil
-        pendingPairCode = nil
-        save()
-        return true
+        var updated = profiles[idx]
+        var changed = false
+
+        if let gw = gatewayID?.trimmingCharacters(in: .whitespacesAndNewlines), !gw.isEmpty {
+            if updated.gatewayID != gw || updated.gatewayIDVerified != true {
+                updated.gatewayID = gw
+                updated.gatewayIDVerified = true
+                changed = true
+            }
+        }
+        if let gn = gatewayName?.trimmingCharacters(in: .whitespacesAndNewlines), !gn.isEmpty {
+            let hostLabel = URL(string: updated.primaryURL)?.host ?? ""
+            if updated.name == hostLabel || updated.name.isEmpty {
+                updated.name = gn
+                changed = true
+            }
+        }
+        let nextUser: String? = authenticated ? username?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty : nil
+        if updated.loggedInUsername != nextUser {
+            updated.loggedInUsername = nextUser
+            changed = true
+        }
+        if changed {
+            profiles[idx] = updated
+            save()
+        }
     }
 
     func selectProfile(_ id: String) {
@@ -1457,9 +1014,6 @@ final class GatewayStore: ObservableObject {
         profiles[idx].lastUsedAt = Date()
         activeProfileID = id
         activeEndpointOverride = nil
-        pendingPairCode = nil
-        pendingProfileUpdate = nil
-        expectedPairGatewayID = nil
         pendingDeepLinkPath = nil
         sortProfiles()
         save()
@@ -1534,9 +1088,6 @@ final class GatewayStore: ObservableObject {
             }
             activeProfileID = matchedProfile.id
             activeEndpointOverride = nil
-            pendingPairCode = nil
-            pendingProfileUpdate = nil
-            expectedPairGatewayID = nil
             pendingDeepLinkPath = Self.makeNotificationDeepLinkPath(
                 cascadeID: cascadeID,
                 nodeID: nodeID,
@@ -1556,9 +1107,6 @@ final class GatewayStore: ObservableObject {
         if activeProfileID == id {
             activeProfileID = profiles.first?.id
             activeEndpointOverride = nil
-            pendingPairCode = nil
-            pendingProfileUpdate = nil
-            expectedPairGatewayID = nil
             pendingDeepLinkPath = nil
             triggerReload()
         }
@@ -1570,7 +1118,6 @@ final class GatewayStore: ObservableObject {
         triggerReload()
     }
 
-    // A failed page may report more than once or after another WebView has taken over.
     func tryAutomaticFallback(attempt: UUID) -> Bool {
         guard attempt == reloadToken, let current = currentBaseURLString, let profile = activeProfile else {
             return false
@@ -1624,12 +1171,7 @@ final class GatewayStore: ObservableObject {
         } else if components.path.isEmpty {
             components.path = "/"
         }
-        if let code = pendingPairCode, !code.isEmpty {
-            var items = components.queryItems ?? []
-            items.removeAll { $0.name == "pair_code" || $0.name == "code" }
-            items.append(URLQueryItem(name: "pair_code", value: code))
-            components.queryItems = items
-        } else if pendingDeepLinkPath == nil, let gw = activeProfile?.verifiedGatewayID {
+        if pendingDeepLinkPath == nil, let gw = activeProfile?.verifiedGatewayID {
             components.queryItems = [URLQueryItem(name: "gw", value: gw)]
         }
         return components.url
@@ -1641,9 +1183,9 @@ final class GatewayStore: ObservableObject {
         let host = url.host?.lowercased() ?? ""
 
         if scheme == "agy" || scheme == "multigravity" || scheme == "antigravity" {
-            if host == "pair", let parsed = PairingLinkParser.parse(url.absoluteString) {
-                connect(parsed: parsed)
-                return true
+            if host == "pair" {
+                retiredLinkNotice = "二维码配对已在 v2.0 下线，请直接输入网关地址使用账号密码或 OIDC 登录"
+                return false
             }
             if host == "session" || host == "cascade" {
                 guard let profile = activeProfile,
@@ -1672,8 +1214,8 @@ final class GatewayStore: ObservableObject {
             return false
         }
 
-        if scheme == "http" || scheme == "https", let parsed = PairingLinkParser.parse(url.absoluteString) {
-            connect(parsed: parsed)
+        if scheme == "http" || scheme == "https", let parsed = PairingLinkParser.parseGatewayURL(url.absoluteString) {
+            connectHost(primaryURL: parsed.primaryURL, fallbackURL: parsed.fallbackURL, name: parsed.name, gatewayID: parsed.gatewayID, verified: false)
             return true
         }
 
@@ -1703,5 +1245,11 @@ final class GatewayStore: ObservableObject {
             defaults.set(data, forKey: Self.profilesKey)
         }
         defaults.set(activeProfileID, forKey: Self.activeIDKey)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

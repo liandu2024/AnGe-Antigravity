@@ -3984,6 +3984,12 @@ func mergeTurnSnapshots(base, live TurnSnapshot) TurnSnapshot {
 			if liveIt.Phase != "" && merged.Phase == "" {
 				merged.Phase = liveIt.Phase
 			}
+			if liveIt.Delivery != "" && merged.Delivery == "" {
+				merged.Delivery = liveIt.Delivery
+			}
+			if len(liveIt.Questions) > 0 && len(merged.Questions) == 0 {
+				merged.Questions = append([]AsyncQuestionSnapshot(nil), liveIt.Questions...)
+			}
 			if len(liveIt.CommandActions) > 0 && len(merged.CommandActions) == 0 {
 				merged.CommandActions = append([]CommandActionSnapshot(nil), liveIt.CommandActions...)
 			}

@@ -98,9 +98,11 @@ All gateway configuration, credentials, and logs reside in `~/.agy/` (`%USERPROF
 | :--- | :--- | :--- |
 | `~/.local/bin/aggy` | Unified gateway binary (with embedded Web/PWA assets) | `0755` |
 | `~/.agy/.env` | Global environment configuration | `0600` |
-| `~/.agy/admin_token` | Admin secret token (auto-generated on first launch) | `0600` |
-| `~/.agy/auth_salt` | Salted hash secret for paired device tokens | `0600` |
-| `~/.agy/auth_store.json` | Authorized device registry (name, E2EE key, locale, activity) | `0600` |
+| `~/.agy/admin_token` | Local maintenance token generated on first startup by default | `0600` |
+| `~/.agy/auth_salt` | Salt for session token hashes | `0600` |
+| `~/.agy/users.json` | Accounts, permissions and OIDC configuration | `0600` |
+| `~/.agy/sessions.json` | Revocable sessions | `0600` |
+| `~/.agy/accounts.lock` | Exclusive lock for the gateway and offline recovery. Leave this file in place. | `0600` |
 | `~/.agy/hub_*.json` | Multi-host `aggy hub` / `aggy node` state and authorizations | `0600` |
 | `~/.agy/logs/` | Rotating daemon logs (`service.log`) | `0755` |
 
@@ -111,11 +113,10 @@ All gateway configuration, credentials, and logs reside in `~/.agy/` (`%USERPROF
 | `MULTIGRAVITY_PORT` | `58900` | Primary HTTP / WebSocket listen port |
 | `MULTIGRAVITY_HOST` | `""` | Bind address (empty = all IPv4 interfaces; `127.0.0.1` = loopback only) |
 | `MGY_LANG` | auto | CLI & log language (`en` / `zh` / `zh-Hant` / `ja`) |
-| `MULTIGRAVITY_PUBLIC_URL` | empty | Public reverse-proxy URL (e.g. `https://agy.example.com` or `https://agy.example.com:8443`) for QR pairing & auto Origin allowlisting |
+| `MULTIGRAVITY_PUBLIC_URL` | empty | Public reverse-proxy URL (e.g. `https://agy.example.com` or `https://agy.example.com:8443`) for OIDC callbacks and allowed origins |
 | `MULTIGRAVITY_TRUSTED_PROXIES` | loopback | Comma-separated trusted reverse-proxy IPs/CIDRs (e.g. `192.168.1.1,172.17.0.0/16`) for accurate client IP extraction |
 | `MULTIGRAVITY_ENABLE_IPV6` | `0` | Enable IPv4/IPv6 dual-stack listening (see [Reverse Proxy & IPv6 Guide](ipv6_direct_guide_en.md)) |
 | `MGY_TLS_CERT` / `MGY_TLS_KEY` / `MGY_TLS_PORT` | empty / `58943` | Native gateway HTTPS cert chain, private key & dedicated TLS port |
-| `MGY_FORCE_E2EE` | `0` | Set to `1` to enforce application-layer AES-256-GCM E2EE over reverse-proxy connections |
 | `APNS_ENABLED` / `APNS_RELAY_URL` | `0` / empty | Disabled by default (no third-party relays); enable only with your own self-hosted APNs forwarder |
 | `MGY_PUSH_REDACT` | `0` | Set to `1` to redact titles, commands, and paths from push payloads |
 | `MGY_PREVENT_SLEEP` | `1` | Task-time idle-sleep prevention (allows display sleep; releases after 2m idle) |
@@ -141,18 +142,17 @@ aggy
 Expected behavior:
 - Automatically generates `.env` and `admin_token`;
 - Starts with **zero third-party public tunnels or relay outbound connections**;
-- Prints your LAN / Tailscale URLs (plus `MULTIGRAVITY_PUBLIC_URL` if configured) and a one-time pairing QR code.
+- Prints the gateway addresses. At first startup open `http://127.0.0.1:58900/admin` to set the `admin` password. If upgrading from v1.9, sign in with your existing console password.
 
 ### Scenario 3: Private Network & Reverse Proxy Verification
-1. **Private network test**: Connect from another LAN or Tailscale (`100.64.0.0/10` / `*.ts.net`) device, scan the QR code or enter the 6-char pairing code, and verify live chat and terminal streaming;
+1. Open the gateway URL on another LAN or Tailscale device. Sign in as a member and verify that assigned platforms and projects are visible.
 2. **Reverse proxy test**: Configure `MULTIGRAVITY_PUBLIC_URL=https://agy.example.com` (and `MULTIGRAVITY_TRUSTED_PROXIES` for off-host proxies), open the proxy URL in a browser, and verify WebSocket upgrades and file previews;
-3. **Optional E2EE over reverse proxy**: With `MGY_FORCE_E2EE=1`, verify unencrypted proxied API calls return `HTTP 426` while the Web UI and mobile apps transparently communicate via `/api/v1/e2ee/*`.
+3. If OIDC is enabled, verify the callback URL and sign in with a test account. Refresh after the administrator assigns permissions.
 
 ### Scenario 4: Core CLI & Auto-Start Background Service
 ```bash
-aggy pair                   # Generate a new 5-minute QR & 6-char code (-hub for Hub code)
-aggy list                   # List paired mobile/web devices
-aggy clear all              # Revoke all paired devices (or: aggy clear <dev_id>)
+aggy reset-password --help  # Show password recovery options. Use --user for a member.
+aggy oidc --help            # Show emergency OIDC recovery options
 aggy cockpit                # Configure Cockpit quota reporting & low-risk refresh policy
 aggy hub scan               # Discover LAN aggy hosts for multi-host Hub aggregation
 
@@ -238,7 +238,7 @@ codesign -s - -f ~/.local/bin/aggy
 chmod +x ~/.local/bin/aggy
 ```
 
-### Q4: Pairing times out or reverse proxy returns 403 / WebSocket errors?
+### Q4: Sign-in times out or reverse proxy returns 403 / WebSocket errors?
 1. **Private LAN / VPN**: Ensure client and host are on the same LAN or Tailscale/WireGuard network, router AP isolation is disabled, and firewall allows port `58900`;
 2. **Reverse proxy**: Set `MULTIGRAVITY_PUBLIC_URL=https://your-domain(:port)`, forward `Host: $http_host`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Upgrade`, and `Connection`, and configure `MULTIGRAVITY_TRUSTED_PROXIES` for off-host proxies;
 3. **Further reverse-proxy & IPv6 guidance**: See [Reverse Proxy & IPv6 Direct Guide](ipv6_direct_guide_en.md).

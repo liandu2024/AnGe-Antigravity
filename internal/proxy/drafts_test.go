@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"antigravity-mobile/internal/e2ee"
+	"antigravity-mobile/internal/auth"
 
 	"github.com/gorilla/websocket"
 )
@@ -450,17 +450,23 @@ func TestHandleAttachmentRead_XSSDefensesAndDownloadLimits(t *testing.T) {
 		t.Errorf("png CSP=%q, want script-src 'none' + sandbox", csp)
 	}
 
-	// 3. Relay raw download limit (> 64 MiB) is rejected with 413 before streaming
-	bigAtt := uploadBytes("huge.bin", []byte("placeholder"))
-	if err := os.Truncate(bigAtt.Path, 70<<20); err != nil {
-		t.Fatal(err)
+	// 2b. Inline PDF attachment overrides global X-Frame-Options: DENY for same-origin iframe preview
+	pdfAtt := uploadBytes("proposals.pdf", []byte("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n"))
+	pdfHandler := auth.SecurityHeadersMiddleware(http.HandlerFunc(p.HandleAttachmentRead))
+	pdfReq := httptest.NewRequest(http.MethodGet, "/api/v1/attachments/"+pdfAtt.ID, nil)
+	pdfRec := httptest.NewRecorder()
+	pdfHandler.ServeHTTP(pdfRec, pdfReq)
+	if pdfRec.Code != http.StatusOK {
+		t.Fatalf("pdf status=%d", pdfRec.Code)
 	}
-	relayReq := httptest.NewRequest(http.MethodGet, "/api/v1/attachments/"+bigAtt.ID, nil)
-	relayReq = relayReq.WithContext(e2ee.WithRelayTransport(relayReq.Context()))
-	relayRec := httptest.NewRecorder()
-	p.HandleAttachmentRead(relayRec, relayReq)
-	if relayRec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(relayRec.Body.String(), "relay_response_too_large") {
-		t.Fatalf("expected 413 relay_response_too_large, got %d: %s", relayRec.Code, relayRec.Body.String())
+	if !strings.HasPrefix(pdfRec.Header().Get("Content-Disposition"), "inline;") {
+		t.Errorf("pdf Content-Disposition=%q, want inline;", pdfRec.Header().Get("Content-Disposition"))
+	}
+	if got := pdfRec.Header().Get("X-Frame-Options"); got != "SAMEORIGIN" {
+		t.Errorf("pdf X-Frame-Options=%q, want SAMEORIGIN", got)
+	}
+	if csp := pdfRec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") || !strings.Contains(csp, "object-src 'self'") || strings.Contains(csp, "sandbox") {
+		t.Errorf("pdf CSP=%q, want same-origin inline PDF CSP without sandbox", csp)
 	}
 }
 
@@ -1653,6 +1659,122 @@ func TestHandleSendUserCascadeMessage_RequiresDraftProvenance(t *testing.T) {
 		}
 		if convAfterB64 == nil || !convAfterB64.Deleted || convAfterB64.DeletedReason != "sent" {
 			t.Fatalf("expected base64 Connect-WS SendUserCascadeMessage to tombstone conv:%s, got %+v", b64Cid, convAfterB64)
+		}
+	})
+}
+
+func TestRoamingDrafts_ZombieResurrectionGuards(t *testing.T) {
+	if draftTombstoneTTL < 90*24*time.Hour {
+		t.Fatalf("draftTombstoneTTL = %v, want >= 90d so stale browsers cannot resurrect after 7 days", draftTombstoneTTL)
+	}
+
+	t.Run("rejects_stale_attachment_only_rev1_put_predating_last_user_input", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "5dda4730-3adb-4a44-83a3-fce78e84e69c"
+		scope := "conv:" + cid
+		attAdded := time.Date(2026, 12, 25, 4, 1, 49, 0, time.UTC)
+		lastInput := time.Date(2026, 12, 25, 4, 2, 25, 0, time.UTC)
+		recordUserSubmitTime(cid, lastInput)
+
+		rec := doDraftPut(t, p, map[string]any{
+			"scopeKey":    scope,
+			"baseRev":     0,
+			"deviceId":    "desk-zombie-att",
+			"writerId":    "w-zombie-att",
+			"deviceLabel": "Desktop Web",
+			"text":        "",
+			"attachments": []map[string]any{{
+				"attachmentId": "78fc12b4dffb06be",
+				"kind":         "image",
+				"filename":     "PixPin_2026-12-25_12-01-29.png",
+				"mimeType":     "image/png",
+				"sizeBytes":    413254,
+				"addedAtMs":    attAdded.UnixMilli(),
+			}},
+		})
+		var resp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Status != "superseded_by_sent" || resp.Draft == nil || !resp.Draft.Deleted || resp.Draft.DeletedReason != "sent" {
+			t.Fatalf("expected superseded_by_sent tombstone for stale pre-send attachment PUT, got %+v", resp)
+		}
+	})
+
+	t.Run("reconciles_existing_rev1_zombie_attachment_draft_with_writer_id", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "d4611292-7285-40d5-8f6d-52ddc5e9a343"
+		scope := "conv:" + cid
+		attAdded := time.Date(2026, 12, 24, 14, 44, 27, 0, time.UTC)
+		lastInput := time.Date(2026, 12, 24, 14, 44, 36, 0, time.UTC)
+		resurrectedAt := time.Date(2026, 12, 31, 15, 17, 41, 0, time.UTC)
+
+		draftsMu.Lock()
+		ensureDraftsLoadedLocked()
+		draftsGlobalRev++
+		draftsStore[scope] = &RoamingDraft{
+			ScopeKey:          scope,
+			Rev:               1,
+			GlobalRev:         draftsGlobalRev,
+			Text:              "",
+			TextHash:          hashDraftText(""),
+			UpdatedAtMs:       resurrectedAt.UnixMilli(),
+			UpdatedByDeviceID: "desk-zombie",
+			UpdatedByWriterID: "w-zombie",
+			Attachments: []DraftAttachment{{
+				AttachmentID: "a919365a5a7627a1",
+				Kind:         "image",
+				Filename:     "PixPin_2026-12-24_22-44-24.png",
+				MimeType:     "image/png",
+				AddedAtMs:    attAdded.UnixMilli(),
+			}},
+		}
+		_ = persistDraftsLocked()
+		draftsMu.Unlock()
+
+		recordUserSubmitTime(cid, lastInput)
+
+		getReq := httptest.NewRequest(http.MethodGet, "/gateway/drafts", nil)
+		getRec := httptest.NewRecorder()
+		p.HandleDrafts(getRec, getReq)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET /gateway/drafts status = %d: %s", getRec.Code, getRec.Body.String())
+		}
+		var listResp struct {
+			Drafts map[string]*RoamingDraft `json:"drafts"`
+		}
+		if err := json.Unmarshal(getRec.Body.Bytes(), &listResp); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := listResp.Drafts[scope]; exists {
+			t.Fatalf("expected resurrected rev=1 pre-send attachment draft to be reconciled on GET /gateway/drafts, got %+v", listResp.Drafts[scope])
+		}
+	})
+
+	t.Run("rejects_rev1_put_for_deleted_cascade", func(t *testing.T) {
+		p, _ := setupIsolatedDraftEnv(t)
+		const cid = "deleted-zombie-cascade-cid"
+		RecordDeletedCascade(cid)
+		t.Cleanup(func() { RemoveDeletedCascadeTombstone(cid) })
+
+		rec := doDraftPut(t, p, map[string]any{
+			"scopeKey": "conv:" + cid,
+			"baseRev":  0,
+			"deviceId": "desk-old-tab",
+			"text":     "已删除会话里的幽灵草稿",
+		})
+		var resp struct {
+			Status string        `json:"status"`
+			Draft  *RoamingDraft `json:"draft"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Status != "superseded_by_delete" || resp.Draft == nil || !resp.Draft.Deleted || resp.Draft.DeletedReason != "cleared" {
+			t.Fatalf("expected superseded_by_delete for deleted cascade PUT, got %+v", resp)
 		}
 	})
 }

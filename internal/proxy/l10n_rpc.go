@@ -31,7 +31,7 @@ import (
 var l10nRPCSuffixes = []string{"/RetrieveUserQuotaSummary", "/GetUserQuotaSummary"}
 
 // l10nDisabled reports whether the MGY_L10N_DISABLE kill switch covers part ("rpc" or
-// "bundle"); the value "all" (or any other non-empty value) disables both.
+// "all"). Any non-empty value other than a specific unrelated part disables RPC localization.
 func l10nDisabled(part string) bool {
 	v := os.Getenv("MGY_L10N_DISABLE")
 	return v != "" && (v == part || v == "all" || (v != "rpc" && v != "bundle"))

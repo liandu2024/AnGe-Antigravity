@@ -3,8 +3,6 @@ package com.antigravity.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -12,49 +10,42 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import com.antigravity.mobile.data.EndpointFailoverTracker
-import com.antigravity.mobile.ui.NativeFloatingToastData
-import com.antigravity.mobile.ui.NativeTopFloatingToastHost
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.antigravity.mobile.data.CascadeNavigationTracker
-import com.antigravity.mobile.data.PendingCascadeNavigation
+import com.antigravity.mobile.data.EndpointFailoverTracker
 import com.antigravity.mobile.data.GatewayStore
 import com.antigravity.mobile.data.PairingLinkParser
+import com.antigravity.mobile.data.PendingCascadeNavigation
+import com.antigravity.mobile.data.PkceHelper
 import com.antigravity.mobile.ui.AnGeGravityTheme
 import com.antigravity.mobile.ui.AndroidWebThemeUpdate
 import com.antigravity.mobile.ui.GatewaySetupScreen
+import com.antigravity.mobile.ui.NativeFloatingToastData
+import com.antigravity.mobile.ui.NativeTopFloatingToastHost
 import com.antigravity.mobile.ui.WarmPrecisionColors
 import com.antigravity.mobile.ui.WebWorkbenchView
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
-import org.json.JSONObject
 import java.net.URI
 
 class MainActivity : ComponentActivity() {
@@ -65,9 +56,11 @@ class MainActivity : ComponentActivity() {
     private var isVideoFullscreen by mutableStateOf(false)
     private var activeWebView: WebView? = null
     private var loadedPageNonce: Long? = null
-    private var webScanNonce: Long? = null
-    private var webPhotoNonce: Long? = null
     private var toast by mutableStateOf<NativeFloatingToastData?>(null)
+
+    // In-memory only PKCE verifier for active mobile OIDC login flow (never persisted).
+    private var pendingOidcVerifier: String? = null
+    private var pendingOidcOrigin: String? = null
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
@@ -75,21 +68,6 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
-
-    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
-        val attempt = webScanNonce
-        webScanNonce = null
-        val raw = result.contents?.trim() ?: return@registerForActivityResult
-        handleScannedQrPayload(raw, attempt)
-    }
-
-    private val qrPhotoPickerLauncher =
-        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            val attempt = webPhotoNonce
-            webPhotoNonce = null
-            if (uri == null) return@registerForActivityResult
-            decodeQrFromUriAsync(uri, attempt)
-        }
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -191,10 +169,22 @@ class MainActivity : ComponentActivity() {
                             onThemeChanged = { update -> webTheme = update },
                             onFullscreenChanged = { fs -> isVideoFullscreen = fs },
                             onOpenHostManager = { showHostManager = true },
-                            onOpenQrScanner = { launchQrScanner(state.reloadNonce) },
-                            onPickQrPhoto = { launchQrPhotoPicker(state.reloadNonce) },
+                            onStartOidcLogin = { startUrl -> startMobileOidcLogin(startUrl) },
                             verifiedGatewayId = state.activeProfile?.verifiedGatewayId,
-                            onPairCodeConsumed = store.consumePairCode(),
+                            onAuthSessionChanged = { origin, gatewayId, gatewayName, username, authenticated ->
+                                store.recordAuthSession(
+                                    pageOrigin = origin,
+                                    gatewayId = gatewayId,
+                                    gatewayName = gatewayName,
+                                    username = username,
+                                    authenticated = authenticated
+                                )
+                                if (authenticated) {
+                                    GatewayNotificationService.syncStart(applicationContext, origin)
+                                } else {
+                                    GatewayNotificationService.syncStop(applicationContext)
+                                }
+                            },
                             onCascadeNavAck = { eid ->
                                 val nav = cascadeNavigationTracker.pending
                                 val view = activeWebView
@@ -231,10 +221,8 @@ class MainActivity : ComponentActivity() {
                             GatewaySetupScreen(
                                 state = state,
                                 isModal = true,
-                                onOpenScanner = { launchQrScanner() },
-                                onPickQrPhoto = { launchQrPhotoPicker() },
-                                onConnectParsed = { parsed ->
-                                    store.connect(parsed)
+                                onConnectHost = { primary, fallback, name, gwId, verified ->
+                                    store.connectHost(primary, fallback, name, gwId, verified)
                                     showHostManager = false
                                 },
                                 onSelectProfile = { id ->
@@ -261,9 +249,9 @@ class MainActivity : ComponentActivity() {
                         GatewaySetupScreen(
                             state = state,
                             isModal = false,
-                            onOpenScanner = { launchQrScanner() },
-                            onPickQrPhoto = { launchQrPhotoPicker() },
-                            onConnectParsed = { parsed -> store.connect(parsed) },
+                            onConnectHost = { primary, fallback, name, gwId, verified ->
+                                store.connectHost(primary, fallback, name, gwId, verified)
+                            },
                             onSelectProfile = { id -> store.selectProfile(id) },
                             onRemoveProfile = { id -> store.removeProfile(id) },
                             onReload = { store.triggerReload() },
@@ -298,6 +286,86 @@ class MainActivity : ComponentActivity() {
         CookieManager.getInstance().flush()
     }
 
+    private fun startMobileOidcLogin(rawStartUrl: String) {
+        val currentBase = store.state.value.currentBaseUrl ?: return
+        val expectedOrigin = EndpointFailoverTracker.extractOriginBaseUrl(currentBase) ?: return
+        val startOrigin = EndpointFailoverTracker.extractOriginBaseUrl(rawStartUrl) ?: return
+        if (!expectedOrigin.equals(startOrigin, ignoreCase = true)) {
+            toast = NativeFloatingToastData(message = "OIDC 登录地址与当前网关不一致", isError = true)
+            return
+        }
+
+        val pkce = PkceHelper.generate()
+        pendingOidcVerifier = pkce.verifier
+        pendingOidcOrigin = expectedOrigin
+
+        val parsedStart = Uri.parse(rawStartUrl)
+        val uriBuilder = parsedStart.buildUpon()
+        if (parsedStart.getQueryParameter("client").isNullOrBlank()) {
+            uriBuilder.appendQueryParameter("client", "mobile")
+        }
+        val fullUri = uriBuilder
+            .appendQueryParameter("code_challenge", pkce.challenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .build()
+
+        runCatching {
+            val customTabs = CustomTabsIntent.Builder().setShowTitle(true).build()
+            customTabs.launchUrl(this, fullUri)
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, fullUri))
+            }.onFailure {
+                pendingOidcVerifier = null
+                pendingOidcOrigin = null
+                toast = NativeFloatingToastData(message = "无法打开系统浏览器完成 OIDC 登录", isError = true)
+            }
+        }
+    }
+
+    private fun handleOidcCallbackUri(uri: Uri) {
+        val verifier = pendingOidcVerifier
+        val expectedOrigin = pendingOidcOrigin
+        pendingOidcVerifier = null
+        pendingOidcOrigin = null
+
+        val errCode = uri.getQueryParameter("error")?.trim().orEmpty()
+        if (errCode.isNotEmpty()) {
+            val message = uri.getQueryParameter("message")?.trim().orEmpty()
+            val display = when (errCode) {
+                "oidc_conflict" -> {
+                    val field = if (uri.getQueryParameter("conflict_field") == "email") "邮箱" else "用户名"
+                    "该 OIDC 账号的${field}已被现有账号占用，已拒绝自动合并，请联系管理员处理"
+                }
+                else -> message.ifEmpty { "OIDC 登录失败 ($errCode)" }
+            }
+            toast = NativeFloatingToastData(message = display, isError = true)
+            return
+        }
+
+        val code = uri.getQueryParameter("code")?.trim().orEmpty()
+        if (code.isEmpty() || verifier.isNullOrEmpty()) {
+            toast = NativeFloatingToastData(message = "OIDC 回调缺少有效凭据，请重新登录", isError = true)
+            return
+        }
+
+        val wv = activeWebView
+        val currentOrigin = EndpointFailoverTracker.extractOriginBaseUrl(wv?.url)
+        if (wv == null || (expectedOrigin != null && currentOrigin != null && !expectedOrigin.equals(currentOrigin, ignoreCase = true))) {
+            toast = NativeFloatingToastData(message = "当前网关页面已切换，请重新发起 OIDC 登录", isError = true)
+            return
+        }
+
+        val codeLit = CascadeNavigationTracker.jsStringLiteral(code)
+        val verLit = CascadeNavigationTracker.jsStringLiteral(verifier)
+        wv.post {
+            wv.evaluateJavascript(
+                "(function(){if(typeof window.__agyCompleteMobileOidc==='function'){window.__agyCompleteMobileOidc($codeLit,$verLit);}})();",
+                null
+            )
+        }
+    }
+
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         if (intent.hasExtra(GatewayNotificationService.EXTRA_OPEN_CASCADE_ID) || intent.hasExtra("cascadeId")) {
@@ -310,6 +378,22 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+
+        val uri = intent.data ?: return
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (scheme == "agy" && host == "auth" && uri.path?.startsWith("/callback") == true) {
+            handleOidcCallbackUri(uri)
+            return
+        }
+        if ((scheme == "agy" || scheme == "multigravity" || scheme == "antigravity") && host == "pair") {
+            toast = NativeFloatingToastData(
+                message = "二维码配对已在 v2.0 下线，请直接输入网关地址使用账号密码或 OIDC 登录",
+                isError = true
+            )
+            return
+        }
+
         val dataString = intent.dataString ?: return
         if (store.handleIncomingUri(dataString)) {
             showHostManager = false
@@ -361,124 +445,6 @@ class MainActivity : ComponentActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-    }
-
-    private fun launchQrScanner(attempt: Long? = null) {
-        webScanNonce = attempt
-        val options = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("扫描电脑端 aggy pair 配对二维码")
-            setBeepEnabled(false)
-            setOrientationLocked(false)
-        }
-        qrLauncher.launch(options)
-    }
-
-    private fun launchQrPhotoPicker(attempt: Long? = null) {
-        webPhotoNonce = attempt
-        runCatching {
-            qrPhotoPickerLauncher.launch("image/*")
-        }.onFailure {
-            toast = NativeFloatingToastData(message = "无法打开系统相册", isError = true)
-        }
-    }
-
-    private fun handleScannedQrPayload(raw: String, attempt: Long?) {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return
-
-        val currentState = store.state.value
-        if (attempt != null && attempt != currentState.reloadNonce) return
-        val isCode = PairingLinkParser.isBareScanCode(trimmed)
-        val parsed = if (isCode) null else PairingLinkParser.parse(trimmed)
-        val wv = activeWebView
-
-        if (parsed != null) {
-            // A complete scan belongs to its own origin and pairing attempt.
-            store.connect(parsed)
-            showHostManager = false
-            return
-        }
-
-        if (currentState.activeProfile != null && wv != null && !showHostManager &&
-            isCode && attempt != null && attempt == loadedPageNonce
-        ) {
-            deliverQrToWebView(wv, trimmed)
-        } else {
-            toast = NativeFloatingToastData(message = "无法识别该配对二维码", isError = true)
-        }
-    }
-
-    private fun deliverQrToWebView(webView: WebView, raw: String) {
-        val quoted = JSONObject.quote(raw)
-        webView.evaluateJavascript(
-            "(function(){try{if(window.__agyReceiveQRCode){window.__agyReceiveQRCode($quoted);}}catch(_){}})();",
-            null
-        )
-    }
-
-    private fun deliverQrErrorToWebView(message: String, attempt: Long?) {
-        val wv = activeWebView
-        if (wv != null && attempt != null && attempt == loadedPageNonce && !showHostManager) {
-            val quoted = JSONObject.quote(message)
-            wv.evaluateJavascript(
-                "(function(){try{if(window.__agyReceiveQRError){window.__agyReceiveQRError($quoted);}}catch(_){}})();",
-                null
-            )
-        } else {
-            toast = NativeFloatingToastData(message = message, isError = true)
-        }
-    }
-
-    private fun decodeQrFromUriAsync(uri: Uri, attempt: Long?) {
-        Thread {
-            val decoded = runCatching {
-                val bmp = decodeScaledBitmap(uri, 1600) ?: return@runCatching null
-                try {
-                    val width = bmp.width
-                    val height = bmp.height
-                    val pixels = IntArray(width * height)
-                    bmp.getPixels(pixels, 0, width, 0, 0, width, height)
-                    val source = RGBLuminanceSource(width, height, pixels)
-                    val bitmap = BinaryBitmap(HybridBinarizer(source))
-                    val hints = mapOf(
-                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                        DecodeHintType.TRY_HARDER to true
-                    )
-                    MultiFormatReader().decode(bitmap, hints)?.text?.trim()
-                } finally {
-                    bmp.recycle()
-                }
-            }.getOrNull()
-
-            runOnUiThread {
-                if (isFinishing || isDestroyed || (attempt != null && attempt != store.state.value.reloadNonce)) {
-                    return@runOnUiThread
-                }
-                if (!decoded.isNullOrEmpty()) {
-                    handleScannedQrPayload(decoded, attempt)
-                } else {
-                    deliverQrErrorToWebView("未在图片中识别到有效配对二维码", attempt)
-                }
-            }
-        }.start()
-    }
-
-    private fun decodeScaledBitmap(uri: Uri, maxDim: Int): Bitmap? {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
-
-        var sampleSize = 1
-        val largest = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-        while (largest / sampleSize > maxDim) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
     }
 
     private fun openFileChooser(

@@ -512,6 +512,15 @@ func (p *Proxy) HandleBackgroundTaskLog(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, "logUri is not available for this task", http.StatusNotFound)
 		return
 	}
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() {
+		if cid == "" || !p.canPrincipalAccessCascadeID(pr, cid) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权查看该任务日志")
+			return
+		}
+	}
 
 	localPath := uriToPath(logURI)
 	if localPath == "" || !IsSafeFilePath(localPath) || (!verifiedByUpstream && !isAllowedBackgroundTaskLogPath(localPath)) {

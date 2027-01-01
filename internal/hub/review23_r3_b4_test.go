@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,16 +63,24 @@ func TestReview23R3B4_N02_RemoteAttachmentRoutingAndConsumedTicketStripping(t *t
 	h, tr, nodeB := newR3B4Hub(t, false, nil)
 	const hostB = "192.168.250.61:58900"
 
-	mkAuthStore := func() *auth.AuthStore {
-		st, err := auth.NewAuthStore(filepath.Join(t.TempDir(), "devices.json"))
+	mkAuthStores := func() (*auth.UsersStore, *auth.SessionStore) {
+		dir := t.TempDir()
+		u, err := auth.NewUsersStore(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(st.Close)
-		return st
+		if _, err := u.InitAdmin("StrongPass123", "StrongPass123"); err != nil {
+			t.Fatal(err)
+		}
+		s, err := auth.NewSessionStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		return u, s
 	}
-	hubStore := mkAuthStore()
-	nodeBStore := mkAuthStore()
+	hubUsers, hubSessions := mkAuthStores()
+	nodeBUsers, nodeBSessions := mkAuthStores()
 
 	var localCalls, remoteCalls atomic.Int32
 	var seenRemoteQueries []string
@@ -83,14 +90,15 @@ func TestReview23R3B4_N02_RemoteAttachmentRoutingAndConsumedTicketStripping(t *t
 		seenRemoteQueries = append(seenRemoteQueries, r.URL.RawQuery)
 		_, _ = io.WriteString(w, "REMOTE_OK")
 	})
-	remoteAuthed := auth.AuthMiddlewareWithPolicy(
-		nodeBStore,
-		remoteInner,
-		auth.AuthPolicy{
+	remoteAuthed := auth.AccountAuthMiddleware(
+		nodeBUsers,
+		nodeBSessions,
+		auth.AccountAuthPolicy{
 			HubTokenValidator: func(tok string) (string, bool) {
 				return "hub-controller:test", tok == nodeB.Token
 			},
 		},
+		remoteInner,
 	)
 	tr.register(hostB, remoteAuthed)
 
@@ -99,7 +107,7 @@ func TestReview23R3B4_N02_RemoteAttachmentRoutingAndConsumedTicketStripping(t *t
 		_, _ = io.WriteString(w, "LOCAL_OK")
 	})
 	hubWrapped := h.WrapHandler(localInner)
-	hubAuthed := auth.AuthMiddleware(hubStore, hubWrapped)
+	hubAuthed := auth.AccountAuthMiddleware(hubUsers, hubSessions, auth.AccountAuthPolicy{}, hubWrapped)
 
 	// 1) GET and HEAD /api/v1/attachments/<id>?node=node-b&preview=thumb -> forwarded to B (localCalls == 0)!
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -115,7 +123,11 @@ func TestReview23R3B4_N02_RemoteAttachmentRoutingAndConsumedTicketStripping(t *t
 	}
 
 	// 2) GET /api/v1/files/raw?uri=file:///repo/img.png&node=node-b&ticket=<one-time> -> Hub consumes ticket and strips it before forwarding to B!
-	tkRaw, err := hubStore.IssueWSTicket("admin-local")
+	sessRec, _, err := hubSessions.CreateSession(auth.BuiltInAdminUserID, "web", "test", "test-ua", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkRaw, err := hubSessions.IssueWSTicket(sessRec.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}

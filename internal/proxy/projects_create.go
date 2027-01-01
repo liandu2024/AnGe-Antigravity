@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 var gitHubSlugSegmentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -182,6 +184,27 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 		wsURI = filePathToURI(validWSPath)
 	}
 
+	// Enforce per-user project ACL on new cascade creation (forbids unauthorized projects and outside-of-project).
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		var aclURIs []string
+		if wsURI != "" && wsURI != "file://" {
+			aclURIs = []string{wsURI}
+		}
+		targetPID := projectID
+		if targetPID == "" && len(aclURIs) == 0 {
+			targetPID = "outside-of-project"
+		}
+		if !canPrincipalAccessCascadeMeta(pr, auth.LocalNodeID, targetPID, aclURIs) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权在该项目下新建会话")
+			return
+		}
+	}
+
 	// 1. Call StartCascade RPC upstream
 	startPayload := map[string]interface{}{}
 	envID := strings.TrimSpace(req.EnvironmentID)
@@ -286,6 +309,15 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 	annotations := map[string]interface{}{
 		"lastUserViewTime": time.Now().UTC().Format("2006-01-02T15:04:05.999Z"),
 	}
+	var clampedPreset string
+	if pr != nil && !pr.IsAdmin() {
+		globalState := p.resolveGlobalPermissionState(r.Context())
+		if pr.AntigravityPresetExceedsCeiling(globalState.Mode) {
+			ceiling := auth.NormalizeAGCeiling(pr.Permissions.AntigravityMaxPermission)
+			clampedPreset = upstreamPresetForCanonicalMode(ceiling)
+			annotations["permissionPreset"] = clampedPreset
+		}
+	}
 	wantPlanExecute := false
 	if _, isOrchSpec := resolveOrchestratorSpec(req.Model); isOrchSpec || isBareOrchestratorAnchor(req.Model) {
 		annotations["planExecute"] = true
@@ -313,6 +345,10 @@ func (p *Proxy) HandleCreateCascade(w http.ResponseWriter, r *http.Request) {
 				annResp.Body.Close()
 				if annResp.StatusCode >= 200 && annResp.StatusCode < 300 {
 					SetCascadePlanExecuteSynced(cascadeID, wantPlanExecute)
+					if clampedPreset != "" {
+						writeAnnotationPermissionPreset(cascadeID, clampedPreset)
+						ObserveUpstreamCascadePermissionPreset(cascadeID, clampedPreset)
+					}
 				}
 			}
 		}

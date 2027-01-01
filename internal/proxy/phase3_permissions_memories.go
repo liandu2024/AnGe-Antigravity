@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
 )
 
@@ -35,6 +36,7 @@ type PermissionState struct {
 	CascadeID              string `json:"cascadeId,omitempty"`
 	CascadeMode            string `json:"cascadeMode,omitempty"`
 	IsCascadeOverride      bool   `json:"isCascadeOverride,omitempty"`
+	UserMaxMode            string `json:"userMaxMode,omitempty"`
 }
 
 // upstreamCascadePermPresets is a read-only observation cache mirroring Antigravity Desktop's
@@ -513,13 +515,33 @@ func (p *Proxy) buildCascadePermissionResponse(ctx context.Context, cascadeID st
 // and multi-node Hubs route strictly to the owning node by cascadeId.
 func (p *Proxy) HandleCascadePermissions(w http.ResponseWriter, r *http.Request) {
 	uiLang := resolveRequestUILang(r)
+	pr, _ := auth.PrincipalFromContext(r.Context())
 	if r.Method == http.MethodGet {
 		cid := strings.TrimSpace(r.URL.Query().Get("cascadeId"))
 		if cid == "" || !cascadeIDRe.MatchString(cid) {
 			writeRPCError(w, http.StatusBadRequest, "invalid cascadeId")
 			return
 		}
-		writeJSONStatus(w, http.StatusOK, p.buildCascadePermissionResponse(r.Context(), cid))
+		if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessCascadeID(pr, cid) {
+			writePolicyForbidden(w, "project_forbidden", "无权访问该会话")
+			return
+		}
+		resp := p.buildCascadePermissionResponse(r.Context(), cid)
+		if pr != nil && !pr.IsAdmin() {
+			ceiling := auth.NormalizeAGCeiling(pr.Permissions.AntigravityMaxPermission)
+			resp.UserMaxMode = ceiling
+			if pr.AntigravityPresetExceedsCeiling(resp.Mode) {
+				clamped := buildPermissionStateFromMode(ceiling, resp.Source)
+				clamped.GlobalMode = resp.GlobalMode
+				clamped.GlobalLabel = resp.GlobalLabel
+				clamped.CascadeID = resp.CascadeID
+				clamped.CascadeMode = resp.CascadeMode
+				clamped.IsCascadeOverride = resp.IsCascadeOverride
+				clamped.UserMaxMode = ceiling
+				resp = clamped
+			}
+		}
+		writeJSONStatus(w, http.StatusOK, resp)
 		return
 	}
 
@@ -559,6 +581,27 @@ func (p *Proxy) HandleCascadePermissions(w http.ResponseWriter, r *http.Request)
 			"Geçersiz izin modu: "+rawTarget,
 		))
 		return
+	}
+
+	if pr != nil && !pr.IsAdmin() {
+		if !p.canPrincipalAccessCascadeID(pr, cid) {
+			writePolicyForbidden(w, "project_forbidden", "无权修改该会话权限")
+			return
+		}
+		if curOverride := p.resolveCascadeOverrideMode(r.Context(), cid); curOverride != "" && pr.AntigravityPresetExceedsCeiling(curOverride) {
+			writePolicyForbidden(w, "session_exceeds_user_ceiling", "该会话当前权限高于你的账号上限，不可修改")
+			return
+		}
+		if isInherit {
+			globalState := p.resolveGlobalPermissionState(r.Context())
+			if pr.AntigravityPresetExceedsCeiling(globalState.Mode) {
+				writePolicyForbidden(w, "permission_ceiling_exceeded", "宿主机全局权限高于你的账号上限，无法切换为跟随全局")
+				return
+			}
+		} else if pr.AntigravityPresetExceedsCeiling(normMode) {
+			writePolicyForbidden(w, "permission_ceiling_exceeded", "所选权限档位超出管理员为你设置的上限")
+			return
+		}
 	}
 
 	port, _ := p.ActiveUpstream()
@@ -635,13 +678,34 @@ func (p *Proxy) HandleCascadePermissions(w http.ResponseWriter, r *http.Request)
 // HandlePermissions gets or updates Antigravity's global default permission settings.
 // Per-conversation overrides are served exclusively via /gateway/cascade/permissions.
 func (p *Proxy) HandlePermissions(w http.ResponseWriter, r *http.Request) {
+	pr, _ := auth.PrincipalFromContext(r.Context())
 	if r.Method == http.MethodGet {
 		globalState := p.resolveGlobalPermissionState(r.Context())
 		if qCascadeID := strings.TrimSpace(r.URL.Query().Get("cascadeId")); qCascadeID != "" && cascadeIDRe.MatchString(qCascadeID) {
-			writeJSONStatus(w, http.StatusOK, p.buildCascadePermissionResponse(r.Context(), qCascadeID))
+			if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessCascadeID(pr, qCascadeID) {
+				writePolicyForbidden(w, "project_forbidden", "无权访问该会话")
+				return
+			}
+			resp := p.buildCascadePermissionResponse(r.Context(), qCascadeID)
+			if pr != nil && !pr.IsAdmin() {
+				resp.UserMaxMode = auth.NormalizeAGCeiling(pr.Permissions.AntigravityMaxPermission)
+			}
+			writeJSONStatus(w, http.StatusOK, resp)
 			return
 		}
+		if pr != nil && !pr.IsAdmin() {
+			ceiling := auth.NormalizeAGCeiling(pr.Permissions.AntigravityMaxPermission)
+			if pr.AntigravityPresetExceedsCeiling(globalState.Mode) {
+				globalState = buildPermissionStateFromMode(ceiling, "user_ceiling")
+			}
+			globalState.UserMaxMode = ceiling
+		}
 		writeJSONStatus(w, http.StatusOK, globalState)
+		return
+	}
+
+	if pr != nil && !pr.IsAdmin() {
+		writePolicyForbidden(w, "admin_required", "仅管理员可修改全局权限设置")
 		return
 	}
 

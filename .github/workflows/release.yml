@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release Tag (e.g. v1.5.0 or v1.5.0-beta.1)'
         required: false
-        default: 'v1.9.0'
+        default: 'v2.0.0'
       prerelease:
         description: 'Mark as Pre-release (auto-enabled when tag contains "-")'
         type: boolean
@@ -40,7 +40,7 @@ jobs:
           if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
             TAG_NAME="$REF_NAME"
           else
-            TAG_NAME="${INPUT_TAG:-v1.9.0}"
+            TAG_NAME="${INPUT_TAG:-v2.0.0}"
           fi
           ./scripts/check-release.sh "$TAG_NAME"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"

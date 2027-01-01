@@ -30,7 +30,7 @@ ios/
 ├── Multigravity/                   # Main SwiftUI app source & assets
 │   ├── Models/                     # Protocol models, session state, Live Activity & Widget shared models
 │   ├── ViewModels/                 # Core state machines, streaming & quota engines
-│   ├── Services/                   # E2EE networking, WebSocket, voice & offline Demo/ payloads
+│   ├── Services/                   # Networking, WebSocket, voice & offline Demo/ payloads
 │   ├── Views/                      # Chat, approvals, Swarm hive, quotas, Settings & iPhone Duo layouts
 │   ├── Resources/                  # Bundled offline KaTeX/mhchem & notification sounds
 │   └── Assets.xcassets/            # AppIcon & color assets
@@ -101,10 +101,11 @@ Seeing `** BUILD SUCCEEDED **` confirms the iOS project compiles cleanly.
 
 ---
 
-## 🔑 7. Launch Gateway & Pair
+## 🔑 7. Launch the Gateway and Sign In
 
 1. Start the desktop gateway in your terminal:
    ```bash
    aggy
    ```
-2. Open Multigravity on your iPhone (explore offline Demo Mode anytime, or tap **Scan QR Code** to scan the terminal QR code) to establish an end-to-end encrypted session in 1–2 seconds.
+2. Open `http://127.0.0.1:58900/admin` on the host and complete setup or verify your existing account.
+3. Enter a gateway URL reachable from your iPhone. Save it and sign in with a local account or a configured OIDC provider. Update the app and gateway together.

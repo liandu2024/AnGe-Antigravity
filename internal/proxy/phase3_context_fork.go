@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/procutil"
 )
 
@@ -691,10 +692,26 @@ func (p *Proxy) HandleContextMentions(w http.ResponseWriter, r *http.Request) {
 		req.Limit = 40
 	}
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	if strings.TrimSpace(req.CascadeID) != "" {
+		if _, allowed := p.requireCascadeAccess(w, r, req.CascadeID); !allowed {
+			return
+		}
+	}
+
 	// Reject explicit workspaceUri values outside AllowedWorkspaceRoots() up front.
 	if strings.TrimSpace(req.WorkspaceURI) != "" {
-		if _, wsErr := validateWorkspaceDir(req.WorkspaceURI, true); wsErr != nil {
+		validWS, wsErr := validateWorkspaceDir(req.WorkspaceURI, true)
+		if wsErr != nil {
 			writeRPCError(w, http.StatusForbidden, wsErr.Error())
+			return
+		}
+		if pr != nil && !pr.IsAdmin() && !pr.CanAccessPath(auth.LocalNodeID, validWS) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权访问该工作区")
 			return
 		}
 	}
@@ -1178,6 +1195,9 @@ func (p *Proxy) HandleCascadeFork(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusBadRequest, "缺少 cascadeId")
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, req.CascadeID); !allowed {
+		return
+	}
 
 	target := "FORK_TARGET_CURRENT_WORKSPACE"
 	if req.CreateWorktree {
@@ -1262,6 +1282,9 @@ func (p *Proxy) HandleWorktree(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, http.StatusForbidden, wsErr.Error())
 			return
 		}
+		if _, allowed := p.requirePathAccess(w, r, validRepo); !allowed {
+			return
+		}
 		req.RepoURI = filePathToURI(validRepo)
 		if req.WorktreeName == "" {
 			req.WorktreeName = fmt.Sprintf("mgy-%d", time.Now().Unix()%100000)
@@ -1318,11 +1341,17 @@ func (p *Proxy) HandleWorktree(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, http.StatusForbidden, wsErr.Error())
 			return
 		}
+		if _, allowed := p.requirePathAccess(w, r, validWT); !allowed {
+			return
+		}
 		req.WorktreeDirURI = filePathToURI(validWT)
 		if req.TargetWorkspaceURI != "" {
 			validTarget, tErr := validateWorkspaceDir(req.TargetWorkspaceURI, true)
 			if tErr != nil {
 				writeRPCError(w, http.StatusForbidden, tErr.Error())
+				return
+			}
+			if _, allowed := p.requirePathAccess(w, r, validTarget); !allowed {
 				return
 			}
 			req.TargetWorkspaceURI = filePathToURI(validTarget)
@@ -1347,6 +1376,9 @@ func (p *Proxy) HandleWorktree(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, http.StatusForbidden, wsErr.Error())
 			return
 		}
+		if _, allowed := p.requirePathAccess(w, r, validWT); !allowed {
+			return
+		}
 		req.WorktreeDirURI = filePathToURI(validWT)
 		body, status, err := p.callUpstreamRPC(ctx, "GetWorktreeDiff", map[string]interface{}{
 			"worktreeDirUri": req.WorktreeDirURI,
@@ -1366,6 +1398,9 @@ func (p *Proxy) HandleWorktree(w http.ResponseWriter, r *http.Request) {
 		validWT, wsErr := validateWorkspaceDir(req.WorktreeDirURI, true)
 		if wsErr != nil {
 			writeRPCError(w, http.StatusForbidden, wsErr.Error())
+			return
+		}
+		if _, allowed := p.requirePathAccess(w, r, validWT); !allowed {
 			return
 		}
 		req.WorktreeDirURI = filePathToURI(validWT)
@@ -1412,6 +1447,22 @@ func (p *Proxy) HandleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusForbidden, wsErr.Error())
 		return
 	}
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		if _, jErr := p.validateCreatePathForPrincipal(pr, cleanPath, false); jErr != nil {
+			writePolicyForbidden(w, "project_root_forbidden", jErr.Error())
+			return
+		}
+		// Under selected project mode, forbid attaching pre-existing non-empty folders outside user's allowlist.
+		if pr.Permissions.ProjectMode == auth.ProjectModeSelected && !pr.CanAccessPath(auth.LocalNodeID, cleanPath) && !isDirEmpty(cleanPath) {
+			writePolicyForbidden(w, "project_attach_forbidden", "指定项目模式下仅允许将允许根目录内新建的空目录或新克隆仓库创建为项目")
+			return
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
@@ -1421,6 +1472,7 @@ func (p *Proxy) HandleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, statusCode, regErr.Error())
 		return
 	}
+	p.autoGrantCreatedProject(pr, auth.LocalNodeID, created.Path)
 
 	cascadeID := ""
 	port, _ := p.ActiveUpstream()

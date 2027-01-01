@@ -20,14 +20,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/cockpit"
 	"antigravity-mobile/internal/codex"
 	"antigravity-mobile/internal/config"
-	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/hub"
 	"antigravity-mobile/internal/i18n"
 	"antigravity-mobile/internal/inspector"
@@ -42,7 +40,7 @@ import (
 )
 
 // Version represents the AnGe-Antigravity Gateway release version.
-var Version = "1.9.0"
+var Version = "2.0.0"
 
 // envDisabled reports whether an opt-out switch is explicitly turned off ("0", "false", "off", "no").
 func envDisabled(name string) bool {
@@ -99,8 +97,8 @@ func main() {
 		return
 	}
 
-	// 0. Initialize console output synchronization so concurrent logs don't tear terminal output
-	auth.InitConsoleSync()
+	// 0. Initialize console encoding and structured logging
+	auth.InitConsole()
 	logx.Init(log.Writer())
 
 	// 0.1. Load .env configuration
@@ -128,14 +126,20 @@ func main() {
 		case "cockpit":
 			cockpit.RunCockpitCmd(args[1:])
 			return
+		case "reset-password":
+			runResetPasswordCmd(args[1:])
+			return
+		case "oidc":
+			runOIDCCmd(args[1:])
+			return
 		case "lan":
-			runLanCmd(args[1:])
+			runRetiredLegacyAuthCmd("lan")
 			return
 		case "list":
-			runListCmd(args[1:])
+			runRetiredLegacyAuthCmd("list")
 			return
 		case "clear":
-			runClearCmd(args[1:])
+			runRetiredLegacyAuthCmd("clear")
 			return
 		case "update", "upgrade":
 			runUpdateCmd(args[1:])
@@ -218,7 +222,7 @@ func resolveListenSpec(host string, port int, enableIPv6 bool) (network, addr st
 	return "tcp4", addr, false
 }
 
-// localControlHost returns the loopback host used by CLI subcommands (`mgy pair`, `mgy list`, `mgy clear`)
+// localControlHost returns the loopback host used by account recovery and Hub CLI subcommands
 // to contact the locally running gateway. Defaults to 127.0.0.1; switches to [::1] only when MULTIGRAVITY_HOST is IPv6 loopback.
 func localControlHost() string {
 	h := strings.Trim(strings.TrimSpace(defaultHost()), "[]")
@@ -298,11 +302,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		"İsteğe bağlı yerel HTTPS dinleme portu (varsayılan 58943, yalnızca -tls-cert ve -tls-key ayarlandığında etkin, ortam değişkeni: MGY_TLS_PORT)",
 	))
 	printQR := fs.Bool("qr", false, i18n.T5(
-		"启动时是否输出配对二维码（默认: 未配对时自动输出，已配对时默认隐藏）",
-		"啟動時是否輸出配對 QR Code（預設: 未配對時自動輸出，已配對時預設隱藏）",
-		"Print pairing QR code on startup (default: auto for unpaired, hidden when paired)",
-		"起動時にペアリング QR コードを出力（既定: 未ペアリング時は自動出力、ペアリング済み時は非表示）",
-		"Başlangıçta eşleştirme QR kodunu yazdır (varsayılan: eşleşmemişken otomatik, eşleşmişken gizli)",
+		"仅兼容旧版服务启动参数，已停止生成配对二维码",
+		"僅相容舊版服務啟動參數，已停止產生配對 QR Code",
+		"Legacy service flag. Pairing QR codes have been retired.",
+		"旧サービス用の互換オプション。ペアリング QR コードは廃止されました",
+		"Eski hizmet seçeneği. Eşleştirme QR kodları kaldırıldı.",
 	))
 	pollSec := fs.Int("poll", 5, i18n.T5(
 		"探测本地 Antigravity 实例与健康检查的轮询间隔秒数（默认 5 秒）",
@@ -326,11 +330,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		"Ters proxy veya yerel HTTPS erişimi için isteğe bağlı DDNS alan adı (-public-url önerilir)",
 	))
 	trustLAN := fs.Bool("trust-lan", config.GetTrustLAN(), i18n.T5(
-		"是否信任局域网访问（允许免配对直接使用，默认: 需配对码）",
-		"是否信任區域網路存取（允許免配對直接使用，預設: 需配對碼）",
-		"Trust LAN access without pairing code (default: false, pairing code required)",
-		"ペアリングコードなしで LAN アクセスを信頼（既定: false、ペアリングコード必須）",
-		"Eşleştirme kodu olmadan yerel ağ erişimine güven (varsayılan: false, eşleştirme kodu gerekir)",
+		"已废弃并忽略，局域网也需登录",
+		"已廢棄並忽略，區域網路也需登入",
+		"Obsolete and ignored. LAN clients must sign in.",
+		"廃止済み。LAN でもログインが必要です",
+		"Kullanımdan kaldırıldı. Yerel ağda da oturum açılması gerekir.",
 	))
 	preventSleepDefault := !envDisabled("MGY_PREVENT_SLEEP") && !envDisabled("MULTIGRAVITY_PREVENT_SLEEP")
 	preventSleep := fs.Bool("prevent-sleep", preventSleepDefault, i18n.T5(
@@ -496,7 +500,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	defer rawListener.Close()
 
 	// Optional dedicated native HTTPS listener (when both -tls-cert and -tls-key are configured).
-	// Kept on its own port (default 58943) so local CLI (`mgy pair/list/clear`), LAN HTTP, and tunnels remain untouched.
+	// Kept on its own port (default 58943) so account recovery CLI, LAN HTTP, and tunnels remain untouched.
 	tlsCertPath := strings.TrimSpace(*tlsCertFlag)
 	tlsKeyPath := strings.TrimSpace(*tlsKeyFlag)
 	var (
@@ -528,6 +532,12 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		defer rawTLSListener.Close()
 	}
 
+	accountLock, err := lockAccountDataDir(config.GetDataDir())
+	if err != nil {
+		log.Fatalf("❌ Failed to lock gateway account data: %v", err)
+	}
+	defer accountLock.Close()
+
 	if _, _, err := auth.EnsureAdminToken(true); err != nil {
 		log.Fatalf("❌ Failed to initialize MULTIGRAVITY_ADMIN_TOKEN: %v", err)
 	}
@@ -551,47 +561,30 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 	}, detectSelfRestartMode(context.Background()))
 
-	// 3. Initialize Auth Store & Pairing Manager
-	authStorePath := os.Getenv("AUTH_STORE_PATH")
-	authStore, err := auth.NewAuthStore(authStorePath)
-	if err != nil {
-		log.Fatalf("❌ Failed to initialize auth store: %v", err)
+	// 3. Initialize Unified v2.0.0 Account, Session, OIDC & Admin Console Stores
+	if *trustLAN {
+		slog.Warn("⚠️  -trust-lan / MULTIGRAVITY_TRUST_LAN 已在 v2.0.0 废弃并忽略；所有访问均须通过账号密码或 OIDC 登录")
 	}
-	defer authStore.Close()
+	dataDir := config.GetDataDir()
+	usersStore, err := auth.NewUsersStore(dataDir)
+	if err != nil {
+		log.Fatalf("❌ Failed to initialize users store: %v", err)
+	}
+	sessionStore, err := auth.NewSessionStore(dataDir)
+	if err != nil {
+		log.Fatalf("❌ Failed to initialize sessions store: %v", err)
+	}
+	defer sessionStore.Close()
+	p.SetAuthStores(usersStore, sessionStore)
 
 	netAddrs := auth.DetectNetworkAddresses()
-	qrHost := netAddrs.LANIPv4
-	if qrHost == "" {
-		qrHost = "127.0.0.1"
+	displayHost := netAddrs.LANIPv4
+	if displayHost == "" {
+		displayHost = "127.0.0.1"
 	}
 	if *host != "" && *host != "0.0.0.0" && *host != "::" && *host != "[::]" {
-		qrHost = *host
+		displayHost = *host
 	}
-	var extraHosts []string
-	if netAddrs.LANIPv4 != "" && netAddrs.LANIPv4 != qrHost {
-		extraHosts = append(extraHosts, netAddrs.LANIPv4)
-	}
-
-	pairingMgr := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pairingMgr, qrHost, *port, false)
-	defer authHandler.Close()
-	authHandler.SetEndpoints(netAddrs.LANIPv4, *ddnsHost)
-	adminConsole, adminErr := auth.NewAdminConsole(config.GetDataDir(), authHandler, *port, Version)
-	if adminErr != nil {
-		slog.Warn("⚠️  Failed to initialize /admin console", "err", adminErr)
-	} else {
-		defer adminConsole.Close()
-	}
-	authHandler.SetOnDevicePaired(func(_ auth.PairedDevice, _ int) {
-		maybePrintFirstPairCommunityHint(
-			os.Stdout,
-			updater.RepoFromEnv(),
-			isStdoutInteractiveTTY(),
-			time.Now(),
-			filepath.Join(config.GetDataDir(), cliHintsStateFilename),
-			os.Getenv,
-		)
-	})
 
 	gatewayName := config.DefaultGatewayName()
 	if hubCfg.Mode == modeHub && hubCfg.HubName != "" {
@@ -599,65 +592,36 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	} else if hubCfg.Mode == modeNode && hubCfg.NodeName != "" {
 		gatewayName = hubCfg.NodeName
 	}
-	var gatewayID string
-	if e2eeID, eErr := e2ee.LoadOrCreateIdentity(config.GetDataDir()); eErr != nil {
-		slog.Warn(i18n.T5(
-			"⚠️  初始化 E2EE 密钥失败，中继加密将不可用",
-			"⚠️  初始化 E2EE 金鑰失敗，中繼加密將無法使用",
-			"⚠️  Failed to initialize E2EE identity",
-			"⚠️  E2EE 鍵の初期化に失敗しました（リレー暗号化は利用不可）",
-			"⚠️  E2EE kimliği başlatılamadı, Relay şifrelemesi kullanılamayacak",
-		), "err", eErr)
-		gatewayID = e2ee.LoadOrCreateFallbackGatewayID(config.GetDataDir())
-	} else {
-		auth.SetDefaultE2EEPubKey(e2eeID.PublicKeyB64())
-		authHandler.SetE2EEIdentity(e2eeID)
-		gatewayID = e2eeID.GatewayID()
-	}
-	authHandler.SetGatewayIdentity(gatewayID, gatewayName)
+	gatewayID := auth.LoadOrCreateGatewayID(dataDir)
 	p.SetGatewayIdentity(gatewayID, gatewayName)
 
-	qrPort := *port
-	qrSSL := false
+	adminConsole, adminErr := auth.NewAdminConsole(dataDir, *port, Version)
+	if adminErr != nil {
+		slog.Warn("⚠️  Failed to initialize /admin console", "err", adminErr)
+	} else {
+		defer adminConsole.Close()
+		adminConsole.SetGatewayIdentity(gatewayID, gatewayName)
+		adminConsole.SetDetectedNetwork(netAddrs.LANIPv4, *ddnsHost, *publicURLFlag)
+	}
 
-	// Apply explicit -public-url / MULTIGRAVITY_PUBLIC_URL if /admin has not overridden it.
-	if pubRaw := strings.TrimRight(strings.TrimSpace(*publicURLFlag), "/"); pubRaw != "" {
-		if authHandler.PublicURL() == "" {
+	accountHandler := auth.NewAccountHandler(usersStore, sessionStore, Version)
+	defer accountHandler.Close()
+	if adminConsole != nil {
+		adminConsole.SetAccountHandler(accountHandler)
+	}
+
+	effectivePublicURL := ""
+	if adminConsole != nil {
+		effectivePublicURL = adminConsole.PublicURL()
+	}
+	if effectivePublicURL == "" {
+		if pubRaw := strings.TrimRight(strings.TrimSpace(*publicURLFlag), "/"); pubRaw != "" {
 			if !strings.Contains(pubRaw, "://") {
 				pubRaw = "https://" + pubRaw
 			}
-			authHandler.SetPublicAccess(pubRaw, true)
+			effectivePublicURL = pubRaw
 		}
 	}
-	effectivePublicURL := authHandler.PublicURL()
-	if effectivePublicURL != "" {
-		raw := effectivePublicURL
-		if !strings.Contains(raw, "://") {
-			raw = "https://" + raw
-		}
-		if u, uErr := url.Parse(raw); uErr == nil && u.Hostname() != "" {
-			qrHost = strings.Trim(u.Hostname(), "[]")
-			qrSSL = strings.EqualFold(u.Scheme, "https")
-			if pStr := u.Port(); pStr != "" {
-				if pVal, pErr := strconv.Atoi(pStr); pErr == nil && pVal > 0 && pVal <= 65535 {
-					qrPort = pVal
-				}
-			} else if qrSSL {
-				qrPort = 443
-			} else {
-				qrPort = 80
-			}
-			extraHosts = nil
-			if netAddrs.LANIPv4 != "" && !strings.EqualFold(netAddrs.LANIPv4, qrHost) {
-				extraHosts = append(extraHosts, netAddrs.LANIPv4)
-			}
-		}
-	}
-
-	// Optional E2EE hardening for reverse-proxy deployments (MGY_FORCE_E2EE=1)
-	forceE2EE := config.GetForceE2EE()
-	strictReplay := config.GetStrictE2EEReplay()
-	authHandler.SetForceE2EE(forceE2EE)
 
 	// 4. Initialize Push Notification & Background Watcher
 	notifCfg := config.GetNotificationConfig()
@@ -665,30 +629,15 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	proxy.StartInboxJanitor(watcherCtx.Done())
 	defer cancelWatcher()
 
-	// Desktop focus watcher, Inspector, CLISupervisor, Watcher & QuotaAlerter are started on-demand by engineCtrl.
-
-	// Periodically cleanup expired pairing sessions
-	go func() {
-		ticker := time.NewTicker(2 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				pairingMgr.CleanupExpired()
-			case <-watcherCtx.Done():
-				return
-			}
-		}
-	}()
-
 	notif := notifier.NewNotifier(notifCfg)
 	notif.SetGatewayIdentity(gatewayID, gatewayName)
+	notif.SetUsersStore(usersStore)
 	p.SetNotificationSink(notif)
-	alertPrefsStore := notifier.NewAlertPreferencesStore(filepath.Join(config.GetDataDir(), "notification_prefs.json"))
+	alertPrefsStore := notifier.NewAlertPreferencesStore(filepath.Join(dataDir, "notification_prefs.json"))
 	notif.SetAlertPreferencesStore(alertPrefsStore)
 	if cacheMode := notifier.CacheMissAlertMode(); cacheMode != notifier.CacheMissModeOff {
-		cacheAuditStatePath := notifier.ResolveCacheMissAuditStatePath(config.GetDataDir())
-		cacheAuditReportPath := notifier.ResolveCacheMissAuditReportPath(config.GetDataDir())
+		cacheAuditStatePath := notifier.ResolveCacheMissAuditStatePath(dataDir)
+		cacheAuditReportPath := notifier.ResolveCacheMissAuditReportPath(dataDir)
 		cacheAuditor := notifier.NewCacheMissShadowAuditor(cacheAuditStatePath, cacheAuditReportPath)
 		notif.SetCacheMissAuditor(cacheAuditor)
 		if err := cacheAuditor.EnsureReport(); err != nil {
@@ -705,9 +654,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			)
 		}
 	}
-	p.SetDeviceIDResolver(func(r *http.Request) string {
-		return resolvePairedStreamDeviceID(r, authStore)
-	})
+	p.SetDeviceIDResolver(resolveCallerStreamDeviceID)
 	if pushStore, storeErr := notifier.NewPushDeviceStore(notifCfg.PushStorePath); storeErr != nil {
 		slog.Warn(i18n.T5(
 			"⚠️  初始化设备推送存储失败",
@@ -748,16 +695,19 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			notif.AttachWebPushClient(wpClient)
 			slog.Info("[WebPush] 🔔 标准 Web Push (VAPID) 已就绪（支持 iOS 主屏 PWA / 浏览器锁屏推送）", "subscriptions", wpClient.Count())
 		}
-		authStore.SetOnDeviceRemoved(func(deviceID string) {
-			pushStore.RemoveDevice(deviceID)
-			if wp := notif.WebPushClient(); wp != nil {
-				wp.RemoveByDeviceID(deviceID)
-			}
-		})
-		authStore.SetOnClearAll(func() {
-			pushStore.ClearAll()
-		})
 	}
+	notif.SetUsersStore(usersStore)
+	if err := notif.BindPushSessions(sessionStore); err != nil {
+		slog.Warn("[Push] 失效会话订阅已从内存移除，但未能保存清理结果", "err", err)
+	}
+	sessionStore.SetRevocationHooks(
+		func(_ string, sessionID string) {
+			notif.PurgePushBySession(sessionID)
+		},
+		func(userID string) {
+			notif.PurgePushByUser(userID)
+		},
+	)
 
 	var powerGuard *power.Guard
 	if *preventSleep {
@@ -961,59 +911,73 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		)
 	}
 
-	// 5. Web frontend handler
+	// 5. Web frontend handler & auth policy wiring
 	webHandler := web.Handler()
 
 	// Start only the background components corresponding to the active engine configuration.
 	engineCtrl.ApplyConfig(initialEnginesCfg)
+	if codexSvc := engineCtrl.CodexService(); codexSvc != nil {
+		codexSvc.SetAuthStores(usersStore, sessionStore)
+	}
+	if hubMgr != nil {
+		hubMgr.SetAuthStores(usersStore, sessionStore)
+	}
 
-	authPolicy := auth.AuthPolicy{
-		ListenLoopback: listenLoopback,
-		TrustLAN:       *trustLAN,
+	resolveProject := func(cascadeID, sourceNodeID string) (string, string, string, []string, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if auth.NormalizeNodeID(sourceNodeID) != auth.LocalNodeID {
+			if hubMgr != nil {
+				return hubMgr.ResolveRemoteProjectInfo(ctx, cascadeID, sourceNodeID)
+			}
+			return "", "", "", nil, false
+		}
+		if codex.IsCodexCascadeID(cascadeID) {
+			if codexSvc := engineCtrl.CodexService(); codexSvc != nil {
+				pid, pPath, roots, ok := codexSvc.ResolveThreadProjectInfo(ctx, cascadeID)
+				return auth.EngineChatGPT, pid, pPath, roots, ok
+			}
+			return auth.EngineChatGPT, "", "", nil, false
+		}
+		pid, pPath, roots, ok := p.ResolveCascadeProjectInfo(ctx, cascadeID)
+		return auth.EngineAntigravity, pid, pPath, roots, ok
 	}
-	if adminConsole != nil {
-		authPolicy.AdminSessionValidator = adminConsole.HasValidSession
+	notif.SetProjectResolver(resolveProject)
+	p.SetProjectResolver(resolveProject)
+	if hubMgr != nil {
+		hubMgr.SetProjectResolver(resolveProject)
 	}
+
+	accountHandler.SetHooks(
+		func() string {
+			if adminConsole != nil {
+				return adminConsole.PublicURL()
+			}
+			return effectivePublicURL
+		},
+		engineCtrl.Config,
+		func() (string, string) { return gatewayID, gatewayName },
+		func(ctx context.Context) ([]auth.AssignableProjectItem, error) {
+			return collectAssignableProjects(ctx, gatewayName, p, engineCtrl.CodexService(), hubMgr), nil
+		},
+		func(userID string, disabled bool) {
+			if disabled {
+				notif.PurgePushByUser(userID)
+			}
+		},
+	)
+
+	authPolicy := auth.AccountAuthPolicy{}
 	if hubMgr != nil {
 		authPolicy.HubTokenValidator = hubMgr.ValidateHubAuthToken
 	} else if nodeAgent != nil {
 		authPolicy.HubTokenValidator = nodeAgent.ValidateHubRequestToken
 	}
-	authHandler.SetAuthPolicy(authPolicy)
-
-	if auth.AuthDisabledRequested() && !authPolicy.ListenLoopback {
-		log.Fatalf("AUTH_DISABLED is only allowed when the gateway is bound strictly to loopback")
-	}
 
 	// 6 & 7. Build combined Root Router with Middleware
-	wsDialHost := "127.0.0.1"
-	if h := strings.Trim(strings.TrimSpace(*host), "[]"); h != "" && h != "0.0.0.0" && h != "::" {
-		wsDialHost = h
-	}
-	localWSAddr := net.JoinHostPort(wsDialHost, strconv.Itoa(*port))
-
-	// When MGY_FORCE_E2EE=1 wraps the main HTTP server, bind an isolated loopback-only listener for
-	// e2ee.HandleWS internal decrypted WS dialing so HandleWS's injected X-Forwarded-Proto header is
-	// never rejected with 426 by ForceE2EE middleware.
-	var (
-		innerWSListener net.Listener
-		innerWSServer   *http.Server
-	)
-	if forceE2EE {
-		var lErr error
-		innerWSListener, lErr = net.Listen("tcp4", "127.0.0.1:0")
-		if lErr != nil {
-			log.Fatalf("❌ Failed to bind internal E2EE WS loopback listener: %v", lErr)
-		}
-		defer innerWSListener.Close()
-		localWSAddr = innerWSListener.Addr().String()
-	}
-
-	router := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), webHandler, authPolicy, routerOptions{
-		LocalWSAddr:    func() string { return localWSAddr },
+	router := buildRouterWithOptions(usersStore, sessionStore, accountHandler, p, insp, time.Now(), webHandler, authPolicy, routerOptions{
 		HubMgr:         hubMgr,
 		NodeAgent:      nodeAgent,
-		StrictReplay:   strictReplay,
 		QuotaAlerterFn: engineCtrl.ActiveQuotaAlerter,
 		AdminConsole:   adminConsole,
 		CodexService:   engineCtrl.CodexService(),
@@ -1022,9 +986,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	})
 
 	mainHandler := router
-	if forceE2EE {
-		mainHandler = wrapForceE2EEHandler(router, false)
-	}
 
 	server := &http.Server{
 		Addr:    listenAddr,
@@ -1064,17 +1025,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		defer tlsListener.Close()
 	}
 
-	if innerWSListener != nil {
-		innerWSServer = &http.Server{
-			Handler:           router,
-			ReadHeaderTimeout: 10 * time.Second,
-			MaxHeaderBytes:    64 << 10,
-			ReadTimeout:       0,
-			WriteTimeout:      0,
-			IdleTimeout:       120 * time.Second,
-		}
-	}
-
 	// Wrap the early-bound TCP listener with AdaptiveListener to support transparent PROXY protocol v1/v2 extraction
 	// from loopback and MULTIGRAVITY_TRUSTED_PROXIES while preserving direct LAN / private network compatibility.
 	listener := netutil.NewAdaptiveListener(rawListener)
@@ -1094,13 +1044,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		go func() {
 			if err := tlsServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed && err != net.ErrClosed {
 				log.Fatalf("Native TLS server error: %v", err)
-			}
-		}()
-	}
-	if innerWSServer != nil {
-		go func() {
-			if err := innerWSServer.Serve(innerWSListener); err != nil && err != http.ErrServerClosed && err != net.ErrClosed {
-				slog.Warn("[E2EE] Internal WS loopback server exited", "err", err)
 			}
 		}()
 	}
@@ -1146,18 +1089,18 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	cliConflictNotice := formatCLIConflictBanner(hubCfg.Headless, insp.Current(), insp.LastFailureReason(), cliStatus, externalCLIConflictPIDs)
 
 	lanDisplay := netAddrs.LANIPv4
-	if lanDisplay == "" && qrHost != "127.0.0.1" && !strings.Contains(qrHost, ":") {
-		lanDisplay = qrHost
+	if lanDisplay == "" && displayHost != "127.0.0.1" && !strings.Contains(displayHost, ":") {
+		lanDisplay = displayHost
 	}
 	lanURL := "-"
 	if lanDisplay != "" {
 		lanURL = fmt.Sprintf("http://%s:%d", lanDisplay, *port)
 	}
 
-	deviceCount := len(authStore.ListDevices())
-	deviceDesc := i18n.T5("0 台", "0 台", "0 devices", "0 台", "0 cihaz")
-	if deviceCount > 0 {
-		deviceDesc = i18n.Sprintf5("%d 台已配对", "%d 台已配對", "%d device(s) paired", "%d 台ペアリング済み", "%d cihaz eşleştirildi", deviceCount)
+	userCount := len(usersStore.ListUsers(nil))
+	accountDesc := i18n.T5("待初始化（打开网页设置 admin 密码）", "待初始化（開啟網頁設定 admin 密碼）", "Pending setup (open web URL to set admin password)", "未初期化（ブラウザで admin パスワードを設定）", "Kurulum bekliyor (admin parolası için web'i açın)")
+	if usersStore.IsInitialized() {
+		accountDesc = i18n.Sprintf5("账号密码 / OIDC 模式（共 %d 个账号）", "帳號密碼 / OIDC 模式（共 %d 個帳號）", "Accounts & OIDC (%d user(s))", "アカウント / OIDC モード（計 %d 名）", "Hesap ve OIDC modu (%d kullanıcı)", userCount)
 	}
 
 	// 打印清爽紧凑的启动看板
@@ -1165,41 +1108,30 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	fmt.Printf("  AnGe-Gravity (aggy) v%s\n", Version)
 	fmt.Println("  --------------------------------------------------")
 	fmt.Print(i18n.Sprintf5(
-		"  ➜  本地访问:   http://127.0.0.1:%d (免配对)\n",
-		"  ➜  本機存取:   http://127.0.0.1:%d (免配對)\n",
-		"  ➜  Local:        http://127.0.0.1:%d (No pairing needed)\n",
-		"  ➜  ローカル:     http://127.0.0.1:%d (ペアリング不要)\n",
-		"  ➜  Yerel:        http://127.0.0.1:%d (Eşleştirme gerekmez)\n",
+		"  ➜  本地访问:   http://127.0.0.1:%d\n",
+		"  ➜  本機存取:   http://127.0.0.1:%d\n",
+		"  ➜  Local:        http://127.0.0.1:%d\n",
+		"  ➜  ローカル:     http://127.0.0.1:%d\n",
+		"  ➜  Yerel:        http://127.0.0.1:%d\n",
 		*port,
 	))
 	fmt.Print(i18n.Sprintf5(
-		"  ➜  网页配置台: http://127.0.0.1:%d/admin\n",
-		"  ➜  網頁設定台: http://127.0.0.1:%d/admin\n",
+		"  ➜  管理后台:   http://127.0.0.1:%d/admin\n",
+		"  ➜  管理後台:   http://127.0.0.1:%d/admin\n",
 		"  ➜  Web Admin:    http://127.0.0.1:%d/admin\n",
 		"  ➜  管理画面:     http://127.0.0.1:%d/admin\n",
 		"  ➜  Web Yönetimi: http://127.0.0.1:%d/admin\n",
 		*port,
 	))
 	if lanURL != "-" {
-		if authPolicy.TrustLAN {
-			fmt.Print(i18n.Sprintf5(
-				"  ➜  局域网络:   %s (已信任免配对)\n",
-				"  ➜  區域網路:   %s (已信任免配對)\n",
-				"  ➜  LAN:          %s (Trusted, no pairing needed)\n",
-				"  ➜  LAN:          %s (信頼済み・ペアリング不要)\n",
-				"  ➜  Yerel Ağ:     %s (Güvenilir, eşleştirme gerekmez)\n",
-				lanURL,
-			))
-		} else {
-			fmt.Print(i18n.Sprintf5(
-				"  ➜  局域网络:   %s (需配对码)\n",
-				"  ➜  區域網路:   %s (需配對碼)\n",
-				"  ➜  LAN:          %s (Pairing required)\n",
-				"  ➜  LAN:          %s (ペアリング必須)\n",
-				"  ➜  Yerel Ağ:     %s (Eşleştirme gerekir)\n",
-				lanURL,
-			))
-		}
+		fmt.Print(i18n.Sprintf5(
+			"  ➜  局域网络:   %s\n",
+			"  ➜  區域網路:   %s\n",
+			"  ➜  LAN:          %s\n",
+			"  ➜  LAN:          %s\n",
+			"  ➜  Yerel Ağ:     %s\n",
+			lanURL,
+		))
 	}
 	if ipv6Active {
 		fmt.Print(i18n.Sprintf5(
@@ -1236,20 +1168,20 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 	if effectivePublicURL != "" {
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  反向代理:   %s (强制配对)\n",
-			"  ➜  反向代理:   %s (強制配對)\n",
-			"  ➜  Reverse Proxy: %s (Pairing required)\n",
-			"  ➜  リバースプロキシ: %s (ペアリング必須)\n",
-			"  ➜  Ters Proxy:   %s (Eşleştirme zorunlu)\n",
+			"  ➜  反向代理:   %s\n",
+			"  ➜  反向代理:   %s\n",
+			"  ➜  Public URL:   %s\n",
+			"  ➜  公開 URL:     %s\n",
+			"  ➜  Genel URL:    %s\n",
 			effectivePublicURL,
 		))
 	} else if *ddnsHost != "" {
 		fmt.Print(i18n.Sprintf5(
-			"  ➜  外部域名:   %s (强制配对)\n",
-			"  ➜  外部網域:   %s (強制配對)\n",
-			"  ➜  Custom Host:  %s (Pairing required)\n",
-			"  ➜  カスタムドメイン: %s (ペアリング必須)\n",
-			"  ➜  Özel Alan Adı: %s (Eşleştirme zorunlu)\n",
+			"  ➜  外部域名:   %s\n",
+			"  ➜  外部網域:   %s\n",
+			"  ➜  Custom Host:  %s\n",
+			"  ➜  カスタムドメイン: %s\n",
+			"  ➜  Özel Alan Adı: %s\n",
 			*ddnsHost,
 		))
 	}
@@ -1263,36 +1195,14 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			strings.Join(trustedProxies, ", "),
 		))
 	}
-	var secFlags []string
-	if forceE2EE {
-		secFlags = append(secFlags, "FORCE_E2EE")
-	}
-	if strictReplay {
-		secFlags = append(secFlags, "STRICT_REPLAY")
-	}
-	secSuffix := ""
-	if len(secFlags) > 0 {
-		secSuffix = " [" + strings.Join(secFlags, ", ") + "]"
-	}
-	if authPolicy.TrustLAN {
-		fmt.Print(i18n.Sprintf5(
-			"  ➜  安全策略:   局域网已信任免密放行 (可通过 aggy lan 切换策略)%s\n",
-			"  ➜  安全原則:   區域網路已信任免密放行 (可透過 aggy lan 切換原則)%s\n",
-			"  ➜  Security:     LAN trusted without pairing (Switch policy via aggy lan)%s\n",
-			"  ➜  セキュリティ: LAN ペアリング不要で信頼中 (aggy lan で切替可能)%s\n",
-			"  ➜  Güvenlik:     Yerel ağ eşleştirmesiz güvenilir (aggy lan ile değiştirin)%s\n",
-			secSuffix,
-		))
-	} else {
-		fmt.Print(i18n.Sprintf5(
-			"  ➜  安全策略:   局域网标准安全配对 (可通过 aggy lan 切换策略)%s\n",
-			"  ➜  安全原則:   區域網路標準安全配對 (可透過 aggy lan 切換原則)%s\n",
-			"  ➜  Security:     LAN standard pairing (Switch policy via aggy lan)%s\n",
-			"  ➜  セキュリティ: LAN 標準ペアリング認証 (aggy lan で切替可能)%s\n",
-			"  ➜  Güvenlik:     Yerel ağ standart eşleştirme (aggy lan ile değiştirin)%s\n",
-			secSuffix,
-		))
-	}
+	fmt.Print(i18n.Sprintf5(
+		"  ➜  账号认证:   %s\n",
+		"  ➜  帳號認證:   %s\n",
+		"  ➜  Auth Mode:    %s\n",
+		"  ➜  認証方式:     %s\n",
+		"  ➜  Kimlik Doğr.: %s\n",
+		accountDesc,
+	))
 	fmt.Print(i18n.Sprintf5(
 		"  ➜  目标实例:   %s\n",
 		"  ➜  目標實例:   %s\n",
@@ -1308,14 +1218,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		"  ➜  リモート通知: %s\n",
 		"  ➜  Bildirimler:  %s\n",
 		pushSummary,
-	))
-	fmt.Print(i18n.Sprintf5(
-		"  ➜  已配设备:   %s\n",
-		"  ➜  已配裝置:   %s\n",
-		"  ➜  Paired:       %s\n",
-		"  ➜  ペア済端末:   %s\n",
-		"  ➜  Eşleştirilen: %s\n",
-		deviceDesc,
 	))
 	if hubMgr != nil {
 		hubModeLabel := i18n.T5("本机 + 局域网多机聚合", "本機 + 區域網路多機聚合", "Local + LAN Multi-Node", "ローカル + LAN マルチノード集約", "Yerel + Yerel Ağ Çoklu Düğüm")
@@ -1395,37 +1297,22 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	if cliConflictNotice != "" {
 		fmt.Print(cliConflictNotice)
 	}
-
-	shouldPrintQR := false
-	if qrExplicitlySet {
-		shouldPrintQR = *printQR
-	} else if hubCfg.Mode == modeNode {
-		// LAN nodes rely on the unified Hub for mobile QR pairing.
-		shouldPrintQR = false
+	if !usersStore.IsInitialized() {
+		fmt.Print(i18n.Sprintf5(
+			"  💡 首次使用请打开 http://127.0.0.1:%d 设置管理员 admin 密码。\n\n",
+			"  💡 首次使用請開啟 http://127.0.0.1:%d 設定管理員 admin 密碼。\n\n",
+			"  💡 First boot: open http://127.0.0.1:%d in your browser to set the admin password.\n\n",
+			"  💡 初回起動: ブラウザで http://127.0.0.1:%d を開き admin パスワードを設定してください。\n\n",
+			"  💡 İlk kurulum: admin parolasını ayarlamak için http://127.0.0.1:%d adresini açın.\n\n",
+			*port,
+		))
 	} else {
-		// 未显式指定 -qr 时：未配对设备自动打印二维码；已有配对设备则保持界面清爽
-		shouldPrintQR = deviceCount == 0
-	}
-
-	if shouldPrintQR {
-		if initialSession, err := pairingMgr.GenerateSession(5 * time.Minute); err == nil {
-			auth.PrintPairingQRCode(qrHost, qrPort, initialSession.Code, qrSSL, extraHosts...)
-		} else {
-			slog.Warn(i18n.T5(
-				"⚠️  无法生成初始配对二维码",
-				"⚠️  無法產生初始配對 QR Code",
-				"⚠️  Failed to generate initial pairing QR code",
-				"⚠️  初期ペアリング QR コードの生成に失敗しました",
-				"⚠️  Başlangıç eşleştirme QR kodu oluşturulamadı",
-			), "err", err)
-		}
-	} else if deviceCount > 0 {
 		fmt.Println(i18n.T5(
-			"  💡 提示: 执行 `aggy pair` 可随时申请新设备配对二维码。",
-			"  💡 提示: 執行 `aggy pair` 可隨時申請新裝置配對 QR Code。",
-			"  💡 Tip: Run `aggy pair` anytime to request a new device pairing QR code.",
-			"  💡 ヒント: いつでも `aggy pair` で新しいデバイスのペアリング QR コードを発行できます。",
-			"  💡 İpucu: Yeni bir cihaz eşleştirme QR kodu oluşturmak için istediğiniz zaman `aggy pair` çalıştırabilirsiniz.",
+			"  💡 忘记密码可执行 `aggy reset-password`；应急关闭 OIDC 可执行 `aggy oidc disable`。",
+			"  💡 忘記密碼可執行 `aggy reset-password`；緊急關閉 OIDC 可執行 `aggy oidc disable`。",
+			"  💡 Recovery CLI: `aggy reset-password` / `aggy oidc disable`.",
+			"  💡 復旧コマンド: `aggy reset-password` / `aggy oidc disable`",
+			"  💡 Kurtarma komutları: `aggy reset-password` / `aggy oidc disable`.",
 		))
 		fmt.Println()
 	}
@@ -1466,9 +1353,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	// 3. Shutdown HTTP servers with 10s timeout (hijacked WS conns already closed)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if innerWSServer != nil {
-		_ = innerWSServer.Shutdown(ctx)
-	}
 	if tlsServer != nil {
 		if err := tlsServer.Shutdown(ctx); err != nil {
 			slog.Warn("Native TLS server shutdown error", "err", err)
@@ -1735,13 +1619,12 @@ func runHelpCmd() {
   run (默认)        启动网关服务 (支持私网直连 / Tailscale / 反向代理 / 原生 HTTPS)
   hub               以统一 Hub 模式启动或管理多机集群 (支持 scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
   node              以局域网节点模式启动 aggy 并接入 Hub (支持 -hub/-code/-secret/-name)
-  pair              向正在运行的网关申请配对二维码/链接 (支持 -open / -png / -copy / -uri / -hub 6位Hub接入码)
+  pair -hub         向正在运行的网关申请 6 位 Hub 节点接入确认码 (客户端二维码配对已在 v2.0 下线)
+  reset-password    通过本机回环/离线恢复重置账号密码 (如: aggy reset-password --user admin)
+  oidc disable      通过本机回环/离线恢复紧急关闭 OIDC 登录
   cockpit           交互式配置 Cockpit 报表服务与安全 Token (支持 status/token/restart)
-  lan               交互式配置局域网安全配对策略 (支持 status/trust/pair)
-  list              查看所有已配对授权的移动设备 (支持在线与离线查看)
-  clear [all|id]    清除已配对的设备授权 (支持: aggy clear all 或 aggy clear <device-id>)
   service           安装与管理开机自动接管后台服务 (install/uninstall/start/stop/restart/status/logs)
-  update            检查并一键更新 aggy 网关 (支持 -check/-force/-version)
+  update            检查并一键更新 aggy 网关 (支持 -check/-force/-version/-allow-major)
   version           查看当前版本信息
   help              显示帮助信息
 
@@ -1753,10 +1636,8 @@ func runHelpCmd() {
   -tls-cert <证书路径>    可选原生 HTTPS 证书文件 PEM (与 -tls-key 配合启用独立 HTTPS 端口, 环境变量: MGY_TLS_CERT)
   -tls-key <私钥路径>     可选原生 HTTPS 私钥文件 PEM (支持 ACME 证书自动热重载, 环境变量: MGY_TLS_KEY)
   -tls-port <端口号>      原生 HTTPS 独立监听端口 (默认: 58943, 环境变量: MGY_TLS_PORT)
-  -qr=<true|false>        启动时是否打印配对二维码 (默认: false，未配对时自动打印)
   -poll <秒数>            Antigravity 实例轮询间隔 (默认: 5秒)
   -ddns <域名/IP>         可选 DDNS 域名（推荐改用 -public-url）
-  -trust-lan=<true|false> 是否信任私网免配对访问 (默认: false, 环境变量: MULTIGRAVITY_TRUST_LAN)
   -prevent-sleep=<bool>   仅在活跃任务期阻止宿主机空闲休眠 (默认: true, 环境变量: MGY_PREVENT_SLEEP)
   -lang <zh|zh-Hant|en|ja|tr> 界面与终端语言 (默认: 自适应系统语言, 环境变量: MGY_LANG)
   -log-file <文件路径>    追加写入运行日志并自动按 10MB 轮转 (环境变量: MULTIGRAVITY_LOG_FILE)
@@ -1772,13 +1653,12 @@ func runHelpCmd() {
   run (預設)        啟動閘道服務 (支援私網直連 / Tailscale / 反向代理 / 原生 HTTPS)
   hub               以統一 Hub 模式啟動或管理多機叢集 (支援 scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
   node              以區域網路節點模式啟動 aggy 並接入 Hub (支援 -hub/-code/-secret/-name)
-  pair              向執行中的閘道申請配對 QR Code / 連結 (支援 -open / -png / -copy / -uri / -hub 6 位 Hub 接入碼)
+  pair -hub         向執行中的閘道申請 6 位 Hub 節點接入確認碼 (用戶端 QR 配對已在 v2.0 下線)
+  reset-password    透過本機回環/離線復原重設帳號密碼 (例如: aggy reset-password --user admin)
+  oidc disable      透過本機回環/離線復原緊急停用 OIDC 登入
   cockpit           互動式設定 Cockpit 報表服務與安全 Token (支援 status/token/restart)
-  lan               互動式設定區域網路安全配對原則 (支援 status/trust/pair)
-  list              檢視所有已配對授權的行動裝置 (支援線上與離線檢視)
-  clear [all|id]    清除已配對的裝置授權 (支援: aggy clear all 或 aggy clear <device-id>)
   service           安裝與管理開機自動接管背景服務 (install/uninstall/start/stop/restart/status/logs)
-  update            檢查並一鍵更新 aggy 閘道 (支援 -check/-force/-version)
+  update            檢查並一鍵更新 aggy 閘道 (支援 -check/-force/-version/-allow-major)
   version           檢視目前版本資訊
   help              顯示說明資訊
 
@@ -1790,10 +1670,8 @@ func runHelpCmd() {
   -tls-cert <憑證路徑>        可選原生 HTTPS 憑證檔案 PEM (與 -tls-key 配合啟用獨立 HTTPS 連接埠, 環境變數: MGY_TLS_CERT)
   -tls-key <私鑰路徑>         可選原生 HTTPS 私鑰檔案 PEM (支援 ACME 憑證自動熱重新載入, 環境變數: MGY_TLS_KEY)
   -tls-port <連接埠>          原生 HTTPS 獨立監聽連接埠 (預設: 58943, 環境變數: MGY_TLS_PORT)
-  -qr=<true|false>            啟動時是否列印配對 QR Code (預設: false)
   -poll <秒數>                Antigravity 實例輪詢間隔 (預設: 5 秒)
   -ddns <網域/IP>             可選 DDNS 網域（建議改用 -public-url）
-  -trust-lan=<true|false>     是否信任私網免配對存取 (預設: false, 環境變數: MULTIGRAVITY_TRUST_LAN)
   -prevent-sleep=<bool>       僅在活躍任務期間防止主機閒置休眠 (預設: true, 環境變數: MGY_PREVENT_SLEEP)
   -lang <zh|zh-Hant|en|ja|tr> 介面與終端機語言 (預設: 自動偵測系統語言, 環境變數: MGY_LANG)
   -log-file <檔案路徑>        附加寫入執行日誌並自動按 10MB 輪替 (環境變數: MULTIGRAVITY_LOG_FILE)
@@ -1809,13 +1687,12 @@ func runHelpCmd() {
   run (既定)        ゲートウェイを起動 (LAN / Tailscale / リバースプロキシ / ネイティブ HTTPS 対応)
   hub               統合 Hub モードでマルチホストを管理 (scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
   node              LAN ノードとして起動し Hub に接続 (-hub/-code/-secret/-name)
-  pair              ペアリング QR コード/リンクまたは 6 桁 Hub 確認コードを発行 (-open / -png / -copy / -uri / -hub)
+  pair -hub         6 桁の Hub ノード接続確認コードを発行 (クライアント QR ペアリングは v2.0 で廃止)
+  reset-password    ローカルループバック/オフライン復旧でアカウントパスワードをリセット (例: aggy reset-password --user admin)
+  oidc disable      ローカルループバック/オフライン復旧で OIDC ログインを緊急無効化
   cockpit           Cockpit レポートサービスとトークンを設定 (status/token/restart)
-  lan               LAN ペアリングセキュリティポリシーを設定 (status/trust/pair)
-  list              ペアリング済みモバイル端末一覧を表示 (オンライン・オフライン対応)
-  clear [all|id]    ペアリング済み端末の認可を取り消し (aggy clear all / aggy clear <device-id>)
   service           自動起動バックグラウンドサービスを管理 (install/uninstall/start/stop/restart/status/logs)
-  update            aggy ゲートウェイを更新確認・更新 (-check/-force/-version)
+  update            aggy ゲートウェイを更新確認・更新 (-check/-force/-version/-allow-major)
   version           現在のバージョンを表示
   help              このヘルプを表示
 
@@ -1827,10 +1704,8 @@ func runHelpCmd() {
   -tls-cert <証明書パス>      ネイティブ HTTPS PEM 証明書 (MGY_TLS_CERT)
   -tls-key <秘密鍵パス>       ネイティブ HTTPS PEM 秘密鍵 (ACME 自動リロード対応, MGY_TLS_KEY)
   -tls-port <番号>            ネイティブ HTTPS 専用ポート (既定: 58943, 環境変数: MGY_TLS_PORT)
-  -qr=<true|false>            起動時にペアリング QR コードを表示
   -poll <秒数>                Antigravity インスタンス監視間隔 (既定: 5秒)
   -ddns <ドメイン/IP>         任意の DDNS ドメイン (-public-url 推奨)
-  -trust-lan=<true|false>     LAN アクセスをペアリング不要で信頼 (既定: false, 環境変数: MULTIGRAVITY_TRUST_LAN)
   -prevent-sleep=<bool>       タスク実行中のみホストのスリープを防止 (既定: true, 環境変数: MGY_PREVENT_SLEEP)
   -lang <zh|zh-Hant|en|ja|tr> 表示およびターミナル言語 (既定: システムロケール自動検出, 環境変数: MGY_LANG)
   -log-file <ファイルパス>    実行ログを追記出力し 10MB ごとに自動ローテーション (環境変数: MULTIGRAVITY_LOG_FILE)
@@ -1846,13 +1721,12 @@ Temel Alt Komutlar:
   run (varsayılan)  Gateway servisini başlat (Doğrudan LAN / Tailscale / Ters Proxy / Yerel HTTPS)
   hub               Birleşik Hub çoklu ana bilgisayar kümesini başlat veya yönet (scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
   node              aggy'yi yerel ağ düğümü olarak başlat ve bir Hub'a katıl (-hub/-code/-secret/-name)
-  pair              Yeni eşleştirme QR/bağlantısı veya 6 karakterli Hub onay kodu al (-open / -png / -copy / -uri / -hub)
+  pair -hub         6 karakterli Hub düğüm onay kodu al (istemci QR eşleştirme v2.0 ile kaldırıldı)
+  reset-password    Yerel kurtarma ile kullanıcı parolasını sıfırla (örn: aggy reset-password --user admin)
+  oidc disable      Yerel kurtarma ile OIDC girişini acil olarak devre dışı bırak
   cockpit           Cockpit rapor servisini ve Token ayarını etkileşimli yapılandır (status/token/restart)
-  lan               Yerel ağ eşleştirme güvenlik politikasını etkileşimli yapılandır (status/trust/pair)
-  list              Eşleştirilmiş ve yetkilendirilmiş tüm mobil cihazları listele (çevrimiçi ve çevrimdışı)
-  clear [all|id]    Eşleştirilmiş cihaz yetkilerini iptal et (aggy clear all veya aggy clear <device-id>)
   service           Otomatik başlayan arka plan servisini kur ve yönet (install/uninstall/start/stop/restart/status/logs)
-  update            aggy Gateway sürümünü denetle ve güncelle (-check/-force/-version)
+  update            aggy Gateway sürümünü denetle ve güncelle (-check/-force/-version/-allow-major)
   version           Mevcut sürüm bilgisini göster
   help              Bu yardım mesajını göster
 
@@ -1864,10 +1738,8 @@ Gateway Başlatma Bayrakları (aggy veya aggy run için):
   -tls-cert <sertifika-yolu>  İsteğe bağlı yerel HTTPS PEM sertifika dosyası (-tls-key ile özel HTTPS portu için, ortam: MGY_TLS_CERT)
   -tls-key <anahtar-yolu>     İsteğe bağlı yerel HTTPS PEM özel anahtar dosyası (ACME otomatik yenileme destekli, ortam: MGY_TLS_KEY)
   -tls-port <numara>          Özel yerel HTTPS dinleme portu (varsayılan: 58943, ortam: MGY_TLS_PORT)
-  -qr=<true|false>            Başlangıçta eşleştirme QR kodunu yazdır
   -poll <saniye>              Antigravity durum kontrolü yoklama aralığı (varsayılan: 5 sn)
   -ddns <alan-adı/IP>         İsteğe bağlı DDNS alan adı (-public-url önerilir)
-  -trust-lan=<true|false>     Eşleştirme kodu olmadan yerel ağ erişimine güven (varsayılan: false, ortam: MULTIGRAVITY_TRUST_LAN)
   -prevent-sleep=<bool>       Yalnızca görevler çalışırken bilgisayarın uyku moduna geçmesini engelle (varsayılan: true, ortam: MGY_PREVENT_SLEEP)
   -lang <zh|zh-Hant|en|ja|tr> Arayüz ve terminal dili (varsayılan: sistem dilini otomatik algıla, ortam: MGY_LANG)
   -log-file <dosya-yolu>      Çalışma günlüklerini otomatik 10MB döndürme ile dosyaya ekle (ortam: MULTIGRAVITY_LOG_FILE)
@@ -1883,13 +1755,12 @@ Common Subcommands:
   run (default)     Start gateway service (Direct LAN / Tailscale / Reverse Proxy / Native HTTPS)
   hub               Start or manage unified Hub multi-host cluster (scan/pair/status/nodes/links/unlink/add/remove/filter/secret)
   node              Start aggy as a LAN node and join a Hub (-hub/-code/-secret/-name)
-  pair              Request a new pairing QR/link or 6-char Hub confirmation code (-open / -png / -copy / -uri / -hub)
+  pair -hub         Request a 6-char Hub node confirmation code (client QR pairing retired in v2.0)
+  reset-password    Reset a user password via loopback/offline recovery (e.g. aggy reset-password --user admin)
+  oidc disable      Emergency disable OIDC via loopback/offline recovery
   cockpit           Interactively configure Cockpit report service & token (supports status/token/restart)
-  lan               Interactively configure LAN pairing security policy (supports status/trust/pair)
-  list              List all paired and authorized mobile devices (online & offline)
-  clear [all|id]    Revoke paired device credentials (supports: aggy clear all or aggy clear <device-id>)
   service           Install & manage native auto-start background service (install/uninstall/start/stop/restart/status/logs)
-  update            Check and update aggy gateway (supports -check/-force/-version)
+  update            Check and update aggy gateway (supports -check/-force/-version/-allow-major)
   version           Show current version information
   help              Show this help message
 
@@ -1901,10 +1772,8 @@ Gateway Startup Flags (for aggy or aggy run):
   -tls-cert <cert-path>       Optional native HTTPS PEM cert file (pair with -tls-key for dedicated HTTPS port, env: MGY_TLS_CERT)
   -tls-key <key-path>         Optional native HTTPS PEM private key file (supports ACME auto-reload, env: MGY_TLS_KEY)
   -tls-port <number>          Dedicated native HTTPS listening port (default: 58943, env: MGY_TLS_PORT)
-  -qr=<true|false>            Print pairing QR code on startup
   -poll <seconds>             Antigravity instance health check polling interval (default: 5s)
   -ddns <domain/IP>           Optional DDNS hostname (prefer -public-url)
-  -trust-lan=<true|false>     Trust private network access without pairing code (default: false, env: MULTIGRAVITY_TRUST_LAN)
   -prevent-sleep=<bool>       Prevent host idle sleep only while tasks run (default: true, env: MGY_PREVENT_SLEEP)
   -lang <zh|zh-Hant|en|ja|tr> Interface and terminal language (default: auto-detect system locale, env: MGY_LANG)
   -log-file <file-path>       Append runtime logs with automatic 10MB rotation (env: MULTIGRAVITY_LOG_FILE)
@@ -1918,34 +1787,23 @@ func runPairCmd(args []string) {
 	port := defaultPort()
 	portFlag := fs.Int("port", port, i18n.T5("网关端口", "閘道連接埠", "Gateway port", "ゲートウェイポート", "Gateway portu"))
 	copyFlag := fs.Bool("copy", false, i18n.T5(
-		"将生成的配对链接复制到系统剪贴板",
-		"將產生的配對連結複製到系統剪貼簿",
-		"Copy the generated pairing URI to the system clipboard",
-		"生成したペアリング URI をクリップボードにコピー",
-		"Oluşturulan eşleştirme URI'sini sistem panosuna kopyala",
+		"将 Hub 确认码复制到系统剪贴板",
+		"將 Hub 確認碼複製到系統剪貼簿",
+		"Copy the Hub confirmation code to the clipboard",
+		"Hub 確認コードをクリップボードにコピー",
+		"Hub onay kodunu panoya kopyala",
 	))
 	copyShortFlag := fs.Bool("c", false, i18n.T5("-copy 的简写", "-copy 的簡寫", "Shorthand for -copy", "-copy の省略形", "-copy kısaltması"))
 	uriOnlyFlag := fs.Bool("uri", false, i18n.T5(
-		"仅输出纯净单行配对 URI（不打印二维码）",
-		"僅輸出純淨單行配對 URI（不列印 QR Code）",
-		"Print only the raw single-line pairing URI without the QR code",
-		"QR コードを出力せず 1 行のペアリング URI のみを表示",
-		"QR kodu olmadan yalnızca tek satır eşleştirme URI'sini yazdır",
+		"仅输出单行 Hub 确认码",
+		"僅輸出單行 Hub 確認碼",
+		"Print just the Hub confirmation code",
+		"Hub 確認コードのみを表示",
+		"Yalnızca Hub onay kodunu yazdır",
 	))
-	openFlag := fs.Bool("open", false, i18n.T5(
-		"在本地默认浏览器打开离线高清矢量配对二维码页（免疫终端字体与行高失真）",
-		"在本機預設瀏覽器開啟離線高畫質向量配對 QR Code 頁（不受終端機字型與行高失真影響）",
-		"Generate a local offline vector QR card and open it in the default browser",
-		"オフライン高精細ベクター QR カードを生成して既定ブラウザで開く",
-		"Yerel çevrimdışı vektör QR kartı oluştur ve varsayılan tarayıcıda aç",
-	))
-	pngFlag := fs.String("png", "", i18n.T5(
-		"将高清配对二维码保存为本地 PNG 图片文件（如 ~/.agy/pair-qr.png）",
-		"將高畫質配對 QR Code 儲存為本機 PNG 圖片檔案（如 ~/.agy/pair-qr.png）",
-		"Save a crisp pairing QR code PNG image to the specified local path",
-		"高精細なペアリング QR コード PNG 画像を指定パスに保存",
-		"Net bir eşleştirme QR kodu PNG görselini belirtilen yerel yola kaydet",
-	))
+	retiredQR := i18n.T5("设备扫码配对已停用", "裝置掃碼配對已停用", "Device QR pairing was retired", "端末の QR ペアリングは廃止されました", "Cihaz QR eşleştirmesi kaldırıldı")
+	fs.Bool("open", false, retiredQR)
+	fs.String("png", "", retiredQR)
 	hubFlag := fs.Bool("hub", false, i18n.T5(
 		"签发 6 位局域网 Hub 二次确认码（用于将本机接入 aggy hub）",
 		"簽發 6 位區域網路 Hub 二次確認碼（用於將本機接入 aggy hub）",
@@ -1955,102 +1813,20 @@ func runPairCmd(args []string) {
 	))
 	_ = fs.Parse(args)
 
+	if !*hubFlag {
+		runRetiredLegacyAuthCmd("pair")
+		return
+	}
 	targetPort := *portFlag
 	shouldCopy := *copyFlag || *copyShortFlag
 	uriOnly := *uriOnlyFlag
-	shouldOpen := *openFlag
-	pngPath := strings.TrimSpace(*pngFlag)
-
-	adminToken := auth.GetAdminToken()
-	if adminToken == "" {
-		if path, _, err := auth.EnsureAdminToken(false); err == nil && path != "" {
-			if b, err := os.ReadFile(path); err == nil {
-				adminToken = strings.TrimSpace(string(b))
-			}
-		}
-	}
-
+	adminToken := loadAdminTokenForCLI()
 	client := &http.Client{
 		Timeout:   3 * time.Second,
 		Transport: localtls.NewLoopbackTransport(), // SEC-AUDIT M-2: gate InsecureSkipVerify to loopback only
 	}
 
-	if *hubFlag {
-		u := fmt.Sprintf("http://%s:%d/api/v1/hub/pair-code", localControlHost(), targetPort)
-		req, err := http.NewRequest(http.MethodPost, u, nil)
-		if err != nil {
-			fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 创建请求失败: %v\n", "❌ 建立請求失敗: %v\n", "❌ Failed to create request: %v\n", "❌ リクエストの作成に失敗しました: %v\n", "❌ İstek oluşturulamadı: %v\n", err))
-			os.Exit(1)
-		}
-		if adminToken != "" {
-			req.Header.Set("Authorization", "Bearer "+adminToken)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 无法连接到网关 (端口 %d): %v\n", "❌ 無法連線到閘道 (連接埠 %d): %v\n", "❌ Unable to connect to gateway (port %d): %v\n", "❌ ゲートウェイ (ポート %d) に接続できません: %v\n", "❌ Gateway'e bağlanılamadı (port %d): %v\n", targetPort, err))
-			fmt.Fprint(os.Stderr, i18n.T5(
-				"   请确认网关是否已在运行 (启动命令: aggy 或 aggy run)\n",
-				"   請確認閘道是否已在執行 (啟動指令: aggy 或 aggy run)\n",
-				"   Please make sure the gateway is running (start with: aggy or aggy run)\n",
-				"   ゲートウェイが起動しているか確認してください (起動コマンド: aggy または aggy run)\n",
-				"   Lütfen Gateway'in çalıştığından emin olun (başlatma komutu: aggy veya aggy run)\n",
-			))
-			os.Exit(1)
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		if resp.StatusCode != http.StatusOK {
-			fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 签发 Hub 确认码失败 (HTTP %d): %s\n", "❌ 簽發 Hub 確認碼失敗 (HTTP %d): %s\n", "❌ Failed to issue Hub confirmation code (HTTP %d): %s\n", "❌ Hub 確認コードの発行に失敗しました (HTTP %d): %s\n", "❌ Hub onay kodu üretilemedi (HTTP %d): %s\n", resp.StatusCode, strings.TrimSpace(string(body))))
-			os.Exit(1)
-		}
-		var codeResp hub.HubPairCodeResponse
-		if err := json.Unmarshal(body, &codeResp); err != nil {
-			fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 解析返回失败: %v\n", "❌ 解析回應失敗: %v\n", "❌ Failed to parse response: %v\n", "❌ レスポンスの解析に失敗しました: %v\n", "❌ Yanıt ayrıştırılamadı: %v\n", err))
-			os.Exit(1)
-		}
-		target := codeResp.LANURL
-		if target == "" {
-			target = codeResp.NodeName
-		}
-		if uriOnly {
-			fmt.Println(codeResp.Code)
-		} else {
-			fmt.Println()
-			fmt.Println("  ==================================================================")
-			fmt.Print(i18n.Sprintf5(
-				"    🔐 Hub 局域网接入确认码 (%s)\n    确认码:  %s   (%d 秒内有效，限试 3 次)\n    在 Hub 端运行:  aggy hub pair %s -code %s\n",
-				"    🔐 Hub 區域網路連線確認碼 (%s)\n    確認碼:  %s   (%d 秒內有效，限試 3 次)\n    在 Hub 端執行:  aggy hub pair %s -code %s\n",
-				"    🔐 LAN Hub Confirmation Code (%s)\n    Code:  %s   (Valid %ds, max 3 tries)\n    Run on Hub:  aggy hub pair %s -code %s\n",
-				"    🔐 LAN Hub 確認コード (%s)\n    コード:  %s   (%d 秒間有効・最大 3 回)\n    Hub 側で実行:  aggy hub pair %s -code %s\n",
-				"    🔐 Yerel Ağ Hub Onay Kodu (%s)\n    Kod:  %s   (%d sn geçerli, en fazla 3 deneme)\n    Hub üzerinde çalıştırın:  aggy hub pair %s -code %s\n",
-				codeResp.NodeName, codeResp.FormattedCode, codeResp.ExpiresIn, target, codeResp.Code,
-			))
-			fmt.Println("  ==================================================================")
-			fmt.Println()
-		}
-		if shouldCopy {
-			if err := copyTextToClipboard(codeResp.Code); err != nil {
-				fmt.Fprintf(os.Stderr, i18n.T5(
-					"  ⚠️  未能写入剪贴板: %v\n",
-					"  ⚠️  無法寫入剪貼簿: %v\n",
-					"  ⚠️  Could not copy to clipboard: %v\n",
-					"  ⚠️  クリップボードにコピーできませんでした: %v\n",
-					"  ⚠️  Panoya kopyalanamadı: %v\n",
-				), err)
-			} else {
-				fmt.Fprint(os.Stdout, i18n.T5(
-					"  ✅ Hub 确认码已复制到剪贴板。\n\n",
-					"  ✅ Hub 確認碼已複製到剪貼簿。\n\n",
-					"  ✅ Hub confirmation code copied to clipboard.\n\n",
-					"  ✅ Hub 確認コードをクリップボードにコピーしました。\n\n",
-					"  ✅ Hub onay kodu panoya kopyalandı.\n\n",
-				))
-			}
-		}
-		return
-	}
-
-	u := fmt.Sprintf("http://%s:%d/api/v1/auth/session", localControlHost(), targetPort)
+	u := fmt.Sprintf("http://%s:%d/api/v1/hub/pair-code", localControlHost(), targetPort)
 	req, err := http.NewRequest(http.MethodPost, u, nil)
 	if err != nil {
 		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 创建请求失败: %v\n", "❌ 建立請求失敗: %v\n", "❌ Failed to create request: %v\n", "❌ リクエストの作成に失敗しました: %v\n", "❌ İstek oluşturulamadı: %v\n", err))
@@ -2072,344 +1848,80 @@ func runPairCmd(args []string) {
 		os.Exit(1)
 	}
 	defer resp.Body.Close()
-
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 网关拒绝签发配对码 (HTTP %d): %s\n", "❌ 閘道拒絕簽發配對碼 (HTTP %d): %s\n", "❌ Gateway refused to issue pairing code (HTTP %d): %s\n", "❌ ゲートウェイがペアリングコードの発行を拒否しました (HTTP %d): %s\n", "❌ Gateway eşleştirme kodu üretmeyi reddetti (HTTP %d): %s\n", resp.StatusCode, strings.TrimSpace(string(body))))
-		if resp.StatusCode == http.StatusUnauthorized {
-			fmt.Fprint(os.Stderr, i18n.T5(
-				"   提示: 请确认管理员令牌已配置在环境变量 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.agy/admin_token。\n",
-				"   提示: 請確認管理員權杖已設定在環境變數 MULTIGRAVITY_ADMIN_TOKEN 或 ~/.agy/admin_token。\n",
-				"   Tip: Please ensure admin token is configured in MULTIGRAVITY_ADMIN_TOKEN or ~/.agy/admin_token.\n",
-				"   ヒント: MULTIGRAVITY_ADMIN_TOKEN または ~/.agy/admin_token に管理者トークンが設定されているか確認してください。\n",
-				"   İpucu: Yönetici Token'ının MULTIGRAVITY_ADMIN_TOKEN ortam değişkeninde veya ~/.agy/admin_token dosyasında tanımlı olduğundan emin olun.\n",
-			))
-		}
+		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 签发 Hub 确认码失败 (HTTP %d): %s\n", "❌ 簽發 Hub 確認碼失敗 (HTTP %d): %s\n", "❌ Failed to issue Hub confirmation code (HTTP %d): %s\n", "❌ Hub 確認コードの発行に失敗しました (HTTP %d): %s\n", "❌ Hub onay kodu üretilemedi (HTTP %d): %s\n", resp.StatusCode, strings.TrimSpace(string(body))))
 		os.Exit(1)
 	}
-
-	var sessionResp struct {
-		Code      string    `json:"code"`
-		URI       string    `json:"uri"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&sessionResp); err != nil {
-		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 解析网关返回失败: %v\n", "❌ 解析閘道回應失敗: %v\n", "❌ Failed to parse gateway response: %v\n", "❌ ゲートウェイ応答の解析に失敗しました: %v\n", "❌ Gateway yanıtı ayrıştırılamadı: %v\n", err))
+	var codeResp hub.HubPairCodeResponse
+	if err := json.Unmarshal(body, &codeResp); err != nil {
+		fmt.Fprint(os.Stderr, i18n.Sprintf5("❌ 解析返回失败: %v\n", "❌ 解析回應失敗: %v\n", "❌ Failed to parse response: %v\n", "❌ レスポンスの解析に失敗しました: %v\n", "❌ Yanıt ayrıştırılamadı: %v\n", err))
 		os.Exit(1)
 	}
-
-	outputPairingSessionWithOptions(os.Stdout, os.Stderr, pairingOutputOptions{
-		Code:        sessionResp.Code,
-		URI:         sessionResp.URI,
-		ExpiresAt:   sessionResp.ExpiresAt,
-		URIOnly:     uriOnly,
-		CopyClip:    shouldCopy,
-		OpenBrowser: shouldOpen,
-		PNGPath:     pngPath,
-		DataDir:     config.GetDataDir(),
-		IsTTY:       isInteractiveFile(os.Stdout),
-		CopyFn:      copyTextToClipboard,
-		OpenFn:      openLocalFileInBrowser,
-	})
-}
-
-func outputPairingSession(
-	out io.Writer,
-	errOut io.Writer,
-	code string,
-	uri string,
-	uriOnly bool,
-	copyClip bool,
-	copyFn func(string) error,
-) {
-	outputPairingSessionWithOptions(out, errOut, pairingOutputOptions{
-		Code:     code,
-		URI:      uri,
-		URIOnly:  uriOnly,
-		CopyClip: copyClip,
-		IsTTY:    out == os.Stdout && isInteractiveFile(os.Stdout),
-		CopyFn:   copyFn,
-	})
-}
-
-func runListCmd(args []string) {
-	fs := flag.NewFlagSet("list", flag.ExitOnError)
-	port := defaultPort()
-	portFlag := fs.Int("port", port, i18n.T5("网关端口", "閘道連接埠", "Gateway port", "ゲートウェイポート", "Gateway portu"))
-	_ = fs.Parse(args)
-
-	targetPort := *portFlag
-	adminToken := auth.GetAdminToken()
-	if adminToken == "" {
-		if path, _, err := auth.EnsureAdminToken(false); err == nil && path != "" {
-			if b, err := os.ReadFile(path); err == nil {
-				adminToken = strings.TrimSpace(string(b))
-			}
-		}
+	target := codeResp.LANURL
+	if target == "" {
+		target = codeResp.NodeName
 	}
-
-	urlStr := fmt.Sprintf("http://%s:%d/api/v1/devices", localControlHost(), targetPort)
-
-	var devices []auth.PairedDevice
-	online := false
-	mode := i18n.T5(
-		"离线模式 (直接读取本地凭据)",
-		"離線模式 (直接讀取本機憑證)",
-		"Offline mode (direct read from local credentials)",
-		"オフラインモード (ローカル資格情報を直接読込)",
-		"Çevrimdışı mod (yerel kimlik bilgileri doğrudan okundu)",
-	)
-
-	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: localtls.NewLoopbackTransport(), // SEC-AUDIT M-2: gate InsecureSkipVerify to loopback only
-	}
-	req, _ := http.NewRequest(http.MethodGet, urlStr, nil)
-	if adminToken != "" {
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-	}
-
-	if resp, err := client.Do(req); err == nil {
-		if resp.StatusCode == http.StatusOK {
-			online = true
-			mode = i18n.T5(
-				"在线模式 (网关实时探测)",
-				"線上模式 (閘道即時偵測)",
-				"Online mode (connected to running gateway)",
-				"オンラインモード (稼働中ゲートウェイに接続)",
-				"Çevrimiçi mod (çalışan Gateway'e bağlı)",
-			)
-			_ = json.NewDecoder(resp.Body).Decode(&devices)
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-	}
-	if !online {
-		store, err := auth.NewAuthStore("")
-		if err == nil {
-			defer store.Close()
-			devices = store.ListDevices()
-		}
-	}
-
-	printDeviceTable(devices, mode)
-}
-
-func printDeviceTable(devices []auth.PairedDevice, mode string) {
-	fmt.Println("========================================================================================================")
-	if len(devices) == 0 {
-		fmt.Print(i18n.Sprintf5(
-			"ℹ️  当前暂无已配对设备 (%s)\n",
-			"ℹ️  目前尚無已配對裝置 (%s)\n",
-			"ℹ️  No paired devices found (%s)\n",
-			"ℹ️  ペアリング済みデバイスはありません (%s)\n",
-			"ℹ️  Eşleştirilmiş cihaz bulunamadı (%s)\n",
-			mode,
-		))
-		fmt.Println(i18n.T5(
-			"💡 提示: 执行 aggy pair 可生成配对二维码与扫码链接。",
-			"💡 提示: 執行 aggy pair 可產生配對 QR Code 與掃碼連結。",
-			"💡 Tip: Run 'aggy pair' to generate a pairing QR code and link.",
-			"💡 ヒント: 'aggy pair' でペアリング QR コードとリンクを生成できます。",
-			"💡 İpucu: Eşleştirme QR kodu ve bağlantısı oluşturmak için 'aggy pair' çalıştırın.",
-		))
-		fmt.Println("========================================================================================================")
-		return
-	}
-
-	fmt.Print(i18n.Sprintf5(
-		"📱 AnGe-Gravity 已配对设备列表 (共 %d 台 | %s)\n",
-		"📱 AnGe-Gravity 已配對裝置清單 (共 %d 台 | %s)\n",
-		"📱 AnGe-Gravity Paired Devices (%d total | %s)\n",
-		"📱 AnGe-Gravity ペアリング済みデバイス一覧 (計 %d 台 | %s)\n",
-		"📱 AnGe-Gravity Eşleştirilmiş Cihazlar (Toplam %d | %s)\n",
-		len(devices), mode,
-	))
-	fmt.Println("========================================================================================================")
-
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, i18n.T5(
-		"设备 ID\t设备名称\t平台\t首次配对时间\t最后活跃时间\t最后 IP",
-		"裝置 ID\t裝置名稱\t平台\t首次配對時間\t最後活躍時間\t最後 IP",
-		"DEVICE ID\tDEVICE NAME\tPLATFORM\tFIRST PAIRED\tLAST ACTIVE\tLAST IP",
-		"デバイス ID\tデバイス名\tプラットフォーム\t初回ペアリング\t最終アクティブ\t最終 IP",
-		"CİHAZ ID\tCİHAZ ADI\tPLATFORM\tİLK EŞLEŞTİRME\tSON AKTİF\tSON IP",
-	))
-	fmt.Fprintln(w, "-------\t-----------\t--------\t------------\t------------\t-------")
-	for _, dev := range devices {
-		created := "-"
-		if !dev.CreatedAt.IsZero() {
-			created = dev.CreatedAt.Format("2006-01-02 15:04:05")
-		}
-		lastSeen := "-"
-		if !dev.LastSeenAt.IsZero() {
-			lastSeen = dev.LastSeenAt.Format("2006-01-02 15:04:05")
-		}
-		lastIP := dev.LastSeenIP
-		if lastIP == "" {
-			lastIP = "-"
-		}
-		name := dev.DeviceName
-		if name == "" {
-			name = i18n.T5("未知设备", "未知裝置", "Unknown Device", "不明なデバイス", "Bilinmeyen Cihaz")
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", dev.DeviceID, name, dev.Platform, created, lastSeen, lastIP)
-	}
-	w.Flush()
-	fmt.Println("========================================================================================================")
-	fmt.Println(i18n.T5(
-		"💡 提示: 执行 aggy clear all 可清空所有设备授权；执行 aggy pair 可生成新配对二维码。",
-		"💡 提示: 執行 aggy clear all 可清空所有裝置授權；執行 aggy pair 可產生新配對 QR Code。",
-		"💡 Tip: Run 'aggy clear all' to revoke all device credentials; run 'aggy pair' to generate a new QR code.",
-		"💡 ヒント: 'aggy clear all' で全端末の認可を取り消し、'aggy pair' で新しい QR コードを発行できます。",
-		"💡 İpucu: Tüm cihaz yetkilerini iptal etmek için 'aggy clear all', yeni QR kod oluşturmak için 'aggy pair' çalıştırın.",
-	))
-}
-
-func runClearCmd(args []string) {
-	target := "all"
-	if len(args) > 0 && args[0] != "" {
-		if args[0] == "all" && len(args) > 1 {
-			target = args[1]
-		} else {
-			target = args[0]
-		}
-	}
-
-	targetPort := defaultPort()
-	adminToken := auth.GetAdminToken()
-	if adminToken == "" {
-		if path, _, err := auth.EnsureAdminToken(false); err == nil && path != "" {
-			if b, err := os.ReadFile(path); err == nil {
-				adminToken = strings.TrimSpace(string(b))
-			}
-		}
-	}
-
-	client := &http.Client{
-		Timeout:   3 * time.Second,
-		Transport: localtls.NewLoopbackTransport(), // SEC-AUDIT M-2: gate InsecureSkipVerify to loopback only
-	}
-
-	urlStr := fmt.Sprintf("http://%s:%d/api/v1/devices/%s", localControlHost(), targetPort, target)
-	req, _ := http.NewRequest(http.MethodDelete, urlStr, nil)
-	if adminToken != "" {
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-	}
-
-	if resp, err := client.Do(req); err == nil {
-		status := resp.StatusCode
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-		if status == http.StatusOK || status == http.StatusNoContent {
-			if target == "all" {
-				fmt.Println(i18n.T5(
-					"✅ [在线网关] 已成功清除所有已配对设备授权。",
-					"✅ [線上閘道] 已成功清除所有已配對裝置授權。",
-					"✅ [Online Gateway] Successfully revoked all paired device authorizations.",
-					"✅ [オンラインゲートウェイ] 全ペアリング済みデバイスの認可を取り消しました。",
-					"✅ [Çevrimiçi Gateway] Tüm eşleştirilmiş cihaz yetkileri iptal edildi.",
-				))
-			} else {
-				fmt.Print(i18n.Sprintf5(
-					"✅ [在线网关] 已成功清除设备 [%s] 的授权。\n",
-					"✅ [線上閘道] 已成功清除裝置 [%s] 的授權。\n",
-					"✅ [Online Gateway] Successfully revoked authorization for device [%s].\n",
-					"✅ [オンラインゲートウェイ] デバイス [%s] の認可を取り消しました。\n",
-					"✅ [Çevrimiçi Gateway] [%s] cihazının yetkisi iptal edildi.\n",
-					target,
-				))
-			}
-			return
-		}
-	}
-
-	// Offline fallback
-	store, err := auth.NewAuthStore("")
-	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.Sprintf5(
-			"❌ 无法打开设备凭据存储: %v\n",
-			"❌ 無法開啟裝置憑證儲存: %v\n",
-			"❌ Failed to open device credentials store: %v\n",
-			"❌ デバイス資格情報ストアを開けませんでした: %v\n",
-			"❌ Cihaz kimlik bilgisi deposu açılamadı: %v\n",
-			err,
-		))
-		os.Exit(1)
-	}
-	defer store.Close()
-	if target == "all" {
-		count := len(store.ListDevices())
-		store.ClearAll()
-		fmt.Print(i18n.Sprintf5(
-			"✅ [离线模式] 已清除全部 %d 台已配对设备授权。\n",
-			"✅ [離線模式] 已清除全部 %d 台已配對裝置授權。\n",
-			"✅ [Offline Mode] Revoked authorizations for all %d paired device(s).\n",
-			"✅ [オフラインモード] 全 %d 台のペアリング済みデバイスの認可を取り消しました。\n",
-			"✅ [Çevrimdışı Mod] Toplam %d eşleştirilmiş cihazın yetkisi iptal edildi.\n",
-			count,
-		))
+	if uriOnly {
+		fmt.Println(codeResp.Code)
 	} else {
-		if err := store.RemoveDevice(target); err == nil {
-			fmt.Print(i18n.Sprintf5(
-				"✅ [离线模式] 已成功清除设备 [%s] 的授权。\n",
-				"✅ [離線模式] 已成功清除裝置 [%s] 的授權。\n",
-				"✅ [Offline Mode] Successfully revoked authorization for device [%s].\n",
-				"✅ [オフラインモード] デバイス [%s] の認可を取り消しました。\n",
-				"✅ [Çevrimdışı Mod] [%s] cihazının yetkisi iptal edildi.\n",
-				target,
-			))
+		fmt.Println()
+		fmt.Println("  ==================================================================")
+		fmt.Print(i18n.Sprintf5(
+			"    🔐 Hub 局域网接入确认码 (%s)\n    确认码:  %s   (%d 秒内有效，限试 3 次)\n    在 Hub 端运行:  aggy hub pair %s -code %s\n",
+			"    🔐 Hub 區域網路連線確認碼 (%s)\n    確認碼:  %s   (%d 秒內有效，限試 3 次)\n    在 Hub 端執行:  aggy hub pair %s -code %s\n",
+			"    🔐 LAN Hub Confirmation Code (%s)\n    Code:  %s   (Valid %ds, max 3 tries)\n    Run on Hub:  aggy hub pair %s -code %s\n",
+			"    🔐 LAN Hub 確認コード (%s)\n    コード:  %s   (%d 秒間有効・最大 3 回)\n    Hub 側で実行:  aggy hub pair %s -code %s\n",
+			"    🔐 Yerel Ağ Hub Onay Kodu (%s)\n    Kod:  %s   (%d sn geçerli, en fazla 3 deneme)\n    Hub üzerinde çalıştırın:  aggy hub pair %s -code %s\n",
+			codeResp.NodeName, codeResp.FormattedCode, codeResp.ExpiresIn, target, codeResp.Code,
+		))
+		fmt.Println("  ==================================================================")
+		fmt.Println()
+	}
+	if shouldCopy {
+		if err := copyTextToClipboard(codeResp.Code); err != nil {
+			fmt.Fprintf(os.Stderr, i18n.T5(
+				"  ⚠️  未能写入剪贴板: %v\n",
+				"  ⚠️  無法寫入剪貼簿: %v\n",
+				"  ⚠️  Could not copy to clipboard: %v\n",
+				"  ⚠️  クリップボードにコピーできませんでした: %v\n",
+				"  ⚠️  Panoya kopyalanamadı: %v\n",
+			), err)
 		} else {
-			fmt.Print(i18n.Sprintf5(
-				"⚠️  [离线模式] 清除设备失败: %v\n",
-				"⚠️  [離線模式] 清除裝置失敗: %v\n",
-				"⚠️  [Offline Mode] Failed to revoke device: %v\n",
-				"⚠️  [オフラインモード] デバイスの認可取り消しに失敗しました: %v\n",
-				"⚠️  [Çevrimdışı Mod] Cihaz yetkisi iptal edilemedi: %v\n",
-				err,
+			fmt.Fprint(os.Stdout, i18n.T5(
+				"  ✅ Hub 确认码已复制到剪贴板。\n\n",
+				"  ✅ Hub 確認碼已複製到剪貼簿。\n\n",
+				"  ✅ Hub confirmation code copied to clipboard.\n\n",
+				"  ✅ Hub 確認コードをクリップボードにコピーしました。\n\n",
+				"  ✅ Hub onay kodu panoya kopyalandı.\n\n",
 			))
 		}
 	}
 }
 
-// buildRouter constructs and wraps the HTTP routing mux with middleware.
+// buildRouter constructs and wraps the HTTP routing mux with unified v2.0.0 account middleware.
 func buildRouter(
-	authStore *auth.AuthStore,
-	authHandler *auth.AuthHandler,
+	users *auth.UsersStore,
+	sessions *auth.SessionStore,
+	acctHandler *auth.AccountHandler,
 	p *proxy.Proxy,
 	insp inspector.UpstreamDiscoverer,
 	startTime time.Time,
 	webHandler http.Handler,
-	authPolicy auth.AuthPolicy,
+	authPolicy auth.AccountAuthPolicy,
 ) http.Handler {
-	return buildRouterWithWSAddr(authStore, authHandler, p, insp, startTime, webHandler, authPolicy, nil)
-}
-
-func buildRouterWithWSAddr(
-	authStore *auth.AuthStore,
-	authHandler *auth.AuthHandler,
-	p *proxy.Proxy,
-	insp inspector.UpstreamDiscoverer,
-	startTime time.Time,
-	webHandler http.Handler,
-	authPolicy auth.AuthPolicy,
-	localWSAddr func() string,
-) http.Handler {
-	return buildRouterWithHub(authStore, authHandler, p, insp, startTime, webHandler, authPolicy, localWSAddr, nil)
+	return buildRouterWithOptions(users, sessions, acctHandler, p, insp, startTime, webHandler, authPolicy, routerOptions{})
 }
 
 type routerOptions struct {
-	LocalWSAddr     func() string
-	HubMgr          *hub.Hub
-	NodeAgent       *hub.NodeAgent
-	RelayDisableWeb bool
-	StrictReplay    bool
-	QuotaAlerter    *cockpit.QuotaAlerterHandle
-	QuotaAlerterFn  func() *cockpit.QuotaAlerterHandle
-	AdminConsole    *auth.AdminConsole
-	CodexService    *codex.Service
-	EngineConfigFn  func() auth.EngineRuntimeConfig
-	Notifier        *notifier.Notifier
+	HubMgr         *hub.Hub
+	NodeAgent      *hub.NodeAgent
+	QuotaAlerter   *cockpit.QuotaAlerterHandle
+	QuotaAlerterFn func() *cockpit.QuotaAlerterHandle
+	AdminConsole   *auth.AdminConsole
+	CodexService   *codex.Service
+	EngineConfigFn func() auth.EngineRuntimeConfig
+	Notifier       *notifier.Notifier
 }
 
 // fetchLiveQuota reads the active account and its quota buckets directly from the local
@@ -2443,54 +1955,30 @@ func fetchQuotaPanelSnapshot(p *proxy.Proxy, logWarn bool) (*cockpit.CockpitQuot
 	return resp, liveEmail, live != nil, err
 }
 
-func wrapForceE2EEHandler(router http.Handler, disableWeb bool) http.Handler {
-	guarded := e2ee.RelayGuardMiddlewareWithOptions(router, e2ee.RelayGuardOptions{DisableWeb: disableWeb})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requiresE2EE := auth.IsProxiedRequest(r) ||
-			(!auth.IsLoopbackAddr(r.RemoteAddr) && !auth.IsPrivateLANAddr(r.RemoteAddr))
-		if requiresE2EE {
-			r = r.WithContext(e2ee.WithRelayTransport(r.Context()))
-			guarded.ServeHTTP(w, r)
-			return
-		}
-		router.ServeHTTP(w, r)
-	})
-}
-
-func buildRouterWithHub(
-	authStore *auth.AuthStore,
-	authHandler *auth.AuthHandler,
-	p *proxy.Proxy,
-	insp inspector.UpstreamDiscoverer,
-	startTime time.Time,
-	webHandler http.Handler,
-	authPolicy auth.AuthPolicy,
-	localWSAddr func() string,
-	hubMgr *hub.Hub,
-) http.Handler {
-	return buildRouterWithOptions(authStore, authHandler, p, insp, startTime, webHandler, authPolicy, routerOptions{
-		LocalWSAddr:  localWSAddr,
-		HubMgr:       hubMgr,
-		StrictReplay: config.GetStrictE2EEReplay(),
-	})
-}
-
 func buildRouterWithOptions(
-	authStore *auth.AuthStore,
-	authHandler *auth.AuthHandler,
+	users *auth.UsersStore,
+	sessions *auth.SessionStore,
+	acctHandler *auth.AccountHandler,
 	p *proxy.Proxy,
 	insp inspector.UpstreamDiscoverer,
 	startTime time.Time,
 	webHandler http.Handler,
-	authPolicy auth.AuthPolicy,
+	authPolicy auth.AccountAuthPolicy,
 	opts routerOptions,
 ) http.Handler {
-	if authPolicy.AdminSessionValidator == nil && opts.AdminConsole != nil {
-		authPolicy.AdminSessionValidator = opts.AdminConsole.HasValidSession
-	}
-	localWSAddr := opts.LocalWSAddr
 	hubMgr := opts.HubMgr
-	relayDisableWeb := opts.RelayDisableWeb
+	if p != nil && users != nil && sessions != nil {
+		p.SetAuthStores(users, sessions)
+	}
+	if opts.CodexService != nil && users != nil && sessions != nil {
+		opts.CodexService.SetAuthStores(users, sessions)
+	}
+	if hubMgr != nil && users != nil && sessions != nil {
+		hubMgr.SetAuthStores(users, sessions)
+	}
+	if opts.AdminConsole != nil && acctHandler != nil {
+		opts.AdminConsole.SetAccountHandler(acctHandler)
+	}
 	resolveQuotaAlerter := func() *cockpit.QuotaAlerterHandle {
 		if opts.QuotaAlerterFn != nil {
 			return opts.QuotaAlerterFn()
@@ -2508,8 +1996,16 @@ func buildRouterWithOptions(
 		return rt
 	}
 	codexHandler := codex.NewHandler(opts.CodexService)
-	if opts.Notifier != nil && p != nil {
-		p.SetNotificationSink(opts.Notifier)
+	if opts.CodexService != nil && p != nil {
+		opts.CodexService.SetAutoTitleGenerator(p.GenerateShortConversationTitle)
+	}
+	if opts.Notifier != nil {
+		if users != nil {
+			opts.Notifier.SetUsersStore(users)
+		}
+		if p != nil {
+			p.SetNotificationSink(opts.Notifier)
+		}
 	}
 	resolveNotifier := func() *notifier.Notifier {
 		if opts.Notifier != nil {
@@ -2528,47 +2024,68 @@ func buildRouterWithOptions(
 		return nil
 	}
 
-	rootMux := http.NewServeMux()
-
-	// E2EE transport handler (zero-knowledge relay envelope termination)
-	e2eeHandler := &e2ee.Handler{
-		Identity: authHandler.E2EEIdentity(),
-		LookupKey: func(deviceID string) ([]byte, bool) {
-			return authStore.GetDeviceE2EEKey(deviceID)
-		},
-		ValidateToken: func(rawToken string) (string, bool) {
-			dev, ok := authStore.ValidateToken(rawToken)
-			if !ok || dev == nil {
-				return "", false
-			}
-			return dev.DeviceID, true
-		},
-		LocalWSAddr:    localWSAddr,
-		PairDispatcher: authHandler.PairFromEncryptedPayload,
-		StrictReplay:   opts.StrictReplay,
+	resolvePagePrincipal := func(r *http.Request) *auth.Principal {
+		if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil {
+			return pr
+		}
+		if users == nil || sessions == nil || r == nil {
+			return nil
+		}
+		ck, err := r.Cookie(auth.SessionCookieName)
+		if err != nil || strings.TrimSpace(ck.Value) == "" {
+			return nil
+		}
+		sess, ok := sessions.ValidateToken(ck.Value)
+		if !ok || sess == nil {
+			return nil
+		}
+		user, exists := users.GetUserByID(sess.UserID)
+		if !exists || user == nil || !user.Enabled {
+			return nil
+		}
+		return auth.NewPrincipalFromUser(*user, sess.SessionID)
 	}
 
-	// Auth & E2EE endpoints
-	rootMux.HandleFunc("/api/v1/auth/pair", authHandler.HandlePair)
-	rootMux.HandleFunc("/api/v1/auth/unpair", authHandler.HandleUnpair)
-	rootMux.HandleFunc("/api/v1/auth/logout", authHandler.HandleLogout)
-	rootMux.HandleFunc("/api/v1/auth/session", authHandler.HandleNewPairingSession)
-	rootMux.HandleFunc("/api/v1/auth/endpoints", authHandler.HandleEndpoints)
-	rootMux.HandleFunc("POST /api/v1/auth/e2ee/upgrade", authHandler.HandleE2EEUpgrade)
-	rootMux.HandleFunc("POST /api/v1/auth/ws-ticket", authHandler.HandleWSTicket)
-	rootMux.HandleFunc("/api/v1/e2ee/rpc", e2eeHandler.HandleRPC)
-	rootMux.HandleFunc("/api/v1/e2ee/pair", e2eeHandler.HandleEncryptedPair)
-	rootMux.HandleFunc("/api/v1/e2ee/ws", e2eeHandler.HandleWS)
-	rootMux.HandleFunc("/api/v1/devices/", authHandler.HandleDevices)
-	rootMux.HandleFunc("/api/v1/devices", authHandler.HandleDevices)
+	rootMux := http.NewServeMux()
 
-	// Standalone /admin configuration console routes
-	rootMux.HandleFunc("GET /admin", web.ServeAdminPage)
-	rootMux.HandleFunc("GET /admin/", web.ServeAdminPage)
+	// Unified v2.0.0 Auth / Setup / Pending web page and assets
+	rootMux.HandleFunc("GET /auth", web.ServeAuthPage)
+	rootMux.HandleFunc("GET /auth/", web.ServeAuthPage)
+	rootMux.HandleFunc("GET /login", web.ServeAuthPage)
+	rootMux.HandleFunc("GET /login/{$}", web.ServeAuthPage)
+	rootMux.HandleFunc("GET /auth.css", web.ServeAuthAsset)
+	rootMux.HandleFunc("GET /auth.js", web.ServeAuthAsset)
+
+	// Unified v2.0.0 Auth / OIDC / Session / CLI recovery APIs
+	if acctHandler != nil {
+		rootMux.HandleFunc("/api/v1/auth/", acctHandler.HandleAuthRoutes)
+		rootMux.HandleFunc("/api/v1/internal/cli/", acctHandler.HandleInternalCLIRoutes)
+	}
+	// Retired v1 E2EE relay & paired-device endpoints return 410 Gone
+	rootMux.HandleFunc("/api/v1/e2ee/", auth.HandleRetiredPairing)
+	rootMux.HandleFunc("/api/v1/devices/", auth.HandleRetiredPairing)
+	rootMux.HandleFunc("/api/v1/devices", auth.HandleRetiredPairing)
+
+	// Unified /admin settings console routes (both admin and normal users; admin sections gated by role)
+	serveAdminConsolePage := func(w http.ResponseWriter, r *http.Request) {
+		if users != nil && (!users.IsInitialized() || resolvePagePrincipal(r) == nil) {
+			http.Redirect(w, r, "/auth?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return
+		}
+		web.ServeAdminPage(w, r)
+	}
+	rootMux.HandleFunc("GET /admin", serveAdminConsolePage)
+	rootMux.HandleFunc("GET /admin/", serveAdminConsolePage)
 	rootMux.HandleFunc("GET /admin.css", web.ServeAdminAsset)
 	rootMux.HandleFunc("GET /admin.js", web.ServeAdminAsset)
 	if opts.AdminConsole != nil {
 		rootMux.HandleFunc("/api/v1/admin/", opts.AdminConsole.HandleHTTP)
+	} else if acctHandler != nil {
+		rootMux.HandleFunc("/api/v1/admin/", func(w http.ResponseWriter, r *http.Request) {
+			if !acctHandler.HandleAdminUserAndOIDCRoutes(w, r) {
+				http.NotFound(w, r)
+			}
+		})
 	}
 
 	// Mobile push token registration endpoint (supports iOS APNs Alert/LiveActivity & Android FCM)
@@ -2601,9 +2118,13 @@ func buildRouterWithOptions(
 			return
 		}
 
-		authedDev, _ := auth.DeviceFromContext(r.Context())
-		if authedDev != nil && strings.HasPrefix(authedDev.DeviceID, "lan-") {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: pairing required to register push tokens"})
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		if pr == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		if !pr.HasAnyAccess() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account has no platform permissions assigned"})
 			return
 		}
 
@@ -2619,16 +2140,19 @@ func buildRouterWithOptions(
 
 		requestedID := strings.TrimSpace(req.DeviceID)
 		deviceID := requestedID
-		if authedDev != nil && authedDev.DeviceID != "" {
-			if authedDev.DeviceID != "admin-local" {
-				// LOW-01: Non-admin paired devices may only register/modify their own device_id.
-				if requestedID != "" && requestedID != authedDev.DeviceID {
-					writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: cannot modify another device's push token"})
+		if deviceID == "" {
+			deviceID = pr.SessionID
+		}
+		if deviceID == "" {
+			deviceID = pr.UserID
+		}
+		// Prevent non-admin users from overwriting another user's push device registration.
+		if sink := resolveNotifier(); sink != nil {
+			if ps := sink.PushStore(); ps != nil && !pr.IsAdmin() {
+				if ownerUID, ok := ps.GetOwnerUserID(deviceID); ok && ownerUID != "" && ownerUID != pr.UserID {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: cannot modify another user's push device"})
 					return
 				}
-				deviceID = authedDev.DeviceID
-			} else if deviceID == "" {
-				deviceID = authedDev.DeviceID
 			}
 		}
 
@@ -2672,6 +2196,7 @@ func buildRouterWithOptions(
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			_ = store.BindOwner(deviceID, pr.UserID, pr.SessionID)
 			if strings.TrimSpace(req.Lang) != "" {
 				_ = store.UpdateLanguage(deviceID, req.Lang)
 			}
@@ -2721,6 +2246,9 @@ func buildRouterWithOptions(
 		); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+		if ps := sink.PushStore(); ps != nil {
+			_ = ps.BindOwner(deviceID, pr.UserID, pr.SessionID)
 		}
 
 		respPlatform := strings.TrimSpace(req.Platform)
@@ -2799,15 +2327,26 @@ func buildRouterWithOptions(
 		if authKey == "" {
 			authKey = strings.TrimSpace(req.Auth)
 		}
-		deviceID := ""
-		if authedDev, ok := auth.DeviceFromContext(r.Context()); ok && authedDev != nil {
-			deviceID = authedDev.DeviceID
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		if pr == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		if !pr.HasAnyAccess() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account has no platform permissions assigned"})
+			return
+		}
+		deviceID := pr.SessionID
+		if deviceID == "" {
+			deviceID = pr.UserID
 		}
 		err := sink.WebPushClient().Upsert(notifier.WebPushSubscription{
 			Endpoint:  req.Endpoint,
 			P256DH:    p256dh,
 			Auth:      authKey,
 			DeviceID:  deviceID,
+			UserID:    pr.UserID,
+			SessionID: pr.SessionID,
 			Lang:      strings.TrimSpace(req.Lang),
 			UserAgent: r.UserAgent(),
 		})
@@ -2837,9 +2376,18 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
-	// Smart notification alert preferences (task completion, stall, cache miss, quota alerts)
+	// Smart notification alert preferences (per-user partitioned in v2.0.0)
 	rootMux.HandleFunc("GET /api/v1/push/preferences", func(w http.ResponseWriter, r *http.Request) {
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		uid := ""
+		if pr != nil {
+			uid = pr.UserID
+		}
 		if sink := resolveNotifier(); sink != nil {
+			if uid != "" {
+				writeJSON(w, http.StatusOK, sink.AlertPreferencesForUser(uid))
+				return
+			}
 			writeJSON(w, http.StatusOK, sink.AlertPreferences())
 			return
 		}
@@ -2848,9 +2396,9 @@ func buildRouterWithOptions(
 
 	rootMux.HandleFunc("POST /api/v1/push/preferences", func(w http.ResponseWriter, r *http.Request) {
 		setJSONDeadline(w)
-		authedDev, _ := auth.DeviceFromContext(r.Context())
-		if authedDev != nil && strings.HasPrefix(authedDev.DeviceID, "lan-") {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: pairing required to modify notification preferences"})
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		if pr == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
 		var patch notifier.AlertPreferencesPatch
@@ -2863,12 +2411,13 @@ func buildRouterWithOptions(
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "notifier unavailable"})
 			return
 		}
-		updated, err := sink.UpdateAlertPreferences(patch)
+		updated, err := sink.UpdateAlertPreferencesForUser(pr.UserID, patch)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		slog.Info("[PushPrefs] Updated notification alert preferences",
+			"user_id", pr.UserID,
 			"task_completion", updated.TaskCompletion,
 			"task_stall", updated.TaskStall,
 			"cache_miss", updated.CacheMiss,
@@ -2880,8 +2429,12 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, updated)
 	})
 
-	// Read-only background shadow audit summary for prompt cache miss monitoring
+	// Read-only background shadow audit summary for prompt cache miss monitoring (Admin-only)
 	rootMux.HandleFunc("GET /api/v1/audit/cache-miss", func(w http.ResponseWriter, r *http.Request) {
+		if pr, _ := auth.PrincipalFromContext(r.Context()); pr != nil && !pr.IsAdmin() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin permission required"})
+			return
+		}
 		if sink := resolveNotifier(); sink != nil {
 			if aud := sink.CacheMissAuditor(); aud != nil {
 				writeJSON(w, http.StatusOK, aud.Summary())
@@ -2891,26 +2444,18 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, notifier.CacheMissAuditSummary{Mode: notifier.CacheMissAlertMode()})
 	})
 
-	// Mobile push token removal endpoint (called when unpairing or disabling notifications/Live Activities)
+	// Mobile push token removal endpoint
 	rootMux.HandleFunc("DELETE /api/v1/device/push-token", func(w http.ResponseWriter, r *http.Request) {
 		setJSONDeadline(w)
-		authedDev, _ := auth.DeviceFromContext(r.Context())
-		if authedDev != nil && strings.HasPrefix(authedDev.DeviceID, "lan-") {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: pairing required to remove push tokens"})
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		if pr == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
 		requestedID := strings.TrimSpace(r.URL.Query().Get("device_id"))
 		deviceID := requestedID
-		if authedDev != nil && authedDev.DeviceID != "" {
-			if authedDev.DeviceID != "admin-local" {
-				if requestedID != "" && requestedID != authedDev.DeviceID {
-					writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: cannot remove another device's push token"})
-					return
-				}
-				deviceID = authedDev.DeviceID
-			} else if deviceID == "" {
-				deviceID = authedDev.DeviceID
-			}
+		if deviceID == "" {
+			deviceID = pr.SessionID
 		}
 		if deviceID == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
@@ -2921,6 +2466,12 @@ func buildRouterWithOptions(
 
 		if sink := resolveNotifier(); sink != nil {
 			if store := sink.PushStore(); store != nil {
+				if !pr.IsAdmin() {
+					if ownerUID, ok := store.GetOwnerUserID(deviceID); ok && ownerUID != "" && ownerUID != pr.UserID {
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: cannot remove another user's push token"})
+						return
+					}
+				}
 				switch tokenType {
 				case "live_activity_update":
 					if cascadeID != "" {
@@ -2944,8 +2495,20 @@ func buildRouterWithOptions(
 		})
 	})
 
-	// Cockpit endpoints (using the same live quota snapshot helpers as the quota guardian)
+	requireAdminCockpit := func(w http.ResponseWriter, r *http.Request) bool {
+		pr, _ := auth.PrincipalFromContext(r.Context())
+		if pr == nil || !pr.IsAdmin() {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin permission required"})
+			return false
+		}
+		return true
+	}
+
+	// Cockpit endpoints (Admin-only: host account credentials, quotas, and account switching)
 	rootMux.Handle("GET /api/v1/cockpit/quotas", web.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		engCfg := resolveEngineCfg()
 		wantOnlyChatGPT := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("engine")), auth.EngineChatGPT)
 		var quotas *cockpit.CockpitQuotaResponse
@@ -2979,6 +2542,9 @@ func buildRouterWithOptions(
 		}
 	})))
 	rootMux.Handle("GET /api/v1/cockpit/tokens/history", web.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		force := r.URL.Query().Get("force") == "true"
 		history, err := cockpit.GetTokenHistory(force)
 		if err != nil {
@@ -2989,6 +2555,9 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, history)
 	})))
 	rootMux.Handle("POST /api/v1/cockpit/refresh", web.GzipHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		setJSONDeadline(w)
 		mode := cockpit.ParseRefreshMode(r.URL.Query().Get("mode"))
 		live, liveEmail, upstreamProbed := fetchLiveQuota(p, true)
@@ -3032,6 +2601,9 @@ func buildRouterWithOptions(
 		}
 	})))
 	rootMux.HandleFunc("POST /api/v1/cockpit/switch", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		setJSONDeadline(w)
 		var req struct {
 			AccountID string `json:"account_id"`
@@ -3076,10 +2648,16 @@ func buildRouterWithOptions(
 		})
 	})
 	rootMux.HandleFunc("GET /api/v1/cockpit/auto-switch", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		setJSONDeadline(w)
 		writeJSON(w, http.StatusOK, cockpit.GetAutoSwitchResponse())
 	})
 	rootMux.HandleFunc("POST /api/v1/cockpit/auto-switch", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdminCockpit(w, r) {
+			return
+		}
 		setJSONDeadline(w)
 		var patch cockpit.AutoSwitchConfigPatch
 		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&patch); err != nil {
@@ -3134,41 +2712,22 @@ func buildRouterWithOptions(
 	// Version, health and readiness probes
 	rootMux.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
-			"version":  Version,
-			"app_name": "AnGe-Gravity",
-			"os":       runtime.GOOS,
+			"version":            Version,
+			"app_name":           "AnGe-Gravity",
+			"os":                 runtime.GOOS,
+			"auth_mode":          auth.AuthModeAccountsV2,
+			"min_client_version": auth.MinClientVersionV2,
 		})
 	})
 	rootMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		pk := authHandler.E2EEPubKey()
-		if e2ee.IsRelayTransport(r.Context()) && relayDisableWeb {
-			if pk != "" {
-				w.Header().Set(e2ee.HeaderE2EECaps, e2ee.SupportedCaps)
-			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"status":        "ok",
-				"e2ee":          pk != "",
-				"e2ee_required": true,
-				"e2ee_caps":     e2ee.SupportedCapsList(),
-			})
-			return
-		}
-		resp := map[string]any{
-			"status":   "ok",
-			"version":  Version,
-			"os":       runtime.GOOS,
-			"platform": runtime.GOOS,
-		}
-		if pk != "" {
-			w.Header().Set(e2ee.HeaderE2EECaps, e2ee.SupportedCaps)
-			resp["e2ee"] = true
-			resp["e2ee_pub"] = pk
-			resp["e2ee_caps"] = e2ee.SupportedCapsList()
-		}
-		if e2ee.IsRelayTransport(r.Context()) {
-			resp["e2ee_required"] = true
-		}
-		writeJSON(w, http.StatusOK, resp)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":             "ok",
+			"version":            Version,
+			"os":                 runtime.GOOS,
+			"platform":           runtime.GOOS,
+			"auth_mode":          auth.AuthModeAccountsV2,
+			"min_client_version": auth.MinClientVersionV2,
+		})
 	})
 	rootMux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		engCfg := resolveEngineCfg()
@@ -3215,29 +2774,6 @@ func buildRouterWithOptions(
 		}
 		return basePath
 	}
-	serveUnifiedWorkbench := func(w http.ResponseWriter, r *http.Request) {
-		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-			serveDesktopRelayShellPage(w, r)
-			return
-		}
-		if (!e2ee.IsE2EEDecrypted(r.Context()) && hasExplicitPairingCode(r)) || !authHandler.RequestAuthorized(r) {
-			if e2ee.IsE2EEDecrypted(r.Context()) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			serveDesktopPairingPage(w, r)
-			return
-		}
-		engCfg := resolveEngineCfg()
-		agAvail := engCfg.AntigravityEnabled || (hubMgr != nil && hubMgr.HasRemoteAntigravitySupport())
-		cxAvail := engCfg.ChatGPTEnabled || (hubMgr != nil && hubMgr.HasRemoteChatGPTSupport(""))
-		if !agAvail && cxAvail {
-			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
-			return
-		}
-		desktopIndexGzipHandler.ServeHTTP(w, r)
-	}
-
 	explicitQueryNode := func(r *http.Request) (string, bool) {
 		if r == nil || r.URL == nil {
 			return "", false
@@ -3261,56 +2797,80 @@ func buildRouterWithOptions(
 		return hubMgr != nil && hubMgr.HasRemoteAntigravitySupport()
 	}
 
-	// Embedded ChatGPT · Codex workbench endpoint (/chatgpt)
-	serveChatGPTWorkbench := func(w http.ResponseWriter, r *http.Request) {
-		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-			serveDesktopRelayShellPage(w, r)
+	// Workbench availability includes enabled Hub nodes. Keep local-only
+	// engine configuration intact for requests that operate on this host.
+	if acctHandler != nil && (hubMgr != nil || opts.EngineConfigFn != nil || opts.AdminConsole != nil) {
+		acctHandler.SetWorkbenchEngines(func() auth.EngineRuntimeConfig {
+			cfg := resolveEngineCfg()
+			cfg.AntigravityEnabled = isAntigravityWorkbenchAllowed(cfg)
+			cfg.ChatGPTEnabled = isChatGPTWorkbenchAllowed(nil, cfg)
+			return cfg
+		})
+	}
+
+	requireWebPageAccess := func(w http.ResponseWriter, r *http.Request) (*auth.Principal, bool) {
+		if users == nil {
+			return nil, true
+		}
+		pr := resolvePagePrincipal(r)
+		if !users.IsInitialized() || pr == nil || !pr.HasAnyAccess() {
+			next := "/"
+			if r != nil && r.URL != nil && r.URL.RequestURI() != "" {
+				next = r.URL.RequestURI()
+			}
+			http.Redirect(w, r, "/auth?next="+url.QueryEscape(next), http.StatusFound)
+			return nil, false
+		}
+		return pr, true
+	}
+
+	serveUnifiedWorkbench := func(w http.ResponseWriter, r *http.Request) {
+		pr, ok := requireWebPageAccess(w, r)
+		if !ok {
 			return
 		}
+		engCfg := resolveEngineCfg()
+		agAvail := isAntigravityWorkbenchAllowed(engCfg) && (pr == nil || pr.CanAccessPlatform(auth.EngineAntigravity))
+		cxAvail := isChatGPTWorkbenchAllowed(r, engCfg) && (pr == nil || pr.CanAccessPlatform(auth.EngineChatGPT))
+		if !agAvail {
+			if cxAvail {
+				http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+				return
+			}
+			http.Redirect(w, r, "/auth", http.StatusFound)
+			return
+		}
+		if pr != nil {
+			r = r.WithContext(auth.WithPrincipal(r.Context(), pr))
+		}
+		desktopIndexGzipHandler.ServeHTTP(w, r)
+	}
+
+	// Embedded ChatGPT · Codex workbench endpoint (/chatgpt)
+	serveChatGPTWorkbench := func(w http.ResponseWriter, r *http.Request) {
 		if _, conflict := explicitQueryNode(r); conflict {
 			http.Error(w, "conflicting node query parameters", http.StatusBadRequest)
 			return
 		}
-		engCfg := resolveEngineCfg()
-		if !isChatGPTWorkbenchAllowed(r, engCfg) {
-			http.Redirect(w, r, withQuery("/desktop", r), http.StatusFound)
+		pr, ok := requireWebPageAccess(w, r)
+		if !ok {
 			return
 		}
-		if (!e2ee.IsE2EEDecrypted(r.Context()) && hasExplicitPairingCode(r)) || !authHandler.RequestAuthorized(r) {
-			if e2ee.IsE2EEDecrypted(r.Context()) {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+		engCfg := resolveEngineCfg()
+		cxAvail := isChatGPTWorkbenchAllowed(r, engCfg) && (pr == nil || pr.CanAccessPlatform(auth.EngineChatGPT))
+		if !cxAvail {
+			if (isAntigravityWorkbenchAllowed(engCfg) || hubMgr != nil) && (pr == nil || pr.CanAccessPlatform(auth.EngineAntigravity)) {
+				http.Redirect(w, r, withQuery("/desktop", r), http.StatusFound)
 				return
 			}
-			serveDesktopPairingPage(w, r)
+			http.Redirect(w, r, "/auth", http.StatusFound)
 			return
 		}
 		web.ServeChatGPTPage(w, r)
 	}
 
-	rootMux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
-		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-			serveDesktopRelayShellPage(w, r)
-			return
-		}
-		engCfg := resolveEngineCfg()
-		if !isAntigravityWorkbenchAllowed(engCfg) && isChatGPTWorkbenchAllowed(r, engCfg) {
-			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
-			return
-		}
-		serveUnifiedWorkbench(w, r)
-	})
-	rootMux.HandleFunc("GET /desktop/", func(w http.ResponseWriter, r *http.Request) {
-		if e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-			serveDesktopRelayShellPage(w, r)
-			return
-		}
-		engCfg := resolveEngineCfg()
-		if !isAntigravityWorkbenchAllowed(engCfg) && isChatGPTWorkbenchAllowed(r, engCfg) {
-			http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
-			return
-		}
-		serveUnifiedWorkbench(w, r)
-	})
+	rootMux.HandleFunc("GET /desktop", serveUnifiedWorkbench)
+	rootMux.HandleFunc("GET /desktop/", serveUnifiedWorkbench)
 	rootMux.HandleFunc("GET /chatgpt", serveChatGPTWorkbench)
 	rootMux.HandleFunc("GET /chatgpt/", serveChatGPTWorkbench)
 
@@ -3382,6 +2942,20 @@ func buildRouterWithOptions(
 		}
 
 		if path == "/" {
+			// An in-flight callback from a previous gateway may still return
+			// an OIDC error at the root. Keep it out of the workbench next URL.
+			if q := r.URL.Query(); q.Get("auth_error") != "" {
+				result := url.Values{"auth_error": {q.Get("auth_error")}}
+				if field := q.Get("conflict_field"); field != "" {
+					result.Set("conflict_field", field)
+				}
+				http.Redirect(w, r, "/auth?"+result.Encode(), http.StatusFound)
+				return
+			}
+			pr, ok := requireWebPageAccess(w, r)
+			if !ok {
+				return
+			}
 			engCfg := resolveEngineCfg()
 			wantEngine := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("engine")))
 			deviceEnginePref := ""
@@ -3393,28 +2967,33 @@ func buildRouterWithOptions(
 					}
 				}
 			}
-			if !hasExplicitPairingCode(r) && authHandler.RequestAuthorized(r) &&
-				!(e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context())) {
-				agAvail := isAntigravityWorkbenchAllowed(engCfg)
-				cxAvail := isChatGPTWorkbenchAllowed(r, engCfg)
-				shouldGoChatGPT := false
-				if !agAvail && cxAvail {
-					shouldGoChatGPT = true
-				} else if cxAvail {
-					if wantEngine == auth.EngineChatGPT {
-						shouldGoChatGPT = true
-					} else if wantEngine == "" {
-						if deviceEnginePref == auth.EngineChatGPT {
-							shouldGoChatGPT = true
-						} else if deviceEnginePref == "" && engCfg.EffectiveDefaultEngine == auth.EngineChatGPT {
-							shouldGoChatGPT = true
-						}
-					}
-				}
-				if shouldGoChatGPT {
-					http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+			agAvail := isAntigravityWorkbenchAllowed(engCfg) && (pr == nil || pr.CanAccessPlatform(auth.EngineAntigravity))
+			cxAvail := isChatGPTWorkbenchAllowed(r, engCfg) && (pr == nil || pr.CanAccessPlatform(auth.EngineChatGPT))
+			if !agAvail && !cxAvail {
+				if pr != nil && pr.IsAdmin() {
+					http.Redirect(w, r, "/admin", http.StatusFound)
 					return
 				}
+				http.Redirect(w, r, "/auth", http.StatusFound)
+				return
+			}
+			shouldGoChatGPT := false
+			if !agAvail && cxAvail {
+				shouldGoChatGPT = true
+			} else if cxAvail {
+				if wantEngine == auth.EngineChatGPT {
+					shouldGoChatGPT = true
+				} else if wantEngine == "" {
+					if deviceEnginePref == auth.EngineChatGPT {
+						shouldGoChatGPT = true
+					} else if deviceEnginePref == "" && engCfg.EffectiveDefaultEngine == auth.EngineChatGPT {
+						shouldGoChatGPT = true
+					}
+				}
+			}
+			if shouldGoChatGPT {
+				http.Redirect(w, r, withQuery("/chatgpt", r), http.StatusFound)
+				return
 			}
 		}
 
@@ -3429,45 +3008,29 @@ func buildRouterWithOptions(
 	} else if opts.NodeAgent != nil {
 		innerHandler = opts.NodeAgent.WrapHandler(rootMux)
 	}
-	endpointHeadersMiddleware := innerHandler
 
-	// Wrap with security headers, authentication policy, and route/transport-aware body ceiling:
-	// - Direct (non-relay) authenticated POST /api/v1/attachments: up to 200 MB (streamed to disk)
-	// - Outer POST /api/v1/e2ee/rpc: 64 MiB + 64 KiB envelope headroom
-	// - All other routes (and relay inner requests): 64 MiB default safety ceiling
+	// Route-aware body ceiling:
+	// - Authenticated POST /api/v1/attachments: streamed to disk up to configured MaxUploadMB (unlimited when 0)
+	// - All other routes: 64 MiB default safety ceiling
 	routeBodyLimit := func(r *http.Request) int64 {
-		if r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case "/api/v1/attachments":
-				if !e2ee.IsRelayTransport(r.Context()) && !e2ee.IsE2EEDecrypted(r.Context()) {
-					return proxy.DirectAttachmentRouteMaxBytes()
-				}
-				return e2ee.MaxRelayPayloadBytes
-			case "/api/v1/e2ee/rpc":
-				return e2ee.MaxEncryptedRPCBytes
-			}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/attachments" {
+			return proxy.DirectAttachmentRouteMaxBytes()
 		}
 		return 64 * 1024 * 1024
 	}
-	bodyLimitedHandler := auth.MaxBytesMiddlewareFunc(routeBodyLimit, endpointHeadersMiddleware)
-	authedRouter := auth.AuthMiddlewareWithPolicy(authStore, bodyLimitedHandler, authPolicy)
+	bodyLimitedHandler := auth.MaxBytesMiddlewareFunc(routeBodyLimit, innerHandler)
+	authedRouter := auth.AccountAuthMiddleware(users, sessions, authPolicy, bodyLimitedHandler)
 	var preAuthRouter http.Handler = authedRouter
 	if opts.CodexService != nil {
 		preAuthRouter = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, codex.LocalBridgePathPrefix) {
-				if e2ee.IsRelayTransport(r.Context()) || e2ee.IsE2EEDecrypted(r.Context()) {
-					http.Error(w, "Upgrade Required", http.StatusUpgradeRequired)
-					return
-				}
 				opts.CodexService.HandleLocalDaemonWSBridge(w, r)
 				return
 			}
 			authedRouter.ServeHTTP(w, r)
 		})
 	}
-	finalRouter := auth.SecurityHeadersMiddleware(preAuthRouter)
-	e2eeHandler.InnerHandler = finalRouter
-	return finalRouter
+	return auth.SecurityHeadersMiddleware(preAuthRouter)
 }
 
 // sanitizeLocalRedirect restricts ?redirect= targets to safe local paths (SEC-06),
@@ -3496,37 +3059,154 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Write(data)
 }
 
-// resolvePairedStreamDeviceID extracts the real paired device_id for active WebSocket
-// stream tracking (used to suppress redundant foreground Live Activity APNs pushes).
-// Under TrustLAN or loopback access, AuthMiddleware injects synthetic IDs ("lan-<ip>"
-// or "admin-local") without inspecting Bearer/Cookie/ticket credentials; resolve the
-// real paired device_id first so LAN/Wi-Fi foreground suppression matches PushDeviceStore.
-func resolvePairedStreamDeviceID(r *http.Request, store *auth.AuthStore) string {
+// resolveCallerStreamDeviceID returns the active session or device identifier for live WebSocket
+// stream tracking (used to suppress redundant foreground Live Activity pushes).
+func resolveCallerStreamDeviceID(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	var ctxID string
-	if dev, ok := auth.DeviceFromContext(r.Context()); ok && dev != nil {
-		ctxID = strings.TrimSpace(dev.DeviceID)
-		if ctxID != "" && ctxID != "admin-local" && !strings.HasPrefix(ctxID, "lan-") {
-			return ctxID
+	if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil {
+		if sid := strings.TrimSpace(pr.SessionID); sid != "" {
+			return sid
+		}
+		if uid := strings.TrimSpace(pr.UserID); uid != "" {
+			return uid
 		}
 	}
-	if store != nil {
-		if tok := auth.ExtractToken(r); tok != "" {
-			if dev, ok := store.ValidateToken(tok); ok && dev != nil && strings.TrimSpace(dev.DeviceID) != "" {
-				return strings.TrimSpace(dev.DeviceID)
-			}
+	if dev, ok := auth.DeviceFromContext(r.Context()); ok && dev != nil {
+		return strings.TrimSpace(dev.DeviceID)
+	}
+	return ""
+}
+
+// collectAssignableProjects aggregates local Antigravity, local ChatGPT/Codex, and Hub remote node
+// projects into canonical RBAC keys for the admin console's project allowlist picker.
+func collectAssignableProjects(ctx context.Context, localNodeName string, p *proxy.Proxy, codexSvc *codex.Service, hubMgr *hub.Hub) []auth.AssignableProjectItem {
+	byKey := make(map[string]*auth.AssignableProjectItem)
+	mergeItem := func(it auth.AssignableProjectItem) {
+		if strings.TrimSpace(it.ProjectKey) == "" {
+			return
 		}
-		if r.URL != nil {
-			if ticket := strings.TrimSpace(r.URL.Query().Get("ticket")); ticket != "" {
-				if dev, ok := store.ValidateWSTicket(ticket); ok && dev != nil && strings.TrimSpace(dev.DeviceID) != "" {
-					return strings.TrimSpace(dev.DeviceID)
+		if cur, ok := byKey[it.ProjectKey]; ok {
+			for _, eng := range it.Engines {
+				seen := false
+				for _, e := range cur.Engines {
+					if e == eng {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					cur.Engines = append(cur.Engines, eng)
 				}
 			}
+			if cur.Name == "" && it.Name != "" {
+				cur.Name = it.Name
+			}
+			if cur.Path == "" && it.Path != "" {
+				cur.Path = it.Path
+			}
+			if cur.URI == "" && it.URI != "" {
+				cur.URI = it.URI
+			}
+			if len(cur.RootPaths) == 0 && len(it.RootPaths) > 0 {
+				cur.RootPaths = append([]string(nil), it.RootPaths...)
+			}
+			return
+		}
+		cp := it
+		cp.Engines = append([]string(nil), it.Engines...)
+		cp.RootPaths = append([]string(nil), it.RootPaths...)
+		byKey[it.ProjectKey] = &cp
+	}
+
+	localName := strings.TrimSpace(localNodeName)
+	if localName == "" {
+		localName = "本机"
+	}
+
+	if p != nil {
+		if agProjects, err := p.GetProjects(); err == nil {
+			for _, proj := range agProjects {
+				key := auth.BuildCanonicalProjectKey(auth.LocalNodeID, proj.ID, proj.Path, proj.URI)
+				if key == "" && len(proj.RootPaths) > 0 {
+					key = auth.BuildCanonicalProjectKey(auth.LocalNodeID, proj.ID, proj.RootPaths[0], "")
+				}
+				if key == "" {
+					continue
+				}
+				name := strings.TrimSpace(proj.Name)
+				if name == "" && proj.Path != "" {
+					name = filepath.Base(proj.Path)
+				}
+				mergeItem(auth.AssignableProjectItem{
+					ProjectKey: key,
+					NodeID:     auth.LocalNodeID,
+					NodeName:   localName,
+					Name:       name,
+					Path:       strings.TrimSpace(proj.Path),
+					URI:        strings.TrimSpace(proj.URI),
+					RootPaths:  proj.RootPaths,
+					Engines:    []string{auth.EngineAntigravity},
+				})
+			}
 		}
 	}
-	return ctxID
+
+	if codexSvc != nil {
+		if snap := codexSvc.ListNativeProjects(ctx); snap != nil {
+			for _, np := range snap.Projects {
+				key := auth.BuildCanonicalProjectKey(auth.LocalNodeID, np.ID, np.Path, "")
+				if key == "" && len(np.RootPaths) > 0 {
+					key = auth.BuildCanonicalProjectKey(auth.LocalNodeID, np.ID, np.RootPaths[0], "")
+				}
+				if key == "" {
+					continue
+				}
+				name := strings.TrimSpace(np.Name)
+				if name == "" && np.Path != "" {
+					name = filepath.Base(np.Path)
+				}
+				mergeItem(auth.AssignableProjectItem{
+					ProjectKey: key,
+					NodeID:     auth.LocalNodeID,
+					NodeName:   localName,
+					Name:       name,
+					Path:       strings.TrimSpace(np.Path),
+					RootPaths:  np.RootPaths,
+					Engines:    []string{auth.EngineChatGPT},
+				})
+			}
+		}
+	}
+
+	if hubMgr != nil {
+		for _, remote := range hubMgr.CollectRemoteAssignableProjects(ctx) {
+			mergeItem(remote)
+		}
+	}
+
+	out := make([]auth.AssignableProjectItem, 0, len(byKey))
+	for _, it := range byKey {
+		sort.Strings(it.Engines)
+		out = append(out, *it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NodeID != out[j].NodeID {
+			if out[i].NodeID == auth.LocalNodeID {
+				return true
+			}
+			if out[j].NodeID == auth.LocalNodeID {
+				return false
+			}
+			return out[i].NodeName < out[j].NodeName
+		}
+		if out[i].Name != out[j].Name {
+			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		}
+		return out[i].ProjectKey < out[j].ProjectKey
+	})
+	return out
 }
 
 func resolveExplicitWorkbenchQueryNode(u *url.URL) (nodeID string, conflict bool) {

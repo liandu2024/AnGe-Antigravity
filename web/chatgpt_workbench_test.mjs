@@ -34,7 +34,10 @@ function jsonResponse(status, body) {
   };
 }
 
-function createWorkbenchHarness(fetchImpl, sharedStorage) {
+const fixtureAccount = {
+  gateway_id: "gw-test", user: { id: "admin", role: "admin", acl_version: 1 }, session_id: "session-1",
+};
+function createWorkbenchHarness(fetchImpl, sharedStorage, account = fixtureAccount) {
   const elements = new Map();
   const timers = new Map();
   const toasts = [];
@@ -174,7 +177,8 @@ function createWorkbenchHarness(fetchImpl, sharedStorage) {
     clearTimeout(id) {
       timers.delete(id);
     },
-    fetch: fetchImpl,
+    fetch: (url, opts) => url === "/api/v1/auth/me" && account
+      ? jsonResponse(200, account) : fetchImpl(url, opts),
     WebSocket: class {
       constructor(url) {
         this.url = String(url || "");
@@ -223,8 +227,11 @@ function createWorkbenchHarness(fetchImpl, sharedStorage) {
     showToast = function(msg, isError) {
       window.__toasts.push({ msg: String(msg || ""), isError: !!isError });
     };
+    state.authMe = window.__fixtureAccount;
     window.__api = {
-      state,
+      state, apiFetch, checkWorkbenchSession, connectGatewayEventsWS, accountStorageKey,
+      scheduleCodexReconnect, scheduleEventsReconnect, sendQueuedFollowUpAsTurn,
+      loadPendingSubmissionsFromLocalForScope, persistPendingSubmissionToLocal,
       loadCodexSettings,
       patchCodexSettings,
       setWorkspaceView,
@@ -238,7 +245,7 @@ function createWorkbenchHarness(fetchImpl, sharedStorage) {
       renderRailReviewTab,
       bindUIEvents,
       bootstrap,
-      openWorkspaceModal,
+      openWorkspaceModal, handleConfirmWorkspaceModal,
       handleConfirmDesktopTakeover,
       selectThread,
       enterNewThreadMode,
@@ -263,6 +270,7 @@ function createWorkbenchHarness(fetchImpl, sharedStorage) {
       currentDraftScopeKey,
     };
   `;
+  sandbox.window.__fixtureAccount = account;
   sandbox.window.__toasts = toasts;
   vm.runInNewContext(appSource.replace(domReadyHook, injected + domReadyHook), sandbox);
 
@@ -1302,181 +1310,6 @@ test("C07.3: WS turn_updated/delta/completed arriving before POST /turns resolve
   assert.equal(agentItems.length, 1);
   assert.equal(agentItems[0].text, "all green");
   assert.equal(h.api.state.activeThread.isRunning, false, "late POST /turns must NOT resurrect isRunning=true");
-});
-
-test("C15.1: web/js/e2ee.js encrypts /chatgpt?thread=demo and /?thread=demo over /api/v1/e2ee/rpc and follows inner 302 redirects preserving ?thread=demo", async () => {
-  const e2eeSource = fs.readFileSync(path.join(__dirname, "js", "e2ee.js"), "utf8");
-  const webcrypto = globalThis.crypto;
-  const rawKeyBytes = new Uint8Array(32).fill(0x42);
-  const keyB64 = Buffer.from(rawKeyBytes).toString("base64url");
-  const deviceId = "dev-relay-c15-js";
-  const bearer = "tok-relay-c15-js";
-  const origin = ["https:", "", "relay.ange-gravity.invalid"].join("/");
-
-  const aesKey = await webcrypto.subtle.importKey("raw", rawKeyBytes, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
-  const aadFor = (dir) => new TextEncoder().encode(`mgy-e2ee-v1:${deviceId}:${dir}`);
-
-  const seenOuterUrls = [];
-  const seenInnerPaths = [];
-
-  const nativeFetchMock = async (input, init = {}) => {
-    const reqUrl = typeof input === "string" ? input : input.url;
-    seenOuterUrls.push(reqUrl);
-    assert.equal(reqUrl, "/api/v1/e2ee/rpc", "all relay workbench fetches must go through /api/v1/e2ee/rpc");
-
-    const bodyBuf = init.body instanceof Uint8Array ? init.body : new Uint8Array(await new Response(init.body).arrayBuffer());
-    const c2sIv = bodyBuf.slice(0, 12);
-    const c2sCt = bodyBuf.slice(12);
-    const plainReqBuf = await webcrypto.subtle.decrypt(
-      { name: "AES-GCM", iv: c2sIv, additionalData: aadFor("c2s") },
-      aesKey,
-      c2sCt
-    );
-    const innerReq = JSON.parse(new TextDecoder().decode(plainReqBuf));
-    seenInnerPaths.push(innerReq.p);
-
-    let innerResp;
-    if (innerReq.p === "/?thread=demo" || innerReq.p === "/desktop?thread=demo") {
-      innerResp = {
-        s: 302,
-        h: { Location: "/chatgpt" },
-      };
-    } else if (innerReq.p === "/chatgpt?thread=demo") {
-      const htmlBytes = new TextEncoder().encode("<!doctype html><title>ChatGPT · Codex</title>");
-      innerResp = {
-        s: 200,
-        h: { "Content-Type": "text/html; charset=utf-8" },
-        b: Buffer.from(htmlBytes).toString("base64"),
-      };
-    } else {
-      innerResp = { s: 404, h: {} };
-    }
-
-    const s2cIv = webcrypto.getRandomValues(new Uint8Array(12));
-    const s2cPlain = new TextEncoder().encode(JSON.stringify(innerResp));
-    const s2cCt = new Uint8Array(
-      await webcrypto.subtle.encrypt({ name: "AES-GCM", iv: s2cIv, additionalData: aadFor("s2c") }, aesKey, s2cPlain)
-    );
-    const outFrame = new Uint8Array(12 + s2cCt.length);
-    outFrame.set(s2cIv, 0);
-    outFrame.set(s2cCt, 12);
-    return new Response(outFrame, { status: 200 });
-  };
-
-  const storage = new Map([
-    ["agy_e2ee_device_id", deviceId],
-    ["agy_e2ee_key_b64", keyB64],
-    ["agy_e2ee_bearer", bearer],
-  ]);
-
-  const loc = {
-    protocol: "https:",
-    hostname: "relay.ange-gravity.invalid",
-    host: "relay.ange-gravity.invalid",
-    origin,
-    pathname: "/chatgpt",
-    search: "?thread=demo",
-    hash: "",
-    href: origin + "/chatgpt?thread=demo",
-  };
-
-  const win = {
-    __MGY_FORCE_E2EE__: true,
-    crypto: webcrypto,
-    fetch: nativeFetchMock,
-    WebSocket: class {},
-    location: loc,
-    history: {
-      state: null,
-      replaceState(_st, _title, nextUrl) {
-        const u = new URL(nextUrl, origin);
-        loc.pathname = u.pathname;
-        loc.search = u.search;
-        loc.hash = u.hash;
-        loc.href = u.href;
-      },
-    },
-    localStorage: {
-      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-      setItem: (k, v) => storage.set(k, String(v)),
-      removeItem: (k) => storage.delete(k),
-    },
-    sessionStorage: {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-    },
-    navigator: {},
-    document: {
-      readyState: "complete",
-      addEventListener() {},
-    },
-    addEventListener() {},
-    setTimeout,
-    clearTimeout,
-  };
-
-  const ctx = {
-    window: win,
-    globalThis: win,
-    crypto: webcrypto,
-    localStorage: win.localStorage,
-    sessionStorage: win.sessionStorage,
-    navigator: win.navigator,
-    document: win.document,
-    Response,
-    Request,
-    Headers,
-    Blob,
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    Uint8Array,
-    ArrayBuffer,
-    DataView,
-    EventTarget,
-    Event,
-    CustomEvent,
-    MessageEvent,
-    CloseEvent: Event,
-    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
-    atob: (s) => Buffer.from(s, "base64").toString("binary"),
-    setTimeout,
-    clearTimeout,
-    Date,
-    Math,
-    JSON,
-    Promise,
-    Set,
-    Map,
-    String,
-    Number,
-    Boolean,
-    Array,
-    Object,
-    RegExp,
-    Error,
-  };
-  vm.runInNewContext(e2eeSource, ctx);
-
-  // 1. Direct /chatgpt?thread=demo entry sends first encrypted inner request to /chatgpt?thread=demo
-  const rDirect = await win.fetch("/chatgpt?thread=demo", { headers: { Accept: "text/html" }, redirect: "manual" });
-  assert.equal(rDirect.status, 200);
-  assert.match(await rDirect.text(), /ChatGPT · Codex/);
-  assert.deepEqual(seenInnerPaths, ["/chatgpt?thread=demo"]);
-
-  // 2. Entry at /?thread=demo with inner 302 -> /chatgpt automatically follows over E2EE and preserves ?thread=demo
-  seenInnerPaths.length = 0;
-  const rFollowed = await win.fetch("/?thread=demo", { headers: { Accept: "text/html" } });
-  assert.equal(rFollowed.status, 200);
-  assert.equal(rFollowed.headers.get("X-Mgy-Final-Url"), "/chatgpt?thread=demo");
-  assert.match(await rFollowed.text(), /ChatGPT · Codex/);
-  assert.deepEqual(seenInnerPaths, ["/?thread=demo", "/chatgpt?thread=demo"]);
-  assert.equal(seenOuterUrls.every((u) => u === "/api/v1/e2ee/rpc"), true);
 });
 
 function findNodeInTree(root, pred) {
@@ -2988,19 +2821,18 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
   defCxBtn.setAttribute("data-default-engine", "chatgpt");
   selectorNodes.set("[data-default-engine]", [defAgBtn, defCxBtn]);
 
-  const copyLoginPwdBtn = makeAdminEl("copy-login-pwd-btn");
-  copyLoginPwdBtn.setAttribute("data-copy-pwd", "login-password");
-  const toggleLoginPwdBtn = makeAdminEl("toggle-login-pwd-btn");
-  toggleLoginPwdBtn.setAttribute("data-toggle-pwd", "login-password");
-  selectorNodes.set("[data-copy-pwd]", [copyLoginPwdBtn]);
-  selectorNodes.set("[data-toggle-pwd]", [toggleLoginPwdBtn]);
+  const copyCurPwdBtn = makeAdminEl("copy-cur-pwd-btn");
+  copyCurPwdBtn.setAttribute("data-copy-pwd", "cur-pwd");
+  const toggleCurPwdBtn = makeAdminEl("toggle-cur-pwd-btn");
+  toggleCurPwdBtn.setAttribute("data-toggle-pwd", "cur-pwd");
+  selectorNodes.set("[data-copy-pwd]", [copyCurPwdBtn]);
+  selectorNodes.set("[data-toggle-pwd]", [toggleCurPwdBtn]);
 
   getEl("takeover-confirm-modal").classList.add("hidden");
-  getEl("password-modal").classList.add("hidden");
-  getEl("fullscreen-qr-modal").classList.add("hidden");
+  getEl("create-user-modal").classList.add("hidden");
+  getEl("user-drawer-backdrop").classList.add("hidden");
 
   const apiCalls = [];
-  let statusPayload = { initialized: true, authenticated: true, port: 58900, version: "1.7.0" };
   let preflightMode = "gpt-only";
   let configEngines = {
     antigravityEnabled: true,
@@ -3009,33 +2841,40 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
     effectiveDefaultEngine: "antigravity",
   };
   let takeoverShouldFail = false;
-  let deleteRequests = [];
-  let deleteDeferred = null;
 
   const draftWan = ["ht" + "tps:", "", "draft-gw" + ".invalid"].join("/");
   const savedWan = ["ht" + "tps:", "", "saved-gw" + ".invalid"].join("/");
-  const pairUriSample = ["ag" + "y:", "", "pair?code=654321"].join("/");
 
   const fetchMock = async (url, opts = {}) => {
     const method = (opts.method || "GET").toUpperCase();
     const body = opts.body ? JSON.parse(opts.body) : null;
     apiCalls.push({ method, url, body });
 
-    if (url === "/api/v1/admin/status") {
-      return jsonResponse(200, statusPayload);
+    if (url === "/api/v1/auth/me") {
+      return jsonResponse(200, {
+        user: { id: "usr_admin", username: "admin", role: "admin", has_password: true, oidc_bound: false },
+        has_any_access: true,
+        effective_platforms: { antigravity: true, chatgpt: true },
+        oidc_enabled: false,
+      });
     }
-    if (url === "/api/v1/admin/login") {
-      if (body && body.password === "wrong") {
-        return jsonResponse(401, { error: "密码不正确" });
-      }
-      statusPayload = { initialized: true, authenticated: true, port: 58900 };
-      return jsonResponse(200, { ok: true, authenticated: true });
-    }
-    if (url === "/api/v1/admin/password") {
+    if (url === "/api/v1/auth/password") {
       if (body && body.current_password === "badcur") {
         return jsonResponse(401, { error: "当前密码不正确" });
       }
       return jsonResponse(200, { ok: true });
+    }
+    if (url === "/api/v1/auth/sessions") {
+      return jsonResponse(200, { sessions: [{ id: "sess_cur", current: true, client_type: "web", last_ip: "127.0.0.1" }] });
+    }
+    if (url === "/api/v1/admin/users") {
+      return jsonResponse(200, { users: [{ id: "usr_admin", username: "admin", role: "admin", disabled: false, has_any_access: true, permissions: { platforms: { antigravity: true, chatgpt: true }, project_access_mode: "all", can_create_project: true, antigravity_max_permission: "turbo", codex_max_sandbox: "danger-full-access" } }] });
+    }
+    if (url === "/api/v1/admin/project-roots") {
+      return jsonResponse(200, { allowed_project_roots: [] });
+    }
+    if (url === "/api/v1/admin/oidc") {
+      return jsonResponse(200, { oidc: { enabled: false, display_name: "OIDC 单点登录", issuer: "", client_id: "", has_secret: false, secret_masked: "", scopes: ["openid", "profile", "email"] } });
     }
     if (url.startsWith("/api/v1/admin/engines/preflight")) {
       if (preflightMode === "cx-blocked") {
@@ -3057,14 +2896,11 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
         : { state: "ready", canEnable: true, summary: "运行条件就绪" };
       return jsonResponse(200, {
         port: 58900,
+        version: "2.0.0",
         public_url: savedWan,
         lan_host: "192.168.10.10",
         prefer_public_direct: false,
-        qr_compat_mode: "compat",
         interfaces: [],
-        devices: [
-          { device_id: "dev-pixel-9", device_name: "Pixel 9 Pro", platform: "android", e2ee_ready: true },
-        ],
         engines: Object.assign({}, configEngines),
         preflight: {
           antigravity: agPf,
@@ -3097,16 +2933,6 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
         ok: true,
         preflight: { state: "ready", canEnable: true, takeoverState: "attached", summary: "已实时接管" },
       });
-    }
-    if (method === "POST" && url === "/api/v1/admin/pair") {
-      return jsonResponse(200, { ok: true, code: "654321", uri: pairUriSample, svg: "<svg></svg>", expires_in_seconds: 300 });
-    }
-    if (method === "DELETE" && url.startsWith("/api/v1/admin/devices/")) {
-      deleteRequests.push(url);
-      if (deleteDeferred) {
-        return deleteDeferred.promise;
-      }
-      return jsonResponse(200, { ok: true, devices: [] });
     }
     return jsonResponse(200, {});
   };
@@ -3222,7 +3048,6 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
       public_url: draftWan,
       lan_host: "192.168.10.99",
       prefer_public_direct: false,
-      qr_compat_mode: "compat",
     },
     "network save must never attach engine fields"
   );
@@ -3244,36 +3069,18 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
   await flushMicrotasks(20);
   assert.ok(lastToast() && lastToast().className.includes("toast-error") && lastToast().textContent.includes("未检测到 ChatGPT"));
 
-  // 5) Login validation/401 error, password-change error, copy feedback, and takeover feedback all use floating toasts
+  // 5) Password eye+copy, password-change error, and takeover feedback all use floating toasts
   toastBox.children.length = 0;
-  getEl("login-password").value = "";
-  getEl("login-form").dispatchEvent({ type: "submit" });
+  getEl("cur-pwd").value = "badcur";
+  copyCurPwdBtn.click();
   await flushMicrotasks(8);
-  assert.ok(lastToast().className.includes("toast-error") && lastToast().textContent.includes("请输入管理密码"));
-
-  toastBox.children.length = 0;
-  getEl("login-password").value = "wrong";
-  getEl("login-form").dispatchEvent({ type: "submit" });
-  await flushMicrotasks(16);
-  assert.ok(lastToast().className.includes("toast-error") && lastToast().textContent.includes("密码不正确"));
-
-  toastBox.children.length = 0;
-  copyLoginPwdBtn.click();
-  await flushMicrotasks(8);
-  assert.equal(clipboardText, "wrong");
-  assert.ok(lastToast().className.includes("toast-success") && lastToast().textContent.includes("已复制密码"));
-
-  clipboardShouldFail = true;
-  toastBox.children.length = 0;
-  getEl("copy-code-btn").click();
-  await flushMicrotasks(8);
-  assert.ok(lastToast().className.includes("toast-error") && lastToast().textContent.includes("复制失败"));
-  clipboardShouldFail = false;
+  assert.equal(clipboardText, "badcur");
+  assert.ok(lastToast().className.includes("toast-success") && lastToast().textContent.includes("已复制"));
 
   toastBox.children.length = 0;
   getEl("cur-pwd").value = "badcur";
-  getEl("new-pwd").value = "5678";
-  getEl("new-pwd-confirm").value = "5678";
+  getEl("new-pwd").value = "StrongPass88";
+  getEl("new-pwd-confirm").value = "StrongPass88";
   getEl("change-password-form").dispatchEvent({ type: "submit" });
   await flushMicrotasks(16);
   assert.ok(lastToast().className.includes("toast-error") && lastToast().textContent.includes("当前密码不正确"));
@@ -3287,41 +3094,10 @@ test("Review23-AdminUI: minimal diff config bodies, sole-engine switch, login/pa
 
   takeoverShouldFail = false;
   toastBox.children.length = 0;
+  getEl("chatgpt-takeover-btn").click();
   getEl("confirm-takeover-modal-btn").click();
   await flushMicrotasks(16);
   assert.ok(lastToast().className.includes("toast-success") && lastToast().textContent.includes("实时接管"));
-
-  // 6) Device unbind modal confirmation: Cancel = 0 DELETE requests; Confirm (even double-clicked) = strictly 1 DELETE request
-  deleteRequests = [];
-  const devRow = getEl("devices-list").children[0];
-  assert.ok(devRow, "expected rendered paired device row");
-  const revokeBtn = devRow.children[1];
-
-  // Open modal & Cancel -> 0 DELETE requests
-  revokeBtn.click();
-  assert.equal(getEl("takeover-confirm-modal").classList.contains("hidden"), false, "clicking 移除 must open confirmation modal");
-  assert.equal(getEl("confirm-takeover-modal-btn").classList.contains("btn-danger"), true, "revoke modal confirm button must use .btn-danger");
-  assert.equal(deleteRequests.length, 0, "opening modal must emit 0 DELETE requests");
-  getEl("cancel-takeover-modal-btn").click();
-  await flushMicrotasks(8);
-  assert.equal(getEl("takeover-confirm-modal").classList.contains("hidden"), true, "clicking 取消 must close modal");
-  assert.equal(deleteRequests.length, 0, "cancelling device unbind must emit 0 DELETE requests");
-
-  // Re-open modal & double-click Confirm while in-flight -> strictly 1 DELETE request!
-  deleteDeferred = deferred();
-  toastBox.children.length = 0;
-  revokeBtn.click();
-  getEl("confirm-takeover-modal-btn").click();
-  getEl("confirm-takeover-modal-btn").click();
-  await flushMicrotasks(8);
-  assert.equal(deleteRequests.length, 1, "double-clicking confirm must emit strictly 1 DELETE request");
-  assert.equal(deleteRequests[0], "/api/v1/admin/devices/dev-pixel-9");
-
-  deleteDeferred.resolve(jsonResponse(200, { ok: true, devices: [] }));
-  await flushMicrotasks(16);
-  assert.equal(getEl("takeover-confirm-modal").classList.contains("hidden"), true, "modal must close after DELETE succeeds");
-  assert.equal(getEl("device-count-pill").textContent, "0");
-  assert.ok(lastToast().className.includes("toast-success") && lastToast().textContent.includes("Pixel 9 Pro"));
 });
 
 test("R3-B1.1: mgy_node=B deep link routes to B while conflicting node/mgy_node query params block detail GET and turn POST (preserving node=B and node=local controls)", async () => {
@@ -3994,7 +3770,7 @@ test("R3-B3.1: C04 turn_start_outcome_unknown and send timeout preserve composer
     "C04: composer textarea text must be preserved intact"
   );
   assert.equal(h1.api.state.attachments.length, 1, "C04: composer attachments must be preserved intact");
-  const savedLocal1 = JSON.parse(storage1.get("mgy_cx_unsynced_drafts_v1") || "{}");
+  const savedLocal1 = JSON.parse(storage1.get(h1.api.accountStorageKey("mgy_cx_unsynced_drafts_v1")) || "{}");
   assert.equal(
     savedLocal1["local::conv:cx_A"] && savedLocal1["local::conv:cx_A"].text,
     "继续执行数据库迁移检查",
@@ -4445,147 +4221,6 @@ test("R3-B4.4: N02/C16 image thumbnails (/api/v1/files/raw) and attachment chips
   );
 });
 
-test("Batch5B-M03: e2ee.js relay outer 401/404/429/503 or network error never reports inner pair terminal status or consumes pair_code, while decrypted inner 200/401 reports innerExecuted=true", async () => {
-  const { webcrypto } = await import("node:crypto");
-  const e2eePath = path.join(__dirname, "js", "e2ee.js");
-  const e2eeSource = fs.readFileSync(e2eePath, "utf8");
-  const relayOrigin = "https" + "://r-gw.example.test";
-
-  const gwKp = await webcrypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-  const gwPub = Buffer.from(await webcrypto.subtle.exportKey("raw", gwKp.publicKey)).toString("base64url");
-
-  function makeRelayPairEnv(outerHandler) {
-    let consumed = 0;
-    const outcomes = [];
-    const env = {
-      URL,
-      URLSearchParams,
-      Headers,
-      Request,
-      Response,
-      TextDecoder,
-      TextEncoder,
-      EventTarget,
-      WebSocket: class {},
-      atob,
-      btoa,
-      navigator: {},
-      crypto: webcrypto,
-      __MGY_FORCE_E2EE__: true,
-      location: new URL(relayOrigin + "/?pair_code=demo"),
-      history: { replaceState() {} },
-      document: { readyState: "complete", addEventListener() {} },
-      setTimeout() { return 1; },
-      clearTimeout() {},
-      __agyNotifyPairAttemptResult(info) {
-        outcomes.push(info);
-        const st = info && typeof info.status === "number" ? info.status : 0;
-        if (
-          info &&
-          !info.relayOuterError &&
-          info.innerExecuted !== false &&
-          info.hasExplicitCode &&
-          info.code === "demo" &&
-          (st === 200 || st === 401 || st === 403 || st === 404 || st === 410)
-        ) {
-          consumed += 1;
-        }
-      },
-    };
-    const baseFetch = async (p, init) => {
-      if (p === "/healthz") return Response.json({ e2ee_pub: gwPub });
-      if (p === "/api/v1/e2ee/pair") return outerHandler(init);
-      throw new Error("unexpected fetch: " + p);
-    };
-    function installSimNativeHook() {
-      const cur = env.fetch;
-      if (typeof cur !== "function" || cur.__agyPairHooked) return;
-      const wrapped = async function (input, init) {
-        const rawU = typeof input === "string" ? input : (input && input.url) || "";
-        const parsed = new URL(rawU, env.location.origin);
-        const isSameOriginPair = parsed.origin === env.location.origin && parsed.pathname === "/api/v1/auth/pair";
-        const resp = await cur.apply(this, arguments);
-        if (isSameOriginPair && resp && !(resp.headers && resp.headers.get("X-Mgy-Relay-Outer-Error") === "1")) {
-          if (resp.status === 200 || resp.status === 401 || resp.status === 403 || resp.status === 404 || resp.status === 410) {
-            consumed += 1;
-          }
-        }
-        return resp;
-      };
-      wrapped.__agyPairHooked = true;
-      env.fetch = wrapped;
-    }
-    env.fetch = baseFetch;
-    installSimNativeHook();
-    env.window = env;
-    vm.createContext(env);
-    vm.runInContext(e2eeSource, env);
-    installSimNativeHook();
-    return { env, getConsumed: () => consumed, outcomes };
-  }
-
-  for (const outerStatus of [401, 404, 429, 503]) {
-    const sim = makeRelayPairEnv(async () =>
-      Response.json({ error: outerStatus === 401 ? "pair_decrypt_failed" : "relay_error" }, { status: outerStatus })
-    );
-    const resp = await sim.env.fetch("/api/v1/auth/pair", {
-      method: "POST",
-      body: JSON.stringify({ pairing_code: "demo" }),
-    });
-    assert.equal(resp.status, outerStatus);
-    assert.equal(resp.headers.get("X-Mgy-Relay-Outer-Error"), "1", `outer ${outerStatus} must attach X-Mgy-Relay-Outer-Error: 1`);
-    assert.equal(sim.getConsumed(), 0, `outer ${outerStatus} must consume 0 pair codes`);
-    assert.equal(sim.outcomes.length, 1);
-    assert.equal(sim.outcomes[0].innerExecuted, false);
-    assert.equal(sim.outcomes[0].relayOuterError, true);
-    assert.equal(sim.outcomes[0].outerStatus, outerStatus);
-    assert.equal(sim.outcomes[0].status, 0);
-  }
-
-  const okSim = makeRelayPairEnv(async (init) => {
-    const reqJson = JSON.parse(init.body);
-    const clientPubRaw = Buffer.from(reqJson.client_pub, "base64url");
-    const clientPubKey = await webcrypto.subtle.importKey(
-      "raw",
-      clientPubRaw,
-      { name: "ECDH", namedCurve: "P-256" },
-      false,
-      []
-    );
-    const sharedBits = await webcrypto.subtle.deriveBits({ name: "ECDH", public: clientPubKey }, gwKp.privateKey, 256);
-    const hkdfKey = await webcrypto.subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveBits"]);
-    const pairKeyBits = await webcrypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: new TextEncoder().encode("mgy-e2ee-pair-v1"),
-        info: new TextEncoder().encode("pair:" + reqJson.client_pub + ":" + gwPub),
-      },
-      hkdfKey,
-      256
-    );
-    const aesKey = await webcrypto.subtle.importKey("raw", pairKeyBits, { name: "AES-GCM" }, false, ["encrypt"]);
-    const iv = webcrypto.getRandomValues(new Uint8Array(12));
-    const aad = new TextEncoder().encode("mgy-e2ee-pair-v1:" + reqJson.client_pub + ":s2c");
-    const plain = new TextEncoder().encode(JSON.stringify({ status: 200, body: { ok: true } }));
-    const ct = new Uint8Array(await webcrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, aesKey, plain));
-    const frame = new Uint8Array(12 + ct.length);
-    frame.set(iv, 0);
-    frame.set(ct, 12);
-    return Response.json({ ciphertext: Buffer.from(frame).toString("base64") }, { status: 200 });
-  });
-  const innerResp = await okSim.env.fetch("/api/v1/auth/pair", {
-    method: "POST",
-    body: JSON.stringify({ pairing_code: "demo" }),
-  });
-  assert.equal(innerResp.status, 200);
-  assert.equal(okSim.outcomes.length, 1);
-  assert.equal(okSim.outcomes[0].innerExecuted, true);
-  assert.equal(okSim.outcomes[0].relayOuterError, false);
-  assert.equal(okSim.outcomes[0].status, 200);
-  assert.equal(okSim.getConsumed(), 1, "decrypted inner 200 must consume pair code once");
-});
-
 test("Batch5B-H04: web/sw.js notificationclick isolates conflicting gw windows and falls back to openWindow when postMessage throws", async () => {
   const origin = "https" + "://relay.ange-gravity.invalid";
 
@@ -4765,76 +4400,12 @@ test("Batch5B-ToastAndInlineClean: app.js directory error avoids duplicate inlin
   assert.equal(dirsBox.children.length, 0, "cx-fs-dirs-list must remain empty without inline error row");
   assert.equal(String(dirsBox.innerHTML || ""), "", "cx-fs-dirs-list innerHTML must not duplicate toast error message");
 
-  // 2) admin.js updateSetupMatchUI + admin.css zero-height #setup-match-hint
-  const adminJsSrc = fs.readFileSync(path.join(__dirname, "admin.js"), "utf8");
-  const adminCssSrc = fs.readFileSync(path.join(__dirname, "admin.css"), "utf8");
-  assert.match(
-    adminCssSrc,
-    /\.match-hint\s*\{[^}]*display:\s*none\s*!important/s,
-    "admin.css must keep .match-hint display: none !important so form height never shifts"
-  );
-
-  const adminEls = new Map();
-  const getAdminEl = (id) => {
-    if (!adminEls.has(id)) {
-      const classes = new Set();
-      adminEls.set(id, {
-        id,
-        value: "",
-        textContent: "",
-        className: "",
-        style: {},
-        disabled: false,
-        classList: {
-          add(...ns) { ns.forEach((n) => classes.add(n)); },
-          remove(...ns) { ns.forEach((n) => classes.delete(n)); },
-          contains(n) { return classes.has(n); },
-          toggle() {},
-        },
-        addEventListener() {},
-        focus() {},
-      });
-    }
-    return adminEls.get(id);
-  };
-  const adminHook = 'document.addEventListener("DOMContentLoaded"';
-  const adminOrigin = ["ht" + "tp:", "", "127.0.0.1:58900", "admin"].join("/");
-  const adminCtx = {
-    URL,
-    URLSearchParams,
-    setTimeout: () => 1,
-    clearTimeout() {},
-    fetch: async () => jsonResponse(200, {}),
-    location: new URL(adminOrigin),
-    document: {
-      getElementById: getAdminEl,
-      querySelectorAll: () => [],
-      createElement: (t) => getAdminEl("created-" + t),
-      addEventListener() {},
-    },
-  };
-  adminCtx.window = adminCtx;
-  vm.createContext(adminCtx);
-  vm.runInContext(
-    adminJsSrc.replace(adminHook, "window.__updateSetupMatchUI = updateSetupMatchUI;\n" + adminHook),
-    adminCtx
-  );
-
-  getAdminEl("setup-password").value = "12";
-  getAdminEl("setup-confirm").value = "12";
-  adminCtx.__updateSetupMatchUI();
-  assert.equal(getAdminEl("setup-match-hint").textContent, "", "short password must not write inline #setup-match-hint text");
-
-  getAdminEl("setup-password").value = "abcd";
-  getAdminEl("setup-confirm").value = "abce";
-  adminCtx.__updateSetupMatchUI();
-  assert.equal(getAdminEl("setup-match-hint").textContent, "", "mismatched password must not write inline #setup-match-hint text");
-  assert.equal(getAdminEl("setup-confirm").classList.contains("input-error"), true);
-
-  getAdminEl("setup-confirm").value = "abcd";
-  adminCtx.__updateSetupMatchUI();
-  assert.equal(getAdminEl("setup-match-hint").textContent, "", "matching password must not write inline #setup-match-hint text");
-  assert.equal(getAdminEl("setup-confirm").classList.contains("input-valid"), true);
+  // 2) auth.js & auth.html: zero inline error banner, uses shared AgyToast top-center floating toast
+  const authJsSrc = fs.readFileSync(path.join(__dirname, "auth.js"), "utf8");
+  const authHtmlSrc = fs.readFileSync(path.join(__dirname, "auth.html"), "utf8");
+  assert.ok(authJsSrc.includes("AgyToast"), "auth.js must use shared AgyToast for setup/login validation errors");
+  assert.equal(authHtmlSrc.includes('id="setup-error"'), false, "auth.html must not render inline #setup-error box");
+  assert.equal(authHtmlSrc.includes('id="login-error"'), false, "auth.html must not render inline #login-error box");
 });
 
 function createWorkbenchHarnessWithSW(fetchImpl, sharedStorage, initialHref) {
@@ -4846,6 +4417,7 @@ function createWorkbenchHarnessWithSW(fetchImpl, sharedStorage, initialHref) {
     showToast = function(msg, isError) {
       window.__toasts.push({ msg: String(msg || ""), isError: !!isError });
     };
+    state.authMe = window.__fixtureAccount;
     window.__api = {
       state,
       bindUIEvents,
@@ -6038,7 +5610,7 @@ test("R5.F06: separate writers restore their own snapshots after reload and a la
     await reloaded.api.selectThread("T", true);
     assert.equal(reloaded.el("cx-composer-input").value, text);
   }
-  const records = [...storage.keys()].filter(k => k.startsWith("mgy_cx_unsynced_drafts_v1/"));
+  const records = [...storage.keys()].filter(k => k.startsWith(a.api.accountStorageKey("mgy_cx_unsynced_drafts_v1/")));
   assert.equal(records.length, 2, "rotating a writer on reload must retire the previous exact snapshot");
 });
 
@@ -6603,13 +6175,13 @@ test("Git review never labels an unreadable status clean, including after a succ
 
 test("partial thread refresh retains failed local and remote snapshots, then recovers on full success", async () => {
   const storage = new Map();
-  const key = "mgy_cx_threads_snapshot_v1";
   let result = jsonResponse(200, { partialNodes: ["local", "B"], threads: [{ id: "new", nodeId: "A" }] });
   const h = createWorkbenchHarness(async (url) => url.startsWith("/gateway/codex/threads?") ? result : jsonResponse(200, {}), storage);
   h.api.state.threads = [{ id: "local" }, { id: "old", nodeId: "A" }, { id: "remote", nodeId: "B" }];
   await h.api.refreshThreadsList(false);
   const ids = () => Array.from(h.api.state.threads, t => t.id).sort();
   assert.deepEqual(ids(), ["local", "new", "remote"]);
+  const key = h.api.accountStorageKey("mgy_cx_threads_snapshot_v1");
   const snapshot = storage.get(key);
   assert.deepEqual(JSON.parse(snapshot).threads.map(t => t.id).sort(), ids());
   result = jsonResponse(503, { error: "all offline" });
@@ -7138,4 +6710,252 @@ test("repeated sidebar clicks share one pending request and retain the ready com
   click();
   assert.equal(details, 1);
   assert.equal(h.el("cx-composer-input").value, "keep me");
+});
+
+test("account requests, sockets and attachments ignore old pairing data after upgrade", async () => {
+  const storage = new Map(["agy_device_token", "mgy_device_token", "agy_e2ee_bearer", "agy_e2ee_device_id"]
+    .map(key => [key, "obsolete-pairing"]));
+  const requests = [];
+  const h = createWorkbenchHarness(async (url, options) => {
+    requests.push({ url, options });
+    if (url === "/api/v1/auth/ws-ticket") return jsonResponse(200, { ticket: "test-ticket" });
+    if (url.startsWith("/api/v1/attachments")) return jsonResponse(200, { id: "file", path: "/inbox/file" });
+    return jsonResponse(200, {});
+  }, storage);
+  await h.api.apiFetch("/gateway/status");
+  await h.api.connectCodexWS();
+  h.api.enterNewThreadMode("/repo", "local");
+  await h.api.handleFilesSelected([{ name: "report.txt", type: "text/plain", size: 1 }]);
+  assert.ok(requests.some(req => req.url.startsWith("/api/v1/attachments")));
+  assert.ok(requests.some(req => req.url === "/api/v1/auth/ws-ticket"));
+  for (const { options } of requests) {
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(Object.keys(options.headers).some(key => key.toLowerCase() === "authorization"), false);
+    assert.equal(JSON.stringify(options).includes("obsolete-pairing"), false);
+  }
+  assert.ok(h.wsUrls.some(url => new URL(url).searchParams.get("ticket") === "test-ticket"));
+  assert.notEqual(h.api.state.deviceId, "obsolete-pairing");
+});
+
+test("401 on either WS ticket stops both reconnect loops and preserves the current deep link once", async () => {
+  const destinations = [];
+  const h = createWorkbenchHarness(async () => jsonResponse(401, { error: "unauthorized" }));
+  const next = "/chatgpt?thread=T&node=A#item";
+  h.w.location.href = "http://local-gw" + next;
+  h.w.location.replace = url => destinations.push(url);
+  h.api.scheduleCodexReconnect();
+  h.api.scheduleEventsReconnect();
+  assert.equal(h.timers.size, 2);
+  await Promise.all([h.api.connectCodexWS(), h.api.connectGatewayEventsWS()]);
+  h.api.scheduleCodexReconnect();
+  h.api.scheduleEventsReconnect();
+  assert.equal(h.timers.size, 0);
+  assert.deepEqual(h.wsUrls, []);
+  assert.deepEqual(destinations, ["/auth?next=" + encodeURIComponent(next)]);
+});
+
+test("gateway session expiry closes open sockets, upstream 401 alone keeps the session", async () => {
+  const h = createWorkbenchHarness(async url => url === "/api/v1/auth/ws-ticket"
+    ? jsonResponse(200, { ticket: "test" }) : jsonResponse(401, {}));
+  const destinations = [];
+  h.w.location.replace = url => destinations.push(url);
+  await Promise.all([h.api.connectCodexWS(), h.api.connectGatewayEventsWS()]);
+  const sockets = [h.api.state.codexWS, h.api.state.eventsWS];
+  await assert.rejects(h.api.apiFetch("/gateway/codex/status"), { status: 401 });
+  assert.deepEqual(destinations, []);
+  assert.ok(sockets.every(socket => socket.readyState === 1));
+  h.sandbox.fetch = async () => jsonResponse(401, {});
+  await assert.rejects(h.api.apiFetch("/gateway/status"), { status: 401 });
+  assert.ok(sockets.every(socket => socket.readyState === 3));
+  assert.deepEqual(destinations, ["/auth?next=%2Fchatgpt"]);
+  await assert.rejects(h.api.apiFetch("/gateway/status"), /登录会话已结束/);
+});
+
+test("switching account, ACL or gateway isolates offline thread rows, cwd, local drafts and pending copies", async () => {
+  const storage = new Map([
+    ["mgy_cx_threads_snapshot_v1", JSON.stringify({ threads: [{ id: "legacy", nodeId: "A" }] })],
+    ["mgy_cx_last_cwd", "/legacy"],
+    ["mgy_cx_unsynced_drafts_v1", "legacy data"],
+  ]);
+  const owner = createWorkbenchHarness(async url => url.startsWith("/gateway/codex/threads?")
+    ? jsonResponse(200, { threads: [{ id: "private-thread", nodeId: "A", cwd: "/private" }] })
+    : jsonResponse(200, {}), storage);
+  await owner.api.refreshThreadsList(false);
+  owner.api.enterNewThreadMode("/private", "A");
+  await flushMicrotasks();
+  owner.typeInComposer("private draft");
+  const compKey = owner.api.state.composerBoundScope;
+  owner.api.persistPendingSubmissionToLocal({ submissionId: "copy", compKey, text: "private copy", status: "failed" });
+  for (const account of [
+    { ...fixtureAccount, user: { ...fixtureAccount.user, id: "other" } },
+    { ...fixtureAccount, user: { ...fixtureAccount.user, acl_version: 2 } },
+    { ...fixtureAccount, gateway_id: "different-gateway" },
+    fixtureAccount,
+  ]) {
+    const me = deferred();
+    const h = createWorkbenchHarness(async url => {
+      if (url === "/api/v1/auth/me") return me.promise;
+      if (url.startsWith("/gateway/codex/threads?")) return jsonResponse(200, { threads: [], partialNodes: ["A"] });
+      if (url.startsWith("/gateway/drafts")) return jsonResponse(503, {});
+      return jsonResponse(200, {});
+    }, storage, null);
+    const boot = h.api.bootstrap();
+    await flushMicrotasks();
+    assert.equal(h.api.state.threads.length, 0);
+    assert.equal(h.api.state.newThreadCwd, "");
+    me.resolve(jsonResponse(200, account));
+    await boot;
+    const sameOwner = account === fixtureAccount;
+    assert.deepEqual(Array.from(h.api.state.threads, t => t.id), sameOwner ? ["private-thread"] : []);
+    assert.equal(h.api.state.newThreadCwd, sameOwner ? "/private" : "");
+    h.api.enterNewThreadMode("/private", "A");
+    assert.equal(h.el("cx-composer-input").value, sameOwner ? "private draft" : "");
+    assert.deepEqual(Array.from(h.api.loadPendingSubmissionsFromLocalForScope(compKey), rec => rec.text),
+      sameOwner ? ["private copy"] : []);
+  }
+  assert.equal(storage.get("mgy_cx_unsynced_drafts_v1"), "legacy data");
+});
+
+test("cross-tab session changes stop writes while identity is being checked", async () => {
+  const h = createWorkbenchHarness(async () => jsonResponse(200, {}));
+  const me = deferred();
+  const destinations = [];
+  const requests = [];
+  h.w.location.replace = url => destinations.push(url);
+  h.sandbox.fetch = async url => {
+    requests.push(url);
+    return me.promise;
+  };
+  const listeners = new Map();
+  h.w.addEventListener = (name, callback) => listeners.set(name, callback);
+  h.api.bindUIEvents();
+  listeners.get("storage")({ key: "agy_account_changed_v2" });
+  const check = h.api.checkWorkbenchSession();
+  const save = h.api.apiFetch("/gateway/drafts", { method: "PUT", body: { text: "private draft" } });
+  me.resolve(jsonResponse(200, { ...fixtureAccount, session_id: "another-session" }));
+  assert.equal(await check, false);
+  await assert.rejects(save);
+  assert.deepEqual(requests, ["/api/v1/auth/me"]);
+  assert.deepEqual(destinations, [h.w.location.href]);
+});
+
+test("restricted users cannot inherit never approval from host settings or queued full-access turns", async () => {
+  const posts = [];
+  const h = createWorkbenchHarness(async (url, options) => {
+    if (url.startsWith("/gateway/codex/settings")) {
+      return jsonResponse(200, { permissions: { sandboxMode: "danger-full-access", approvalPolicy: "never" } });
+    }
+    if (url === "/gateway/codex/threads/t") return jsonResponse(200, { thread: { id: "t", cwd: "/repo", turns: [] } });
+    if (url === "/gateway/codex/threads/t/turns") {
+      const body = JSON.parse(options.body);
+      posts.push([body.sandbox, body.approvalPolicy]);
+      return jsonResponse(200, { turn: { id: "turn-" + posts.length }, threadId: "t", clientSubmissionId: body.clientSubmissionId });
+    }
+    return jsonResponse(200, {});
+  }, null, { ...fixtureAccount, codex_max_sandbox: "read-only" });
+  await h.api.selectThread("t", true);
+  await h.api.loadCodexSettings(true);
+  h.typeInComposer("first");
+  await h.api.handleSendComposer();
+  await h.api.sendQueuedFollowUpAsTurn({ id: "q", threadId: "t", text: "next", sandbox: "danger-full-access", approvalPolicy: "never" });
+  assert.deepEqual(posts, [["read-only", "on-request"], ["read-only", "on-request"]]);
+});
+
+test("thread list follows bounded empty pages, preserves partial nodes and stops on repeated cursors", async () => {
+  const cursors = [];
+  const h = createWorkbenchHarness(async url => {
+    if (!url.startsWith("/gateway/codex/threads?")) return jsonResponse(200, {});
+    const cursor = new URL(url, "http://local-gw").searchParams.get("cursor");
+    cursors.push(cursor);
+    if (!cursor) return jsonResponse(200, { threads: [], nextCursor: "abc+/=", partialNodes: ["A"] });
+    return jsonResponse(200, { threads: [{ id: "visible", nodeId: "B" }], nextCursor: "other" });
+  });
+  h.api.state.threads = [{ id: "offline", nodeId: "A" }];
+  await h.api.refreshThreadsList(false);
+  assert.deepEqual(cursors, [null, "abc+/="]);
+  assert.deepEqual(Array.from(h.api.state.threads, t => t.id).sort(), ["offline", "visible"]);
+  for (const cycle of [true, false]) {
+    let calls = 0;
+    h.sandbox.fetch = async () => {
+      calls++;
+      return jsonResponse(200, { threads: [], nextCursor: cycle ? "same" : String(calls) });
+    };
+    await h.api.refreshThreadsList(false);
+    assert.equal(calls, cycle ? 2 : 4);
+  }
+});
+
+test("ChatGPT-only users create and add their first project using native Codex routes", async () => {
+  for (const mode of ["create", "existing"]) {
+    const requests = [];
+    const h = createWorkbenchHarness(async (url, options) => {
+      const route = url.split("?")[0];
+      requests.push(route);
+      if (route === "/gateway/fs/dirs") return jsonResponse(200, { currentPath: "/work", entries: [] });
+      if (route === "/gateway/fs/mkdir") return jsonResponse(200, { path: "/work/demo" });
+      if (route === "/gateway/codex/projects") return jsonResponse(200, { projects: [], hasNativeProjects: false });
+      if (route === "/gateway/codex/projects/create") return jsonResponse(200, { project: JSON.parse(options.body) });
+      return jsonResponse(200, {});
+    }, null, { ...fixtureAccount, can_create_project: true, effective_platforms: { antigravity: false, chatgpt: true } });
+    await h.api.openWorkspaceModal({ mode, registerProject: true });
+    h.el("cx-manual-cwd-input").value = mode === "create" ? "/work" : "/work/demo";
+    h.el("cx-new-project-name-input").value = "demo";
+    await h.api.handleConfirmWorkspaceModal();
+    assert.deepEqual(requests.filter(url => url.startsWith("/gateway/projects")), []);
+    assert.equal(requests.filter(url => url === "/gateway/codex/projects/create").length, 1);
+    assert.equal(h.api.state.newThreadCwd, "/work/demo");
+  }
+});
+
+test("empty history resumes at page five on the next refresh and rechecks newly visible rows", async () => {
+  const calls = [];
+  let visiblePage = 5;
+  const h = createWorkbenchHarness(async url => {
+    if (!url.startsWith("/gateway/codex/threads?")) return jsonResponse(200, {});
+    const page = Number(new URL(url, "http://local-gw").searchParams.get("cursor") || 1);
+    calls.push(page);
+    return jsonResponse(200, { threads: page === visiblePage ? [{ id: "row-" + page }] : [], nextCursor: String(page + 1) });
+  });
+  const refresh = async (pages, rows) => {
+    calls.length = 0;
+    await h.api.refreshThreadsList(false);
+    assert.deepEqual(calls, pages);
+    assert.deepEqual(Array.from(h.api.state.threads, row => row.id), rows);
+  };
+  await refresh([1, 2, 3, 4], []);
+  await refresh([1, 5], ["row-5"]);
+  await refresh([1, 2, 3, 4], ["row-5"]);
+  visiblePage = 1;
+  await refresh([1], ["row-1"]);
+  visiblePage = 3;
+  await refresh([1, 2, 3], ["row-3"]);
+});
+
+test("history continuation rejects a changed gateway, account, ACL or first cursor and stops cross-refresh cycles", async () => {
+  const calls = [];
+  let first = "2";
+  const h = createWorkbenchHarness(async url => {
+    if (!url.startsWith("/gateway/codex/threads?")) return jsonResponse(200, {});
+    const cursor = new URL(url, "http://local-gw").searchParams.get("cursor");
+    calls.push(cursor);
+    const nextCursor = !cursor ? first : cursor === "5" ? "2" : String(Number(cursor) + 1);
+    return jsonResponse(200, { threads: [], nextCursor });
+  });
+  const refresh = async pages => {
+    calls.length = 0;
+    await h.api.refreshThreadsList(false);
+    assert.deepEqual(calls, pages);
+  };
+  const fromStart = [null, "2", "3", "4"];
+  await refresh(fromStart);
+  h.w.__MGY_GATEWAY_ID__ = "alternate";
+  await refresh(fromStart);
+  h.api.state.authMe = { ...fixtureAccount, user: { id: "other", acl_version: 1 } };
+  await refresh(fromStart);
+  h.api.state.authMe.user.acl_version++;
+  await refresh(fromStart);
+  await refresh([null, "5"]);
+  await refresh(fromStart);
+  first = "8";
+  await refresh([null, "8", "9", "10"]);
 });

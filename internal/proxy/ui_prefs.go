@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 )
 
@@ -43,10 +44,8 @@ type UIPrefs struct {
 }
 
 var (
-	localUIPrefsMu          sync.RWMutex
-	uiPrefsCached      UIPrefs
-	uiPrefsCachedReady bool
-	uiPrefsCachedPath  string
+	localUIPrefsMu    sync.RWMutex
+	uiPrefsCacheByLoc = make(map[string]UIPrefs)
 )
 
 func defaultUIPrefs() UIPrefs {
@@ -150,18 +149,15 @@ func clampUIPrefs(p UIPrefs) UIPrefs {
 	return p
 }
 
-func readUIPrefsLocked() (UIPrefs, error) {
-	filePath := getUIPrefsFilePath()
-	if uiPrefsCachedReady && uiPrefsCachedPath == filePath {
-		return uiPrefsCached, nil
+func readUIPrefsAtLocked(filePath string) (UIPrefs, error) {
+	if cached, ok := uiPrefsCacheByLoc[filePath]; ok {
+		return cached, nil
 	}
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			def := defaultUIPrefs()
-			uiPrefsCached = def
-			uiPrefsCachedReady = true
-			uiPrefsCachedPath = filePath
+			uiPrefsCacheByLoc[filePath] = def
 			return def, nil
 		}
 		return defaultUIPrefs(), fmt.Errorf("failed to read ui prefs: %w", err)
@@ -200,16 +196,13 @@ func readUIPrefsLocked() (UIPrefs, error) {
 		prefs.UpdatedAt = *raw.UpdatedAt
 	}
 	prefs = clampUIPrefs(prefs)
-	uiPrefsCached = prefs
-	uiPrefsCachedReady = true
-	uiPrefsCachedPath = filePath
+	uiPrefsCacheByLoc[filePath] = prefs
 	return prefs, nil
 }
 
-func writeUIPrefsLocked(prefs UIPrefs) error {
-	filePath := getUIPrefsFilePath()
+func writeUIPrefsAtLocked(filePath string, prefs UIPrefs) error {
 	dir := filepath.Dir(filePath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("failed to create data directory: %w", err)
 	}
 	prefs = clampUIPrefs(prefs)
@@ -218,33 +211,26 @@ func writeUIPrefsLocked(prefs UIPrefs) error {
 		return fmt.Errorf("failed to encode ui prefs: %w", err)
 	}
 	tmpFile := fmt.Sprintf("%s.tmp.%d", filePath, time.Now().UnixNano())
-	if err := os.WriteFile(tmpFile, buf, 0o644); err != nil {
+	if err := os.WriteFile(tmpFile, buf, 0o600); err != nil {
 		return fmt.Errorf("failed to write temp ui prefs file: %w", err)
 	}
 	if err := os.Rename(tmpFile, filePath); err != nil {
 		_ = os.Remove(tmpFile)
 		return fmt.Errorf("failed to replace ui prefs file: %w", err)
 	}
-	uiPrefsCached = prefs
-	uiPrefsCachedReady = true
-	uiPrefsCachedPath = filePath
+	uiPrefsCacheByLoc[filePath] = prefs
 	return nil
 }
 
 func resetUIPrefsCache() {
 	localUIPrefsMu.Lock()
-	uiPrefsCached = UIPrefs{}
-	uiPrefsCachedReady = false
-	uiPrefsCachedPath = ""
+	uiPrefsCacheByLoc = make(map[string]UIPrefs)
 	localUIPrefsMu.Unlock()
 }
 
-// loadUIPrefs returns the persisted AnGe-Gravity UI preferences or defaults.
-func loadUIPrefs() (UIPrefs, error) {
+func loadUIPrefsAt(filePath string) (UIPrefs, error) {
 	localUIPrefsMu.RLock()
-	filePath := getUIPrefsFilePath()
-	if uiPrefsCachedReady && uiPrefsCachedPath == filePath {
-		cached := uiPrefsCached
+	if cached, ok := uiPrefsCacheByLoc[filePath]; ok {
 		localUIPrefsMu.RUnlock()
 		return cached, nil
 	}
@@ -252,7 +238,12 @@ func loadUIPrefs() (UIPrefs, error) {
 
 	localUIPrefsMu.Lock()
 	defer localUIPrefsMu.Unlock()
-	return readUIPrefsLocked()
+	return readUIPrefsAtLocked(filePath)
+}
+
+// loadUIPrefs returns the persisted AnGe-Gravity UI preferences or defaults.
+func loadUIPrefs() (UIPrefs, error) {
+	return loadUIPrefsAt(getUIPrefsFilePath())
 }
 
 // GetActiveUIPrefs returns the persisted AnGe-Gravity UI preferences (such as GlobalCornerRadius),
@@ -274,8 +265,7 @@ func currentUIPrefsUpdatedAt() int64 {
 	return prefs.UpdatedAt
 }
 
-// updateUIPrefs applies partial updates to persisted AnGe-Gravity UI preferences.
-func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *string, conversationWidth *string) (UIPrefs, bool, error) {
+func updateUIPrefsAt(filePath string, dismissMinutes *int, cornerRadius *int, sendMessageShortcut *string, conversationWidth *string) (UIPrefs, bool, error) {
 	if dismissMinutes != nil {
 		if err := validateCompletedTaskDismissMinutes(*dismissMinutes); err != nil {
 			return UIPrefs{}, false, err
@@ -306,7 +296,7 @@ func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *
 	localUIPrefsMu.Lock()
 	defer localUIPrefsMu.Unlock()
 
-	cur, err := readUIPrefsLocked()
+	cur, err := readUIPrefsAtLocked(filePath)
 	if err != nil {
 		// Recover from a corrupted file by falling back to defaults before saving the valid update.
 		cur = defaultUIPrefs()
@@ -340,36 +330,55 @@ func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *
 	}
 	next.Version = 1
 	next.UpdatedAt = nowMs
-	if err := writeUIPrefsLocked(next); err != nil {
+	if err := writeUIPrefsAtLocked(filePath, next); err != nil {
 		return UIPrefs{}, false, err
 	}
 	return next, true, nil
 }
 
-// resetUIPrefs restores default AnGe-Gravity UI preferences and removes any custom override file.
-func resetUIPrefs() (UIPrefs, error) {
+// updateUIPrefs applies partial updates to persisted AnGe-Gravity UI preferences.
+func updateUIPrefs(dismissMinutes *int, cornerRadius *int, sendMessageShortcut *string, conversationWidth *string) (UIPrefs, bool, error) {
+	return updateUIPrefsAt(getUIPrefsFilePath(), dismissMinutes, cornerRadius, sendMessageShortcut, conversationWidth)
+}
+
+func resetUIPrefsAt(filePath string) (UIPrefs, error) {
 	localUIPrefsMu.Lock()
 	defer localUIPrefsMu.Unlock()
 
-	cur, _ := readUIPrefsLocked()
+	cur, _ := readUIPrefsAtLocked(filePath)
 	nowMs := time.Now().UnixMilli()
 	if nowMs <= cur.UpdatedAt {
 		nowMs = cur.UpdatedAt + 1
 	}
 	next := defaultUIPrefs()
 	next.UpdatedAt = nowMs
-	if err := writeUIPrefsLocked(next); err != nil {
+	if err := writeUIPrefsAtLocked(filePath, next); err != nil {
 		return UIPrefs{}, err
 	}
 	return next, nil
 }
 
+// resetUIPrefs restores default AnGe-Gravity UI preferences and removes any custom override file.
+func resetUIPrefs() (UIPrefs, error) {
+	return resetUIPrefsAt(getUIPrefsFilePath())
+}
+
 // HandleUIPrefs handles GET, PUT/POST, and DELETE /gateway/ui-prefs.
 func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	var pr *auth.Principal
+	if p != nil {
+		var okPr bool
+		pr, okPr = p.resolveLivePrincipal(r)
+		if !okPr {
+			writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+			return
+		}
+	}
+	filePath := userScopedDataPath(pr, "ui_prefs.json")
 	switch r.Method {
 	case http.MethodGet:
-		prefs, err := loadUIPrefs()
+		prefs, err := loadUIPrefsAt(filePath)
 		if err != nil {
 			writeJSONError(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -388,7 +397,7 @@ func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.CompletedTaskDismissMinutes == nil && req.GlobalCornerRadius == nil && req.SendMessageShortcut == nil && req.ConversationWidth == nil {
-			prefs, err := loadUIPrefs()
+			prefs, err := loadUIPrefsAt(filePath)
 			if err != nil {
 				writeJSONError(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -396,7 +405,7 @@ func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 			writeWorkflowTemplatesJSON(w, http.StatusOK, prefs)
 			return
 		}
-		prefs, changed, err := updateUIPrefs(req.CompletedTaskDismissMinutes, req.GlobalCornerRadius, req.SendMessageShortcut, req.ConversationWidth)
+		prefs, changed, err := updateUIPrefsAt(filePath, req.CompletedTaskDismissMinutes, req.GlobalCornerRadius, req.SendMessageShortcut, req.ConversationWidth)
 		if err != nil {
 			writeJSONError(w, err.Error(), http.StatusBadRequest)
 			return
@@ -407,7 +416,7 @@ func (p *Proxy) HandleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		writeWorkflowTemplatesJSON(w, http.StatusOK, prefs)
 
 	case http.MethodDelete:
-		prefs, err := resetUIPrefs()
+		prefs, err := resetUIPrefsAt(filePath)
 		if err != nil {
 			writeJSONError(w, err.Error(), http.StatusInternalServerError)
 			return

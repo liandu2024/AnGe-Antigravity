@@ -397,7 +397,8 @@ func (p *Proxy) handleGatewaySelfUpdateStatus(w http.ResponseWriter, r *http.Req
 func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Request) {
 	uiLang := resolveRequestUILang(r)
 	var req struct {
-		Confirm bool `json:"confirm"`
+		Confirm    bool `json:"confirm"`
+		AllowMajor bool `json:"allowMajor"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil {
 		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang, "无效的请求体", "無效的請求內容", "Invalid request body", "リクエストボディが無効です", "Geçersiz istek gövdesi"))
@@ -473,6 +474,7 @@ func (p *Proxy) handleGatewaySelfUpdateApply(w http.ResponseWriter, r *http.Requ
 
 		res, err := p.runSelfUpdate(ctx, updater.Options{
 			CurrentVersion: curVer,
+			AllowMajor:     req.AllowMajor,
 			Out:            io.Discard,
 			Lang:           uiLang,
 			OnProgress: func(stage, detail string) {

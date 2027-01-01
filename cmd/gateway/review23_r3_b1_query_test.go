@@ -47,27 +47,21 @@ func TestReview23R3_ResolveExplicitWorkbenchQueryNode(t *testing.T) {
 	}
 
 	// Verify router rejects conflicting node query params on /chatgpt with 400 Bad Request
-	store, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer store.Close()
-	pm := auth.NewPairingManager()
-	ah := auth.NewAuthHandler(store, pm, "127.0.0.1", 58900, false)
-	defer ah.Close()
+	users, sessions, acctHandler, adminCookie, _ := newTestV2Auth(t, tmp)
 
 	insp := noopInspector{}
 	p := proxy.NewProxy(insp)
 	defer p.Shutdown()
 
 	router := buildRouterWithOptions(
-		store,
-		ah,
+		users,
+		sessions,
+		acctHandler,
 		p,
 		insp,
 		time.Now(),
 		http.NotFoundHandler(),
-		auth.AuthPolicy{ListenLoopback: true, TrustLAN: true},
+		auth.AccountAuthPolicy{},
 		routerOptions{
 			EngineConfigFn: func() auth.EngineRuntimeConfig {
 				return auth.EngineRuntimeConfig{
@@ -86,6 +80,7 @@ func TestReview23R3_ResolveExplicitWorkbenchQueryNode(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodGet, badPath, nil)
 		req.RemoteAddr = "127.0.0.1:54321"
+		req.AddCookie(adminCookie)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {

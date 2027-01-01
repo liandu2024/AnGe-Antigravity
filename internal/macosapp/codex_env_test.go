@@ -14,18 +14,25 @@ func TestCodexLaunchEnvironmentOwnership(t *testing.T) {
 	key := strings.Repeat("a", 64)
 	owned := "ws://127.0.0.1:8080/internal/codex-daemon-rpc/" + key
 	next := "ws://[::1]:8989/internal/codex-daemon-rpc/" + key
+	direct := "ws+unix:///Users/demo/.codex/app-server-control/app-server-control.sock:/rpc"
 	foreign := "ws://127.0.0.1:8080/internal/codex-daemon-rpc/" + strings.Repeat("b", 64)
 	for _, tc := range []struct {
 		name, initialURL, initialFlag, replacedURL, replacedFlag, wantURL, wantFlag string
 		legacy                                                                      bool
+		targets                                                                     []string
 	}{
 		{name: "both unset"},
+		{name: "native local daemon both unset", targets: []string{NativeLocalDaemonTarget, NativeLocalDaemonTarget}},
+		{name: "upgrade legacy to native local daemon", initialURL: foreign, initialFlag: "0", wantURL: foreign, wantFlag: "0", targets: []string{owned, NativeLocalDaemonTarget, NativeLocalDaemonTarget}},
+		{name: "upgrade pre-backup legacy to native local daemon", initialURL: owned, initialFlag: "1", targets: []string{NativeLocalDaemonTarget}},
+		{name: "upgrade broken ws+unix to native local daemon", initialURL: direct, initialFlag: "1", targets: []string{NativeLocalDaemonTarget}},
 		{name: "restore existing", initialURL: foreign, initialFlag: "0", wantURL: foreign, wantFlag: "0"},
 		{name: "keep existing daemon", initialFlag: "1", wantFlag: "1"},
 		{name: "foreign endpoint later", replacedURL: foreign, wantURL: foreign, wantFlag: "1"},
-		{name: "foreign flag later", replacedFlag: "0", wantFlag: "0"},
+		{name: "foreign flag later", replacedFlag: "0", wantURL: "", wantFlag: "0", targets: []string{owned}},
 		{name: "old gateway", initialURL: owned, initialFlag: "1", legacy: true},
 		{name: "foreign gateway", initialURL: foreign, initialFlag: "1", wantURL: foreign, wantFlag: "1", legacy: true},
+		{name: "foreign direct without backup", initialURL: direct, initialFlag: "1", wantURL: direct, wantFlag: "1", legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -47,12 +54,20 @@ func TestCodexLaunchEnvironmentOwnership(t *testing.T) {
 				return "", nil
 			}
 			if !tc.legacy {
-				for _, url := range []string{owned, owned, next} {
+				targets := tc.targets
+				if len(targets) == 0 {
+					targets = []string{owned, owned, next}
+				}
+				for _, url := range targets {
 					if err := configureCodexBridge(dir, url, run); err != nil {
 						t.Fatal(err)
 					}
-					if env[bridgeURL] != url || env[daemonFlag] != "1" {
-						t.Fatal("bridge variables not set")
+					wantSetURL := url
+					if url == NativeLocalDaemonTarget {
+						wantSetURL = ""
+					}
+					if env[bridgeURL] != wantSetURL || env[daemonFlag] != "1" {
+						t.Fatalf("bridge variables not set: got url=%q flag=%q, want url=%q flag=1", env[bridgeURL], env[daemonFlag], wantSetURL)
 					}
 				}
 				fi, err := os.Stat(filepath.Join(dir, bridgeBackup))
@@ -116,7 +131,7 @@ func TestCodexLaunchEnvironmentShellCleanup(t *testing.T) {
 	if from < 0 || to <= from {
 		t.Fatal("missing Codex environment cleanup")
 	}
-	for _, variant := range []string{"legacy", "restore", "foreign", "changed_flag", "no_key"} {
+	for _, variant := range []string{"legacy", "restore", "native_restore", "direct_restore", "direct_no_backup", "foreign", "changed_flag", "no_key"} {
 		t.Run(variant, func(t *testing.T) {
 			dir := t.TempDir()
 			key := strings.Repeat("b", 64)
@@ -125,7 +140,7 @@ func TestCodexLaunchEnvironmentShellCleanup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if variant == "restore" {
+			if variant == "restore" || variant == "direct_restore" || variant == "native_restore" {
 				if err := os.WriteFile(filepath.Join(dir, bridgeBackup), []byte("0\nprevious URL (literal)\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -135,6 +150,8 @@ uname(){ printf 'Darwin'; }
 msg(){ :; }
 fake_flag=1
 fake_url="ws://[::1]:8080/internal/codex-daemon-rpc/$KEY"
+if [ "$VARIANT" = native_restore ]; then fake_url=""; fi
+if [ "$VARIANT" = direct_restore ] || [ "$VARIANT" = direct_no_backup ]; then fake_url="ws+unix:///Users/demo/.codex/app-server-control/app-server-control.sock:/rpc"; fi
 if [ "$VARIANT" = foreign ]; then fake_url="ws://localhost:8080/internal/codex-daemon-rpc/$KEY"; fi
 if [ "$VARIANT" = changed_flag ]; then fake_flag=0; fi
 initial_url="$fake_url"
@@ -153,8 +170,8 @@ launchctl(){
 			const post = `
 case "$VARIANT" in
   legacy) [ -z "$fake_url" ] && [ -z "$fake_flag" ] ;;
-  restore) [ "$fake_url" = 'previous URL (literal)' ] && [ "$fake_flag" = 0 ] ;;
-  foreign|no_key) [ "$fake_url" = "$initial_url" ] && [ "$fake_flag" = 1 ] ;;
+  restore|direct_restore|native_restore) [ "$fake_url" = 'previous URL (literal)' ] && [ "$fake_flag" = 0 ] ;;
+  foreign|no_key|direct_no_backup) [ "$fake_url" = "$initial_url" ] && [ "$fake_flag" = 1 ] ;;
   changed_flag) [ -z "$fake_url" ] && [ "$fake_flag" = 0 ] ;;
 esac
 `

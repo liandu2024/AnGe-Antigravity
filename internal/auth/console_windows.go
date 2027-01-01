@@ -3,73 +3,12 @@
 package auth
 
 import (
-	"os"
-	"strings"
-	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
 
-var (
-	consoleVTPUnsupported atomic.Bool
-	consoleLegacyCJKFont  atomic.Bool
-)
-
-func consoleSupportsANSI() bool {
-	return !consoleVTPUnsupported.Load()
-}
-
-func consoleUsesDistinctSpaceBG() bool {
-	return consoleSupportsANSI()
-}
-
-func consoleHasLegacyCJKFont() bool {
-	return consoleLegacyCJKFont.Load()
-}
-
-type consoleCoord struct {
-	X int16
-	Y int16
-}
-
-// consoleFontInfoEx mirrors Win32 CONSOLE_FONT_INFOEX (84 bytes on 32/64-bit Windows).
-type consoleFontInfoEx struct {
-	cbSize     uint32
-	nFont      uint32
-	dwFontSize consoleCoord
-	fontFamily uint32
-	fontWeight uint32
-	faceName   [32]uint16
-}
-
-func isModernWindowsTerminalEnv() bool {
-	for _, key := range []string{"WT_SESSION", "TERM_PROGRAM", "ConEmuPID", "ANSICON"} {
-		if strings.TrimSpace(os.Getenv(key)) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func detectLegacyCJKConhostFont(kernel32 *syscall.LazyDLL, stdOutHandle uintptr) bool {
-	if isModernWindowsTerminalEnv() {
-		return false
-	}
-	getCurrentConsoleFontEx := kernel32.NewProc("GetCurrentConsoleFontEx")
-	if err := getCurrentConsoleFontEx.Find(); err != nil {
-		return false
-	}
-	var info consoleFontInfoEx
-	info.cbSize = uint32(unsafe.Sizeof(info))
-	r, _, _ := getCurrentConsoleFontEx.Call(stdOutHandle, 0, uintptr(unsafe.Pointer(&info)))
-	if r == 0 {
-		return false
-	}
-	face := syscall.UTF16ToString(info.faceName[:])
-	return isLegacyCJKConsoleFontName(face)
-}
-
-func initConsoleOS() {
+// InitConsole keeps multilingual CLI output readable on Windows.
+func InitConsole() {
 	kernel32 := syscall.NewLazyDLL("kernel32.dll")
 	setConsoleOutputCP := kernel32.NewProc("SetConsoleOutputCP")
 	setConsoleCP := kernel32.NewProc("SetConsoleCP")
@@ -79,7 +18,7 @@ func initConsoleOS() {
 	_, _, _ = setConsoleCP.Call(65001)
 
 	// Enable Virtual Terminal Processing (ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004)
-	// on standard output and standard error so ANSI colors, QR codes, and UTF-8 render properly.
+	// on standard output and standard error so ANSI colors and UTF-8 render properly.
 	getStdHandle := kernel32.NewProc("GetStdHandle")
 	getConsoleMode := kernel32.NewProc("GetConsoleMode")
 	setConsoleMode := kernel32.NewProc("SetConsoleMode")
@@ -96,11 +35,7 @@ func initConsoleOS() {
 			var mode uint32
 			r, _, _ := getConsoleMode.Call(h, uintptr(unsafe.Pointer(&mode)))
 			if r != 0 {
-				ok, _, _ := setConsoleMode.Call(h, uintptr(mode|enableVTP))
-				if handleID == stdOutputHandle {
-					consoleVTPUnsupported.Store(ok == 0)
-					consoleLegacyCJKFont.Store(detectLegacyCJKConhostFont(kernel32, h))
-				}
+				_, _, _ = setConsoleMode.Call(h, uintptr(mode|enableVTP))
 			}
 		}
 	}

@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 // WebPushSubscription represents a browser / iOS Home Screen PWA PushSubscription (RFC 8030).
@@ -33,6 +35,8 @@ type WebPushSubscription struct {
 	P256DH    string    `json:"p256dh"`
 	Auth      string    `json:"auth"`
 	DeviceID  string    `json:"device_id,omitempty"`
+	UserID    string    `json:"user_id,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
 	Lang      string    `json:"lang,omitempty"`
 	UserAgent string    `json:"user_agent,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -46,16 +50,87 @@ type vapidKeyFile struct {
 
 // WebPushClient manages auto-generated VAPID keys, persisted subscriptions, and RFC 8291 aes128gcm delivery.
 type WebPushClient struct {
-	mu           sync.RWMutex
-	vapidPath    string
-	subsPath     string
-	subject      string
-	privKey      *ecdsa.PrivateKey
-	pubKeyB64    string
-	subs         map[string]WebPushSubscription // keyed by endpoint
-	client       *http.Client
-	nowFunc      func() time.Time
-	allowHTTPURL bool // test-only override for httptest.Server
+	sessions        *auth.SessionStore
+	mu              sync.RWMutex
+	vapidPath       string
+	subsPath        string
+	subject         string
+	privKey         *ecdsa.PrivateKey
+	pubKeyB64       string
+	subs            map[string]WebPushSubscription // keyed by endpoint
+	client          *http.Client
+	nowFunc         func() time.Time
+	allowHTTPURL    bool // test-only override for httptest.Server
+	usersStore      *auth.UsersStore
+	projectResolver CascadeProjectResolver
+}
+
+// SetUsersStore attaches the v2.0.0 UsersStore for per-recipient Web Push ACL filtering.
+func (c *WebPushClient) SetUsersStore(users *auth.UsersStore) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.usersStore = users
+	c.mu.Unlock()
+}
+
+// SetProjectResolver attaches a cascade-to-project lookup for Web Push ACL filtering.
+func (c *WebPushClient) SetProjectResolver(fn CascadeProjectResolver) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.projectResolver = fn
+	c.mu.Unlock()
+}
+
+// DeleteBySessionID removes all Web Push subscriptions bound to sessionID.
+func (c *WebPushClient) DeleteBySessionID(sessionID string) int {
+	if c == nil {
+		return 0
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return 0
+	}
+	c.mu.Lock()
+	removed := 0
+	for k, sub := range c.subs {
+		if sub.SessionID == sid {
+			delete(c.subs, k)
+			removed++
+		}
+	}
+	if removed > 0 {
+		_ = c.saveSubsLocked()
+	}
+	c.mu.Unlock()
+	return removed
+}
+
+// DeleteByUserID removes all Web Push subscriptions bound to userID.
+func (c *WebPushClient) DeleteByUserID(userID string) int {
+	if c == nil {
+		return 0
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" {
+		return 0
+	}
+	c.mu.Lock()
+	removed := 0
+	for k, sub := range c.subs {
+		if sub.UserID == uid {
+			delete(c.subs, k)
+			removed++
+		}
+	}
+	if removed > 0 {
+		_ = c.saveSubsLocked()
+	}
+	c.mu.Unlock()
+	return removed
 }
 
 // NewWebPushClient loads or generates VAPID keys and loads persisted Web Push subscriptions.
@@ -200,13 +275,24 @@ func (c *WebPushClient) Send(ctx context.Context, payload PushPayload) error {
 		return nil
 	}
 	subs := make([]WebPushSubscription, 0, len(c.subs))
+	users := c.usersStore
+	resolver := c.projectResolver
 	for _, sub := range c.subs {
+		if !pushSessionActive(c.sessions, sub.UserID, sub.SessionID) {
+			continue
+		}
+		if users != nil && !CanDeliverPushToUser(users, resolver, sub.UserID, payload) {
+			continue
+		}
 		subs = append(subs, sub)
 	}
 	privKey := c.privKey
 	pubB64 := c.pubKeyB64
 	subject := c.subject
 	c.mu.RUnlock()
+	if len(subs) == 0 {
+		return nil
+	}
 
 	cascadeID := strings.TrimSpace(payload.CascadeID)
 	if cascadeID == "" {

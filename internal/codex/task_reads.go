@@ -169,30 +169,90 @@ func persistTaskReadsFileAtomic(fp string, snap TaskReadsSnapshot) error {
 	return nil
 }
 
-// GetTaskReads returns the current cross-device task-reads snapshot.
+// GetTaskReads returns the current cross-device task-reads snapshot for the default/admin scope.
 func (s *Service) GetTaskReads() TaskReadsSnapshot {
+	return s.GetTaskReadsForUser("")
+}
+
+// GetTaskReadsForUser returns the persisted task-reads snapshot scoped to userID
+// (defaulting to root codex_task_reads.json for usr_admin / empty userID).
+func (s *Service) GetTaskReadsForUser(userID string) TaskReadsSnapshot {
 	if s == nil {
 		return TaskReadsSnapshot{Reads: map[string]TaskReadEntry{}}
 	}
 	s.taskReadsMu.Lock()
 	defer s.taskReadsMu.Unlock()
-	s.ensureTaskReadsLoadedLocked()
-	return cloneTaskReadsSnapshotLocked(s.taskReads)
+	fp := codexUserTaskReadsPath(s.cfg.DataDir, userID)
+	if fp == s.taskReadsFilePath() {
+		s.ensureTaskReadsLoadedLocked()
+		return cloneTaskReadsSnapshotLocked(s.taskReads)
+	}
+	snap := s.ensureUserTaskReadsLoadedLocked(fp)
+	return cloneTaskReadsSnapshotLocked(*snap)
+}
+
+func (s *Service) ensureUserTaskReadsLoadedLocked(fp string) *TaskReadsSnapshot {
+	if s.userTaskReads == nil {
+		s.userTaskReads = make(map[string]*TaskReadsSnapshot)
+	}
+	if cur, ok := s.userTaskReads[fp]; ok && cur != nil {
+		if cur.Reads == nil {
+			cur.Reads = make(map[string]TaskReadEntry)
+		}
+		return cur
+	}
+	snap := &TaskReadsSnapshot{Reads: make(map[string]TaskReadEntry)}
+	if raw, err := os.ReadFile(fp); err == nil && len(raw) > 0 {
+		var disk TaskReadsSnapshot
+		if json.Unmarshal(raw, &disk) == nil {
+			if disk.BaselineMs > 0 {
+				snap.BaselineMs = disk.BaselineMs
+			}
+			if disk.UpdatedAt > 0 {
+				snap.UpdatedAt = disk.UpdatedAt
+			}
+			for rawK, entry := range disk.Reads {
+				k := strings.TrimSpace(rawK)
+				if k == "" || len(k) > 256 || (entry.ClickedAt <= 0 && entry.CompletedMs <= 0) {
+					continue
+				}
+				snap.Reads[k] = TaskReadEntry{
+					ClickedAt:   max(int64(0), entry.ClickedAt),
+					CompletedMs: max(int64(0), entry.CompletedMs),
+				}
+			}
+			pruneTaskReadsMapLocked(snap.Reads)
+		}
+	}
+	s.userTaskReads[fp] = snap
+	return snap
 }
 
 // UpdateTaskReads monotonically merges baselineMs and thread read entries, caps at 200 entries,
 // persists atomically to <dataDir>/codex_task_reads.json, and broadcasts task_reads_updated over Codex WS.
 func (s *Service) UpdateTaskReads(req TaskReadsUpdateRequest) (TaskReadsSnapshot, error) {
+	return s.UpdateTaskReadsForUser("", req)
+}
+
+// UpdateTaskReadsForUser persists monotonic task-reads scoped to userID.
+func (s *Service) UpdateTaskReadsForUser(userID string, req TaskReadsUpdateRequest) (TaskReadsSnapshot, error) {
 	if s == nil {
 		return TaskReadsSnapshot{Reads: map[string]TaskReadEntry{}}, nil
 	}
 
 	s.taskReadsMu.Lock()
-	s.ensureTaskReadsLoadedLocked()
+	fp := codexUserTaskReadsPath(s.cfg.DataDir, userID)
+	var target *TaskReadsSnapshot
+	if fp == s.taskReadsFilePath() {
+		s.ensureTaskReadsLoadedLocked()
+		target = &s.taskReads
+	} else {
+		target = s.ensureUserTaskReadsLoadedLocked(fp)
+	}
 
 	changed := false
-	if s.taskReads.BaselineMs <= 0 && req.BaselineMs > 0 {
-		s.taskReads.BaselineMs = req.BaselineMs
+	if target.BaselineMs <= 0 && req.BaselineMs > 0 {
+		target.BaselineMs = req.BaselineMs
 		changed = true
 	}
 
@@ -206,7 +266,7 @@ func (s *Service) UpdateTaskReads(req TaskReadsUpdateRequest) (TaskReadsSnapshot
 		if inClick <= 0 && inComp <= 0 {
 			return
 		}
-		cur, exists := s.taskReads.Reads[key]
+		cur, exists := target.Reads[key]
 		next := cur
 		if inClick > next.ClickedAt {
 			next.ClickedAt = inClick
@@ -215,7 +275,7 @@ func (s *Service) UpdateTaskReads(req TaskReadsUpdateRequest) (TaskReadsSnapshot
 			next.CompletedMs = inComp
 		}
 		if !exists || next != cur {
-			s.taskReads.Reads[key] = next
+			target.Reads[key] = next
 			changed = true
 		}
 	}
@@ -229,20 +289,20 @@ func (s *Service) UpdateTaskReads(req TaskReadsUpdateRequest) (TaskReadsSnapshot
 	for k, v := range req.Reads {
 		mergeOne(k, v)
 	}
-	if pruneTaskReadsMapLocked(s.taskReads.Reads) {
+	if pruneTaskReadsMapLocked(target.Reads) {
 		changed = true
 	}
 
 	var persistErr error
 	if changed {
 		nowMs := time.Now().UnixMilli()
-		if nowMs <= s.taskReads.UpdatedAt {
-			nowMs = s.taskReads.UpdatedAt + 1
+		if nowMs <= target.UpdatedAt {
+			nowMs = target.UpdatedAt + 1
 		}
-		s.taskReads.UpdatedAt = nowMs
-		persistErr = persistTaskReadsFileAtomic(s.taskReadsFilePath(), s.taskReads)
+		target.UpdatedAt = nowMs
+		persistErr = persistTaskReadsFileAtomic(fp, *target)
 	}
-	snap := cloneTaskReadsSnapshotLocked(s.taskReads)
+	snap := cloneTaskReadsSnapshotLocked(*target)
 	s.taskReadsMu.Unlock()
 
 	if changed && persistErr == nil && s.state != nil {

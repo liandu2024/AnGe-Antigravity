@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,17 +27,10 @@ func TestBuildRouterWithHubAuthAndRegistration(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	authStore, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer authStore.Close()
+	users, sessions, acctHandler, _, _ := newTestV2Auth(t, tmp)
 
 	insp := noopInspector{}
 	p := proxy.NewProxy(insp)
-	pairingMgr := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pairingMgr, "127.0.0.1", 58900, false)
-	defer authHandler.Close()
 
 	hubMgr, err := hub.NewHub(hub.Options{
 		HubID:            "hub-router-test",
@@ -55,12 +47,12 @@ func TestBuildRouterWithHubAuthAndRegistration(t *testing.T) {
 	}
 	defer hubMgr.Stop()
 
-	policy := auth.AuthPolicy{
-		TrustLAN:          false,
-		ListenLoopback:    false,
+	policy := auth.AccountAuthPolicy{
 		HubTokenValidator: hubMgr.ValidateHubAuthToken,
 	}
-	router := buildRouterWithHub(authStore, authHandler, p, insp, time.Now(), web.Handler(), policy, nil, hubMgr)
+	router := buildRouterWithOptions(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), policy, routerOptions{
+		HubMgr: hubMgr,
+	})
 
 	// 1. Remote LAN caller without token cannot access /gateway/hub/status (401)
 	unauthReq := httptest.NewRequest(http.MethodGet, "/gateway/hub/status", nil)
@@ -156,17 +148,10 @@ func TestBuildRouterWithStandalonePassiveNodePairing(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	authStore, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer authStore.Close()
+	users, sessions, acctHandler, _, _ := newTestV2Auth(t, tmp)
 
 	insp := noopInspector{}
 	p := proxy.NewProxy(insp)
-	pairingMgr := auth.NewPairingManager()
-	authHandler := auth.NewAuthHandler(authStore, pairingMgr, "127.0.0.1", 58900, false)
-	defer authHandler.Close()
 
 	var issuedCode string
 	nodeAgent, err := hub.NewNodeAgent(hub.NodeAgentOptions{
@@ -183,12 +168,10 @@ func TestBuildRouterWithStandalonePassiveNodePairing(t *testing.T) {
 		t.Fatalf("NewNodeAgent: %v", err)
 	}
 
-	policy := auth.AuthPolicy{
-		TrustLAN:          false,
-		ListenLoopback:    false,
+	policy := auth.AccountAuthPolicy{
 		HubTokenValidator: nodeAgent.ValidateHubRequestToken,
 	}
-	router := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), web.Handler(), policy, routerOptions{
+	router := buildRouterWithOptions(users, sessions, acctHandler, p, insp, time.Now(), web.Handler(), policy, routerOptions{
 		NodeAgent: nodeAgent,
 	})
 

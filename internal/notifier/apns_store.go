@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
 )
 
@@ -25,6 +26,8 @@ const (
 // PushDeviceRecord persists APNs/FCM push tokens and preferences for a paired mobile device.
 type PushDeviceRecord struct {
 	DeviceID              string            `json:"device_id"`
+	UserID                string            `json:"user_id,omitempty"`
+	SessionID             string            `json:"session_id,omitempty"`
 	Platform              string            `json:"platform"` // "ios" | "android"
 	APNSDeviceToken       string            `json:"apns_device_token,omitempty"`
 	APNSEnv               string            `json:"apns_env,omitempty"` // "production" | "sandbox"
@@ -48,6 +51,7 @@ type PushDeviceRecord struct {
 // APNsAlertTarget identifies a registered iOS device eligible for standard APNs alert notifications.
 type APNsAlertTarget struct {
 	DeviceID         string
+	UserID           string
 	Token            string
 	Env              string
 	SoundComplete    string
@@ -62,6 +66,7 @@ type APNsAlertTarget struct {
 // FCMAlertTarget identifies a registered Android device eligible for FCM push notifications.
 type FCMAlertTarget struct {
 	DeviceID         string
+	UserID           string
 	Token            string
 	SoundComplete    string
 	SoundAction      string
@@ -75,6 +80,7 @@ type FCMAlertTarget struct {
 // APNsLiveActivityTarget identifies a registered iOS device Live Activity token (update or push-to-start).
 type APNsLiveActivityTarget struct {
 	DeviceID         string
+	UserID           string
 	CascadeID        string
 	Token            string
 	Env              string
@@ -87,6 +93,7 @@ type APNsLiveActivityTarget struct {
 
 // PushDeviceStore persists APNs push registrations to disk atomically (~/.multigravity/push_devices.json).
 type PushDeviceStore struct {
+	sessions *auth.SessionStore
 	mu       sync.RWMutex
 	filePath string
 	devices  map[string]*PushDeviceRecord
@@ -511,9 +518,13 @@ func (s *PushDeviceStore) ListFCMTargets() []FCMAlertTarget {
 	defer s.mu.RUnlock()
 	var out []FCMAlertTarget
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if rec.NotificationsEnabled && rec.FCMDeviceToken != "" {
 			out = append(out, FCMAlertTarget{
 				DeviceID:         rec.DeviceID,
+				UserID:           rec.UserID,
 				Token:            rec.FCMDeviceToken,
 				SoundComplete:    rec.SoundComplete,
 				SoundAction:      rec.SoundAction,
@@ -533,6 +544,9 @@ func (s *PushDeviceStore) HasFCMTargets() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if rec.NotificationsEnabled && rec.FCMDeviceToken != "" {
 			return true
 		}
@@ -695,9 +709,13 @@ func (s *PushDeviceStore) ListAlertTargets() []APNsAlertTarget {
 	defer s.mu.RUnlock()
 	var out []APNsAlertTarget
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if rec.NotificationsEnabled && rec.APNSDeviceToken != "" {
 			out = append(out, APNsAlertTarget{
 				DeviceID:         rec.DeviceID,
+				UserID:           rec.UserID,
 				Token:            rec.APNSDeviceToken,
 				Env:              normalizeAPNSEnv(rec.APNSEnv),
 				SoundComplete:    rec.SoundComplete,
@@ -727,6 +745,9 @@ func (s *PushDeviceStore) ListLiveActivityTargetsAt(cascadeID string, includeSta
 	defer s.mu.RUnlock()
 	var out []APNsLiveActivityTarget
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if !rec.LiveActivitiesEnabled {
 			continue
 		}
@@ -735,6 +756,7 @@ func (s *PushDeviceStore) ListLiveActivityTargetsAt(cascadeID string, includeSta
 		if tok := rec.ActivityTokens[cascadeID]; tok != "" {
 			out = append(out, APNsLiveActivityTarget{
 				DeviceID:         rec.DeviceID,
+				UserID:           rec.UserID,
 				CascadeID:        cascadeID,
 				Token:            tok,
 				Env:              env,
@@ -750,6 +772,7 @@ func (s *PushDeviceStore) ListLiveActivityTargetsAt(cascadeID string, includeSta
 			}
 			out = append(out, APNsLiveActivityTarget{
 				DeviceID:         rec.DeviceID,
+				UserID:           rec.UserID,
 				CascadeID:        cascadeID,
 				Token:            rec.PushToStartToken,
 				Env:              env,
@@ -769,6 +792,9 @@ func (s *PushDeviceStore) HasAlertTargets() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if rec.NotificationsEnabled && rec.APNSDeviceToken != "" {
 			return true
 		}
@@ -776,11 +802,111 @@ func (s *PushDeviceStore) HasAlertTargets() bool {
 	return false
 }
 
+// GetOwnerUserID returns the owning userID for deviceID, if the device exists and has an owner.
+func (s *PushDeviceStore) GetOwnerUserID(deviceID string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	did := strings.TrimSpace(deviceID)
+	if did == "" {
+		return "", false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.devices[did]
+	if !ok || rec == nil {
+		return "", false
+	}
+	return strings.TrimSpace(rec.UserID), true
+}
+
+// BindOwner associates a registered push device record with its authenticated user and session.
+func (s *PushDeviceStore) BindOwner(deviceID, userID, sessionID string) error {
+	if s == nil {
+		return nil
+	}
+	did := strings.TrimSpace(deviceID)
+	if did == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.devices[did]
+	if !ok || rec == nil {
+		return nil
+	}
+	changed := false
+	if uid := strings.TrimSpace(userID); uid != "" && rec.UserID != uid {
+		rec.UserID = uid
+		changed = true
+	}
+	if sid := strings.TrimSpace(sessionID); sid != "" && rec.SessionID != sid {
+		rec.SessionID = sid
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	rec.UpdatedAt = time.Now().UTC()
+	return s.saveLocked()
+}
+
+// DeleteBySessionID removes all push device records associated with sessionID.
+func (s *PushDeviceStore) DeleteBySessionID(sessionID string) int {
+	if s == nil {
+		return 0
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for k, rec := range s.devices {
+		if rec != nil && rec.SessionID == sid {
+			delete(s.devices, k)
+			removed++
+		}
+	}
+	if removed > 0 {
+		_ = s.saveLocked()
+	}
+	return removed
+}
+
+// DeleteByUserID removes all push device records associated with userID.
+func (s *PushDeviceStore) DeleteByUserID(userID string) int {
+	if s == nil {
+		return 0
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for k, rec := range s.devices {
+		if rec != nil && rec.UserID == uid {
+			delete(s.devices, k)
+			removed++
+		}
+	}
+	if removed > 0 {
+		_ = s.saveLocked()
+	}
+	return removed
+}
+
 // HasLiveActivityTargets reports whether at least one iOS device can receive Live Activity updates or push-to-start.
 func (s *PushDeviceStore) HasLiveActivityTargets() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, rec := range s.devices {
+		if !pushSessionActive(s.sessions, rec.UserID, rec.SessionID) {
+			continue
+		}
 		if !rec.LiveActivitiesEnabled {
 			continue
 		}

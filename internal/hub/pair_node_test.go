@@ -13,8 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"antigravity-mobile/internal/e2ee"
 )
 
 func freeUDPPort(t *testing.T) int {
@@ -275,14 +273,6 @@ func TestLocalPairCodeAndSecurityGuards(t *testing.T) {
 			path: "/api/v1/hub/pair-request",
 			setup: func(r *http.Request) {
 				r.RemoteAddr = "8.8.8.8:12345"
-			},
-		},
-		{
-			name: "relay transport pair-request",
-			path: "/api/v1/hub/pair-request",
-			setup: func(r *http.Request) {
-				r.RemoteAddr = "127.0.0.1:12345"
-				*r = *r.WithContext(e2ee.WithRelayTransport(r.Context()))
 			},
 		},
 		{

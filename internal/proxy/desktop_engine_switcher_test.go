@@ -324,10 +324,16 @@ function createMockDOM(initialPath, initialSearch) {
 
   const historyObj = { state: {}, pushState() {}, replaceState() {} };
 
-  const fetchFn = async () => ({
-    ok: true,
-    json: async () => ({ engines: statusEngines })
-  });
+  let accountStatus = 200;
+  let accountBody = {session_id: "session-a", user: {id: "alice", acl_version: 1}};
+  let checks = 0;
+  const fetchFn = async (url) => {
+    if (url === "/api/v1/auth/me") {
+      checks++;
+      return {ok: accountStatus === 200, status: accountStatus, json: async () => accountBody};
+    }
+    return {ok: true, json: async () => ({ engines: statusEngines })};
+  };
 
   const windowObj = {
     __MGY_ENTRY_PATH__: initialPath || "/desktop",
@@ -390,6 +396,8 @@ function createMockDOM(initialPath, initialSearch) {
     hamburger,
     brandSpan,
     storage,
+    setAccount: (status, body) => { accountStatus = status; accountBody = body; },
+    getChecks: () => checks,
     getAssigned: () => assignedURL,
     getReplaced: () => replacedURL,
     getDelegated: () => delegatedCid,
@@ -797,6 +805,54 @@ let asyncError = null;
   assertOk(mobSwAfterRouteBack, "pushState back to /desktop must restore mobile home switcher");
   assertEq(mob.leftSlot.firstElementChild, mobSwAfterRouteBack, "restored switcher placed first in leftSlot");
   assertEq(mobSwAfterRouteBack.getAttribute("data-mgy-fallback"), null, "never fallbackFixed");
+
+  const session = createMockDOM("/desktop", "?tab=history");
+  const sessionCheck = session.windowObj.__MGY_CHECK_DESKTOP_SESSION__;
+  await sessionCheck();
+  session.setAccount(503);
+  assertEq(await sessionCheck(), true, "temporary errors must not suppress reconnect");
+  assertEq(session.getReplaced(), "", "temporary outage must not redirect");
+  session.windowObj.location.pathname = "/c/thread";
+  session.windowObj.location.hash = "#last";
+  session.setAccount(401);
+  const before = session.getChecks();
+  session.windowObj.dispatchEvent({ type: "pageshow", persisted: true });
+  assertEq(await sessionCheck(), false, "revoke must suppress events reconnect");
+  assertEq(session.getReplaced(), "/auth?next=" + encodeURIComponent("/c/thread?tab=history#last"), "preserve deep link on login");
+  assertEq(await sessionCheck(), false, "closed session must stay closed");
+  assertEq(session.getChecks(), before+1, "only one session check during redirect");
+
+  const embed = createMockDOM("/desktop", "?mgy_settings_embed=antigravity");
+  let parentURL = "";
+  embed.windowObj.parent = {location: {
+    origin: embed.windowObj.location.origin, pathname: "/chatgpt", search: "?thread=abc",
+    replace(url) { parentURL = url; }
+  }};
+  await embed.windowObj.__MGY_CHECK_DESKTOP_SESSION__();
+  embed.setAccount(401);
+  assertEq(await embed.windowObj.__MGY_CHECK_DESKTOP_SESSION__(), false, "embedded socket must stop reconnecting");
+  assertEq(parentURL, "/auth?next=" + encodeURIComponent("/chatgpt?thread=abc"), "login must preserve the parent workbench");
+  assertEq(embed.getReplaced(), "", "do not render a login page inside settings");
+
+  const changed = createMockDOM("/desktop", "?tab=one");
+  await changed.windowObj.__MGY_CHECK_DESKTOP_SESSION__();
+  changed.setAccount(200, {session_id: "session-b", user: {id: "bob", acl_version: 1}});
+  changed.windowObj.dispatchEvent({ type: "storage", key: "agy_account_changed_v2" });
+  await Promise.resolve();
+  await Promise.resolve();
+  assertEq(changed.getReplaced(), "/?tab=one", "account switch must reload the workbench");
+  assertEq(changed.windowObj.__MGY_AUTH_ME__.user.id, "alice", "old view must not adopt the new identity");
+
+  for (const allowed of [false, true]) {
+    const root = createMockDOM("/", "");
+    root.storage.set("mgy_active_engine", "chatgpt");
+    root.setAccount(200, {session_id: "session-a", user: {id: "alice", acl_version: 1},
+      effective_platforms: {antigravity: true, chatgpt: allowed}});
+    root.pushEngines({antigravity: {enabled: true}, chatgpt: {enabled: true}});
+    assertEq(root.getReplaced(), "", "wait for the signed-in member before applying platform preferences");
+    await root.windowObj.__MGY_CHECK_DESKTOP_SESSION__();
+    assertEq(root.getReplaced(), allowed ? "/chatgpt" : "", "respect the current member's platform permissions");
+  }
 
   completed = true;
 })().catch(err => {

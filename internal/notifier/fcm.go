@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 	"antigravity-mobile/internal/i18n"
 )
@@ -42,9 +43,31 @@ type FCMClient struct {
 	deviceToken string
 	deviceLang  string
 	iconURL     string
-	redact      bool
-	store       *PushDeviceStore
-	client      *http.Client
+	redact          bool
+	store           *PushDeviceStore
+	client          *http.Client
+	usersStore      *auth.UsersStore
+	projectResolver CascadeProjectResolver
+}
+
+// SetUsersStore attaches the v2.0.0 UsersStore for per-recipient FCM ACL filtering.
+func (f *FCMClient) SetUsersStore(users *auth.UsersStore) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	f.usersStore = users
+	f.mu.Unlock()
+}
+
+// SetProjectResolver attaches a cascade-to-project lookup for FCM ACL filtering.
+func (f *FCMClient) SetProjectResolver(fn CascadeProjectResolver) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	f.projectResolver = fn
+	f.mu.Unlock()
 }
 
 // SetRedact toggles strict push redaction (suppressing custom gateway labels on outgoing FCM payloads).
@@ -142,6 +165,8 @@ func (f *FCMClient) Send(ctx context.Context, payload PushPayload) error {
 	legacyLang := f.deviceLang
 	iconURL := f.iconURL
 	store := f.store
+	users := f.usersStore
+	resolver := f.projectResolver
 	f.mu.RUnlock()
 
 	if err := validatePushEndpointURL(endpoint); err != nil {
@@ -154,11 +179,23 @@ func (f *FCMClient) Send(ctx context.Context, payload PushPayload) error {
 		targets = store.ListFCMTargets()
 		hasStoredFCM = store.HasAnyFCMDevice()
 	}
-	if len(targets) == 0 && !hasStoredFCM && legacyToken != "" {
+	if len(targets) == 0 && !hasStoredFCM && legacyToken != "" && users == nil {
 		targets = []FCMAlertTarget{{
 			Token: legacyToken,
 			Lang:  legacyLang,
 		}}
+	}
+	if users != nil && len(targets) > 0 {
+		filtered := make([]FCMAlertTarget, 0, len(targets))
+		for _, t := range targets {
+			if CanDeliverPushToUser(users, resolver, t.UserID, payload) {
+				filtered = append(filtered, t)
+			}
+		}
+		targets = filtered
+		if len(targets) == 0 {
+			return nil
+		}
 	}
 	if len(targets) == 0 {
 		if hasStoredFCM {

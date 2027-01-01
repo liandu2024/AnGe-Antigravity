@@ -630,6 +630,9 @@ function createRichWorkbenchDOM({ fetchImpl, darkSystem = false, mobile = false,
       body: typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body,
     };
     requests.push(rec);
+    if (rec.pathname === "/api/v1/auth/me") {
+      return jsonResp(200, { gateway_id: "gw-test", user: { id: "admin", role: "admin", acl_version: 1 } });
+    }
     if (fetchImpl) {
       const custom = await fetchImpl(rec);
       if (custom) return custom;
@@ -927,7 +930,7 @@ function createRichWorkbenchDOM({ fetchImpl, darkSystem = false, mobile = false,
   const hook = 'document.addEventListener("DOMContentLoaded"';
   const injectedApp = appSrc.replace(
     hook,
-    "window.__wb = { state, applyCodexNativeProjectsSnapshot, resolveCodexNativeProjectForThread, openProjectEditModal, renderThreadsSidebar, buildProjectSelectItems, fetchCodexNativeProjects, bindUIEvents, bootstrap, selectThread, loadThreadDetail, enterNewThreadMode, refreshThreadsList, setEffortSelectValue, getEffortPickerOptions, syncEffortPickerForModel, getSandboxPickerOptions, toggleVoiceInput, stopVoiceInput, handleCodexWSEvent, handleSendComposer, handleInterruptTurn, handlePrimaryComposerAction, disengageStreamAutoFollow, parseCodexQuotaPools, formatCompactQuotaWindowRatio, renderQuotaCard, openSettingsModal, switchSettingsTab, loadCodexSettings, patchCodexSettings, toggleMainFullscreen, setMainComposerExpanded, renderMainFloatingComposerPill, mergeTurnSnapshotsClient };\n  " +
+    "window.__wb = { state, accountStorageKey, checkWorkbenchSession, applyCodexNativeProjectsSnapshot, resolveCodexNativeProjectForThread, openProjectEditModal, renderThreadsSidebar, buildProjectSelectItems, fetchCodexNativeProjects, bindUIEvents, bootstrap, selectThread, loadThreadDetail, enterNewThreadMode, refreshThreadsList, setEffortSelectValue, getEffortPickerOptions, syncEffortPickerForModel, getSandboxPickerOptions, toggleVoiceInput, stopVoiceInput, handleCodexWSEvent, handleSendComposer, handleInterruptTurn, handlePrimaryComposerAction, disengageStreamAutoFollow, parseCodexQuotaPools, formatCompactQuotaWindowRatio, renderQuotaCard, openSettingsModal, switchSettingsTab, loadCodexSettings, patchCodexSettings, toggleMainFullscreen, setMainComposerExpanded, renderMainFloatingComposerPill, mergeTurnSnapshotsClient };\n  " +
       hook
   );
   vm.runInContext(injectedApp, sandbox);
@@ -1164,7 +1167,7 @@ test("Parity-3: 3-tab filter (tasks / completed / projects), project folder coll
   assert.equal(firstBlock.classList.contains("is-collapsed"), false);
   assert.equal(firstHdr.getAttribute("aria-expanded"), "true");
   assert.equal(firstBlock.children[1].classList.contains("hidden"), false);
-  assert.ok(env.storage.get("cx_expanded_projects_v1").includes("/workspace/AnGe-Gravity"));
+  assert.ok(env.storage.get(env.wb.accountStorageKey("cx_expanded_projects_v1")).includes("/workspace/AnGe-Gravity"));
   assert.equal(expandToggleBtn.classList.contains("is-expanded"), true);
 
   // Quick "+" button on second project folder enters new-thread mode directly with /workspace/OtherRepo
@@ -1435,6 +1438,7 @@ test("Parity-7: unified settings modal (#mgy-pt-modal) syncs theme, corner radiu
     },
   });
   env.wb.bindUIEvents();
+  await env.wb.checkWorkbenchSession();
   await env.wb.selectThread("t-send", true);
   await flushTicks(24);
 
@@ -1977,8 +1981,8 @@ test("Parity-14: desktop hides .cx-mobile-home-only with !important over .cx-ico
   );
 
   // Cache-busting version bumps so immutable + SW Cache-First never serves stale pre-redesign CSS/JS.
-  assert.ok(htmlSrc.includes(`href="/_chatgpt/assets/app.css?v=55"`), "chatgpt.html must reference app.css?v=55");
-  assert.ok(htmlSrc.includes(`src="/_chatgpt/assets/app.js?v=66"`), "chatgpt.html must reference app.js?v=66");
+  assert.ok(htmlSrc.includes(`href="/_chatgpt/assets/app.css?v=58"`), "chatgpt.html must reference app.css?v=58");
+  assert.ok(htmlSrc.includes(`src="/_chatgpt/assets/app.js?v=72"`), "chatgpt.html must reference app.js?v=72");
   assert.ok(htmlSrc.includes(`id="cx-queued-bar"`), "chatgpt.html must mount #cx-queued-bar above composer dock");
   assert.ok(htmlSrc.includes(`id="cx-projects-expand-toggle"`), "chatgpt.html must mount #cx-projects-expand-toggle in sidebar tabs");
   assert.ok(htmlSrc.includes(`id="cx-sidebar-nav-grid"`), "chatgpt.html must mount #cx-sidebar-nav-grid below New Conversation");
@@ -1989,7 +1993,7 @@ test("Parity-14: desktop hides .cx-mobile-home-only with !important over .cx-ico
   assert.ok(htmlSrc.includes(`id="cx-convo-nav-card"`), "chatgpt.html must mount right-side #cx-convo-nav-card preview card");
   assert.ok(htmlSrc.includes(`id="cx-composer-branch-btn"`), "chatgpt.html must mount #cx-composer-branch-btn in composer context bar");
   assert.equal(htmlSrc.includes(`id="cx-active-branch-chip"`), false, "chatgpt.html must remove topbar #cx-active-branch-chip to align with AntiGravity");
-  assert.ok(htmlSrc.includes(`src="/js/e2ee.js?v=6"`), "chatgpt.html must reference e2ee.js?v=6");
+  assert.equal(htmlSrc.includes(`src="/js/e2ee.js`), false, "chatgpt.html must not load retired e2ee.js");
   assert.ok(htmlSrc.includes(`src="/js/ui-prefs.js?v=6"`), "chatgpt.html must reference ui-prefs.js?v=6");
   assert.ok(htmlSrc.includes(`src="/js/tooltip.js?v=2"`), "chatgpt.html must reference tooltip.js?v=2");
   assert.ok(htmlSrc.includes(`src="/js/custom-select.js?v=10"`), "chatgpt.html must reference custom-select.js?v=10");
@@ -1998,13 +2002,13 @@ test("Parity-14: desktop hides .cx-mobile-home-only with !important over .cx-ico
   assert.ok(htmlSrc.includes(`src="/js/attachment-reorder.js?v=1"`), "chatgpt.html must reference attachment-reorder.js?v=1");
 
   const adminHTMLSrc = fs.readFileSync(path.join(__dirname, "admin.html"), "utf8");
-  assert.ok(adminHTMLSrc.includes(`href="/admin.css?v=13"`), "admin.html must reference admin.css?v=13");
-  assert.ok(adminHTMLSrc.includes(`src="/admin.js?v=13"`), "admin.html must reference admin.js?v=13");
+  assert.ok(adminHTMLSrc.includes(`href="/admin.css?v=17"`), "admin.html must reference admin.css?v=17");
+  assert.ok(adminHTMLSrc.includes(`src="/admin.js?v=17"`), "admin.html must reference admin.js?v=17");
   assert.ok(adminHTMLSrc.includes(`src="/js/custom-select.js?v=10"`), "admin.html must reference custom-select.js?v=10");
 
   const swSrc = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(swSrc.includes(`const CACHE_NAME = "ange-gravity-v67";`), "sw.js must bump CACHE_NAME to ange-gravity-v67");
-  assert.ok(swSrc.includes(`"/js/e2ee.js?v=6"`), "sw.js must precache e2ee.js?v=6");
+  assert.ok(swSrc.includes(`const CACHE_NAME = "ange-gravity-v71";`), "sw.js must bump CACHE_NAME to ange-gravity-v71");
+  assert.equal(swSrc.includes(`/js/e2ee.js`), false, "sw.js must not precache retired e2ee.js");
 });
 
 test("Parity-15: all settings entries converge to bottom-left unified 3-tab modal (网关设置 / AntiGravity / ChatGPT), single-engine dropdown stays static, and postMessage hot-syncs cleanly", async () => {
@@ -3643,7 +3647,7 @@ test("Parity-25: 1:1 ChatGPT-native anti-jump streaming & scroll engine — pres
   assert.equal(env.wb.state.scrollPinnedBottom, false, "upward wheel (deltaY < 0) must immediately unlock stickToBottom");
 });
 
-test("Parity-26 (Batch3-Task1): 0ms parallel threads fetch, SWR localStorage instant render, loading placeholder vs true empty state, and unchanged-signature DOM preservation", async () => {
+test("Parity-26 (Batch3-Task1): parallel threads fetch, account-scoped SWR render, loading placeholder vs true empty state, and unchanged-signature DOM preservation", async () => {
   let resolveGw = null;
   let resolveThreads = null;
   const callOrder = [];
@@ -3693,15 +3697,17 @@ test("Parity-26 (Batch3-Task1): 0ms parallel threads fetch, SWR localStorage ins
     },
   });
   warmEnv.sandbox.localStorage.setItem(
-    "mgy_cx_threads_snapshot_v1",
+    coldEnv.wb.accountStorageKey("mgy_cx_threads_snapshot_v1"),
     JSON.stringify({ v: 1, savedAt: now - 1000, threads: cachedThreads })
   );
   warmEnv.wb.bindUIEvents();
   const warmBoot = warmEnv.wb.bootstrap();
 
   const warmGroups = warmEnv.el("cx-thread-groups");
+  assert.equal(warmGroups.querySelector('[data-thread-id="t-swr-1"]'), null, "no cache before /me");
+  await flushTicks(16);
   const firstRowAt0ms = warmGroups.querySelector('[data-thread-id="t-swr-1"]');
-  assert.ok(firstRowAt0ms, "SWR snapshot must render task row at 0ms before /gateway/codex/threads resolves");
+  assert.ok(firstRowAt0ms, "SWR snapshot must render task row after /me and before /gateway/codex/threads resolves");
   assert.ok(firstRowAt0ms.textContent.includes("SWR 秒出任务一"));
 
   resolveWarmThreads({ threads: cachedThreads });
@@ -3725,7 +3731,7 @@ test("Parity-26 (Batch3-Task1): 0ms parallel threads fetch, SWR localStorage ins
     },
   });
   warmEnv2.sandbox.localStorage.setItem(
-    "mgy_cx_threads_snapshot_v1",
+    coldEnv.wb.accountStorageKey("mgy_cx_threads_snapshot_v1"),
     JSON.stringify({
       v: 1,
       savedAt: now,
@@ -7936,7 +7942,8 @@ test("Parity-59: unified Edit Project modal (rename, source folders, two-step re
   await flushTicks(6);
   assert.equal(env.el("cx-save-proj-edit-btn").disabled, false, "Save button enables after changes");
   env.el("cx-save-proj-edit-btn").click();
-  await flushTicks(16);
+  // Saving also awaits a native project snapshot and an authenticated thread refresh.
+  await new Promise(setImmediate);
 
   assert.equal(updateCalls.length, 1);
   assert.equal(updateCalls[0].id, "p-main");
@@ -8216,6 +8223,7 @@ test("Parity-60: User message images & file attachments align 1:1 with AntiGravi
     },
   });
   env.wb.bindUIEvents();
+  await env.wb.checkWorkbenchSession();
   await env.wb.selectThread("t-att-parity", true);
   await flushTicks(24);
 
@@ -8346,6 +8354,7 @@ test("Parity-61: ChatGPT workbench reuses shared AgyNextPromptBar above #cx-comp
     },
   });
   env.wb.bindUIEvents();
+  await env.wb.checkWorkbenchSession();
   await env.wb.selectThread("t-next-sug", true);
   await env.runAllTimers();
   await flushTicks(24);
@@ -8423,6 +8432,7 @@ test("Parity-62: ChatGPT composer attachment strip aligns 1:1 with AntiGravity (
     },
   });
   env.wb.bindUIEvents();
+  await env.wb.checkWorkbenchSession();
   await env.wb.selectThread("t-att-drag", true);
   await flushTicks(20);
 
@@ -8652,7 +8662,8 @@ test("Parity-63: native output aligns MCP + deduped fileCount + visible contextC
   assert.equal(finalUserRows.length, 3);
   assert.equal(finalUserRows[2].getAttribute("data-item-id"), u3Id);
 
-  // 4) Completed multi-steer turn keeps pre-steer work & compaction BEFORE steer userMessage and final_answer at the end
+  // 4) Completed multi-steer turn folds work & compaction into a single turn-level work-group (1:1 ChatGPT.app z6yH/tSqJ)
+  //    while preserving strict chronological order across all top-level milestones: u1 -> wg_turn -> msg_1 -> u2 -> u3 -> final_answer
   env.wb.handleCodexWSEvent({
     type: "turn_updated",
     threadId: "t-p63",
@@ -8670,19 +8681,21 @@ test("Parity-63: native output aligns MCP + deduped fileCount + visible contextC
   await flushTicks(8);
   const doneChildren = Array.from(turnEl.children);
   const doneU1 = turnEl.querySelector(`[data-item-id="${u1Id}"]`);
+  const doneWg = turnEl.querySelector('[data-work-group-id="wg_turn_turn-p63"]');
   const doneMsg1 = turnEl.querySelector('[data-item-id="msg_1"]');
   const doneComp = turnEl.querySelector(".cx-compaction-note");
   const doneU2 = turnEl.querySelector(`[data-item-id="${u2Id}"]`);
   const doneU3 = turnEl.querySelector(`[data-item-id="${u3Id}"]`);
   const doneFinal = turnEl.querySelector('[data-item-id="msg_final"]');
-  assert.ok(doneU1 && doneMsg1 && doneComp && doneU2 && doneU3 && doneFinal, "completed multi-steer turn must preserve all milestones");
+  assert.ok(doneU1 && doneWg && doneMsg1 && doneComp && doneU2 && doneU3 && doneFinal, "completed multi-steer turn must preserve all milestones and folded compaction");
+  assert.equal(doneComp.parentElement, doneWg.querySelector(".cx-work-group-body"), "completed turn folds contextCompaction into single turn disclosure body");
   assert.ok(
-    doneChildren.indexOf(doneU1) < doneChildren.indexOf(doneMsg1) &&
-      doneChildren.indexOf(doneMsg1) < doneChildren.indexOf(doneComp) &&
-      doneChildren.indexOf(doneComp) < doneChildren.indexOf(doneU2) &&
+    doneChildren.indexOf(doneU1) < doneChildren.indexOf(doneWg) &&
+      doneChildren.indexOf(doneWg) < doneChildren.indexOf(doneMsg1) &&
+      doneChildren.indexOf(doneMsg1) < doneChildren.indexOf(doneU2) &&
       doneChildren.indexOf(doneU2) < doneChildren.indexOf(doneU3) &&
       doneChildren.indexOf(doneU3) < doneChildren.indexOf(doneFinal),
-    "completed multi-steer turn must preserve strict chronological order without lifting post-steer steps above u2"
+    "completed multi-steer turn must preserve strict chronological order with single turn-level disclosure"
   );
 
   // 5) Client merge guard: if a partial base only has later u2 and incoming has earlier u1, u1 must NOT be appended after u2!
@@ -9093,10 +9106,16 @@ test("Parity-66: Unwrap native ChatGPT.app 'Files mentioned by the user / My req
   await env.wb.selectThread("t-p66", false);
   await flushTicks(20);
 
-  // 1) Active conversation title strips native Files mentioned envelope cleanly
+  // 1) Active conversation title strips native Files mentioned envelope cleanly, and sidebar thread rows disable hover tooltips
   const titleVal = String((env.el("cx-active-title") && env.el("cx-active-title").textContent) || "");
   assert.ok(titleVal.includes("热气球 经过太阳，会发生什么？"), "active thread title must unwrap native My request text");
   assert.ok(!titleVal.includes("Files mentioned by the user"), "active thread title must never leak native attachment wrapper");
+  const sidebarTitleNodes = Array.from(env.doc.querySelectorAll(".cx-thread-item-name"));
+  assert.ok(sidebarTitleNodes.length > 0, "sidebar thread title rows must render");
+  sidebarTitleNodes.forEach((n) => {
+    assert.equal(n.getAttribute("data-mgy-tip"), null, "sidebar thread title must NOT attach hover tooltip");
+    assert.equal(n.getAttribute("title"), null, "sidebar thread title must NOT attach native title tooltip");
+  });
 
   const turnEl = env.el("cx-stream-list").querySelector('[data-turn-id="turn-p66"]');
   assert.ok(turnEl, "turn element must render");
@@ -9132,6 +9151,50 @@ test("Parity-66: Unwrap native ChatGPT.app 'Files mentioned by the user / My req
       topKids.indexOf(topU3) < topKids.indexOf(topFinal),
     "strict chronological order across all 3 slices must match native ChatGPT.app"
   );
+
+  // 4) Background auto short-title via threads_changed updates active topbar title live
+  const renamedEnv = createRichWorkbenchDOM({
+    innerWidth: 1440,
+    fetchImpl: async (req) => {
+      if (req.pathname === "/gateway/codex/threads") {
+        return jsonResp(200, {
+          threads: [{ id: "t-p66-auto", name: renamedEnv._autoName || "", preview: "你好我现在想开发一个这个目标管理系统啊很长很长的语音需求", cwd: "/workspace/Target", isRunning: false }],
+        });
+      }
+      if (req.pathname.endsWith("/threads/t-p66-auto")) {
+        return jsonResp(200, {
+          thread: {
+            id: "t-p66-auto",
+            preview: "你好我现在想开发一个这个目标管理系统啊很长很长的语音需求",
+            cwd: "/workspace/Target",
+            isRunning: false,
+            turns: [],
+          },
+        });
+      }
+      if (req.pathname === "/gateway/status") {
+        return jsonResp(200, { port: 58900, engines: { antigravity: { enabled: true }, codex: { enabled: true } } });
+      }
+      if (req.pathname === "/gateway/codex/status") return jsonResp(200, { enabled: true, healthy: true, connected: true, running: true });
+      if (req.pathname === "/gateway/codex/models") return jsonResp(200, { models: [] });
+      if (req.pathname === "/gateway/codex/account") return jsonResp(200, { account: null });
+      if (req.pathname === "/gateway/codex/rate-limits") return jsonResp(200, { rateLimits: null });
+      if (req.pathname === "/gateway/ui-prefs") return jsonResp(200, { theme: "dark", language: "zh-CN", globalCornerRadius: 19 });
+      return jsonResp(200, {});
+    },
+  });
+  renamedEnv._autoName = "";
+  renamedEnv.wb.bindUIEvents();
+  await renamedEnv.wb.bootstrap();
+  await renamedEnv.wb.selectThread("t-p66-auto", false);
+  await flushTicks(12);
+  assert.ok(renamedEnv.el("cx-active-title").textContent.includes("目标管理系统"));
+
+  renamedEnv._autoName = "个人目标管理系统开发";
+  renamedEnv.wb.handleCodexWSEvent({ type: "threads_changed", threadId: "t-p66-auto" });
+  await renamedEnv.runAllTimers();
+  await flushTicks(20);
+  assert.equal(renamedEnv.el("cx-active-title").textContent, "个人目标管理系统开发", "threads_changed must sync backend auto short-title into active topbar live");
 });
 
 
@@ -9238,4 +9301,232 @@ test("large thread mounts recent turns first, keeps navigation and cancels old w
   assert.match(records()[0].textContent, /reply A0/);
   env.el("cx-scroll-top-btn").click();
   assert.equal(jumps.at(-1), "smooth", "normal navigation resumes after the history is mounted");
+});
+
+test("Parity-67: 1:1 ChatGPT.app <send_user_message_question_reply> bubbles, request_user_input_async cards, G938 sanitizers, and completed-turn single disclosure", async () => {
+  const qItemId = JSON.stringify(["request_user_input_async", "call_6d5dc06a6674460991c7b767a5cacc2a", 0]);
+  const qTitle = "代码审查技能要求确认对比起点。我会先按上次天气修复前的 v3.06 查到当前 HEAD，并结合项目内设计文档。若希望扩大范围，可以选择另一项。";
+  const qAnswer = "从上次全面审查 v2.98 开始";
+  const replyEnvelope =
+    "<send_user_message_question_reply>\n" +
+    JSON.stringify([{ questionItemId: qItemId, question: qTitle, answer: qAnswer }]) +
+    "\n</send_user_message_question_reply>\n";
+
+  const finalAnswerMd =
+    "全面审查完成，实际耗时约 **26 分钟**。<oai-mem-citation><memory>secret</memory></oai-mem-citation>\n\n" +
+    "代码里保留 `<oai-mem-citation>` 原样示例。\n\n" +
+    "[查看完整审查报告，含全部问题、源码位置、复现证据及修复建议](</Users/demo/.local/state/ange-panel/reviews/20270101.NOaxFS1I/review.md>)\n\n" +
+    "| 检查范围 | P1 | P2 | 合计 |\n" +
+    "| - | -: | -: | -: |\n" +
+    "| 工程规范 | 1 | 6 | 7 |\n";
+
+  const completedItems = [
+    { id: "u-67-1", type: "userMessage", text: "做了很多新改动，你review下本项目", createdAtMs: 1798780214025 },
+    { id: "m-67-1", type: "agentMessage", phase: "commentary", text: "我会用代码审查技能先确认最近改动范围。", createdAtMs: 1798780231705 },
+    {
+      id: "call_6d5dc06a6674460991c7b767a5cacc2a",
+      type: "agentMessage",
+      phase: "final_answer",
+      delivery: "async",
+      questions: [{ title: qTitle, options: ["以 v3.06 为起点", qAnswer] }],
+      text: qTitle + "\n- 以 v3.06 为起点\n- " + qAnswer,
+      createdAtMs: 1798780247621,
+    },
+    { id: "u-67-2", type: "userMessage", text: "要全面检查", createdAtMs: 1798780459027 },
+    { id: "m-67-2", type: "agentMessage", phase: "commentary", text: "会扩大到全项目，从上次全面审查的 v2.98 查起。", createdAtMs: 1798780464643 },
+    { id: "cmd-67-1", type: "commandExecution", command: "go test ./...", status: "completed", exitCode: 0, createdAtMs: 1798780600000 },
+    { id: "comp-67-1", type: "contextCompaction", createdAtMs: 1798781142403 },
+    {
+      id: "m-67-sub",
+      type: "agentMessage",
+      phase: "commentary",
+      text: '{"author":"/root/sub","recipient":"/root","other_recipients":[],"content":"<subagent_notification>\\n{\\"agent_path\\":\\"/root/sub\\",\\"status\\":{\\"completed\\":\\"ok\\"}}\\n</subagent_notification>","trigger_turn":false}',
+      createdAtMs: 1798781200000,
+    },
+    { id: "cmd-67-2", type: "commandExecution", command: "npm test", status: "completed", exitCode: 0, createdAtMs: 1798781400000 },
+    { id: "u-67-reply", type: "userMessage", text: replyEnvelope, createdAtMs: 1798781724528 },
+    { id: "m-67-3", type: "agentMessage", phase: "commentary", text: "已按你选的 v2.98 做起点。", createdAtMs: 1798781731157 },
+    { id: "m-67-final", type: "agentMessage", phase: "final_answer", text: "<proposed_plan>\n" + finalAnswerMd + "\n</proposed_plan>", createdAtMs: 1798781825114 },
+  ];
+
+  const steerPosts = [];
+  const env = createRichWorkbenchDOM({
+    innerWidth: 1440,
+    fetchImpl: async (req) => {
+      if (req.pathname === "/gateway/codex/threads") {
+        return jsonResp(200, {
+          threads: [
+            { id: "t-p67", preview: replyEnvelope, cwd: "/workspace", isRunning: false },
+            { id: "t-p67-live", preview: "实时异步提问", cwd: "/workspace", isRunning: true },
+          ],
+        });
+      }
+      if (req.pathname.endsWith("/threads/t-p67")) {
+        return jsonResp(200, {
+          thread: {
+            id: "t-p67",
+            preview: replyEnvelope,
+            cwd: "/workspace",
+            isRunning: false,
+            turns: [{ id: "turn-p67", status: "completed", startedAtMs: 1798780214025, completedAtMs: 1798781825114, items: completedItems }],
+          },
+        });
+      }
+      if (req.pathname.endsWith("/threads/t-p67-live")) {
+        return jsonResp(200, {
+          thread: {
+            id: "t-p67-live",
+            preview: "实时异步提问",
+            cwd: "/workspace",
+            isRunning: true,
+            activeTurnId: "turn-p67-live",
+            turns: [
+              {
+                id: "turn-p67-live",
+                status: "inProgress",
+                items: [
+                  { id: "u-live-1", type: "userMessage", text: "帮我检查项目" },
+                  {
+                    id: "call_live_async_q",
+                    type: "agentMessage",
+                    phase: "final_answer",
+                    delivery: "async",
+                    questions: [{ title: "选择检查范围", options: ["仅最近提交", "全项目检查"] }],
+                    text: "选择检查范围\n- 仅最近提交\n- 全项目检查",
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      if (req.pathname.endsWith("/threads/t-p67-live/steer") && req.method === "POST") {
+        steerPosts.push(typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body);
+        return jsonResp(200, { ok: true, threadId: "t-p67-live", turnId: "turn-p67-live" });
+      }
+      if (req.pathname === "/gateway/status") {
+        return jsonResp(200, { port: 58900, engines: { antigravity: { enabled: true }, codex: { enabled: true } } });
+      }
+      if (req.pathname === "/gateway/codex/status") return jsonResp(200, { enabled: true, healthy: true, connected: true, running: true });
+      if (req.pathname === "/gateway/codex/models") return jsonResp(200, { models: [] });
+      if (req.pathname === "/gateway/codex/account") return jsonResp(200, { account: null });
+      if (req.pathname === "/gateway/codex/rate-limits") return jsonResp(200, { rateLimits: null });
+      if (req.pathname === "/gateway/ui-prefs") return jsonResp(200, { theme: "light", language: "zh-CN", globalCornerRadius: 19 });
+      return jsonResp(200, {});
+    },
+  });
+
+  env.wb.bindUIEvents();
+  await env.wb.bootstrap();
+  await env.wb.selectThread("t-p67", false);
+  await flushTicks(20);
+
+  // 1) Title never leaks raw <send_user_message_question_reply> XML
+  const activeTitle = String((env.el("cx-active-title") && env.el("cx-active-title").textContent) || "");
+  assert.ok(!activeTitle.includes("send_user_message_question_reply"), "thread title must unwrap question reply envelope");
+  assert.ok(activeTitle.includes(qAnswer), "thread title should surface readable answer text");
+
+  const turnEl = env.el("cx-stream-list").querySelector('[data-turn-id="turn-p67"]');
+  assert.ok(turnEl, "turn-p67 must render");
+
+  // 2) Question-reply user bubble renders 1:1 native Q&A format without XML/JSON or edit button
+  const replyRow = turnEl.querySelector('[data-item-id="u-67-reply"]');
+  assert.ok(replyRow && replyRow.classList.contains("is-question-reply"), "question-reply row must be tagged");
+  const replyBubble = replyRow.querySelector(".cx-question-reply-bubble");
+  assert.ok(replyBubble, "must render native .cx-question-reply-bubble");
+  assert.ok(!replyBubble.textContent.includes("send_user_message_question_reply"), "must never show raw XML tag");
+  assert.ok(!replyBubble.textContent.includes("questionItemId"), "must never show raw JSON keys");
+  assert.equal(replyBubble.querySelector(".cx-question-reply-q").textContent.trim(), qTitle);
+  assert.equal(replyBubble.querySelector(".cx-question-reply-a").textContent.trim(), qAnswer);
+  assert.equal(replyRow.querySelector("[data-cx-reuse-user]"), null, "question-reply bubble omits raw edit button");
+
+  // 3) Completed turn collapses all work/commentary/compaction/async-q into ONE single disclosure after u1,
+  //    so u2 ("要全面检查") -> question-reply -> final_answer sit directly adjacent (1:1 ChatGPT.app!)
+  const workGroups = Array.from(turnEl.querySelectorAll(".cx-work-group"));
+  assert.equal(workGroups.length, 1, "completed turn must have ONE unified turn-level work-group");
+  const topKids = Array.from(turnEl.children);
+  const u1El = turnEl.querySelector('[data-item-id="u-67-1"]');
+  const u2El = turnEl.querySelector('[data-item-id="u-67-2"]');
+  const finalEl = turnEl.querySelector('[data-item-id="m-67-final"]');
+  assert.equal(topKids.indexOf(u1El) + 1, topKids.indexOf(workGroups[0]), "single disclosure sits immediately after u1");
+  assert.equal(topKids.indexOf(u2El) + 1, topKids.indexOf(replyRow), "u2 ('要全面检查') sits immediately before question-reply with zero intermediate leakage");
+  assert.equal(topKids.indexOf(replyRow) + 1, topKids.indexOf(finalEl), "question-reply sits immediately before final_answer with zero fragmented timer");
+
+  // Verify intermediate commentary ("会扩大到全项目..."), async question, and compaction are folded inside wgBody
+  const wgBody = workGroups[0].querySelector(".cx-work-group-body");
+  assert.equal(turnEl.querySelector('[data-item-id="m-67-2"]').parentElement, wgBody, "slice-2 commentary must fold once final_answer arrives");
+  assert.equal(turnEl.querySelector('[data-item-id="call_6d5dc06a6674460991c7b767a5cacc2a"]').parentElement, wgBody, "answered async question must fold into work group");
+  assert.equal(turnEl.querySelector('[data-item-id="comp-67-1"]').parentElement, wgBody, "completed contextCompaction folds cleanly inside work group");
+  assert.equal(turnEl.querySelector('[data-item-id="m-67-sub"]'), null, "commentary subagent_notification JSON envelope must be stripped");
+
+  // 4) G938 assistant sanitizer strips <proposed_plan> & <oai-mem-citation> outside code, preserves inline code,
+  //    renders angle-bracket absolute report link as .cx-ws-file-chip and GFM table with 1-dash separator
+  assert.ok(!finalEl.textContent.includes("<proposed_plan>"), "must strip outer <proposed_plan> wrapper");
+  assert.ok(!finalEl.textContent.includes("secret"), "must strip <oai-mem-citation> content");
+  assert.ok(finalEl.textContent.includes("<oai-mem-citation>"), "must preserve literal tag inside inline code span");
+  const fileChip = finalEl.querySelector('.cx-ws-file-chip[data-ws-file-path="/Users/demo/.local/state/ange-panel/reviews/20270101.NOaxFS1I/review.md"]');
+  assert.ok(fileChip, "angle-bracket absolute report link must render clickable .cx-ws-file-chip");
+  assert.ok(finalEl.querySelector("table.cx-md-table"), "GFM table with single-dash separator must render");
+
+  // 5) Live unanswered request_user_input_async renders interactive option card and submits standard envelope via /steer
+  await env.wb.selectThread("t-p67-live", false);
+  await flushTicks(20);
+  const liveCard = env.el("cx-stream-list").querySelector('[data-item-id="call_live_async_q"].cx-async-question-card');
+  assert.ok(liveCard, "unanswered live async question must render interactive .cx-async-question-card");
+  const optBtns = Array.from(liveCard.querySelectorAll(".cx-option-choice"));
+  assert.equal(optBtns.length, 2, "must render both async options");
+  optBtns[1].click();
+  liveCard.querySelector(".cx-approve-primary-btn").click();
+  await flushTicks(10);
+  assert.equal(steerPosts.length, 1, "submitting async question must POST /steer");
+  assert.ok(
+    steerPosts[0].input &&
+      steerPosts[0].input[0] &&
+      steerPosts[0].input[0].text.startsWith("<send_user_message_question_reply>") &&
+      steerPosts[0].input[0].text.includes("全项目检查"),
+    "submitted steer must wrap reply in native <send_user_message_question_reply> envelope"
+  );
+});
+
+test("Parity-68: non-admin members see simplified Personal Settings modal without Gateway/AntiGravity/ChatGPT platform tabs", async () => {
+  const env = createRichWorkbenchDOM({
+    initialThreads: [],
+    apiHandler: async (url) => {
+      if (url === "/api/v1/auth/me") {
+        return {
+          ok: true,
+          user: { id: "u_bob", username: "bob", display_name: "Bob", role: "user", has_any_access: true },
+          effective_platforms: { antigravity: true, chatgpt: true },
+          has_any_access: true,
+          can_create_project: false,
+          codex_max_sandbox: "workspace-write",
+        };
+      }
+      if (url.startsWith("/gateway/codex/settings")) {
+        throw new Error("non-admin member opening personal settings must not poll host /gateway/codex/settings");
+      }
+      return { ok: true };
+    },
+  });
+  env.wb.state.authMe = {
+    user: { id: "u_bob", username: "bob", display_name: "Bob", role: "user", has_any_access: true },
+    effective_platforms: { antigravity: true, chatgpt: true },
+    has_any_access: true,
+  };
+  env.wb.bindUIEvents();
+
+  // Opening settings via any platform/quota argument must lock non-admin to gateway personal settings (security = 我的信息).
+  env.wb.openSettingsModal("quota");
+  await flushTicks(5);
+  assert.equal(env.wb.state.ptTopTab, "gateway", "non-admin must stay on personal settings pane");
+  assert.equal(env.wb.state.ptGatewaySubTab, "security", "non-admin must default to security (我的信息)");
+  assert.equal(env.el("mgy-pt-top-center").classList.contains("hidden"), true, "top platform switcher must be hidden for non-admin");
+  assert.equal(env.el("mgy-pt-port-pill").classList.contains("hidden"), true, "gateway port pill must be hidden for non-admin");
+  assert.equal(env.el("mgy-pt-title").textContent, "个人设置", "modal title must simplify to 个人设置 for non-admin");
+
+  // About tab remains reachable for non-admin inside personal settings.
+  env.wb.openSettingsModal("about");
+  await flushTicks(5);
+  assert.equal(env.wb.state.ptTopTab, "gateway");
+  assert.equal(env.wb.state.ptGatewaySubTab, "about");
 });

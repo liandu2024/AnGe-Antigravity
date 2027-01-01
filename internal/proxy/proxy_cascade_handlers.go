@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/cockpit"
 )
 
@@ -1277,6 +1278,23 @@ func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Requ
 	r.Header.Del(HeaderMgyDraftPreSubmitSeq)
 	r.Header.Del(HeaderMgyDraftAttachIDs)
 	if isJSON {
+		if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+			writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+			return
+		} else if pr != nil && !pr.IsAdmin() {
+			if strings.TrimSpace(cascadeID) != "" {
+				if !p.canPrincipalAccessCascadeID(pr, cascadeID) {
+					w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+					writePolicyForbidden(w, "project_forbidden", "当前账号无权向该会话发送消息")
+					return
+				}
+				if code, msg := p.ensureCascadeCeilingForPrincipal(r.Context(), pr, cascadeID); code != 0 {
+					w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
+					writePolicyForbidden(w, "permission_ceiling_exceeded", msg)
+					return
+				}
+			}
+		}
 		if trimmedBodyCID := strings.TrimSpace(bodyCID); trimmedBodyCID != "" {
 			if clientMsgID != "" && clientMsgID != trimmedBodyCID {
 				w.Header().Set(HeaderMgySendStatus, SendStatusNotForwarded)
@@ -2016,6 +2034,16 @@ func (p *Proxy) handleJetboxWriteState(w http.ResponseWriter, r *http.Request, r
 }
 
 func (p *Proxy) handleArtifactProxy(w http.ResponseWriter, r *http.Request) {
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() {
+		resolved, err := ResolveLocalFilePath(r.URL.Path, "")
+		if err != nil || resolved == "" || !p.canPrincipalAccessFilePath(pr, resolved) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权访问该资源文件")
+			return
+		}
+	}
 	// Transparently unwrap Stitch/MCP JSON-enveloped image files ({"imageMetadata":...,"dataString":"iVBOR..."})
 	// saved under .png/.jpg/.webp/.gif in brain/artifacts so desktop & mobile viewers never fail with "加载图片失败".
 	if resolved, err := ResolveLocalFilePath(r.URL.Path, ""); err == nil && resolved != "" {
@@ -2079,8 +2107,37 @@ func (p *Proxy) handleStartCascadeProxy(w http.ResponseWriter, r *http.Request, 
 	}
 	defer cleanup()
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+
 	var rawMap map[string]interface{}
 	if err := json.Unmarshal(bodyBytes, &rawMap); err == nil {
+		if pr != nil && !pr.IsAdmin() {
+			var targetPID string
+			var targetURIs []string
+			if cfg, ok := rawMap["projectEnvConfig"].(map[string]interface{}); ok && cfg != nil {
+				if pid, ok := cfg["projectId"].(string); ok {
+					targetPID = strings.TrimSpace(pid)
+				}
+			}
+			if wsRaw, ok := rawMap["workspaceUris"].([]interface{}); ok {
+				for _, u := range wsRaw {
+					if s, ok := u.(string); ok && strings.TrimSpace(s) != "" {
+						targetURIs = append(targetURIs, strings.TrimSpace(s))
+					}
+				}
+			}
+			if targetPID == "" && len(targetURIs) == 0 {
+				targetPID = "outside-of-project"
+			}
+			if !canPrincipalAccessCascadeMetaWithProxy(p, pr, auth.LocalNodeID, targetPID, targetURIs) {
+				writePolicyForbidden(w, "project_forbidden", "当前账号无权在该项目下新建会话")
+				return
+			}
+		}
 		if src, ok := rawMap["source"].(string); !ok || src == "" || src == "CORTEX_TRAJECTORY_SOURCE_UNSPECIFIED" {
 			rawMap["source"] = "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE"
 		}
@@ -2096,6 +2153,28 @@ func (p *Proxy) handleStartCascadeProxy(w http.ResponseWriter, r *http.Request, 
 	r.ContentLength = int64(len(bodyBytes))
 	r.Header.Set("Content-Length", strconv.Itoa(len(bodyBytes)))
 	r.URL.Path = reqPath
+
+	if pr != nil && !pr.IsAdmin() {
+		rec := newBufferedResponseWriter()
+		defer rec.release()
+		rp.ServeHTTP(rec, r)
+		if rec.statusCode >= 200 && rec.statusCode < 300 {
+			var res struct {
+				CascadeID string `json:"cascadeId"`
+			}
+			if json.Unmarshal(rec.body.Bytes(), &res) == nil && strings.TrimSpace(res.CascadeID) != "" {
+				_, _ = p.ensureCascadeCeilingForPrincipal(r.Context(), pr, strings.TrimSpace(res.CascadeID))
+			}
+		}
+		for k, vals := range rec.header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(rec.statusCode)
+		_, _ = w.Write(rec.body.Bytes())
+		return
+	}
 
 	rp.ServeHTTP(w, r)
 }
@@ -2122,6 +2201,9 @@ func (p *Proxy) handleDeleteCascadeTrajectory(w http.ResponseWriter, r *http.Req
 		CascadeID string `json:"cascadeId"`
 	}
 	_ = json.Unmarshal(bodyBytes, &reqData)
+	if _, allowed := p.requireCascadeAccess(w, r, reqData.CascadeID); !allowed {
+		return
+	}
 
 	// SEC-7: Strict allowlist — cascade IDs are UUID-like alphanumeric strings.
 	// Rejects any ID containing path separators, null bytes, or shell metacharacters.
@@ -2227,6 +2309,11 @@ func (p *Proxy) handleDeleteAgentMessage(w http.ResponseWriter, r *http.Request,
 
 	cascadeID := strings.TrimSpace(reqData.Recipient)
 	messageID := strings.TrimSpace(reqData.MessageID)
+	if cascadeID != "" {
+		if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+			return
+		}
+	}
 
 	// When a client cancels/edits an optimistic queued item ("queue-...") before the server ID is
 	// known, resolve and delete it directly via its clientMessageId without sending a bogus id upstream.
@@ -2308,6 +2395,55 @@ func (p *Proxy) handleUpdateConversationAnnotations(w http.ResponseWriter, r *ht
 			if cid != "" && !cascadeIDRe.MatchString(cid) {
 				writeJSONError(w, "invalid cascadeId", http.StatusBadRequest)
 				return
+			}
+		}
+
+		pr, okPr := p.resolveLivePrincipal(r)
+		if !okPr {
+			writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+			return
+		}
+		if pr != nil && !pr.IsAdmin() {
+			for _, cid := range allIDs {
+				if cid != "" && !p.canPrincipalAccessCascadeID(pr, cid) {
+					writePolicyForbidden(w, "project_forbidden", "当前账号无权修改该会话属性")
+					return
+				}
+			}
+			if payload.Annotations.PermissionPreset != nil {
+				reqPreset := strings.TrimSpace(*payload.Annotations.PermissionPreset)
+				if reqPreset == "" {
+					globalState := p.resolveGlobalPermissionState(r.Context())
+					if pr.AntigravityPresetExceedsCeiling(globalState.Mode) {
+						writePolicyForbidden(w, "permission_ceiling_exceeded", "宿主默认权限高于你的账号上限，无法恢复继承默认权限")
+						return
+					}
+				} else if pr.AntigravityPresetExceedsCeiling(reqPreset) {
+					writePolicyForbidden(w, "permission_ceiling_exceeded", "请求的权限档位超过管理员为当前账号设置的 Antigravity 权限上限")
+					return
+				}
+				for _, cid := range allIDs {
+					if cid == "" {
+						continue
+					}
+					if curOverride := p.resolveCascadeOverrideMode(r.Context(), cid); curOverride != "" && pr.AntigravityPresetExceedsCeiling(curOverride) {
+						writePolicyForbidden(w, "permission_ceiling_exceeded", "该会话由更高权限用户配置，当前账号无法降级或修改其权限")
+						return
+					}
+				}
+			}
+			if payload.Annotations.ProjectID != nil {
+				targetPID := strings.TrimSpace(*payload.Annotations.ProjectID)
+				if ov, err := p.resolveMoveTargetProject(targetPID, ""); err == nil {
+					var targetURIs []string
+					if ov.WorkspaceURI != "" {
+						targetURIs = []string{ov.WorkspaceURI}
+					}
+					if !canPrincipalAccessCascadeMetaWithProxy(p, pr, auth.LocalNodeID, ov.ProjectID, targetURIs) {
+						writePolicyForbidden(w, "project_forbidden", "当前账号无权将会话移入目标项目")
+						return
+					}
+				}
 			}
 		}
 
@@ -2494,6 +2630,9 @@ func (p *Proxy) HandleArchiveCascade(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "invalid cascadeId", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+		return
+	}
 	archived := true
 	if req.Archived != nil {
 		archived = *req.Archived
@@ -2574,6 +2713,16 @@ func (p *Proxy) HandleCascadeInteraction(w http.ResponseWriter, r *http.Request)
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSONError(w, "invalid request: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+	pr, allowed := p.requireCascadeAccess(w, r, req.CascadeID)
+	if !allowed {
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		if code, msg := p.ensureCascadeCeilingForPrincipal(r.Context(), pr, req.CascadeID); code != 0 {
+			writePolicyForbidden(w, "permission_ceiling_exceeded", msg)
+			return
+		}
 	}
 
 	port, token, _ := p.ensureActiveUpstream(r.Context())
@@ -2818,6 +2967,9 @@ func (p *Proxy) handleCascadeTaskStop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"missing cascadeId"}`, http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+		return
+	}
 
 	taskID := strings.TrimSpace(req.TaskID)
 	if taskID == "" {
@@ -2902,6 +3054,9 @@ func (p *Proxy) HandleCascadeRevertPreview(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, "cascadeId is required", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, req.CascadeID); !allowed {
+		return
+	}
 
 	port, token, _ := p.ensureActiveUpstream(r.Context())
 	if port == 0 {
@@ -2940,6 +3095,9 @@ func (p *Proxy) HandleCascadeRevertExecute(w http.ResponseWriter, r *http.Reques
 	req.CascadeID = strings.TrimSpace(req.CascadeID)
 	if req.CascadeID == "" {
 		writeJSONError(w, "cascadeId is required", http.StatusBadRequest)
+		return
+	}
+	if _, allowed := p.requireCascadeAccess(w, r, req.CascadeID); !allowed {
 		return
 	}
 

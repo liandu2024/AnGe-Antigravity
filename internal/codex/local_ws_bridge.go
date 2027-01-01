@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -117,7 +118,42 @@ func (s *Service) ensureLocalBridgeKey() (string, error) {
 	return tok, nil
 }
 
-// LocalBridgeURL returns the loopback-only WebSocket RPC URL injected into CODEX_APP_SERVER_WS_URL
+// DirectDaemonWSURL previously returned `ws+unix://<control-socket>:/rpc`, which broke
+// ChatGPT.app startup because ChatGPT.app checks `new URL(CODEX_APP_SERVER_WS_URL).hostname`
+// against localhost/127.0.0.1/[::1] and routes any empty/non-loopback hostname through a
+// hardcoded `socks5h://127.0.0.1:1080` proxy (`connect ECONNREFUSED 127.0.0.1:1080`).
+// On macOS, ChatGPT.app natively connects straight to `app-server-control.sock` via
+// `net.createConnection(sock)` whenever CODEX_APP_SERVER_USE_LOCAL_DAEMON=1 and
+// CODEX_APP_SERVER_WS_URL is unset.
+func (s *Service) DirectDaemonWSURL() string {
+	return ""
+}
+
+// DesktopLaunchWSURL returns the CODEX_APP_SERVER_WS_URL value configured for ChatGPT.app
+// via launchctl when LocalBridgePort > 0.
+// On macOS (`darwin`), it provisions `codex_local_bridge.key` (for backward compatibility with
+// already-running legacy bridge clients) and returns "" so ChatGPT.app uses its native direct
+// Unix-socket daemon connection (CODEX_APP_SERVER_USE_LOCAL_DAEMON=1 with WS_URL unset) —
+// avoiding both gateway-restart disconnects and the socks5h://127.0.0.1:1080 crash.
+func (s *Service) DesktopLaunchWSURL() string {
+	if s == nil || s.cfg.LocalBridgePort <= 0 {
+		return ""
+	}
+	if _, err := s.ensureLocalBridgeKey(); err != nil {
+		return ""
+	}
+	goos := s.cfg.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos == "darwin" {
+		return ""
+	}
+	return s.LocalBridgeURL()
+}
+
+// LocalBridgeURL returns the loopback-only WebSocket RPC URL used as a fallback for
+// CODEX_APP_SERVER_WS_URL (and for backward compatibility with already-running ChatGPT.app)
 // when LocalBridgePort > 0; returns "" when LocalBridgePort <= 0 (keeping unit tests 100% isolated).
 func (s *Service) LocalBridgeURL() string {
 	if s == nil || s.cfg.LocalBridgePort <= 0 {

@@ -3,25 +3,14 @@ package proxy
 import (
 	"bytes"
 	"regexp"
-
-	"antigravity-mobile/internal/i18n"
 )
 
-// Gateway-level localization of the desktop workbench bundle (main.js).
+// Gateway-level runtime patches for the upstream desktop workbench bundle (main.js).
 //
-// The bundle is translated once on the server (and cached by HandleDesktopStatic), so the
-// browser never walks or mutates the DOM. Translation is a single linear pass over the
-// bundle: every double-quoted string literal is looked up in hash tables, so cost is
-// O(bundle size) regardless of how many phrases the dictionaries hold. (The former
-// implementation ran one bytes.ReplaceAll per phrase and took ~10s for ~3800 rules.)
-//
-// Dictionaries:
-//   - l10nAnywhere / l10nUIProp / l10nHeaderProp   (l10n_dict_legacy.go) migrated rules
-//   - l10nSafe / l10nTern / l10nStrict              (l10n_dict_extra.go)  broader UI coverage
-//   - l10nPatches                                   (l10n_patches.go)     dynamic, concatenated text
-//
-// Keys are the raw JS source between the quotes of a literal, so literals containing
-// escapes (\n, \", …) must be written with the same escapes.
+// Antigravity 2.41+ ships complete official /i18n/<locale>.json message catalogs (en, zh-CN,
+// zh-TW, ja, tr, etc.), so main.js is no longer rewritten with per-language string dictionaries.
+// PatchMainJS applies only language-independent runtime/UX patches once per upstream port and
+// the result is shared across all locales.
 
 var reDisposeGC = regexp.MustCompile(`(this\._disposeEntry\([a-zA-Z0-9_$]+\)\s*\}\s*,\s*)(?:3E4|30000)(\s*\))`)
 var reDisposeGCV2 = regexp.MustCompile(`(\b[a-zA-Z0-9_$]+\.gcTimer=setTimeout\(\(\)=>\{[a-zA-Z0-9_$]+\.[a-zA-Z0-9_$]+\.get\([a-zA-Z0-9_$]+\)===[a-zA-Z0-9_$]+&&[a-zA-Z0-9_$]+\.holds<=0&&[a-zA-Z0-9_$]+\([a-zA-Z0-9_$]+,[a-zA-Z0-9_$]+\)\},)(?:3E4|30000)(\))`)
@@ -31,10 +20,10 @@ var reHasOnboardingScreens = regexp.MustCompile(`hasOnboardingScreens:[a-zA-Z0-9
 var reGoogleFontsImport = regexp.MustCompile(`@import\s+url\(\s*(?:'https://fonts\.googleapis\.com/[^'\r\n]*'|"https://fonts\.googleapis\.com/[^"\r\n]*"|\\'https://fonts\.googleapis\.com/[^'\r\n]*\\'|\\"https://fonts\.googleapis\.com/[^"\r\n]*\\"|https://fonts\.googleapis\.com/[^)\s\r\n]*)\s*\)\s*;?`)
 var reDesktopAppVariantBrand = regexp.MustCompile(`\{nameShort:[A-Za-z0-9_$]+,nameLong:[A-Za-z0-9_$]+,aliasName:`)
 
-// Enable upstream Antigravity 2.41+ chrome.i18n catalog loader immediately so it honors
+// Enable upstream Antigravity 2.41+ / 2.43+ chrome.i18n catalog loader immediately so it honors
 // window.__APP_CONFIG__.locale (synced with AnGe-Gravity's language preference) without
 // waiting on or being gated off by upstream Mendel `enable-i18n`.
-var reDesktopI18nEnable = regexp.MustCompile(`(\{enabled:)[^}\n]{1,120}(,appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0\})`)
+var reDesktopI18nEnable = regexp.MustCompile(`(\{enabled:)(?:[^{}\n]{1,160}?)((?:,storageService:[^,}\n]{1,80})?,appConfigLocale:window\.__APP_CONFIG__\?\.locale\|\|void 0(?:,[^{}\n]{1,120})?\})`)
 
 // Anti-flicker patches for Desktop Web conversation switching (language-independent):
 //  1. Expand initial slice from 50 -> 250 steps (and pagination batch 50 -> 250) so switching to a
@@ -89,320 +78,68 @@ var reQueuedSendSecondary = regexp.MustCompile(`(var ([A-Za-z_$][\w$]*)=[A-Za-z_
 var reQueuedSendButtonOnClick = regexp.MustCompile(`("data-testid":"send-button",onClick:([A-Za-z_$][\w$]*)=>\{!([A-Za-z_$][\w$]*)\|\|!)([A-Za-z_$][\w$]*\.altKey\|\|[A-Za-z_$][\w$]*\.ctrlKey\|\|[A-Za-z_$][\w$]*\.metaKey\|\|[A-Za-z_$][\w$]*\.shiftKey\?[A-Za-z_$][\w$]*\(\):[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\})`)
 var reQueuedEmptyAltPromote = regexp.MustCompile(`(var [A-Za-z_$][\w$]*=\(0,([A-Za-z_$][\w$]*)\.useCallback\)\(async\(([A-Za-z_$][\w$]*),[A-Za-z_$][\w$]*\)=>\{[\s\S]{0,180}?[A-Za-z_$][\w$]*=)([A-Za-z_$][\w$]*\.altKey&&![A-Za-z_$][\w$]*\.shiftKey&&![A-Za-z_$][\w$]*\.metaKey&&![A-Za-z_$][\w$]*\.ctrlKey&&[A-Za-z_$][\w$]*&&[A-Za-z_$][\w$]*\.length>0&&[A-Za-z_$][\w$]*\(\))`)
 
-// l10nMaxLiteral bounds how far we look for a literal's closing quote.
-const l10nMaxLiteral = 600
-
-// uiPropKeys are the legacy property names whose string values l10nUIProp may translate.
-var uiPropKeys = map[string]bool{
-	"text": true, "label": true, "tooltip": true, "tooltipText": true,
-	"placeholder": true, "title": true, `"aria-label"`: true,
-}
-
-// uiKeyExact / uiKeySuffixes decide whether `key:"literal"` carries user-visible text.
-// The dictionaries are curated, so a generous key list is safe: a literal is only ever
-// replaced when its exact text is in a dictionary.
-var uiKeyExact = map[string]bool{
-	"text": true, "label": true, "title": true, "tooltip": true, "tooltipText": true,
-	"placeholder": true, "description": true, "subtitle": true, "detail": true,
-	"alt": true, "header": true, "heading": true, "caption": true, "hint": true,
-	"message": true, "emptyMessage": true, `"aria-label"`: true, "ariaLabel": true,
-	"linkLabel": true, "deleteTitle": true, "buttonText": true, "mainContent": true,
-	"content": true, "error": true, "reason": true, "prefix": true, "displayName": true,
-}
-
-var uiKeySuffixes = []string{"Label", "Title", "Placeholder", "Tooltip", "Description", "Text", "Subtitle", "Message", "Caption", "Hint"}
-
-func isUIKey(key string) bool {
-	if uiKeyExact[key] {
-		return true
+// findAnchoredSubmatchIndexes runs re only inside [pos-before, pos+len(anchor)+after]
+// windows around verbatim occurrences of anchor, returning deduplicated match index slices
+// in full-data coordinates. This avoids linear regex scans across 15MB+ minified bundles
+// when patterns begin with identifier character classes.
+func findAnchoredSubmatchIndexes(data, anchor []byte, re *regexp.Regexp, before, after, limit int) [][]int {
+	if len(anchor) == 0 {
+		return re.FindAllSubmatchIndex(data, limit)
 	}
-	for _, s := range uiKeySuffixes {
-		if len(key) > len(s) && key[len(key)-len(s):] == s {
-			return true
-		}
-	}
-	return false
-}
-
-type literalCtx struct {
-	call    bool   // literal is the argument of includes( / indexOf( / startsWith( (matches server text)
-	compare bool   // literal is the operand of ===, !==, ==, !=, case
-	key     string // object-literal property key for `key:"literal"` ("" when not a property value)
-	tern    bool   // literal is a ternary branch (`c?"literal":x` or `c?x:"literal"`)
-	child   bool   // positional createElement child: `...},"literal")` / `null,"literal",`
-}
-
-func tailHas(w []byte, suffix string) bool { return bytes.HasSuffix(w, []byte(suffix)) }
-
-// endsWithWord reports whether w ends with the keyword word (not as part of a longer identifier).
-func endsWithWord(w []byte, word string) bool {
-	if !tailHas(w, word) {
-		return false
-	}
-	n := len(w) - len(word)
-	return n == 0 || !isIdentByte(w[n-1])
-}
-
-func isIdentByte(c byte) bool {
-	return c == '_' || c == '$' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// literalContext inspects the bytes around the literal opening at data[start] and data[end]
-// (closing quote).
-func literalContext(data []byte, start, end int) literalCtx {
-	var c literalCtx
-	lo := start - 64
-	if lo < 0 {
-		lo = 0
-	}
-	w := bytes.TrimRight(data[lo:start], " \n\t")
-	if tailHas(w, ".includes(") || tailHas(w, "indexOf(") || tailHas(w, ".startsWith(") {
-		c.call = true
-		return c
-	}
-	if tailHas(w, "===") || tailHas(w, "!==") || tailHas(w, "==") || tailHas(w, "!=") || tailHas(w, "case") {
-		c.compare = true
-		return c
-	}
-	n := len(w)
-	if n > 0 && w[n-1] == '?' || tailHas(w, "??") || tailHas(w, "||") || tailHas(w, "=>") || endsWithWord(w, "return") {
-		c.tern = true
-		return c
-	}
-	if n > 0 && w[n-1] == '=' && !tailHas(w, "==") {
-		// destructuring default `{cancelLabel:l="Cancel"}`: report the outer property key
-		k := n - 2
-		for k >= 0 && isIdentByte(w[k]) {
-			k--
-		}
-		if k >= 0 && w[k] == ':' {
-			j := k - 1
-			e := j
-			for j >= 0 && isIdentByte(w[j]) {
-				j--
-			}
-			if j < e {
-				c.key = string(w[j+1 : e+1])
-			}
-		} else if !tailHas(w, "]=") {
-			c.tern = true // `x="label"` assignment (but not a TS enum reverse mapping `E[E.A=1]="A"`)
-		}
-		return c
-	}
-	if n > 0 && w[n-1] == ':' {
-		// `{key:"x"}` property value, or the else-branch of a ternary.
-		j := n - 2
-		k := j
-		key := ""
-		if j >= 0 && w[j] == '"' { // quoted key such as "aria-label"
-			k = j - 1
-			for k >= 0 && (isIdentByte(w[k]) || w[k] == '-') {
-				k--
-			}
-			if k >= 0 && w[k] == '"' {
-				key = string(w[k : j+1])
-				k--
-			}
-		} else {
-			for k >= 0 && isIdentByte(w[k]) {
-				k--
-			}
-			if k < j {
-				key = string(w[k+1 : j+1])
-			}
-		}
-		p := k
-		for p >= 0 && (w[p] == ' ' || w[p] == '\n' || w[p] == '\t') {
-			p--
-		}
-		if key != "" && (p < 0 || w[p] == '{' || w[p] == ',') {
-			// Command Palette prefix registry entries (`{prefix:[...],hasSections:!0,title:"Conversations"}`)
-			// use `title` as the canonical lookup key across palette routing & switcher lookup (`UY[v]`);
-			// keep `title` canonical English and localize only the visible labels via paletteDisplayPatches.
-			if key == "title" && bytes.Contains(w, []byte("hasSections:")) {
-				c.call = true
-				return c
-			}
-			c.key = key
-		} else {
-			c.tern = true
-		}
-		return c
-	}
-	if end+1 < len(data) && (data[end+1] == ',' || data[end+1] == ')') &&
-		(tailHas(w, "},") || tailHas(w, "),") || tailHas(w, "null,")) {
-		c.child = true
-	}
-	return c
-}
-
-// isObjectPropertyKey reports whether the double-quoted literal at data[start:end+1] is
-// a JS object literal property key (`{"Key": value}` or `, "Key": value}`).
-// Distinguishes object keys from ternary branches (`c?"Key":x`) and `case "Key":`.
-func isObjectPropertyKey(data []byte, start, end int) bool {
-	j := end + 1
-	for j < len(data) && (data[j] == ' ' || data[j] == '\t' || data[j] == '\n' || data[j] == '\r') {
-		j++
-	}
-	if j >= len(data) || data[j] != ':' {
-		return false
-	}
-	i := start - 1
-	for i >= 0 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r') {
-		i--
-	}
-	return i >= 0 && (data[i] == '{' || data[i] == ',')
-}
-
-// isBracketPropertyAccess reports whether the double-quoted literal at data[start:end+1] is
-// a JS computed bracket property lookup (`obj["Key"]`, `obj?.["Key"]`, `fn()["Key"]`),
-// as opposed to an array literal element (`["Key"]`, `return ["Key"]`).
-func isBracketPropertyAccess(data []byte, start, end int) bool {
-	j := end + 1
-	for j < len(data) && (data[j] == ' ' || data[j] == '\t' || data[j] == '\n' || data[j] == '\r') {
-		j++
-	}
-	if j >= len(data) || data[j] != ']' {
-		return false
-	}
-	i := start - 1
-	for i >= 0 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r') {
-		i--
-	}
-	if i < 0 || data[i] != '[' {
-		return false
-	}
-	k := i - 1
-	for k >= 0 && (data[k] == ' ' || data[k] == '\t' || data[k] == '\n' || data[k] == '\r') {
-		k--
-	}
-	if k < 0 {
-		return false
-	}
-	c := data[k]
-	if c == ')' || c == ']' || (c == '.' && k > 0 && data[k-1] == '?') {
-		return true
-	}
-	if !isIdentByte(c) {
-		return false
-	}
-	wStart := k
-	for wStart > 0 && isIdentByte(data[wStart-1]) {
-		wStart--
-	}
-	switch string(data[wStart : k+1]) {
-	case "return", "case", "throw", "yield", "await", "typeof", "void", "delete", "in", "of", "else", "new":
-		return false
-	}
-	return true
-}
-
-func isNonTranslatablePropertyLiteral(data []byte, start, end int) bool {
-	return isObjectPropertyKey(data, start, end) || isBracketPropertyAccess(data, start, end)
-}
-
-// translateLiteral returns the translation for the literal content at data[start:end+1].
-func translateLiteral(data []byte, start, end int) (string, bool) {
-	content := data[start+1 : end]
-	if len(content) < 2 {
-		return "", false
-	}
-	zhAny, inAny := l10nAnywhere[string(content)]
-	zhProp, inProp := l10nUIProp[string(content)]
-	zhHdr, inHdr := l10nHeaderProp[string(content)]
-	zhSafe, inSafe := l10nSafe[string(content)]
-	zhTern, inTern := l10nTern[string(content)]
-	zhStrict, inStrict := l10nStrict[string(content)]
-	zhHost, inHost := "", false
-	if !inAny && !inProp && !inHdr && !inSafe && !inTern && !inStrict {
-		zhHost, inHost = lookupHostI18nBundleLiteral(i18n.LangZh, string(content))
-		if !inHost {
-			return "", false
-		}
-	}
-	ctx := literalContext(data, start, end)
-	if ctx.call {
-		return "", false
-	}
-	// Legacy anywhere-rules also translate ===/case operands (settings navigation uses its
-	// titles as ids), but NEVER rewrite object-literal property keys (`{"Key": ...}`) or
-	// computed bracket lookups (`obj["Key"]`).
-	if inAny && !isNonTranslatablePropertyLiteral(data, start, end) {
-		return zhAny, true
-	}
-	if ctx.compare {
-		return "", false
-	}
-	if inProp && uiPropKeys[ctx.key] {
-		return zhProp, true
-	}
-	if inHdr && ctx.key == "header" {
-		return zhHdr, true
-	}
-	uiKey := ctx.key != "" && isUIKey(ctx.key)
-	if inStrict && (uiKey || ctx.child) {
-		return zhStrict, true
-	}
-	if inTern && (uiKey || ctx.child || ctx.tern) {
-		return zhTern, true
-	}
-	if inSafe && (ctx.key == "" || uiKey) && !isNonTranslatablePropertyLiteral(data, start, end) {
-		return zhSafe, true
-	}
-	if inHost && (uiKey || ctx.child) {
-		return zhHost, true
-	}
-	return "", false
-}
-
-// translateStringLiterals does the single-pass dictionary translation.
-// Every `"` is tried as a literal opening so a stray quote inside a regex, template or
-// single-quoted string can never desynchronise the scan.
-func translateStringLiterals(data []byte) []byte {
-	var out []byte
-	last := 0
+	var out [][]int
 	i := 0
 	for i < len(data) {
-		q := bytes.IndexByte(data[i:], '"')
-		if q < 0 {
+		j := bytes.Index(data[i:], anchor)
+		if j < 0 {
 			break
 		}
-		start := i + q
-		end := -1
-		limit := start + l10nMaxLiteral
-		if limit > len(data) {
-			limit = len(data)
+		pos := i + j
+		lo := pos - before
+		if lo < 0 {
+			lo = 0
 		}
-		for j := start + 1; j < limit; j++ {
-			c := data[j]
-			if c == '\\' {
-				j++
-				continue
-			}
-			if c == '\n' {
-				break
-			}
-			if c == '"' {
-				end = j
-				break
-			}
+		hi := pos + len(anchor) + after
+		if hi > len(data) {
+			hi = len(data)
 		}
-		if end > 0 {
-			if zh, ok := translateLiteral(data, start, end); ok {
-				if out == nil {
-					out = make([]byte, 0, len(data)+len(data)/32)
+		for _, sub := range re.FindAllSubmatchIndex(data[lo:hi], -1) {
+			start := lo + sub[0]
+			if len(out) > 0 {
+				prev := out[len(out)-1]
+				if start < prev[1] {
+					continue
 				}
-				out = append(out, data[last:start+1]...)
-				out = append(out, zh...)
-				last = end
-				i = end + 1
-				continue
+			}
+			shifted := make([]int, len(sub))
+			for k, idx := range sub {
+				if idx >= 0 {
+					shifted[k] = lo + idx
+				} else {
+					shifted[k] = -1
+				}
+			}
+			out = append(out, shifted)
+			if limit > 0 && len(out) >= limit {
+				return out
 			}
 		}
-		i = start + 1
+		i = pos + len(anchor)
 	}
-	if out == nil {
+	return out
+}
+
+// replaceAnchoredRegex replaces all matches of re near verbatim occurrences of anchor.
+func replaceAnchoredRegex(data, anchor []byte, re *regexp.Regexp, repl []byte, before, after int) []byte {
+	matches := findAnchoredSubmatchIndexes(data, anchor, re, before, after, -1)
+	if len(matches) == 0 {
 		return data
+	}
+	out := make([]byte, 0, len(data))
+	last := 0
+	for _, loc := range matches {
+		out = append(out, data[last:loc[0]]...)
+		out = re.Expand(out, repl, data, loc)
+		last = loc[1]
 	}
 	return append(out, data[last:]...)
 }
@@ -414,7 +151,9 @@ func PatchMainJS(data []byte) []byte {
 	// Strip blocking Google Fonts stylesheet imports to eliminate 15-30s browser render lock.
 	// Replace the entire @import statement with a self-contained closed CSS comment so it never
 	// leaves an unclosed `/*` that would swallow subsequent SVG <style> rules (e.g. Mermaid vars).
-	data = reGoogleFontsImport.ReplaceAll(data, []byte("/* @import disabled */"))
+	if bytes.Contains(data, []byte("fonts.googleapis.com/")) {
+		data = replaceAnchoredRegex(data, []byte("fonts.googleapis.com/"), reGoogleFontsImport, []byte("/* @import disabled */"), 32, 260)
+	}
 
 	// Immediately abort old conversation StreamAgentStateUpdates streams upon session switch.
 	// Upstream TrajectoriesContextProvider sets a 30-second delay (3E4 ms) in _scheduleGc
@@ -425,13 +164,13 @@ func PatchMainJS(data []byte) []byte {
 	// Replacing 3E4 with 0 ensures the previous conversation's stream AbortController aborts on the next event loop tick.
 	if bytes.Contains(data, []byte("this._disposeEntry(a)},3E4)")) {
 		data = bytes.ReplaceAll(data, []byte("this._disposeEntry(a)},3E4)"), []byte("this._disposeEntry(a)},0)"))
-	} else if reDisposeGC.Match(data) {
-		data = reDisposeGC.ReplaceAll(data, []byte("${1}0${2}"))
+	} else if bytes.Contains(data, []byte("this._disposeEntry(")) {
+		data = replaceAnchoredRegex(data, []byte("this._disposeEntry("), reDisposeGC, []byte("${1}0${2}"), 8, 96)
 	}
 	// Antigravity 2.38.0+: devirtualized TrajectoriesContextProvider _scheduleGc helper
 	// (`c.gcTimer=setTimeout(()=>{a.JSC$...__states.get(b)===c&&c.holds<=0&&cub(a,b)},3E4)`).
-	if bytes.Contains(data, []byte(".gcTimer=setTimeout(")) && reDisposeGCV2.Match(data) {
-		data = reDisposeGCV2.ReplaceAll(data, []byte("${1}0${2}"))
+	if bytes.Contains(data, []byte(".gcTimer=setTimeout(")) {
+		data = replaceAnchoredRegex(data, []byte(".gcTimer=setTimeout("), reDisposeGCV2, []byte("${1}0${2}"), 64, 240)
 	}
 
 	// Completely disable web onboarding / login redirect trap in main.js.
@@ -442,46 +181,52 @@ func PatchMainJS(data []byte) []byte {
 	// where it gets trapped because `c.login` prevents automatic redirection back to `/`.
 	// Neutralizing `q = !1` / `p = !1`, `hasOnboardingScreens: !1`, and disabling onboarding
 	// feature flags prevents any web redirection to /onboarding across minified variable renames.
-	data = reOnboardingNeedCheck.ReplaceAll(data, []byte("${1}=!1"))
-	data = reHasOnboardingScreens.ReplaceAll(data, []byte("hasOnboardingScreens:!1"))
-	data = reOnboardingFeature.ReplaceAll(data, []byte("onboarding:{feature:{enabled:!1,screens:[]}"))
+	data = replaceAnchoredRegex(data, []byte(".includes(2)"), reOnboardingNeedCheck, []byte("${1}=!1"), 96, 16)
+	if bytes.Contains(data, []byte("hasOnboardingScreens:")) {
+		data = reHasOnboardingScreens.ReplaceAll(data, []byte("hasOnboardingScreens:!1"))
+	}
+	if bytes.Contains(data, []byte("onboarding:{feature:{enabled:!0,screens:[")) {
+		data = reOnboardingFeature.ReplaceAll(data, []byte("onboarding:{feature:{enabled:!1,screens:[]}"))
+	}
 
 	// Unify desktop visible product brand (product.nameShort / product.nameLong / app.name)
 	// to AnGe-Gravity across all locales while keeping internal aliasName/applicationName compatible.
-	data = reDesktopAppVariantBrand.ReplaceAll(data, []byte(`{nameShort:"AnGe-Gravity",nameLong:"AnGe-Gravity",aliasName:`))
+	data = replaceAnchoredRegex(data, []byte(",aliasName:"), reDesktopAppVariantBrand, []byte(`{nameShort:"AnGe-Gravity",nameLong:"AnGe-Gravity",aliasName:`), 128, 16)
 	data = bytes.ReplaceAll(data, []byte(`("app.name","Antigravity")`), []byte(`("app.name","AnGe-Gravity")`))
 	data = bytes.ReplaceAll(data, []byte(`("app.description","Google Antigravity - Experience liftoff")`), []byte(`("app.description","AnGe-Gravity - Experience liftoff")`))
 
-	// Enable Antigravity 2.41+ official i18n catalog loader using window.__APP_CONFIG__.locale.
-	data = reDesktopI18nEnable.ReplaceAll(data, []byte("${1}!0${2}"))
+	// Enable Antigravity 2.41+ / 2.43+ official i18n catalog loader using window.__APP_CONFIG__.locale.
+	data = replaceAnchoredRegex(data, []byte(",appConfigLocale:window.__APP_CONFIG__?.locale||void 0"), reDesktopI18nEnable, []byte("${1}!0${2}"), 220, 140)
 
 	// Eliminate multi-flash & mid-screen layout jump when switching to long/active conversations.
-	data = reInitialStepsSlice.ReplaceAll(data, []byte("${1}-250${2}minBatchSize:50,multiplier:1,maxBatchSize:250${3}"))
-	data = reToolGroupKey.ReplaceAll(data, []byte(`${1}=${2}(${3}[${3}.length-1]?.metadata);${4}.push({type:"toolGroupCollapsible",key:${8}?"tools-active":`+"`tools-end-$${${1}>=0?${1}:`pos$${${5}}`}`"+`,steps:${3},debugMode:${6},isActive:${7},isRunning:${8},focus:${9}})`))
-	data = reSubagentGroupKey.ReplaceAll(data, []byte(`${1}=${2}(${3}[${3}.length-1]?.metadata);${4}.push({type:"subagentGroupCollapsible",key:${1}>=0?`+"`subagent-group-$${${1}}`"+`:`+"`subagent-group-pos-$${${4}.length}`"+`,steps:${3}})`))
-	data = reJ4InitState.ReplaceAll(data, []byte(`var _j4i=${10}!==void 0?${10}:${4};var [${1},${2}]=(0,${3}.useState)(_j4i);${5}=typeof ${5}==="function"?${5}(${1}):${5};var ${6}=${7}??(typeof ${5}==="string"?${5}:void 0);${7}=(0,${3}.useRef)(_j4i);${1}&&(${7}.current=!0);var [${8},${9}]=(0,${3}.useState)(${10}??!1);${10}!==void 0&&${10}!==${8}&&(${9}(${10}),${2}(${10}));`))
-	data = reJ4OpacityInit.ReplaceAll(data, []byte(`var [${1},${2}]=(0,${3}.useState)(${5});(0,${3}.useEffect)(()=>{${5}?requestAnimationFrame(()=>${2}(!0)):${2}(!1)},[${5}]);`))
+	data = replaceAnchoredRegex(data, []byte("minBatchSize:15,multiplier:.5,maxBatchSize:50}"), reInitialStepsSlice, []byte("${1}-250${2}minBatchSize:50,multiplier:1,maxBatchSize:250${3}"), 180, 16)
+	data = replaceAnchoredRegex(data, []byte(`{type:"toolGroupCollapsible",key:`), reToolGroupKey, []byte(`${1}=${2}(${3}[${3}.length-1]?.metadata);${4}.push({type:"toolGroupCollapsible",key:${8}?"tools-active":`+"`tools-end-$${${1}>=0?${1}:`pos$${${5}}`}`"+`,steps:${3},debugMode:${6},isActive:${7},isRunning:${8},focus:${9}})`), 120, 260)
+	data = replaceAnchoredRegex(data, []byte(`{type:"subagentGroupCollapsible",key:`), reSubagentGroupKey, []byte(`${1}=${2}(${3}[${3}.length-1]?.metadata);${4}.push({type:"subagentGroupCollapsible",key:${1}>=0?`+"`subagent-group-$${${1}}`"+`:`+"`subagent-group-pos-$${${4}.length}`"+`,steps:${3}})`), 120, 260)
+	data = replaceAnchoredRegex(data, []byte(`==="function"?`), reJ4InitState, []byte(`var _j4i=${10}!==void 0?${10}:${4};var [${1},${2}]=(0,${3}.useState)(_j4i);${5}=typeof ${5}==="function"?${5}(${1}):${5};var ${6}=${7}??(typeof ${5}==="string"?${5}:void 0);${7}=(0,${3}.useRef)(_j4i);${1}&&(${7}.current=!0);var [${8},${9}]=(0,${3}.useState)(${10}??!1);${10}!==void 0&&${10}!==${8}&&(${9}(${10}),${2}(${10}));`), 128, 320)
+	data = replaceAnchoredRegex(data, []byte("?requestAnimationFrame(()=>"), reJ4OpacityInit, []byte(`var [${1},${2}]=(0,${3}.useState)(${5});(0,${3}.useEffect)(()=>{${5}?requestAnimationFrame(()=>${2}(!0)):${2}(!1)},[${5}]);`), 160, 128)
 
 	// Preserve sharp text on desktop screenshot/image uploads (2048px / 4MB instead of 1024px / 1MB)
 	// and allow full-res ReadFile loading in the media lightbox for bare local absolute paths.
-	data = reDesktopUploadImageLimit.ReplaceAll(data, []byte("${1}4194304,2048${2}"))
-	data = reDesktopPngUploadLimit.ReplaceAll(data, []byte("${1}4194304,2048${2}"))
-	data = reDesktopNativeScreenshotLimit.ReplaceAll(data, []byte("${1}2048${2}2048${3}2048${4}2048${5}"))
-	data = reDesktopMediaModalReadFileGuard.ReplaceAll(data, []byte(`${1}&&!${2}.startsWith("/")&&!/^[a-zA-Z]:[\\/]/.test(${2})${3}`))
-	data = reDesktopMediaModalWheelPinch.ReplaceAll(data, []byte(`${1}var _mgyZRef=(0,${4}.useRef)(${2});_mgyZRef.current=${2};if(${8}.current)${8}.current.dataset.mgyZoom=String(${2}.zoom);(0,${4}.useEffect)(()=>{var _st=${8}.current;if(!_st)return;_st.style.touchAction="none";_st.style.webkitTouchCallout="none";_st.dataset.mgyZoom=String(_mgyZRef.current.zoom);var _pinch=null,_tpan=null,_tap=null,_lastTap=null,_pinchEndAt=0,_lastTouchAt=0,_clampPan=(_z,_px,_py,_rc)=>{var _mx=Math.max(0,(_rc.width*(_z-1))/(2*_z))+_rc.width*.25,_my=Math.max(0,(_rc.height*(_z-1))/(2*_z))+_rc.height*.25;return{x:Math.max(-_mx,Math.min(_mx,_px)),y:Math.max(-_my,Math.min(_my,_py))}},_tm=_ts=>{var _a=_ts[0],_b=_ts[1];return{d:Math.hypot(_b.clientX-_a.clientX,_b.clientY-_a.clientY),mx:(_a.clientX+_b.clientX)/2,my:(_a.clientY+_b.clientY)/2}},_onWheel=_e=>{_e.preventDefault();_e.stopPropagation();${10}();var _rdy=_e.deltaMode===1?_e.deltaY*24:_e.deltaMode===2?_e.deltaY*240:_e.deltaY,_dy=Math.max(-260,Math.min(260,_rdy));if(!_dy)return;var _fac=(_e.ctrlKey||_e.metaKey)?Math.exp(-_dy*.01):Math.exp(-_dy*.0028),_rc=_st.getBoundingClientRect(),_ox=_e.clientX-(_rc.left+_rc.width/2),_oy=_e.clientY-(_rc.top+_rc.height/2);${3}(_prev=>{var _oz=_prev.zoom,_op=_oz>1?_prev.pan:${5},_nz=Math.min(${12},Math.max(${13},_oz*_fac));if(Math.abs(_nz-_oz)<1e-4)return _prev;if(_nz<=1)return{zoom:_nz,pan:${5}};return{zoom:_nz,pan:_clampPan(_nz,_op.x+_ox*(1/_nz-1/_oz),_op.y+_oy*(1/_nz-1/_oz),_rc)}})},_onTS=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();_tap=null;_tpan=null;${9}.current=null;${7}(!0);var _m=_tm(_e.touches),_c=_mgyZRef.current;_pinch={d0:Math.max(10,_m.d),mx0:_m.mx,my0:_m.my,z0:_c.zoom,p0:_c.zoom>1?_c.pan:${5}}}else if(_e.touches.length===1){var _t=_e.touches[0],_c1=_mgyZRef.current;_tap={x:_t.clientX,y:_t.clientY,t:_now,moved:!1};if(_c1.zoom>1.02){_e.stopPropagation();${9}.current=null;_tpan={sx:_t.clientX,sy:_t.clientY,px:_c1.pan.x,py:_c1.pan.y,moved:!1}}else{_tpan=null}}},_onTM=_e=>{_lastTouchAt=Date.now();if(_pinch&&_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _m=_tm(_e.touches),_rc=_st.getBoundingClientRect(),_cx=_rc.left+_rc.width/2,_cy=_rc.top+_rc.height/2,_nz=Math.min(${12},Math.max(${13},_pinch.z0*(_m.d/_pinch.d0)));if(_nz<=1){${3}({zoom:_nz,pan:${5}})}else{var _nx=_pinch.p0.x+(_m.mx-_cx)/_nz-(_pinch.mx0-_cx)/_pinch.z0,_ny=_pinch.p0.y+(_m.my-_cy)/_nz-(_pinch.my0-_cy)/_pinch.z0;${3}({zoom:_nz,pan:_clampPan(_nz,_nx,_ny,_rc)})}}else if(_pinch){_e.preventDefault();_e.stopPropagation()}else if(_tpan&&_e.touches.length===1){var _t1=_e.touches[0],_dx=_t1.clientX-_tpan.sx,_dy=_t1.clientY-_tpan.sy;if(!_tpan.moved&&(Math.abs(_dx)>3||Math.abs(_dy)>3)){_tpan.moved=!0;_tap=null;${7}(!0)}if(_tpan.moved){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _cz=_mgyZRef.current.zoom,_rc1=_st.getBoundingClientRect();if(_cz>1.02){${3}({zoom:_cz,pan:_clampPan(_cz,_tpan.px+_dx/_cz,_tpan.py+_dy/_cz,_rc1)})}}}else if(_tap&&_e.touches.length===1){var _t2=_e.touches[0];if(Math.hypot(_t2.clientX-_tap.x,_t2.clientY-_tap.y)>12)_tap.moved=!0}},_onTE=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_pinch&&_e.touches.length===1){_pinch=null;_pinchEndAt=_now;var _cur=_mgyZRef.current;if(_cur.zoom>1.02){var _rem=_e.touches[0];_tpan={sx:_rem.clientX,sy:_rem.clientY,px:_cur.pan.x,py:_cur.pan.y,moved:!0}}else{${7}(!1);if(_cur.zoom<1)${3}({zoom:1,pan:${5}})}}else if(_pinch&&_e.touches.length===0){_pinch=null;_pinchEndAt=_now;${7}(!1);if(_mgyZRef.current.zoom<1)${3}({zoom:1,pan:${5}})}else if(_tpan&&_e.touches.length===0){var _wasMoved=_tpan.moved;_tpan=null;${7}(!1);if(_wasMoved)_pinchEndAt=_now}if(_e.touches.length===0&&_tap){var _tp=_tap;_tap=null;if(!_tp.moved&&_now-_tp.t<260&&_now-_pinchEndAt>260){if(_lastTap&&_now-_lastTap.t<300&&Math.hypot(_tp.x-_lastTap.x,_tp.y-_lastTap.y)<28){_lastTap=null;_pinchEndAt=_now;${7}(!1);var _cur2=_mgyZRef.current;if(_cur2.zoom>1.05){${3}({zoom:1,pan:${5}})}else{var _rc2=_st.getBoundingClientRect(),_tz=Math.min(${12},2.5),_cx2=_rc2.left+_rc2.width/2,_cy2=_rc2.top+_rc2.height/2;${3}({zoom:_tz,pan:_clampPan(_tz,(_cx2-_tp.x)*(1-1/_tz),(_cy2-_tp.y)*(1-1/_tz),_rc2)})}}else{_lastTap={x:_tp.x,y:_tp.y,t:_now}}}}},_onGest=_e=>{_e.preventDefault()},_onCtx=_e=>{if(_pinch||Date.now()-_lastTouchAt<1500||_e.pointerType==="touch"||_e.pointerType==="pen"||(_e.sourceCapabilities&&_e.sourceCapabilities.firesTouchEvents)){_e.preventDefault();_e.stopPropagation();if(typeof _e.stopImmediatePropagation==="function")_e.stopImmediatePropagation()}},_onClk=_e=>{if(Date.now()-_pinchEndAt<380){_e.stopPropagation();_e.preventDefault()}},_onDbl=_e=>{if(Date.now()-_pinchEndAt<450||Date.now()-_lastTouchAt<450){_e.stopPropagation();_e.preventDefault()}};_st.addEventListener("wheel",_onWheel,{passive:!1});_st.addEventListener("touchstart",_onTS,{passive:!1,capture:!0});_st.addEventListener("touchmove",_onTM,{passive:!1,capture:!0});_st.addEventListener("touchend",_onTE,{passive:!0,capture:!0});_st.addEventListener("touchcancel",_onTE,{passive:!0,capture:!0});_st.addEventListener("gesturestart",_onGest,{passive:!1});_st.addEventListener("gesturechange",_onGest,{passive:!1});_st.addEventListener("contextmenu",_onCtx,!0);_st.addEventListener("click",_onClk,!0);_st.addEventListener("dblclick",_onDbl,!0);return()=>{_st.removeEventListener("wheel",_onWheel);_st.removeEventListener("touchstart",_onTS,!0);_st.removeEventListener("touchmove",_onTM,!0);_st.removeEventListener("touchend",_onTE,!0);_st.removeEventListener("touchcancel",_onTE,!0);_st.removeEventListener("gesturestart",_onGest);_st.removeEventListener("gesturechange",_onGest);_st.removeEventListener("contextmenu",_onCtx,!0);_st.removeEventListener("click",_onClk,!0);_st.removeEventListener("dblclick",_onDbl,!0)}},[${11},${10}]);`))
+	data = replaceAnchoredRegex(data, []byte(",10240,320)"), reDesktopUploadImageLimit, []byte("${1}4194304,2048${2}"), 200, 16)
+	data = replaceAnchoredRegex(data, []byte(`"image/png",1048576,1024)`), reDesktopPngUploadLimit, []byte("${1}4194304,2048${2}"), 64, 128)
+	data = replaceAnchoredRegex(data, []byte(`,quality:"good"}:{height:1024,quality:"good"}`), reDesktopNativeScreenshotLimit, []byte("${1}2048${2}2048${3}2048${4}2048${5}"), 280, 16)
+	data = replaceAnchoredRegex(data, []byte(`!=="readFile"&&!`), reDesktopMediaModalReadFileGuard, []byte(`${1}&&!${2}.startsWith("/")&&!/^[a-zA-Z]:[\\/]/.test(${2})${3}`), 64, 240)
+	data = replaceAnchoredRegex(data, []byte(`.addEventListener("wheel",`), reDesktopMediaModalWheelPinch, []byte(`${1}var _mgyZRef=(0,${4}.useRef)(${2});_mgyZRef.current=${2};if(${8}.current)${8}.current.dataset.mgyZoom=String(${2}.zoom);(0,${4}.useEffect)(()=>{var _st=${8}.current;if(!_st)return;_st.style.touchAction="none";_st.style.webkitTouchCallout="none";_st.dataset.mgyZoom=String(_mgyZRef.current.zoom);var _pinch=null,_tpan=null,_tap=null,_lastTap=null,_pinchEndAt=0,_lastTouchAt=0,_clampPan=(_z,_px,_py,_rc)=>{var _mx=Math.max(0,(_rc.width*(_z-1))/(2*_z))+_rc.width*.25,_my=Math.max(0,(_rc.height*(_z-1))/(2*_z))+_rc.height*.25;return{x:Math.max(-_mx,Math.min(_mx,_px)),y:Math.max(-_my,Math.min(_my,_py))}},_tm=_ts=>{var _a=_ts[0],_b=_ts[1];return{d:Math.hypot(_b.clientX-_a.clientX,_b.clientY-_a.clientY),mx:(_a.clientX+_b.clientX)/2,my:(_a.clientY+_b.clientY)/2}},_onWheel=_e=>{_e.preventDefault();_e.stopPropagation();${10}();var _rdy=_e.deltaMode===1?_e.deltaY*24:_e.deltaMode===2?_e.deltaY*240:_e.deltaY,_dy=Math.max(-260,Math.min(260,_rdy));if(!_dy)return;var _fac=(_e.ctrlKey||_e.metaKey)?Math.exp(-_dy*.01):Math.exp(-_dy*.0028),_rc=_st.getBoundingClientRect(),_ox=_e.clientX-(_rc.left+_rc.width/2),_oy=_e.clientY-(_rc.top+_rc.height/2);${3}(_prev=>{var _oz=_prev.zoom,_op=_oz>1?_prev.pan:${5},_nz=Math.min(${12},Math.max(${13},_oz*_fac));if(Math.abs(_nz-_oz)<1e-4)return _prev;if(_nz<=1)return{zoom:_nz,pan:${5}};return{zoom:_nz,pan:_clampPan(_nz,_op.x+_ox*(1/_nz-1/_oz),_op.y+_oy*(1/_nz-1/_oz),_rc)}})},_onTS=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();_tap=null;_tpan=null;${9}.current=null;${7}(!0);var _m=_tm(_e.touches),_c=_mgyZRef.current;_pinch={d0:Math.max(10,_m.d),mx0:_m.mx,my0:_m.my,z0:_c.zoom,p0:_c.zoom>1?_c.pan:${5}}}else if(_e.touches.length===1){var _t=_e.touches[0],_c1=_mgyZRef.current;_tap={x:_t.clientX,y:_t.clientY,t:_now,moved:!1};if(_c1.zoom>1.02){_e.stopPropagation();${9}.current=null;_tpan={sx:_t.clientX,sy:_t.clientY,px:_c1.pan.x,py:_c1.pan.y,moved:!1}}else{_tpan=null}}},_onTM=_e=>{_lastTouchAt=Date.now();if(_pinch&&_e.touches.length>=2){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _m=_tm(_e.touches),_rc=_st.getBoundingClientRect(),_cx=_rc.left+_rc.width/2,_cy=_rc.top+_rc.height/2,_nz=Math.min(${12},Math.max(${13},_pinch.z0*(_m.d/_pinch.d0)));if(_nz<=1){${3}({zoom:_nz,pan:${5}})}else{var _nx=_pinch.p0.x+(_m.mx-_cx)/_nz-(_pinch.mx0-_cx)/_pinch.z0,_ny=_pinch.p0.y+(_m.my-_cy)/_nz-(_pinch.my0-_cy)/_pinch.z0;${3}({zoom:_nz,pan:_clampPan(_nz,_nx,_ny,_rc)})}}else if(_pinch){_e.preventDefault();_e.stopPropagation()}else if(_tpan&&_e.touches.length===1){var _t1=_e.touches[0],_dx=_t1.clientX-_tpan.sx,_dy=_t1.clientY-_tpan.sy;if(!_tpan.moved&&(Math.abs(_dx)>3||Math.abs(_dy)>3)){_tpan.moved=!0;_tap=null;${7}(!0)}if(_tpan.moved){_e.preventDefault();_e.stopPropagation();${9}.current=null;var _cz=_mgyZRef.current.zoom,_rc1=_st.getBoundingClientRect();if(_cz>1.02){${3}({zoom:_cz,pan:_clampPan(_cz,_tpan.px+_dx/_cz,_tpan.py+_dy/_cz,_rc1)})}}}else if(_tap&&_e.touches.length===1){var _t2=_e.touches[0];if(Math.hypot(_t2.clientX-_tap.x,_t2.clientY-_tap.y)>12)_tap.moved=!0}},_onTE=_e=>{var _now=Date.now();_lastTouchAt=_now;if(_pinch&&_e.touches.length===1){_pinch=null;_pinchEndAt=_now;var _cur=_mgyZRef.current;if(_cur.zoom>1.02){var _rem=_e.touches[0];_tpan={sx:_rem.clientX,sy:_rem.clientY,px:_cur.pan.x,py:_cur.pan.y,moved:!0}}else{${7}(!1);if(_cur.zoom<1)${3}({zoom:1,pan:${5}})}}else if(_pinch&&_e.touches.length===0){_pinch=null;_pinchEndAt=_now;${7}(!1);if(_mgyZRef.current.zoom<1)${3}({zoom:1,pan:${5}})}else if(_tpan&&_e.touches.length===0){var _wasMoved=_tpan.moved;_tpan=null;${7}(!1);if(_wasMoved)_pinchEndAt=_now}if(_e.touches.length===0&&_tap){var _tp=_tap;_tap=null;if(!_tp.moved&&_now-_tp.t<260&&_now-_pinchEndAt>260){if(_lastTap&&_now-_lastTap.t<300&&Math.hypot(_tp.x-_lastTap.x,_tp.y-_lastTap.y)<28){_lastTap=null;_pinchEndAt=_now;${7}(!1);var _cur2=_mgyZRef.current;if(_cur2.zoom>1.05){${3}({zoom:1,pan:${5}})}else{var _rc2=_st.getBoundingClientRect(),_tz=Math.min(${12},2.5),_cx2=_rc2.left+_rc2.width/2,_cy2=_rc2.top+_rc2.height/2;${3}({zoom:_tz,pan:_clampPan(_tz,(_cx2-_tp.x)*(1-1/_tz),(_cy2-_tp.y)*(1-1/_tz),_rc2)})}}else{_lastTap={x:_tp.x,y:_tp.y,t:_now}}}}},_onGest=_e=>{_e.preventDefault()},_onCtx=_e=>{if(_pinch||Date.now()-_lastTouchAt<1500||_e.pointerType==="touch"||_e.pointerType==="pen"||(_e.sourceCapabilities&&_e.sourceCapabilities.firesTouchEvents)){_e.preventDefault();_e.stopPropagation();if(typeof _e.stopImmediatePropagation==="function")_e.stopImmediatePropagation()}},_onClk=_e=>{if(Date.now()-_pinchEndAt<380){_e.stopPropagation();_e.preventDefault()}},_onDbl=_e=>{if(Date.now()-_pinchEndAt<450||Date.now()-_lastTouchAt<450){_e.stopPropagation();_e.preventDefault()}};_st.addEventListener("wheel",_onWheel,{passive:!1});_st.addEventListener("touchstart",_onTS,{passive:!1,capture:!0});_st.addEventListener("touchmove",_onTM,{passive:!1,capture:!0});_st.addEventListener("touchend",_onTE,{passive:!0,capture:!0});_st.addEventListener("touchcancel",_onTE,{passive:!0,capture:!0});_st.addEventListener("gesturestart",_onGest,{passive:!1});_st.addEventListener("gesturechange",_onGest,{passive:!1});_st.addEventListener("contextmenu",_onCtx,!0);_st.addEventListener("click",_onClk,!0);_st.addEventListener("dblclick",_onDbl,!0);return()=>{_st.removeEventListener("wheel",_onWheel);_st.removeEventListener("touchstart",_onTS,!0);_st.removeEventListener("touchmove",_onTM,!0);_st.removeEventListener("touchend",_onTE,!0);_st.removeEventListener("touchcancel",_onTE,!0);_st.removeEventListener("gesturestart",_onGest);_st.removeEventListener("gesturechange",_onGest);_st.removeEventListener("contextmenu",_onCtx,!0);_st.removeEventListener("click",_onClk,!0);_st.removeEventListener("dblclick",_onDbl,!0)}},[${11},${10}]);`), 1600, 180)
 
 	// Bridge upstream MediaModal into the root Provider tree and expose window.__mgyOpenMediaModal /
 	// window.__mgyCloseMediaModal (idempotent and minified-identifier agnostic).
-	if !bytes.Contains(data, []byte("__mgyOpenMediaModal")) {
+	if !bytes.Contains(data, []byte("__mgyOpenMediaModal")) && bytes.Contains(data, []byte("originalFilePath:")) {
 		modalIdent := ""
-		for _, cand := range reDesktopMediaModalDef.FindAllSubmatch(data, -1) {
-			if len(cand) >= 3 &&
-				bytes.Contains(cand[2], []byte("media:")) &&
-				bytes.Contains(cand[2], []byte("isOpen:")) &&
-				bytes.Contains(cand[2], []byte("onClose:")) &&
-				bytes.Contains(cand[2], []byte("originalFilePath:")) {
-				modalIdent = string(cand[1])
-				break
+		for _, loc := range findAnchoredSubmatchIndexes(data, []byte("originalFilePath:"), reDesktopMediaModalDef, 420, 420, -1) {
+			if len(loc) >= 6 && loc[4] >= 0 && loc[5] >= 0 {
+				params := data[loc[4]:loc[5]]
+				if bytes.Contains(params, []byte("media:")) &&
+					bytes.Contains(params, []byte("isOpen:")) &&
+					bytes.Contains(params, []byte("onClose:")) &&
+					bytes.Contains(params, []byte("originalFilePath:")) {
+					modalIdent = string(data[loc[2]:loc[3]])
+					break
+				}
 			}
 		}
 		if modalIdent != "" {
@@ -538,24 +283,38 @@ func PatchMainJS(data []byte) []byte {
 func patchQueuedDeliveryAltOverride(data []byte) []byte {
 	enumNS := ""
 	if bytes.Contains(data, []byte(".MessageDeliveryStrategy.WHEN_IDLE")) {
-		data = reQueuedAltKeyFlip.ReplaceAllFunc(data, func(match []byte) []byte {
-			sub := reQueuedAltKeyFlip.FindSubmatch(match)
-			if len(sub) < 7 {
-				return match
+		locs := findAnchoredSubmatchIndexes(data, []byte(".MessageDeliveryStrategy.WHEN_IDLE"), reQueuedAltKeyFlip, 180, 180, -1)
+		if len(locs) > 0 {
+			out := make([]byte, 0, len(data))
+			last := 0
+			changed := false
+			for _, loc := range locs {
+				out = append(out, data[last:loc[0]]...)
+				match := data[loc[0]:loc[1]]
+				if len(loc) >= 14 &&
+					bytes.Equal(data[loc[4]:loc[5]], data[loc[6]:loc[7]]) &&
+					bytes.Equal(data[loc[8]:loc[9]], data[loc[10]:loc[11]]) &&
+					bytes.Equal(data[loc[8]:loc[9]], data[loc[12]:loc[13]]) {
+					argIdent := string(data[loc[2]:loc[3]])
+					stratIdent := string(data[loc[4]:loc[5]])
+					ns := string(data[loc[8]:loc[9]])
+					enumNS = ns
+					out = append(out, []byte(argIdent+".triggerEvent?.altKey&&"+stratIdent+"!=="+ns+".MessageDeliveryStrategy.WHEN_IDLE&&("+stratIdent+"="+ns+".MessageDeliveryStrategy.WHEN_IDLE)")...)
+					changed = true
+				} else {
+					out = append(out, match...)
+				}
+				last = loc[1]
 			}
-			if !bytes.Equal(sub[2], sub[3]) || !bytes.Equal(sub[4], sub[5]) || !bytes.Equal(sub[4], sub[6]) {
-				return match
+			if changed {
+				data = append(out, data[last:]...)
 			}
-			argIdent := string(sub[1])
-			stratIdent := string(sub[2])
-			ns := string(sub[4])
-			enumNS = ns
-			return []byte(argIdent + ".triggerEvent?.altKey&&" + stratIdent + "!==" + ns + ".MessageDeliveryStrategy.WHEN_IDLE&&(" + stratIdent + "=" + ns + ".MessageDeliveryStrategy.WHEN_IDLE)")
-		})
+		}
 	}
 
 	if bytes.Contains(data, []byte(`"send-secondary"`)) && bytes.Contains(data, []byte(`"data-testid":"send-button"`)) {
-		if loc := reQueuedSendSecondary.FindSubmatchIndex(data); len(loc) >= 6 {
+		if locs := findAnchoredSubmatchIndexes(data, []byte(`id:"send-secondary"`), reQueuedSendSecondary, 700, 160, 1); len(locs) > 0 && len(locs[0]) >= 6 {
+			loc := locs[0]
 			isImmIdent := string(data[loc[4]:loc[5]])
 			secEnd := loc[1]
 			winEnd := secEnd + 3200
@@ -579,77 +338,62 @@ func patchQueuedDeliveryAltOverride(data []byte) []byte {
 	}
 
 	if bytes.Contains(data, []byte("flex flex-col gap-0.5 text-sm text-left max-w-[320px]")) {
-		data = reQueuedSendButtonTooltip.ReplaceAllFunc(data, func(match []byte) []byte {
-			sub := reQueuedSendButtonTooltip.FindSubmatch(match)
-			if len(sub) < 6 {
-				return match
+		locs := findAnchoredSubmatchIndexes(data, []byte("flex flex-col gap-0.5 text-sm text-left max-w-[320px]"), reQueuedSendButtonTooltip, 260, 360, -1)
+		if len(locs) > 0 {
+			out := make([]byte, 0, len(data)+64)
+			last := 0
+			for _, loc := range locs {
+				out = append(out, data[last:loc[0]]...)
+				if len(loc) >= 12 {
+					isImmIdent := string(data[loc[4]:loc[5]])
+					out = append(out, data[loc[2]:loc[3]]...)
+					out = append(out, []byte(isImmIdent+"?")...)
+					out = append(out, data[loc[8]:loc[9]]...)
+					out = append(out, []byte(":null")...)
+					out = append(out, data[loc[10]:loc[11]]...)
+				} else {
+					out = append(out, data[loc[0]:loc[1]]...)
+				}
+				last = loc[1]
 			}
-			isImmIdent := string(sub[2])
-			out := make([]byte, 0, len(match)+len(isImmIdent)+8)
-			out = append(out, sub[1]...)
-			out = append(out, []byte(isImmIdent+"?")...)
-			out = append(out, sub[4]...)
-			out = append(out, []byte(":null")...)
-			out = append(out, sub[5]...)
-			return out
-		})
+			data = append(out, data[last:]...)
+		}
 	}
 
 	if enumNS != "" && !bytes.Contains(data, []byte("_mgyQPrefRef")) && bytes.Contains(data, []byte("QUEUED_MESSAGE_DELIVERY_STRATEGY")) {
-		if prefSub := reQueuedPrefFnDef.FindSubmatch(data); len(prefSub) >= 2 {
-			prefFn := string(prefSub[1])
-			data = reQueuedEmptyAltPromote.ReplaceAllFunc(data, func(match []byte) []byte {
-				sub := reQueuedEmptyAltPromote.FindSubmatch(match)
-				if len(sub) < 5 {
-					return match
+		if prefLocs := findAnchoredSubmatchIndexes(data, []byte("QUEUED_MESSAGE_DELIVERY_STRATEGY"), reQueuedPrefFnDef, 120, 16, 1); len(prefLocs) > 0 && len(prefLocs[0]) >= 4 {
+			prefFn := string(data[prefLocs[0][2]:prefLocs[0][3]])
+			locs := findAnchoredSubmatchIndexes(data, []byte(".altKey&&!"), reQueuedEmptyAltPromote, 360, 220, -1)
+			if len(locs) > 0 {
+				out := make([]byte, 0, len(data)+256)
+				last := 0
+				changed := false
+				for _, loc := range locs {
+					out = append(out, data[last:loc[0]]...)
+					if len(loc) >= 10 {
+						reactIdent := string(data[loc[4]:loc[5]])
+						evIdent := string(data[loc[6]:loc[7]])
+						if bytes.HasPrefix(data[loc[8]:loc[9]], []byte(evIdent+".altKey&&")) {
+							prefix := "var _mgyQPrefRef=(0," + reactIdent + ".useRef)(void 0);_mgyQPrefRef.current=" + prefFn + "();"
+							guard := "_mgyQPrefRef.current!==" + enumNS + ".MessageDeliveryStrategy.WHEN_IDLE&&"
+							out = append(out, []byte(prefix)...)
+							out = append(out, data[loc[2]:loc[3]]...)
+							out = append(out, []byte(guard)...)
+							out = append(out, data[loc[8]:loc[9]]...)
+							changed = true
+							last = loc[1]
+							continue
+						}
+					}
+					out = append(out, data[loc[0]:loc[1]]...)
+					last = loc[1]
 				}
-				reactIdent := string(sub[2])
-				evIdent := string(sub[3])
-				if !bytes.HasPrefix(sub[4], []byte(evIdent+".altKey&&")) {
-					return match
+				if changed {
+					data = append(out, data[last:]...)
 				}
-				prefix := "var _mgyQPrefRef=(0," + reactIdent + ".useRef)(void 0);_mgyQPrefRef.current=" + prefFn + "();"
-				guard := "_mgyQPrefRef.current!==" + enumNS + ".MessageDeliveryStrategy.WHEN_IDLE&&"
-				out := make([]byte, 0, len(prefix)+len(match)+len(guard))
-				out = append(out, []byte(prefix)...)
-				out = append(out, sub[1]...)
-				out = append(out, []byte(guard)...)
-				out = append(out, sub[4]...)
-				return out
-			})
+			}
 		}
 	}
 
 	return data
-}
-
-// LocalizeMainJSForLang applies PatchMainJS and optional static UI localization for lang ("zh" | "zh-Hant" | "en" | "ja" | "tr").
-// English ("en") returns patched native upstream English without text rewriting.
-func LocalizeMainJSForLang(data []byte, lang string) []byte {
-	data = PatchMainJS(data)
-	if l10nDisabled("bundle") {
-		return data
-	}
-	switch i18n.NormalizeLang(lang) {
-	case i18n.LangZh:
-		// Patches match raw upstream text, so they run before the literal pass.
-		data = applyL10nPatches(data)
-		return translateStringLiterals(data)
-	case i18n.LangZhHant:
-		data = applyL10nPatchesZhHant(data)
-		return translateStringLiteralsZhHant(data)
-	case i18n.LangJa:
-		data = applyL10nPatchesJa(data)
-		return translateStringLiteralsJa(data)
-	case i18n.LangTr:
-		data = applyL10nPatchesTr(data)
-		return translateStringLiteralsTr(data)
-	default:
-		return data
-	}
-}
-
-// LocalizeMainJS performs zero-runtime-overhead static Chinese localization on main.js.
-func LocalizeMainJS(data []byte) []byte {
-	return LocalizeMainJSForLang(data, i18n.LangZh)
 }

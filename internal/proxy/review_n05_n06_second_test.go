@@ -3,8 +3,6 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/inspector"
 
 	"github.com/gorilla/websocket"
@@ -971,74 +968,6 @@ func TestN05_SendUserCascadeMessageStatusHeadersAndDedupNoBlindClear(t *testing.
 	}
 	if snap, ok := readServerDraftSnapshot("conv:" + cidDedup); !ok || snap.Deleted || snap.Text != "repeat prompt without client id" {
 		t.Fatalf("dedup_skipped send blind-cleared active draft: %+v", snap)
-	}
-
-	// 5. E2EE relay tunnel passthrough: X-Mgy-Preserve-Draft & X-Mgy-Draft-Scope survive inner request filtering,
-	// and X-Mgy-Send-Status + X-Client-Message-Id return inside encrypted response headers!
-	const cidE2EE = "n05-e2ee-cid"
-	_ = doDraftPut(t, p, map[string]any{
-		"scopeKey": "conv:" + cidE2EE,
-		"deviceId": "ios-e2ee",
-		"text":     "draft over e2ee relay",
-	})
-	aesKey := make([]byte, e2ee.KeySize)
-	if _, err := rand.Read(aesKey); err != nil {
-		t.Fatal(err)
-	}
-	e2eeHandler := &e2ee.Handler{
-		LookupKey: func(devID string) ([]byte, bool) {
-			if devID == "dev-e2ee-1" {
-				return aesKey, true
-			}
-			return nil, false
-		},
-		InnerHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			p.handleSendUserCascadeMessage(w, r, mockUpstream, rpcPath, 44999, "csrf")
-		}),
-	}
-	innerBody := []byte(`{"cascadeId":"n05-e2ee-cid","items":[{"text":"/compact"}]}`)
-	innerReqPlain, _ := json.Marshal(e2ee.InnerHTTPRequest{
-		Method: http.MethodPost,
-		Path:   "/api" + rpcPath,
-		Headers: map[string]string{
-			"Content-Type":         "application/json",
-			"X-Mgy-Preserve-Draft": "1",
-			"X-Mgy-Draft-Scope":    "conv:" + cidE2EE,
-			"X-Client-Message-Id":  "cmsg-e2ee-1111-2222-4333-844455555555",
-			"X-Mgy-Hub-Forwarded":  "1", // Spoofed internal header MUST still be stripped!
-		},
-		BodyB64: base64.StdEncoding.EncodeToString(innerBody),
-	})
-	encReq, err := e2ee.Encrypt(aesKey, innerReqPlain, e2ee.FrameAAD("dev-e2ee-1", "c2s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	outerReq := httptest.NewRequest(http.MethodPost, "/api/v1/e2ee/rpc", bytes.NewReader(encReq))
-	outerReq.Header.Set(e2ee.HeaderDeviceID, "dev-e2ee-1")
-	outerRec := httptest.NewRecorder()
-	e2eeHandler.HandleRPC(outerRec, outerReq)
-	if outerRec.Code != http.StatusOK {
-		t.Fatalf("e2ee HandleRPC status=%d body=%s", outerRec.Code, outerRec.Body.String())
-	}
-	decRespBytes, err := e2ee.Decrypt(aesKey, outerRec.Body.Bytes(), e2ee.FrameAAD("dev-e2ee-1", "s2c"))
-	if err != nil {
-		t.Fatalf("decrypt e2ee response: %v", err)
-	}
-	var innerResp e2ee.InnerHTTPResponse
-	if err := json.Unmarshal(decRespBytes, &innerResp); err != nil {
-		t.Fatal(err)
-	}
-	gotE2EESendStatus := ""
-	for k, v := range innerResp.Headers {
-		if strings.EqualFold(k, "X-Mgy-Send-Status") {
-			gotE2EESendStatus = v
-		}
-	}
-	if gotE2EESendStatus != "accepted" {
-		t.Fatalf("expected E2EE inner response X-Mgy-Send-Status=accepted, got headers=%+v", innerResp.Headers)
-	}
-	if snap, ok := readServerDraftSnapshot("conv:" + cidE2EE); !ok || snap.Deleted || snap.Rev != 1 {
-		t.Fatalf("E2EE stripped X-Mgy-Preserve-Draft and wiped draft! snap=%+v", snap)
 	}
 }
 

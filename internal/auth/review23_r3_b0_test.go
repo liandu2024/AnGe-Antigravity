@@ -46,22 +46,13 @@ func setupIsolatedB0Sandbox(t *testing.T) (sandbox string, fakeDataDir string, f
 	return sandbox, fakeDataDir, fakeWorkDir, adminDir
 }
 
-func setupAdminInDir(t *testing.T, adminDir string) (*AdminConsole, *AuthHandler, *http.Cookie) {
+func setupAdminInDir(t *testing.T, adminDir string) (*AdminConsole, *http.Cookie) {
 	t.Helper()
-	store, err := NewAuthStore(filepath.Join(adminDir, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	t.Cleanup(store.Close)
-
-	handler := NewAuthHandler(store, NewPairingManager(), "127.0.0.1", 58900, false)
-	handler.SetEndpoints("192.168.10.10", "")
-	t.Cleanup(handler.Close)
-
-	ac, err := NewAdminConsole(adminDir, handler, 58900, "1.7.0-test")
+	ac, err := NewAdminConsole(adminDir, 58900, "2.0.0-test")
 	if err != nil {
 		t.Fatalf("NewAdminConsole: %v", err)
 	}
+	ac.SetDetectedNetwork("192.168.10.10", "", "")
 	t.Cleanup(ac.Close)
 
 	reqSetup := httptest.NewRequest(http.MethodPost, "/api/v1/admin/setup", strings.NewReader(`{"password":"pass","confirm_password":"pass"}`))
@@ -75,7 +66,7 @@ func setupAdminInDir(t *testing.T, adminDir string) (*AdminConsole, *AuthHandler
 	if cookie == nil {
 		t.Fatal("missing admin session cookie")
 	}
-	return ac, handler, cookie
+	return ac, cookie
 }
 
 func TestReview23R3_ExternalSentinelFileAndSymlinkUntouchedOnRollback(t *testing.T) {
@@ -125,7 +116,7 @@ func TestReview23R3_ExternalSentinelFileAndSymlinkUntouchedOnRollback(t *testing
 				t.Fatalf("before stat: %v", err)
 			}
 
-			ac, _, cookie := setupAdminInDir(t, adminDir)
+			ac, cookie := setupAdminInDir(t, adminDir)
 			adminEnvPath := filepath.Join(adminDir, ".env")
 			cfgPath := filepath.Join(adminDir, AdminConsoleConfigFilename)
 
@@ -206,7 +197,7 @@ func TestReview23R3_ExternalSentinelFileAndSymlinkUntouchedOnRollback(t *testing
 
 func TestReview23R3_UnrelatedCwdEnvConcurrentEditPreserved(t *testing.T) {
 	_, _, _, adminDir := setupIsolatedB0Sandbox(t)
-	ac, _, cookie := setupAdminInDir(t, adminDir)
+	ac, cookie := setupAdminInDir(t, adminDir)
 
 	unrelated := t.TempDir()
 	t.Chdir(unrelated)
@@ -252,7 +243,7 @@ func TestReview23R3_UnrelatedCwdEnvConcurrentEditPreserved(t *testing.T) {
 func TestReview23R3_TargetEnvConcurrentModificationDuringRollbackReportedAndPreserved(t *testing.T) {
 	t.Run("during_failed_custom_updater", func(t *testing.T) {
 		_, _, _, adminDir := setupIsolatedB0Sandbox(t)
-		ac, _, cookie := setupAdminInDir(t, adminDir)
+		ac, cookie := setupAdminInDir(t, adminDir)
 
 		envPath := filepath.Join(adminDir, ".env")
 		seedURL := r3TestURL("seed", "org")
@@ -281,7 +272,7 @@ func TestReview23R3_TargetEnvConcurrentModificationDuringRollbackReportedAndPres
 	})
 
 	t.Run("after_env_write_before_config_rename_rollback", func(t *testing.T) {
-		ac, _, _, cookie, dir := setupInitializedReview23Admin(t)
+		ac, cookie, dir := setupInitializedReview23Admin(t)
 		ac.envUpdater = config.UpdateEnvVariables
 
 		envPath := filepath.Join(dir, ".env")
@@ -343,7 +334,7 @@ func TestReview23R3_TargetEnvConcurrentModificationDuringRollbackReportedAndPres
 
 func TestReview23R3_AdminConfig70KCommentLineRetainsTrailingEntries(t *testing.T) {
 	_, _, _, adminDir := setupIsolatedB0Sandbox(t)
-	ac, _, cookie := setupAdminInDir(t, adminDir)
+	ac, cookie := setupAdminInDir(t, adminDir)
 
 	t.Chdir(adminDir)
 	p := filepath.Join(adminDir, ".env")

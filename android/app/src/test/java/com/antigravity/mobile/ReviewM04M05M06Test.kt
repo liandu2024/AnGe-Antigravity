@@ -16,15 +16,12 @@ class ReviewM04M05M06Test {
     private val hostB = "gw-b." + "example" + ".com"
     private val hostC = "ddns-c." + "example" + ".com"
     private val pubHost = "gw." + "example" + ".com"
-    private val relayHost = "r-demo." + "example" + ".com"
-    private val customRelayHost = "custom-relay." + "example" + ".com"
 
     private fun httpU(hostPort: String) = "http$sep$hostPort"
     private fun httpsU(hostPort: String) = "https$sep$hostPort"
 
     @Test
     fun taskNotificationIdentityDoesNotDependOnJavaHashCodeOrDelimiters() {
-        // Aa and BB are distinct IDs with exactly the same hashCode.
         assertEquals("GA|local|Aa".hashCode(), "GA|local|BB".hashCode())
         val first = taskNotificationKey("GA", "local", "Aa")
         assertTrue(first != taskNotificationKey("GA", "local", "BB"))
@@ -89,8 +86,6 @@ class ReviewM04M05M06Test {
         val urlB = httpU("192.168.1.10:58900")
         val urlC = httpsU("$hostC:58943")
 
-        // 1. Two unreachable candidates [A, B] (even when failed URL has path & pair_code query):
-        // must try A -> B -> stop (null), NEVER B -> A!
         val profile2 = GatewayProfile(
             id = "p1",
             name = "Dual-Line Mac",
@@ -100,7 +95,6 @@ class ReviewM04M05M06Test {
         var uiState2 = GatewayUiState(
             profiles = listOf(profile2),
             activeProfileId = "p1",
-            pendingPairCode = "pcode1",
             manualRoundNonce = 1L
         )
         val tracker2 = EndpointFailoverTracker()
@@ -116,7 +110,6 @@ class ReviewM04M05M06Test {
         )
         assertEquals("first error on A should failover once to B", urlB, hop1)
 
-        // Simulate store.autoFailoverToEndpoint(hop1): manualRoundNonce stays 1L, isAutoFailoverHop = true
         uiState2 = uiState2.copy(
             activeEndpointOverride = hop1,
             reloadNonce = uiState2.reloadNonce + 1,
@@ -135,7 +128,6 @@ class ReviewM04M05M06Test {
         assertNull("second error when all 2 candidates failed must stop and return null", hop2)
         assertEquals(setOf(urlA, urlB), tracker2.attemptedSnapshot)
 
-        // 2. Three unreachable candidates [A, B, C]: must try A -> B -> C -> stop (null)
         val tracker3 = EndpointFailoverTracker()
         val threeCandidates = listOf(urlA, urlB, urlC)
         tracker3.beginRound(profileId = "p2", initialBaseUrl = urlA, roundId = 1L)
@@ -152,15 +144,12 @@ class ReviewM04M05M06Test {
         )
         assertEquals(setOf(urlA, urlB, urlC), tracker3.attemptedSnapshot)
 
-        // 3. Manual retry starts a new round so candidates can be tried once again
         tracker3.onManualRetry(retryUrlOrBase = urlA)
         assertEquals(urlB, tracker3.onMainFrameError(urlA, threeCandidates))
 
-        // 4. Network restoration starts a fresh round
         tracker3.onNetworkRestored(preferredUrlOrBase = urlB)
         assertEquals(urlA, tracker3.onMainFrameError(urlB, threeCandidates))
 
-        // 5. Late page load on failed urlB is ignored, while clean page load on active target urlA resets history
         assertFalse(tracker3.onMainFrameLoadSucceeded(loadedUrlOrBase = urlB))
         assertEquals(setOf(urlB, urlA), tracker3.attemptedSnapshot)
 
@@ -183,19 +172,16 @@ class ReviewM04M05M06Test {
             visited.add(next)
             current = next
             tracker.syncNavigation("profile", next, 1L)
-            // Late onPageFinished arriving from the already-failed previous URL must NOT reset attempted set!
             assertFalse(tracker.onMainFrameLoadSucceeded(failed))
         }
         assertEquals("all 3 unreachable endpoints must be tried at most once", urls, visited)
 
-        // Late duplicate error from abandoned urlA while urlB is active must NOT skip urlB
         tracker.beginRound("profile", urls[0], 2L)
         assertEquals(urls[1], tracker.onMainFrameError(urls[0], urls))
         tracker.syncNavigation("profile", urls[1], 2L)
         assertNull("stale error for urls[0] while loading urls[1] must be ignored", tracker.onMainFrameError(urls[0], urls))
         assertEquals(urls[1], tracker.activeBaseUrl)
 
-        // Legitimate same-host scheme upgrade or trusted-host redirect on active non-failed target succeeds
         val localHttp = httpU("box.local:58900")
         val localHttps = httpsU("box.local")
         tracker.beginRound("profile-local", localHttp, 3L)
@@ -205,6 +191,7 @@ class ReviewM04M05M06Test {
 
     @Test
     fun m05DeletingLastHostClearsPersistedUrlStopsServiceAndIgnoresLateCallbacksAndRestart() {
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val oldHost = httpU("192.168.1.50:58900")
         val nextHost = httpU("192.168.1.99:58900")
         val urlStore = FakeUrlStore()
@@ -217,7 +204,7 @@ class ReviewM04M05M06Test {
 
         val controller = NotificationServiceController(
             urlStore = urlStore,
-            cookieProvider = { null },
+            cookieProvider = { "agy_sess=valid_session_cookie" },
             socketConnector = { wsUrl, origin, cookie, host, listener ->
                 FakeManagedSocket(wsUrl, origin, cookie, host, listener).also { createdSockets.add(it) }
             },
@@ -228,7 +215,6 @@ class ReviewM04M05M06Test {
             onAlertFrame = { origin, raw -> deliveredAlerts.add("$origin $raw") }
         )
 
-        // Connect initial host A
         val res1 = controller.onStartCommand(action = null, explicitBaseUrl = oldHost)
         assertEquals(Service.START_STICKY, res1)
         assertEquals(oldHost, urlStore.saved)
@@ -236,14 +222,12 @@ class ReviewM04M05M06Test {
         assertEquals(1, fgStarts)
         val socketA = createdSockets.single()
 
-        // Switch from non-last host A -> host B: socketA invalidated, late callbacks on socketA ignored!
         controller.onStartCommand(action = null, explicitBaseUrl = nextHost)
         assertEquals(2, createdSockets.size)
         assertTrue("old socket A must be canceled/closed on host switch", socketA.canceled || socketA.closed)
         val socketB = createdSockets.last()
         assertTrue(socketB.origin.contains("192.168.1.99"))
 
-        // Late onMessage / onFailure from socketA arrives AFTER switching to B -> ignored, 0 reconnects!
         socketA.listener.onMessage("""{"type":"alert"}""")
         socketA.listener.onFailure(httpCode = null)
         assertEquals("late message from invalidated socket A must be ignored", 0, deliveredAlerts.size)
@@ -252,7 +236,6 @@ class ReviewM04M05M06Test {
         socketB.listener.onMessage("alert-on-B")
         assertEquals(listOf("$nextHost alert-on-B"), deliveredAlerts)
 
-        // Schedule a pending backoff timer on B, then delete the LAST remaining host (B) via ACTION_STOP:
         socketB.listener.onClosed(1006, "abnormal")
         assertEquals(1, scheduler.queue.size)
 
@@ -268,7 +251,6 @@ class ReviewM04M05M06Test {
         assertEquals("pending reconnect timer must be canceled on stop", 0, scheduler.queue.size)
         assertEquals("service stop callback must be invoked", 1, stopCount)
 
-        // Late explicit start arriving from prior WebView URL AFTER deleting last profile -> MUST reject!
         val countBeforeLateExplicit = createdSockets.size
         val fgBeforeLateExplicit = fgStarts
         val explicitAfterDeleteMode = controller.onStartCommand(action = null, explicitBaseUrl = oldHost)
@@ -277,7 +259,6 @@ class ReviewM04M05M06Test {
         assertEquals("late explicit start after profile deletion must open 0 sockets", countBeforeLateExplicit, createdSockets.size)
         assertEquals("late explicit start after profile deletion must NOT start foreground", fgBeforeLateExplicit, fgStarts)
 
-        // Simulate Android OS sticky restart with null intent (even if stale URL existed while hasProfiles=false):
         urlStore.saved = oldHost
         val restartMode = controller.onStartCommand(action = null, explicitBaseUrl = null)
         assertEquals(Service.START_NOT_STICKY, restartMode)
@@ -287,6 +268,7 @@ class ReviewM04M05M06Test {
 
     @Test
     fun m05RejectsDeletedHostExplicitUrlWhilePreservingRemainingConfiguredHostConnection() {
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val deletedHostA = httpsU(hostA)
         val activeHostB = httpU("192.168.1.99:58900")
         val allowedOrigins = mutableSetOf(deletedHostA, activeHostB)
@@ -297,7 +279,7 @@ class ReviewM04M05M06Test {
 
         val controller = NotificationServiceController(
             urlStore = urlStore,
-            cookieProvider = { "agy_dt=ok" },
+            cookieProvider = { "agy_sess=ok_session" },
             socketConnector = { wsUrl, origin, cookie, host, listener ->
                 FakeManagedSocket(wsUrl, origin, cookie, host, listener).also { createdSockets.add(it) }
             },
@@ -307,20 +289,17 @@ class ReviewM04M05M06Test {
             isAllowedEndpoint = { origin -> origin in allowedOrigins }
         )
 
-        // Connect to Host B, then remove Host A from configured profiles
         assertEquals(Service.START_STICKY, controller.onStartCommand(null, activeHostB))
         assertEquals(1, createdSockets.size)
         val socketB = createdSockets.single()
         allowedOrigins.remove(deletedHostA)
 
-        // Stale explicit start for deleted Host A arrives -> Host B connection & persisted URL stay untouched!
         assertEquals(Service.START_STICKY, controller.onStartCommand(null, deletedHostA))
         assertEquals(activeHostB, urlStore.saved)
         assertEquals(1, createdSockets.size)
         assertFalse(socketB.canceled || socketB.closed)
         assertEquals(0, stopCount)
 
-        // Now Host B disconnects (schedules reconnect timer) and is deleted before timer fires -> timer stops cleanly!
         socketB.listener.onClosed(1006, "network drop")
         assertEquals(1, scheduler.queue.size)
         allowedOrigins.clear()
@@ -331,11 +310,10 @@ class ReviewM04M05M06Test {
     }
 
     @Test
-    fun m06BackgroundEventsPolicySuspendsOnPureRelay426AndUnauthenticatedPublicWhileConnectingLanAndAuthedPublic() {
+    fun m06RequiresSessionCookieForBothLanAndPublicAndSuspendsOn401UntilSessionChanges() {
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val lanUrl = httpU("192.168.1.88:58900")
         val pubUrl = httpsU(pubHost)
-        val relayUrl = httpsU(relayHost)
-        val customRelayUrl = httpsU(customRelayHost)
 
         val cookiesByOrigin = mutableMapOf<String, String?>()
         val urlStore = FakeUrlStore()
@@ -355,82 +333,63 @@ class ReviewM04M05M06Test {
             onStopService = { stopCalls += 1 }
         )
 
-        // 1. LAN direct without cookie -> connects normally, promotes foreground, and backs off on transient disconnect
+        // 1. v2.0.0: LAN direct WITHOUT agy_sess -> MUST suspend (zero unauthenticated LAN bypass!)
+        cookiesByOrigin[lanUrl] = null
+        assertEquals(Service.START_NOT_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = lanUrl))
+        assertEquals(BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE, controller.lastConnectAction)
+        assertEquals("unauthenticated LAN URL must NOT dial /gateway/events in v2.0", 0, createdSockets.size)
+        assertEquals(0, fgStarts)
+        assertEquals(1, stopCalls)
+        assertEquals(0, scheduler.queue.size)
+
+        // 2. Legacy agy_dt cookie alone is ignored in v2.0.0
+        cookiesByOrigin[lanUrl] = "agy_dt=legacy_token"
+        assertEquals(Service.START_NOT_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = lanUrl))
+        assertEquals(BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE, controller.lastConnectAction)
+        assertEquals(0, createdSockets.size)
+
+        // 3. LAN direct WITH agy_sess -> connects normally, promotes foreground, and backs off on transient disconnect
+        cookiesByOrigin[lanUrl] = "agy_sess=lan_session_1"
         assertEquals(Service.START_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = lanUrl))
         assertEquals(BackgroundEventsConnectAction.CONNECT, controller.lastConnectAction)
-        assertEquals("LAN direct must connect /gateway/events even without cookie", 1, createdSockets.size)
+        assertEquals(1, createdSockets.size)
         assertEquals(1, fgStarts)
         createdSockets.last().listener.onFailure(httpCode = null)
         assertEquals("LAN transient failure should schedule 1 backoff reconnect", 1, scheduler.queue.size)
         assertEquals(3_000L, scheduler.queue.first().delayMs)
         scheduler.cancelAll()
 
-        // 2. Public direct WITHOUT session cookie -> must suspend quietly with 0 sockets, 0 fg starts, and stop service!
+        // 4. Public direct WITHOUT session cookie -> must suspend quietly with 0 sockets
         createdSockets.clear()
         fgStarts = 0
         stopCalls = 0
         cookiesByOrigin[pubUrl] = null
         assertEquals(Service.START_NOT_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = pubUrl))
-        assertEquals(BackgroundEventsConnectAction.SUSPEND_MISSING_PUBLIC_COOKIE, controller.lastConnectAction)
-        assertEquals("unauthenticated public URL must NOT dial /gateway/events", 0, createdSockets.size)
-        assertEquals("unauthenticated public URL must NOT start foreground", 0, fgStarts)
-        assertEquals("unauthenticated public URL must stop idle foreground service", 1, stopCalls)
-        assertEquals("unauthenticated public URL must NOT schedule 3-25s reconnect loop", 0, scheduler.queue.size)
+        assertEquals(BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE, controller.lastConnectAction)
+        assertEquals(0, createdSockets.size)
+        assertEquals(0, fgStarts)
+        assertEquals(1, stopCalls)
+        assertEquals(0, scheduler.queue.size)
 
-        // 3. Public direct WITH session cookie -> connects immediately when syncStart runs after WebView auth!
-        cookiesByOrigin[pubUrl] = "agy_dt=valid_token"
+        // 5. Public direct WITH agy_sess -> connects immediately
+        cookiesByOrigin[pubUrl] = "agy_sess=valid_pub_token"
         assertEquals(Service.START_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = pubUrl))
         assertEquals(BackgroundEventsConnectAction.CONNECT, controller.lastConnectAction)
-        assertEquals("authenticated public URL must connect /gateway/events", 1, createdSockets.size)
+        assertEquals(1, createdSockets.size)
         assertEquals(1, fgStarts)
-        assertEquals("agy_dt=valid_token", createdSockets.last().cookie)
+        assertEquals("agy_sess=valid_pub_token", createdSockets.last().cookie)
 
-        // Expired cookie returning HTTP 401 -> suspends with 0 timers, exits foreground, until cookie changes!
+        // Expired cookie returning HTTP 401 -> suspends with 0 timers, exits foreground, until agy_sess changes!
         stopCalls = 0
         createdSockets.last().listener.onFailure(httpCode = 401)
         assertEquals(BackgroundEventsConnectAction.SUSPEND_AUTH_REJECTED, controller.lastConnectAction)
         assertEquals("HTTP 401 must NOT loop reconnect timers with rejected cookie", 0, scheduler.queue.size)
         assertEquals("HTTP 401 suspension must demote/stop idle foreground service", 1, stopCalls)
-        cookiesByOrigin[pubUrl] = "agy_dt=refreshed_token"
+        cookiesByOrigin[pubUrl] = "agy_sess=refreshed_pub_token"
         assertEquals(Service.START_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = pubUrl))
-        assertEquals("refreshed cookie via syncStart must resume connection", 2, createdSockets.size)
+        assertEquals("refreshed agy_sess via syncStart must resume connection", 2, createdSockets.size)
 
-        // 4. Pure relay r-demo.example.com (even WITH cookie) -> 0 fg starts, 0 timers, 0 sockets, stops service!
-        assertTrue(BackgroundEventsPolicy.isPureRelayHost(relayHost))
-        assertFalse(BackgroundEventsPolicy.isPureRelayHost(pubHost))
-        createdSockets.clear()
-        scheduler.cancelAll()
-        fgStarts = 0
-        stopCalls = 0
-        cookiesByOrigin[relayUrl] = "agy_dt=relay_cookie"
-        assertEquals(Service.START_NOT_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = relayUrl))
-        assertEquals(BackgroundEventsConnectAction.SUSPEND_PURE_RELAY, controller.lastConnectAction)
-        assertEquals("pure relay r-* host must NOT promote foreground", 0, fgStarts)
-        assertEquals("pure relay r-* host must stop idle service", 1, stopCalls)
-        assertEquals("pure relay r-* host must NOT dial plaintext /gateway/events", 0, createdSockets.size)
-        assertEquals("pure relay r-* host must schedule 0 reconnect timers", 0, scheduler.queue.size)
-
-        // 5. Custom-domain relay returning HTTP 426 Upgrade Required -> immediately suspends, stops service, 0 timers!
-        createdSockets.clear()
-        scheduler.cancelAll()
-        fgStarts = 0
-        stopCalls = 0
-        cookiesByOrigin[customRelayUrl] = "agy_dt=custom_cookie"
-        assertEquals(Service.START_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = customRelayUrl))
-        assertEquals(1, createdSockets.size)
-        assertEquals(1, fgStarts)
-        createdSockets.last().listener.onFailure(httpCode = 426)
-        assertEquals(BackgroundEventsConnectAction.SUSPEND_PURE_RELAY, controller.lastConnectAction)
-        assertEquals("HTTP 426 response must stop idle foreground service", 1, stopCalls)
-        assertEquals("HTTP 426 response must NOT schedule reconnect loop", 0, scheduler.queue.size)
-
-        // Subsequent syncStart on the cached 426 relay origin stays suspended with 0 fg starts & 0 new dials
-        fgStarts = 0
-        assertEquals(Service.START_NOT_STICKY, controller.onStartCommand(action = null, explicitBaseUrl = customRelayUrl))
-        assertEquals(0, fgStarts)
-        assertEquals("cached 426 relay origin must not re-dial plaintext /gateway/events", 1, createdSockets.size)
-
-        // 6. Android 14/15 ForegroundService onTimeout: cleans up active socket & timers and exits without self-relaunch
+        // 6. Android 14/15 ForegroundService onTimeout: cleans up active socket & timers and exits cleanly
         createdSockets.clear()
         scheduler.cancelAll()
         stopCalls = 0
@@ -448,7 +407,7 @@ class ReviewM04M05M06Test {
 
     @Test
     fun batch5AM04RejectsDelayedPreviousRoundLoadAndM06PersistsTerminalAcrossRecreatedControllers() {
-        // M04: Manual switch A (round 1) -> B (round 2), then late load on A arrives with all profile hosts trusted
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val urlA = httpsU(hostA)
         val urlB = httpsU(hostB)
         val urlC = httpsU(hostC)
@@ -466,10 +425,10 @@ class ReviewM04M05M06Test {
         assertTrue(tracker.isCurrentNavigationUrl(urlB, trustedHosts))
         assertEquals(urlC, tracker.onMainFrameError(urlB, urls))
 
-        // M06: Shared persisted urlStore simulating Service destroy + recreate with identical (url, cookie)
-        for (code in listOf(401, 426)) {
+        for (code in listOf(401, 403, 410)) {
+            BackgroundEventsPolicy.clearAllTerminalStates()
             val sharedStore = FakeUrlStore()
-            var currentCookie: String? = "agy_dt=dummy"
+            var currentCookie: String? = "agy_sess=dummy_$code"
             var dials = 0
             var starts = 0
             var stops = 0
@@ -497,17 +456,15 @@ class ReviewM04M05M06Test {
             assertEquals(1, starts)
             assertEquals(2, stops)
 
-            if (code == 401) {
-                currentCookie = "agy_dt=refreshed"
-                second.onStartCommand(null, httpsU("$pubHost/"))
-                assertEquals("refreshed cookie must clear 401 block and dial again", 2, dials)
-            }
+            currentCookie = "agy_sess=refreshed_$code"
+            second.onStartCommand(null, httpsU("$pubHost/"))
+            assertEquals("refreshed agy_sess must clear $code block and dial again", 2, dials)
         }
     }
 
     @Test
     fun fourthReviewM04LateSupersededLoadAfterCommitAndM06AuthFingerprintOnly() {
-        // M04: A -> B -> A rejected -> B committed -> second late A callback MUST STILL be rejected!
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val hA = "a." + "example" + ".com"
         val hB = "b." + "example" + ".com"
         val hC = "c." + "example" + ".com"
@@ -525,30 +482,28 @@ class ReviewM04M05M06Test {
         )
         assertEquals(urlB, tracker.activeBaseUrl)
 
-        // M06: UI preference cookie changes (mgy_theme) must NOT lift 401 block, and preference-only cookies must NOT dial
-        val h = "old-session." + "example" + ".test"
-        val origin = httpsU(h)
-        BackgroundEventsPolicy.recordAuthRejectedCookie(origin, "agy_dt=old; mgy_theme=dark")
-        assertTrue(BackgroundEventsPolicy.isBlockedByTerminalState(h, origin, "agy_dt=old; mgy_theme=dark"))
+        val origin = httpsU("old-session." + "example" + ".test")
+        BackgroundEventsPolicy.recordAuthRejectedCookie(origin, "agy_sess=old; mgy_theme=dark")
+        assertTrue(BackgroundEventsPolicy.isBlockedByTerminalState(origin, "agy_sess=old; mgy_theme=dark"))
         assertTrue(
-            "changing only mgy_theme without changing auth credential must stay blocked",
-            BackgroundEventsPolicy.isBlockedByTerminalState(h, origin, "agy_dt=old; mgy_theme=light")
+            "changing only mgy_theme without changing agy_sess must stay blocked",
+            BackgroundEventsPolicy.isBlockedByTerminalState(origin, "agy_sess=old; mgy_theme=light")
         )
         assertFalse(
-            "changing real auth credential agy_dt lifts 401 block",
-            BackgroundEventsPolicy.isBlockedByTerminalState(h, origin, "agy_dt=new; mgy_theme=light")
+            "changing real auth credential agy_sess lifts 401 block",
+            BackgroundEventsPolicy.isBlockedByTerminalState(origin, "agy_sess=new; mgy_theme=light")
         )
         assertEquals(
-            BackgroundEventsConnectAction.SUSPEND_MISSING_PUBLIC_COOKIE,
-            BackgroundEventsPolicy.decide(h, origin, "mgy_theme=light; lang=zh-CN")
+            BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE,
+            BackgroundEventsPolicy.decide(origin, "mgy_theme=light; lang=zh-CN")
         )
         assertEquals(
-            BackgroundChannelCapability.UNSUPPORTED_PURE_RELAY_E2EE_ONLY,
-            BackgroundEventsPolicy.describeCapability("direct", "r-b." + "example" + ".test", httpsU("r-b." + "example" + ".test"), "agy_dt=valid")
+            BackgroundChannelCapability.REQUIRES_WEB_SESSION_COOKIE,
+            BackgroundEventsPolicy.describeCapability(origin, "mgy_theme=light")
         )
         assertEquals(
-            BackgroundChannelCapability.UNSUPPORTED_PURE_RELAY_E2EE_ONLY,
-            BackgroundEventsPolicy.describeCapability("play", "r-b." + "example" + ".test", httpsU("r-b." + "example" + ".test"), "agy_dt=valid")
+            BackgroundChannelCapability.FOREGROUND_WS_SUPPORTED,
+            BackgroundEventsPolicy.describeCapability(origin, "agy_sess=valid_sess")
         )
     }
 
@@ -578,15 +533,16 @@ class ReviewM04M05M06Test {
     }
 
     @Test
-    fun csrfRotationIsNotDeviceReauthentication() {
+    fun csrfRotationIsNotSessionReauthentication() {
+        BackgroundEventsPolicy.clearAllTerminalStates()
         val origin = httpsU(hostB)
-        BackgroundEventsPolicy.recordAuthRejectedCookie(origin, "agy_dt=old; csrfToken=v1")
-        assertTrue(BackgroundEventsPolicy.isBlockedByTerminalState(hostB, origin, "csrfToken=v2; agy_dt=old"))
+        BackgroundEventsPolicy.recordAuthRejectedCookie(origin, "agy_sess=old; csrfToken=v1")
+        assertTrue(BackgroundEventsPolicy.isBlockedByTerminalState(origin, "csrfToken=v2; agy_sess=old"))
         assertEquals(
-            BackgroundEventsConnectAction.SUSPEND_MISSING_PUBLIC_COOKIE,
-            BackgroundEventsPolicy.decide(hostB, origin, "csrfToken=v2; agy_session=unrelated")
+            BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE,
+            BackgroundEventsPolicy.decide(origin, "csrfToken=v2; agy_dt=retired")
         )
-        assertFalse(BackgroundEventsPolicy.isBlockedByTerminalState(hostB, origin, "agy_dt=new"))
-        assertEquals(BackgroundEventsConnectAction.CONNECT, BackgroundEventsPolicy.decide(hostB, origin, "agy_dt=new"))
+        assertFalse(BackgroundEventsPolicy.isBlockedByTerminalState(origin, "agy_sess=new"))
+        assertEquals(BackgroundEventsConnectAction.CONNECT, BackgroundEventsPolicy.decide(origin, "agy_sess=new"))
     }
 }

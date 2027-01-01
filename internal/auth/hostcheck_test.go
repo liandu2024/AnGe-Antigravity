@@ -3,7 +3,6 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 )
 
@@ -47,30 +46,54 @@ func TestImplicitTrustRequestOK(t *testing.T) {
 }
 
 func TestMiddlewareRejectsRebindingAndCSRFOnLoopback(t *testing.T) {
-	store, err := NewAuthStore(filepath.Join(t.TempDir(), "a.json"))
+	dir := t.TempDir()
+	users, err := NewUsersStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := AuthMiddlewareWithPolicy(store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), AuthPolicy{ListenLoopback: true})
-	do := func(method, host, origin string) int {
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := users.InitAdmin("StrongAdmin#123", "StrongAdmin#123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rawTok, err := sessions.CreateSession(admin.ID, "web", "test", "test-ua", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := AccountAuthMiddleware(users, sessions, AccountAuthPolicy{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	do := func(method, host, origin string, withCookie bool) int {
 		r := httptest.NewRequest(method, "/gateway/status", nil)
 		r.RemoteAddr = "127.0.0.1:4000"
 		r.Host = host
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
+		if withCookie {
+			r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: rawTok})
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	if c := do("GET", "127.0.0.1:58900", ""); c != 200 {
-		t.Errorf("plain loopback: %d", c)
+	// v2.0.0: unauthenticated loopback is NEVER implicitly trusted -> 401
+	if c := do("GET", "127.0.0.1:58900", "", false); c != http.StatusUnauthorized {
+		t.Errorf("unauthenticated loopback expected 401, got %d", c)
 	}
-	if c := do("GET", "evil.example.com:58900", ""); c != 401 {
-		t.Errorf("rebinding host: %d", c)
+	if c := do("GET", "evil.example.com:58900", "", false); c != http.StatusUnauthorized {
+		t.Errorf("rebinding host expected 401, got %d", c)
 	}
-	if c := do("POST", "127.0.0.1:58900", "https://evil.example.com"); c != 401 {
-		t.Errorf("cross-site POST: %d", c)
+	// Authenticated same-origin GET succeeds
+	if c := do("GET", "127.0.0.1:58900", "", true); c != http.StatusOK {
+		t.Errorf("authenticated loopback GET expected 200, got %d", c)
+	}
+	// Authenticated cross-site POST is blocked by CSRF check -> 403
+	if c := do("POST", "127.0.0.1:58900", "https://evil.example.com", true); c != http.StatusForbidden {
+		t.Errorf("cross-site POST expected 403, got %d", c)
 	}
 }
 

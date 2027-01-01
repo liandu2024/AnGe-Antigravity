@@ -3,16 +3,12 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var store: GatewayStore
     @Binding var showHostManager: Bool
-    @Binding var showQRScanner: Bool
 
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var webTheme: WebThemeUpdate?
     @State private var loadProgress: Double = 0
     @State private var isLoading = false
     @State private var loadError: String?
-    @State private var showQRPhotoPicker = false
-    @State private var webScanAttempt: UUID?
-    @State private var qrDelivery: WebQRDelivery?
     @State private var toast: NativeTopToastItem?
 
     private var backdropColor: Color {
@@ -20,9 +16,9 @@ struct ContentView: View {
             return parsed
         }
         if (webTheme?.isDark ?? (systemColorScheme == .dark)) {
-            return Color(red: 0.055, green: 0.059, blue: 0.071)
+            return Color(red: 0.043, green: 0.047, blue: 0.055) // #0B0C0E
         }
-        return Color(red: 0.98, green: 0.98, blue: 0.98)
+        return Color(red: 0.98, green: 0.98, blue: 0.98) // #FAFAFA
     }
 
     var body: some View {
@@ -37,7 +33,6 @@ struct ContentView: View {
                     verifiedGatewayID: store.activeProfile?.verifiedGatewayID,
                     allowedHosts: store.currentAllowedHosts,
                     hasLoadError: loadError != nil,
-                    qrDelivery: qrDelivery?.attempt == attempt ? qrDelivery : nil,
                     onThemeChanged: { update in
                         webTheme = update
                     },
@@ -61,24 +56,23 @@ struct ContentView: View {
                     onOpenHostManager: {
                         showHostManager = true
                     },
-                    onOpenQRScanner: {
-                        webScanAttempt = attempt
-                        showQRScanner = true
+                    onAuthSessionChanged: { attemptID, pageURL, gatewayID, gatewayName, username, authenticated in
+                        store.recordAuthSession(
+                            attempt: attemptID,
+                            pageURL: pageURL,
+                            gatewayID: gatewayID,
+                            gatewayName: gatewayName,
+                            username: username,
+                            authenticated: authenticated
+                        )
                     },
-                    onPickQRPhoto: {
-                        webScanAttempt = attempt
-                        showQRPhotoPicker = true
-                    },
-                    onPairCodeConsumed: { attempt, pageURL, gatewayID in
-                        store.completePairing(attempt: attempt, pageURL: pageURL, gatewayID: gatewayID)
-                    },
-                    canDeliver: { attempt, pageURL, gatewayID in
-                        store.reloadToken == attempt &&
+                    canDeliver: { attemptID, pageURL, gatewayID in
+                        store.reloadToken == attemptID &&
                             PairingLinkParser.sameOrigin(pageURL, store.buildLaunchURL()) &&
                             store.canDeliverNotificationToActiveGateway(gatewayID: gatewayID)
                     },
-                    onError: { message in
-                        toast = NativeTopToastItem(message: message, isError: true)
+                    onToast: { message, isError in
+                        toast = NativeTopToastItem(message: message, isError: isError)
                     }
                 )
                 .id(attempt)
@@ -107,8 +101,6 @@ struct ContentView: View {
                 GatewaySetupView(
                     store: store,
                     isModal: false,
-                    onOpenScanner: { showQRScanner = true },
-                    onPickQRPhoto: { showQRPhotoPicker = true },
                     onDismiss: nil
                 )
             }
@@ -121,72 +113,25 @@ struct ContentView: View {
             )
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: toast)
+        .onChange(of: store.retiredLinkNotice) { _, notice in
+            guard let notice, !notice.isEmpty else { return }
+            toast = NativeTopToastItem(message: notice, isError: true)
+            store.clearRetiredLinkNotice()
+        }
         .sheet(isPresented: $showHostManager) {
             GatewaySetupView(
                 store: store,
                 isModal: true,
-                onOpenScanner: {
-                    showHostManager = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        showQRScanner = true
-                    }
-                },
-                onPickQRPhoto: {
-                    showHostManager = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        showQRPhotoPicker = true
-                    }
-                },
                 onDismiss: { showHostManager = false }
             )
             .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(isPresented: $showQRScanner, onDismiss: { webScanAttempt = nil }) {
-            QRScannerSheet { [webScanAttempt] scanned in
-                handleScannedQR(scanned, attempt: webScanAttempt)
-            }
-        }
-        .sheet(isPresented: $showQRPhotoPicker, onDismiss: { webScanAttempt = nil }) {
-            QRPhotoPickerSheet { [webScanAttempt] result in
-                switch result {
-                case .success(let scanned):
-                    handleScannedQR(scanned, attempt: webScanAttempt)
-                case .failure(let error):
-                    let msg = error.localizedDescription
-                    if webScanAttempt == store.reloadToken, store.activeProfile != nil {
-                        qrDelivery = WebQRDelivery(attempt: store.reloadToken, code: nil, errorMessage: msg)
-                    } else {
-                        toast = NativeTopToastItem(message: msg, isError: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private func handleScannedQR(_ raw: String, attempt: UUID?) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if let attempt, attempt != store.reloadToken { return }
-
-        let isCode = PairingLinkParser.isBareScanCode(trimmed)
-        if !isCode, let parsed = PairingLinkParser.parse(trimmed) {
-            // A complete URI starts its own pairing attempt even if two
-            // gateways share a hostname or this endpoint is a fallback.
-            qrDelivery = nil
-            loadError = nil
-            store.connect(parsed: parsed)
-        } else if isCode, attempt != nil, store.activeProfile != nil {
-            // Bare pairing code scanned while already on a gateway pairing page.
-            qrDelivery = WebQRDelivery(attempt: store.reloadToken, code: trimmed, errorMessage: nil)
-        } else {
-            toast = NativeTopToastItem(message: "无法识别该配对二维码，请扫描电脑端 aggy pair 生成的二维码", isError: true)
-        }
     }
 
     private func offlineOverlay() -> some View {
-        let isDark = webTheme?.isDark ?? false
-        let cardBg = isDark ? Color(red: 0.082, green: 0.09, blue: 0.11) : Color.white
-        let border = isDark ? Color.white.opacity(0.1) : Color(red: 0.894, green: 0.894, blue: 0.906)
+        let isDark = webTheme?.isDark ?? (systemColorScheme == .dark)
+        let cardBg = isDark ? Color(red: 0.078, green: 0.082, blue: 0.098) : Color.white
+        let border = isDark ? Color.white.opacity(0.09) : Color(red: 0.894, green: 0.894, blue: 0.906)
         let titleColor = isDark ? Color(red: 0.957, green: 0.957, blue: 0.961) : Color(red: 0.094, green: 0.094, blue: 0.106)
         let subColor = isDark ? Color(red: 0.631, green: 0.631, blue: 0.667) : Color(red: 0.322, green: 0.322, blue: 0.357)
         let teal = isDark ? Color(red: 0.176, green: 0.831, blue: 0.749) : Color(red: 0.059, green: 0.463, blue: 0.431)
@@ -216,7 +161,7 @@ struct ContentView: View {
                     } label: {
                         Text("重新连接")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(isDark ? Color(red: 0.043, green: 0.047, blue: 0.055) : .white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
                             .background(teal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -242,7 +187,7 @@ struct ContentView: View {
                     Button {
                         showHostManager = true
                     } label: {
-                        Text("切换主机 / 重新扫码")
+                        Text("切换主机 / 管理网关")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(subColor)
                             .frame(maxWidth: .infinity)
@@ -254,8 +199,8 @@ struct ContentView: View {
             }
             .padding(24)
             .frame(maxWidth: 340)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(border, lineWidth: 1))
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(border, lineWidth: 1))
             .padding(.horizontal, 24)
         }
     }

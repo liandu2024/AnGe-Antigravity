@@ -2403,6 +2403,9 @@ func (p *Proxy) HandleSwarmFeedback(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "invalid target conversation", http.StatusBadRequest)
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, targetConv); !allowed {
+		return
+	}
 
 	msg := fmt.Sprintf("@narrator user feedback: %s", feedback)
 	if err := p.sendCascadeTextMessage(targetConv, msg); err != nil {
@@ -2466,6 +2469,9 @@ func (p *Proxy) HandleSwarmNudge(w http.ResponseWriter, r *http.Request) {
 	}
 	if !cascadeIDRe.MatchString(targetConv) {
 		writeJSONError(w, "invalid target conversation", http.StatusBadRequest)
+		return
+	}
+	if _, allowed := p.requireCascadeAccess(w, r, targetConv); !allowed {
 		return
 	}
 

@@ -24,8 +24,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"antigravity-mobile/internal/e2ee"
 )
 
 // File attachments: mobile clients upload a document to the gateway host, get back an
@@ -235,11 +233,8 @@ func isLargeMediaKind(kind string) bool {
 	return kind == "audio" || kind == "video"
 }
 
-func isRelayAttachmentRequest(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	return e2ee.IsRelayTransport(r.Context()) || e2ee.IsE2EEDecrypted(r.Context())
+func isRelayAttachmentRequest(_ *http.Request) bool {
+	return false
 }
 
 // DirectAttachmentRouteMaxBytes returns the HTTP body ceiling for direct (non-relay)

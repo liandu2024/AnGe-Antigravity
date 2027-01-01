@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,14 +22,7 @@ func TestReview23_C14_C15_HeadlessHubRemoteChatGPTEntryAndOfflineNodeStaysOnChat
 	t.Setenv("AGY_DATA_DIR", dir)
 	t.Setenv("MULTIGRAVITY_DATA_DIR", dir)
 
-	authStore, err := auth.NewAuthStore(filepath.Join(dir, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer authStore.Close()
-
-	authHandler := auth.NewAuthHandler(authStore, auth.NewPairingManager(), "127.0.0.1", 58900, false)
-	defer authHandler.Close()
+	users, sessions, acctHandler, adminCookie, _ := newTestV2Auth(t, dir)
 
 	insp := inspector.NewInspector(time.Hour)
 	p := proxy.NewProxy(insp)
@@ -71,18 +65,66 @@ func TestReview23_C14_C15_HeadlessHubRemoteChatGPTEntryAndOfflineNodeStaysOnChat
 	}
 
 	router := buildRouterWithOptions(
-		authStore,
-		authHandler,
+		users,
+		sessions,
+		acctHandler,
 		p,
 		insp,
 		time.Now(),
 		web.Handler(),
-		auth.AuthPolicy{ListenLoopback: true},
+		auth.AccountAuthPolicy{},
 		routerOptions{
 			HubMgr:         hubMgr,
 			EngineConfigFn: func() auth.EngineRuntimeConfig { return localEngCfg },
 		},
 	)
+
+	// A non-admin account must get the same decision from the page and the
+	// account APIs, even when the Hub does not run any engines locally.
+	permissions := auth.ZeroPermissions()
+	permissions.Platforms.ChatGPT = true
+	permissions.ProjectMode = auth.ProjectModeAll
+	member, err := users.CreateUser(auth.CreateUserInput{Username: "remote-member", Password: "example-test", Permissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := sessions.CreateSession(member.ID, "web", "test", "", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccess := func(want bool) {
+		t.Helper()
+		for _, path := range []string{"/api/v1/auth/me", "/api/v1/auth/status", "/chatgpt"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = "127.0.0.1:58900"
+			req.RemoteAddr = "127.0.0.1:54321"
+			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: raw})
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if path == "/chatgpt" {
+				if (rec.Code == 200) != want {
+					t.Errorf("%s availability=%d, want allowed=%v", path, rec.Code, want)
+				}
+				continue
+			}
+			var body struct {
+				HasAccess bool                     `json:"has_any_access"`
+				Platforms auth.PlatformPermissions `json:"effective_platforms"`
+				Default   string                   `json:"default_engine"`
+				Effective string                   `json:"effective_default_engine"`
+			}
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.HasAccess != want || body.Platforms.ChatGPT != want || body.Platforms.Antigravity {
+				t.Errorf("%s response status=%d capabilities=%+v, want only remote ChatGPT=%v", path, rec.Code, body, want)
+			}
+			if (body.Default+body.Effective == auth.EngineChatGPT) != want {
+				t.Errorf("%s: wrong default engine", path)
+			}
+		}
+	}
+	checkAccess(true)
+	// Refreshing the local engine hook must not remove remote capabilities.
+	acctHandler.SetHooks(nil, func() auth.EngineRuntimeConfig { return localEngCfg }, nil, nil, nil)
+	checkAccess(true)
 
 	// 1. Enabled remote node-b supports chatgpt -> GET /chatgpt?thread=b&node=node-b and GET /chatgpt
 	// MUST serve 200 ChatGPT · Codex HTML shell (NEVER 302 redirect to /desktop!).
@@ -90,6 +132,7 @@ func TestReview23_C14_C15_HeadlessHubRemoteChatGPTEntryAndOfflineNodeStaysOnChat
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req.Host = "127.0.0.1:58900"
 		req.RemoteAddr = "127.0.0.1:54321"
+		req.AddCookie(adminCookie)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -108,9 +151,11 @@ func TestReview23_C14_C15_HeadlessHubRemoteChatGPTEntryAndOfflineNodeStaysOnChat
 	if _, err := hubMgr.Store().UpsertNode(nodeCfg); err != nil {
 		t.Fatalf("disable node-b: %v", err)
 	}
+	checkAccess(false)
 	reqDisabledExplicit := httptest.NewRequest(http.MethodGet, "/chatgpt?thread=b&node=node-b", nil)
 	reqDisabledExplicit.Host = "127.0.0.1:58900"
 	reqDisabledExplicit.RemoteAddr = "127.0.0.1:54321"
+	reqDisabledExplicit.AddCookie(adminCookie)
 	recDisabledExplicit := httptest.NewRecorder()
 	router.ServeHTTP(recDisabledExplicit, reqDisabledExplicit)
 	if recDisabledExplicit.Code != http.StatusOK || !strings.Contains(recDisabledExplicit.Body.String(), "ChatGPT · Codex") {
@@ -121,6 +166,7 @@ func TestReview23_C14_C15_HeadlessHubRemoteChatGPTEntryAndOfflineNodeStaysOnChat
 	reqDisabledUnscoped := httptest.NewRequest(http.MethodGet, "/chatgpt", nil)
 	reqDisabledUnscoped.Host = "127.0.0.1:58900"
 	reqDisabledUnscoped.RemoteAddr = "127.0.0.1:54321"
+	reqDisabledUnscoped.AddCookie(adminCookie)
 	recDisabledUnscoped := httptest.NewRecorder()
 	router.ServeHTTP(recDisabledUnscoped, reqDisabledUnscoped)
 	if recDisabledUnscoped.Code != http.StatusFound || recDisabledUnscoped.Header().Get("Location") != "/desktop" {

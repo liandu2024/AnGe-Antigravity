@@ -534,3 +534,57 @@ func TestService_ThreadStatusIdleReconcilesMissedTurnCompleted(t *testing.T) {
 			gotCompleted, s.state.ActiveTurnID("thr_idle_rec"), readCount.Load())
 	}
 }
+
+func TestAgentMessagePreservesAsyncDeliveryAndQuestionsAcrossDecodeRolloutAndMerge(t *testing.T) {
+	rawLive := `{
+		"id": "call_6d5dc06a6674460991c7b767a5cacc2a",
+		"type": "agentMessage",
+		"phase": "final_answer",
+		"delivery": "async",
+		"text": "代码审查技能要求确认对比起点。",
+		"questions": [
+			{
+				"title": "代码审查技能要求确认对比起点。",
+				"options": ["以 v3.06 为起点", "从上次全面审查 v2.98 开始"]
+			}
+		]
+	}`
+	var liveIt TurnItemSnapshot
+	if err := json.Unmarshal([]byte(rawLive), &liveIt); err != nil {
+		t.Fatalf("unmarshal async agentMessage failed: %v", err)
+	}
+	if liveIt.Delivery != "async" || len(liveIt.Questions) != 1 || len(liveIt.Questions[0].Options) != 2 {
+		t.Fatalf("live async agentMessage lost delivery/questions: %+v", liveIt)
+	}
+
+	rawRollout := json.RawMessage(`{
+		"type": "AgentMessage",
+		"id": "call_6d5dc06a6674460991c7b767a5cacc2a",
+		"content": [{"type": "Text", "text": "代码审查技能要求确认对比起点。\n- 以 v3.06 为起点\n- 从上次全面审查 v2.98 开始"}],
+		"phase": "final_answer",
+		"delivery": "async",
+		"questions": [{"title": "代码审查技能要求确认对比起点。", "options": ["以 v3.06 为起点", "从上次全面审查 v2.98 开始"]}]
+	}`)
+	rolloutIt, ok := parseRolloutCompletedItem(rawRollout)
+	if !ok {
+		t.Fatalf("parseRolloutCompletedItem returned ok=false")
+	}
+	if rolloutIt.Delivery != "async" || len(rolloutIt.Questions) != 1 || rolloutIt.Questions[0].Options[1] != "从上次全面审查 v2.98 开始" {
+		t.Fatalf("rollout async agentMessage lost delivery/questions: %+v", rolloutIt)
+	}
+
+	base := TurnSnapshot{
+		ID:     "turn_q",
+		Status: "completed",
+		Items:  []TurnItemSnapshot{{ID: liveIt.ID, Type: "agentMessage", Phase: "final_answer", Text: liveIt.Text}},
+	}
+	live := TurnSnapshot{
+		ID:     "turn_q",
+		Status: "completed",
+		Items:  []TurnItemSnapshot{liveIt},
+	}
+	merged := mergeTurnSnapshots(base, live)
+	if len(merged.Items) != 1 || merged.Items[0].Delivery != "async" || len(merged.Items[0].Questions) != 1 {
+		t.Fatalf("mergeTurnSnapshots lost async delivery/questions: %+v", merged.Items)
+	}
+}

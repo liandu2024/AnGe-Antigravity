@@ -970,6 +970,9 @@ func (p *Proxy) HandleWorktreePR(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, http.StatusBadRequest, i18n.T5For(uiLang, "缺少有效的 cascadeId", "缺少有效的 cascadeId", "Missing valid cascadeId", "有効な cascadeId が指定されていません", "Geçerli cascadeId eksik"))
 		return
 	}
+	if _, allowed := p.requireCascadeAccess(w, r, cid); !allowed {
+		return
+	}
 	port, token := p.ActiveUpstream()
 	if port <= 0 {
 		writeRPCError(w, http.StatusServiceUnavailable, "no active Antigravity upstream")

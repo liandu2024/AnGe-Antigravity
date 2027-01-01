@@ -681,7 +681,7 @@ var (
 func shouldStripSidecarCookie(name string) bool {
 	lowerName := strings.ToLower(strings.TrimSpace(name))
 	if lowerName == "csrftoken" || lowerName == "csrf_token" ||
-		lowerName == "agy_dt" || lowerName == "agy_sidecar_st" ||
+		lowerName == "agy_sess" || lowerName == "agy_dt" || lowerName == "agy_sidecar_st" ||
 		strings.HasPrefix(lowerName, "mgy_") {
 		return true
 	}

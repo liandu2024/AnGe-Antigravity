@@ -85,15 +85,26 @@ func (l *RateLimiter) Allow(key string, max int, window time.Duration) bool {
 
 	b, exists := l.buckets[key]
 	if !exists && len(l.buckets) >= limitMax {
-		// Capacity reached: evict entries whose actual window has already expired.
+		// Capacity reached: first evict entries whose actual window has already expired.
 		for k, entry := range l.buckets {
 			if len(entry.hits) == 0 || !now.Before(entry.expiresAt) {
 				delete(l.buckets, k)
 			}
 		}
-		// If still at or above capacity, deny new keys to prevent OOM.
+		// If still at or above capacity, evict the oldest-expiring entry (LRU-style)
+		// instead of denying all new keys (prevents high-cardinality IP spray DoS against admin).
 		if len(l.buckets) >= limitMax {
-			return false
+			var oldestKey string
+			var oldestExp time.Time
+			for k, entry := range l.buckets {
+				if oldestKey == "" || entry.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = entry.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(l.buckets, oldestKey)
+			}
 		}
 	}
 

@@ -639,10 +639,13 @@ func annotationFileExistsInDir(annDir, filename string) bool {
 }
 
 func readAnnotationFields(cascadeID string) annotationFieldsCacheEntry {
+	return readAnnotationFieldsFrom(cascadeID, antigravityHomeCandidates())
+}
+
+func readAnnotationFieldsFrom(cascadeID string, candidates []string) annotationFieldsCacheEntry {
 	if cascadeID == "" || !cascadeIDRe.MatchString(cascadeID) {
 		return annotationFieldsCacheEntry{}
 	}
-	candidates := antigravityHomeCandidates()
 	primaryRoot := ""
 	if len(candidates) > 0 {
 		primaryRoot = candidates[0]

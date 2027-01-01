@@ -38,20 +38,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Register every pairing scheme accepted by PairingLinkParser. -->
+            <!-- Mobile OIDC PKCE callback (agy://auth/callback?code=...) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="pair"
-                    android:scheme="multigravity" />
-                <data
-                    android:host="pair"
+                    android:host="auth"
+                    android:pathPrefix="/callback"
                     android:scheme="agy" />
-                <data
-                    android:host="pair"
-                    android:scheme="antigravity" />
             </intent-filter>
 
             <!-- DeepLink for antigravity://session/{id} & multigravity://session/{id} -->
@@ -97,13 +92,6 @@
                     android:scheme="antigravity" />
             </intent-filter>
         </activity>
-
-        <!-- ZXing Scanner: adaptive orientation for large-screen / foldable compliance -->
-        <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="unspecified"
-            android:stateNotNeeded="true"
-            tools:replace="android:screenOrientation" />
 
         <!-- Background persistent WebSocket listener for lock-screen task alerts (zero-GMS) -->
         <service

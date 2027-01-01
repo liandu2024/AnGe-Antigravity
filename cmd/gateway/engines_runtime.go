@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -64,13 +65,22 @@ func newEngineRuntimeController(deps engineRuntimeDeps, initialCfg auth.EngineRu
 	snap := initialCfg
 	ctrl.cfgSnap.Store(&snap)
 
+	autoRestartDaemon := false
+	for _, envKey := range []string{"MGY_CODEX_AUTO_RESTART_DAEMON", "MULTIGRAVITY_CODEX_AUTO_RESTART_DAEMON"} {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv(envKey))) {
+		case "1", "true", "on", "yes":
+			autoRestartDaemon = true
+		}
+	}
+
 	ctrl.codexSvc = codex.NewService(codex.ServiceConfig{
-		CodexBinPath:    initialCfg.CodexBinPath,
-		DataDir:         deps.DataDir,
-		LocalBridgeHost: deps.LocalBridgeHost,
-		LocalBridgePort: deps.LocalBridgePort,
-		GatewayVersion:  deps.Version,
-		LaunchctlRunner: deps.LaunchctlRunner,
+		CodexBinPath:             initialCfg.CodexBinPath,
+		DataDir:                  deps.DataDir,
+		LocalBridgeHost:          deps.LocalBridgeHost,
+		LocalBridgePort:          deps.LocalBridgePort,
+		GatewayVersion:           deps.Version,
+		LaunchctlRunner:          deps.LaunchctlRunner,
+		DisableAutoRestartDaemon: !autoRestartDaemon,
 		OnActivityChange: func(active bool) {
 			if deps.PowerGuard != nil {
 				deps.PowerGuard.SetSourceActive(auth.EngineChatGPT, active)

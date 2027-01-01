@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 const (
@@ -96,9 +98,10 @@ func DefaultAlertPreferences() AlertPreferences {
 
 // AlertPreferencesStore persists user-configured notification preferences atomically on disk.
 type AlertPreferencesStore struct {
-	mu    sync.RWMutex
-	path  string
-	prefs AlertPreferences
+	mu        sync.RWMutex
+	path      string
+	prefs     AlertPreferences
+	userPrefs map[string]*AlertPreferencesStore
 }
 
 // NewAlertPreferencesStore creates a store backed by filePath (empty path = in-memory only).
@@ -196,4 +199,43 @@ func (s *AlertPreferencesStore) Update(patch AlertPreferencesPatch) (AlertPrefer
 		return out, err
 	}
 	return out, nil
+}
+
+func (s *AlertPreferencesStore) storeForUser(userID string) *AlertPreferencesStore {
+	if s == nil {
+		return nil
+	}
+	uid := strings.TrimSpace(userID)
+	if uid == "" || uid == auth.BuiltInAdminUserID || s.path == "" {
+		return s
+	}
+	safeID := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, uid)
+	userPath := filepath.Join(filepath.Dir(s.path), "users", safeID, filepath.Base(s.path))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.userPrefs == nil {
+		s.userPrefs = make(map[string]*AlertPreferencesStore)
+	}
+	if sub, ok := s.userPrefs[userPath]; ok && sub != nil {
+		return sub
+	}
+	sub := NewAlertPreferencesStore(userPath)
+	s.userPrefs[userPath] = sub
+	return sub
+}
+
+// GetForUser returns the notification preferences scoped to userID.
+func (s *AlertPreferencesStore) GetForUser(userID string) AlertPreferences {
+	return s.storeForUser(userID).Get()
+}
+
+// UpdateForUser persists a partial patch scoped to userID.
+func (s *AlertPreferencesStore) UpdateForUser(userID string, patch AlertPreferencesPatch) (AlertPreferences, error) {
+	return s.storeForUser(userID).Update(patch)
 }

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 )
 
@@ -1015,6 +1016,30 @@ func (p *Proxy) HandleMoveConversationProject(w http.ResponseWriter, r *http.Req
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
 		writeJSONError(w, "Invalid request body: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+
+	pr, allowed := p.requireCascadeAccess(w, r, req.CascadeID)
+	if !allowed {
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		ov, err := p.resolveMoveTargetProject(req.ProjectID, req.WorkspaceURI)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, errMoveTargetNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, err.Error(), status)
+			return
+		}
+		var targetURIs []string
+		if ov.WorkspaceURI != "" {
+			targetURIs = []string{ov.WorkspaceURI}
+		}
+		if !canPrincipalAccessCascadeMeta(pr, auth.LocalNodeID, ov.ProjectID, targetURIs) {
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权将会话移入目标项目")
+			return
+		}
 	}
 
 	res, status, err := p.MoveConversationProject(r.Context(), req.CascadeID, req.ProjectID, req.WorkspaceURI)

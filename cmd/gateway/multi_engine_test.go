@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +12,6 @@ import (
 
 	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/codex"
-	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/inspector"
 	"antigravity-mobile/internal/proxy"
 	"antigravity-mobile/web"
@@ -21,26 +19,7 @@ import (
 
 func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T) {
 	dir := t.TempDir()
-	store, err := auth.NewAuthStore(filepath.Join(dir, "devices.json"))
-	if err != nil {
-		t.Fatalf("NewAuthStore: %v", err)
-	}
-	defer store.Close()
-
-	rawTok := "paired-device-tok-wave1"
-	if err := store.AddDevice(auth.PairedDevice{
-		DeviceID:   "dev-1",
-		DeviceName: "iPhone 17 Pro",
-		Platform:   "ios",
-		TokenHash:  auth.HashToken(rawTok),
-		CreatedAt:  time.Now(),
-		LastSeenAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("AddDevice: %v", err)
-	}
-
-	authHandler := auth.NewAuthHandler(store, auth.NewPairingManager(), "127.0.0.1", 58900, false)
-	defer authHandler.Close()
+	users, sessions, acctHandler, adminCookie, rawTok := newTestV2Auth(t, dir)
 
 	insp := inspector.NewInspector(time.Hour)
 	p := proxy.NewProxy(insp)
@@ -78,13 +57,14 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	})
 
 	router := buildRouterWithOptions(
-		store,
-		authHandler,
+		users,
+		sessions,
+		acctHandler,
 		p,
 		insp,
 		time.Now(),
 		web.Handler(),
-		auth.AuthPolicy{ListenLoopback: true},
+		auth.AccountAuthPolicy{},
 		routerOptions{
 			CodexService:   codexSvc,
 			EngineConfigFn: func() auth.EngineRuntimeConfig { return curCfg },
@@ -94,6 +74,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	// 1. When chatgpt is disabled: GET /chatgpt -> 302 /desktop
 	reqChatDisabled := httptest.NewRequest(http.MethodGet, "/chatgpt", nil)
 	reqChatDisabled.RemoteAddr = "127.0.0.1:54321"
+	reqChatDisabled.AddCookie(adminCookie)
 	recChatDisabled := httptest.NewRecorder()
 	router.ServeHTTP(recChatDisabled, reqChatDisabled)
 	if recChatDisabled.Code != http.StatusFound || recChatDisabled.Header().Get("Location") != "/desktop" {
@@ -103,6 +84,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	// 2. Deep-link GET /c/cx_thr_xyz99 -> 302 /chatgpt?thread=thr_xyz99
 	reqDeepLink := httptest.NewRequest(http.MethodGet, "/c/cx_thr_xyz99?gw=gw1", nil)
 	reqDeepLink.RemoteAddr = "127.0.0.1:54321"
+	reqDeepLink.AddCookie(adminCookie)
 	recDeepLink := httptest.NewRecorder()
 	router.ServeHTTP(recDeepLink, reqDeepLink)
 	if recDeepLink.Code != http.StatusFound || recDeepLink.Header().Get("Location") != "/chatgpt?thread=thr_xyz99&gw=gw1" {
@@ -119,6 +101,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 
 	reqDeskDisabled := httptest.NewRequest(http.MethodGet, "/desktop", nil)
 	reqDeskDisabled.RemoteAddr = "127.0.0.1:54321"
+	reqDeskDisabled.AddCookie(adminCookie)
 	recDeskDisabled := httptest.NewRecorder()
 	router.ServeHTTP(recDeskDisabled, reqDeskDisabled)
 	if recDeskDisabled.Code != http.StatusFound || recDeskDisabled.Header().Get("Location") != "/chatgpt" {
@@ -128,20 +111,19 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	reqChatOK := httptest.NewRequest(http.MethodGet, "/chatgpt", nil)
 	reqChatOK.Host = "127.0.0.1:58900"
 	reqChatOK.RemoteAddr = "127.0.0.1:54321"
+	reqChatOK.AddCookie(adminCookie)
 	recChatOK := httptest.NewRecorder()
 	router.ServeHTTP(recChatOK, reqChatOK)
 	if recChatOK.Code != http.StatusOK || !strings.Contains(recChatOK.Body.String(), "ChatGPT · Codex") {
 		t.Fatalf("expected 200 /chatgpt HTML, got %d body=%.120s", recChatOK.Code, recChatOK.Body.String())
 	}
 
-	// Relay static whitelist verification for /_chatgpt/assets/app.js?v=1
-	relayHandler := e2ee.RelayGuardMiddleware(router)
-	reqRelayAsset := httptest.NewRequest(http.MethodGet, "/_chatgpt/assets/app.js?v=1", nil)
-	reqRelayAsset = reqRelayAsset.WithContext(e2ee.WithRelayTransport(context.Background()))
-	recRelayAsset := httptest.NewRecorder()
-	relayHandler.ServeHTTP(recRelayAsset, reqRelayAsset)
-	if recRelayAsset.Code != http.StatusOK || !strings.Contains(recRelayAsset.Header().Get("Cache-Control"), "immutable") {
-		t.Fatalf("expected 200 immutable asset over relay static whitelist, got %d cc=%q", recRelayAsset.Code, recRelayAsset.Header().Get("Cache-Control"))
+	// Static asset /_chatgpt/assets/app.js?v=1 serves with immutable cache control
+	reqAsset := httptest.NewRequest(http.MethodGet, "/_chatgpt/assets/app.js?v=1", nil)
+	recAsset := httptest.NewRecorder()
+	router.ServeHTTP(recAsset, reqAsset)
+	if recAsset.Code != http.StatusOK || !strings.Contains(recAsset.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("expected 200 immutable asset, got %d cc=%q", recAsset.Code, recAsset.Header().Get("Cache-Control"))
 	}
 
 	// /gateway/status reports connected + structured engines badge counts when ChatGPT is healthy & Antigravity disabled
@@ -186,6 +168,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	reqRootCookieChat := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqRootCookieChat.Host = "127.0.0.1:58900"
 	reqRootCookieChat.RemoteAddr = "127.0.0.1:54321"
+	reqRootCookieChat.AddCookie(adminCookie)
 	reqRootCookieChat.AddCookie(&http.Cookie{Name: "mgy_active_engine", Value: "chatgpt"})
 	recRootCookieChat := httptest.NewRecorder()
 	router.ServeHTTP(recRootCookieChat, reqRootCookieChat)
@@ -197,6 +180,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	reqRootExplicitAg := httptest.NewRequest(http.MethodGet, "/?engine=antigravity", nil)
 	reqRootExplicitAg.Host = "127.0.0.1:58900"
 	reqRootExplicitAg.RemoteAddr = "127.0.0.1:54321"
+	reqRootExplicitAg.AddCookie(adminCookie)
 	reqRootExplicitAg.AddCookie(&http.Cookie{Name: "mgy_active_engine", Value: "chatgpt"})
 	recRootExplicitAg := httptest.NewRecorder()
 	router.ServeHTTP(recRootExplicitAg, reqRootExplicitAg)
@@ -208,7 +192,7 @@ func TestMultiEngineRouting_RedirectsDeepLinksReadyzStatusAndQuotas(t *testing.T
 	curCfg.DefaultEngine = auth.EngineChatGPT
 	curCfg.EffectiveDefaultEngine = auth.EngineChatGPT
 	reqRootCookieAg := httptest.NewRequest(http.MethodGet, "/", nil)
-	reqRootCookieAg.Header.Set("Authorization", "Bearer "+rawTok)
+	reqRootCookieAg.AddCookie(adminCookie)
 	reqRootCookieAg.RemoteAddr = "198.51.100.20:51111"
 	reqRootCookieAg.AddCookie(&http.Cookie{Name: "mgy_active_engine", Value: "antigravity"})
 	recRootCookieAg := httptest.NewRecorder()

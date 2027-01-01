@@ -47,7 +47,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>AnGe-Gravity uses the camera to scan pairing QR codes and capture photos for your desktop workbench.</string>
+	<string>AnGe-Gravity uses the camera to capture photos for your desktop workbench.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AnGe-Gravity uses the microphone for voice input inside your desktop workbench.</string>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -62,14 +62,6 @@
 	</array>
 	<key>UIApplicationShortcutItems</key>
 	<array>
-		<dict>
-			<key>UIApplicationShortcutItemIconSymbolName</key>
-			<string>qrcode.viewfinder</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>Scan Pairing QR</string>
-			<key>UIApplicationShortcutItemType</key>
-			<string>com.ange.gravity.shortcut.scan-qr</string>
-		</dict>
 		<dict>
 			<key>UIApplicationShortcutItemIconSymbolName</key>
 			<string>server.rack</string>

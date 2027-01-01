@@ -44,6 +44,7 @@ type hubEchoCreditEntry struct {
 }
 
 type hubAlertPayload struct {
+	project           func() alertProject
 	GatewayID         string `json:"gatewayId,omitempty"`
 	SourceNodeID      string `json:"sourceNodeId,omitempty"`
 	Kind              string `json:"kind"`
@@ -384,6 +385,10 @@ func (h *Hub) broadcastAlertPayload(al hubAlertPayload) {
 	if al.SourceNodeID == "" && !h.opts.Headless {
 		al.SourceNodeID = LocalNodeID
 	}
+	// One lookup per alert, shared by all selected-project subscribers. Avoid
+	// network I/O under the broadcaster lock or when nobody needs it.
+	nodeID, cid := al.SourceNodeID, al.CascadeID
+	al.project = sync.OnceValue(func() alertProject { return h.resolveAlertProject(nodeID, cid) })
 	h.events.mu.Lock()
 	for s := range h.events.subs {
 		select {
@@ -443,6 +448,7 @@ func (h *Hub) HandleEvents(w http.ResponseWriter, r *http.Request) {
 	_ = conn.SetCompressionLevel(flate.BestSpeed)
 	defer conn.Close()
 	defer h.trackWS(conn)()
+	defer h.registerActiveWS(r, func() { _ = conn.Close() })()
 
 	sub, unsub := h.events.subscribe()
 	defer unsub()
@@ -503,6 +509,13 @@ func (h *Hub) HandleEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case al := <-sub.alerts:
+			livePr, okPr := h.resolveLivePrincipal(r)
+			if !okPr {
+				return
+			}
+			if !canReceiveHubAlert(livePr, al) {
+				continue
+			}
 			alCopy := al
 			if err := writeFrame(hubEventsFrame{Type: "alert", Rev: h.events.currentRev(), TS: time.Now().UnixMilli(), Alert: &alCopy}); err != nil {
 				return

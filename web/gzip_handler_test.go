@@ -172,7 +172,7 @@ func TestGzipNegotiation(t *testing.T) {
 			{"gzip", true},
 		} {
 			t.Run(name+"/"+tc.accept, func(t *testing.T) {
-				rec := get(t, handler, "/js/e2ee.js", map[string]string{"Accept-Encoding": tc.accept})
+				rec := get(t, handler, "/js/custom-select.js", map[string]string{"Accept-Encoding": tc.accept})
 				if actual := rec.Header().Get("Content-Encoding") == "gzip"; actual != tc.want {
 					t.Fatalf("gzip = %v, want %v for %q", actual, tc.want, tc.accept)
 				}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 )
 
@@ -96,6 +97,28 @@ type APNsRelayClient struct {
 	criticalRateLimitUntil time.Time
 	redactMu               sync.RWMutex
 	redact                 bool
+	usersStore             *auth.UsersStore
+	projectResolver        CascadeProjectResolver
+}
+
+// SetUsersStore attaches the v2.0.0 UsersStore for per-recipient push ACL filtering.
+func (c *APNsRelayClient) SetUsersStore(users *auth.UsersStore) {
+	if c == nil {
+		return
+	}
+	c.redactMu.Lock()
+	c.usersStore = users
+	c.redactMu.Unlock()
+}
+
+// SetProjectResolver attaches a cascade-to-project lookup for push ACL filtering.
+func (c *APNsRelayClient) SetProjectResolver(fn CascadeProjectResolver) {
+	if c == nil {
+		return
+	}
+	c.redactMu.Lock()
+	c.projectResolver = fn
+	c.redactMu.Unlock()
 }
 
 // SetRedact toggles strict push redaction (stripping gateway labels/subtitles on outgoing APNs payloads).
@@ -169,6 +192,22 @@ func (c *APNsRelayClient) Send(ctx context.Context, payload PushPayload) error {
 	targets := c.store.ListAlertTargets()
 	if len(targets) == 0 {
 		return nil
+	}
+	c.redactMu.RLock()
+	users := c.usersStore
+	resolver := c.projectResolver
+	c.redactMu.RUnlock()
+	if users != nil {
+		filtered := make([]APNsAlertTarget, 0, len(targets))
+		for _, t := range targets {
+			if CanDeliverPushToUser(users, resolver, t.UserID, payload) {
+				filtered = append(filtered, t)
+			}
+		}
+		targets = filtered
+		if len(targets) == 0 {
+			return nil
+		}
 	}
 
 	cascadeID := strings.TrimSpace(payload.CascadeID)

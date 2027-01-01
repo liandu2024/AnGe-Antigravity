@@ -17,8 +17,8 @@ If your home broadband, campus network, office intranet, or self-hosted server s
 4. [Option 1 (Recommended): DDNS + Native Gateway HTTPS (No Reverse Proxy)](#4-option-1-recommended-ddns--native-gateway-https-no-reverse-proxy)
 5. [Option 2: DDNS + Reverse Proxy (Caddy / Nginx / Lucky)](#5-option-2-ddns--reverse-proxy-caddy--nginx--lucky)
 6. [Option 3: Tailscale / Private LAN IPv6 Direct](#6-option-3-tailscale--private-lan-ipv6-direct)
-7. [Mobile App Setup & Automatic Routing Priority](#7-mobile-app-setup--automatic-routing-priority)
-8. [Advanced Options: Reverse Proxy Config / Force E2EE / Auto-Start Service](#8-advanced-options-reverse-proxy-config--force-e2ee--auto-start-service)
+7. [Mobile Sign-In](#7-mobile-sign-in)
+8. [Advanced Options](#8-advanced-options)
 9. [CLI Flags & Environment Variables Reference](#9-cli-flags--environment-variables-reference)
 10. [FAQ & Troubleshooting](#10-faq--troubleshooting)
 
@@ -55,9 +55,9 @@ You should see `-ipv6`, `-tls-cert`, `-tls-key`, and `-tls-port`.
 | **Option 3: Tailscale / Private IPv6** | You use Tailscale mesh VPN or only need private LAN IPv6 | No (encrypted tunnel or local network) | ⭐⭐⭐⭐ Zero-domain setup |
 
 > **Why is cleartext HTTP on a bare public IPv6 literal (e.g. `http://[2408:...]:58900`) not supported?**
-> 1. **Security**: Plaintext HTTP over the public internet exposes device Bearer tokens and conversation data in transit;
+> 1. **Security**: Plaintext HTTP over the public internet exposes login details and conversation data in transit;
 > 2. **Platform policies**: Both iOS App Transport Security (ATS) and the Android cleartext security interceptor block cleartext HTTP to public addresses;
-> 3. **Address stability**: Residential ISP IPv6 prefixes and OS privacy extensions rotate periodically—using a DDNS hostname (AAAA record) keeps connections stable without re-pairing.
+> 3. **Address stability**: Residential ISP IPv6 prefixes and OS privacy extensions rotate periodically—using a DDNS hostname (AAAA record) keeps connections stable as the IP changes.
 
 ---
 
@@ -87,7 +87,7 @@ Most residential routers and ISP ONTs enable an **IPv6 Firewall** by default, bl
 
 ## 4. Option 1 (Recommended): DDNS + Native Gateway HTTPS (No Reverse Proxy)
 
-`aggy` can serve **native TLS 1.2+** directly on a dedicated port (default `58943`) while keeping the main HTTP port (`58900`) untouched for local CLI commands (`aggy pair` / `list` / `clear`) and Wi-Fi LAN access.
+`aggy` can serve **native TLS 1.2+** directly on a dedicated port (default `58943`) while keeping the main HTTP port (`58900`) untouched for local CLI commands and Wi-Fi LAN access.
 
 ### Step 1: Prepare a DDNS AAAA Record & PEM Certificate
 
@@ -223,29 +223,19 @@ If you use Tailscale and want to connect via a Tailscale IPv6 address (`fd7a:115
    # MULTIGRAVITY_HOST=fd7a:115c:a1e0::xxxx
    ```
 2. Restart `aggy`;
-3. In the mobile app's **Custom Server Address**, enter `http://[fd7a:115c:a1e0::xxxx]:58900` (or continue using Tailscale IPv4 `http://100.x.x.x:58900` / MagicDNS `http://your-host.tailxxxx.ts.net:58900`).
+3. When adding a gateway in the mobile app, enter `http://[fd7a:115c:a1e0::xxxx]:58900` (or continue using Tailscale IPv4 `http://100.x.x.x:58900` / MagicDNS `http://your-host.tailxxxx.ts.net:58900`).
 
 ---
 
-## 7. Mobile App Setup & Automatic Routing Priority
+## 7. Mobile Sign-In
 
-1. If you haven't paired yet, pair your phone as usual by scanning the QR code printed by `aggy` (or `aggy pair`);
-2. Open **Settings → Network → Custom Server Address** in the mobile app;
-3. Enter your HTTPS direct URL and save, for example:
-   ```text
-   https://home.example.com:58943
-   ```
-4. No extra switches are needed. The app automatically selects routes in this order:
-
-```text
-1. Wi-Fi LAN Direct (lowest latency on the same Wi-Fi)
-   ↓ Leaving home / switching to cellular or remote access
-2. Reverse Proxy HTTPS URL / Tailscale Private Direct (low latency, zero third-party relays)
-```
+1. Open `http://127.0.0.1:58900/admin` on the host to complete account setup.
+2. Update the iOS or Android app and add a reachable gateway URL such as `https://home.example.com:58943`.
+3. Save the URL and sign in with a password or configured OIDC provider. Clients upgrading from v1.x must sign in again.
 
 ---
 
-## 8. Advanced Options: Reverse Proxy Config / Force E2EE / Auto-Start Service
+## 8. Advanced Options
 
 ### 8.1 Configure Public Reverse-Proxy URL & Trusted Proxies
 
@@ -257,17 +247,11 @@ MULTIGRAVITY_PUBLIC_URL=https://home.example.com:58943
 MULTIGRAVITY_TRUSTED_PROXIES=192.168.1.1,172.17.0.0/16
 ```
 
-This automatically includes the reverse-proxy URL in QR pairing codes, `/api/v1/auth/endpoints`, and browser Origin allowlists.
+The gateway uses the URL for OIDC callbacks and includes the domain and port in its allowed browser origins.
 
-### 8.2 Enforce Zero-Knowledge E2EE Behind a Reverse Proxy or CDN
+### 8.2 Sign-In Behind a Reverse Proxy
 
-If traffic passes through a third-party reverse proxy or CDN and you want the proxy to remain completely blind to plaintext payloads, add:
-
-```env
-MGY_FORCE_E2EE=1
-```
-
-All external / proxied requests will require zero-knowledge E2EE (iOS and Android automatically detect `HTTP 426` and upgrade transparently, while local CLI and LAN direct connections remain unaffected).
+Configure HTTPS and set the initial `admin` password before opening external access. If you enable OIDC, register the full callback URL shown in the admin console. Version 2 retires the legacy E2EE relay.
 
 ### 8.3 Using with `aggy service` Auto-Start Daemon
 
@@ -292,10 +276,9 @@ All external / proxied requests will require zero-knowledge E2EE (iOS and Androi
 | `-tls-cert <path>` | `MGY_TLS_CERT` / `MULTIGRAVITY_TLS_CERT` | `""` | Path to native HTTPS full certificate chain (PEM); must be paired with `-tls-key` |
 | `-tls-key <path>` | `MGY_TLS_KEY` / `MULTIGRAVITY_TLS_KEY` | `""` | Path to native HTTPS private key (PEM); auto-reloads on ACME renewal |
 | `-tls-port <port>` | `MGY_TLS_PORT` / `MULTIGRAVITY_TLS_PORT` | `58943` | Dedicated native HTTPS listening port (must differ from `-port`) |
-| `-ddns <domain>` | `DDNS_HOST` | `""` | Public DDNS domain for banner display and pairing endpoints |
-| `-public-url <URL>` | `MULTIGRAVITY_PUBLIC_URL` | `""` | Public reverse-proxy URL for QR pairing, endpoints, and automatic Origin allowlisting |
+| `-ddns <domain>` | `DDNS_HOST` | `""` | Public DDNS domain for banner display |
+| `-public-url <URL>` | `MULTIGRAVITY_PUBLIC_URL` | `""` | Public reverse-proxy URL for OIDC callbacks and automatic Origin allowlisting |
 | — | `MULTIGRAVITY_TRUSTED_PROXIES` | loopback | Comma-separated trusted proxy IPs/CIDRs for accurate client IP extraction |
-| — | `MGY_FORCE_E2EE` | `0` | Set to `1` to enforce zero-knowledge E2EE for all external / proxied requests |
 
 ---
 
@@ -312,7 +295,7 @@ All external / proxied requests will require zero-knowledge E2EE (iOS and Androi
 3. **Mobile app says public addresses do not allow cleartext HTTP?**
    - By design (iOS ATS and Android `LanCleartextSecurityInterceptor`), cleartext HTTP is forbidden on public addresses. Configure HTTPS via Option 1 or Option 2 and use `https://`.
 4. **Why can't `-tls-port` be the same as `-port` (e.g. both `58900`)?**
-   - Keeping a dedicated HTTPS port ensures local CLI tools (`aggy pair`, `aggy list`, `aggy clear`, `aggy service status`) and LAN Wi-Fi HTTP continue working seamlessly, while letting you expose only the HTTPS port in your router's IPv6 firewall.
+   - Keeping a dedicated HTTPS port ensures local CLI tools (`aggy service status`) and LAN Wi-Fi HTTP continue working seamlessly, while letting you expose only the HTTPS port in your router's IPv6 firewall.
 5. **After enabling `-ipv6`, do IPv4 LAN and `127.0.0.1` still work?**
    - Yes. With `-host ""` or `-host ::`, Go binds a standard **IPv4/IPv6 dual-stack socket**, so `127.0.0.1`, `192.168.x.x`, and IPv6 clients all connect simultaneously.
 6. **How do I connect on an IPv4-only office Wi-Fi?**

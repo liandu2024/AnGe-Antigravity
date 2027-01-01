@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed js/e2ee.js js/toast.js js/ui-prefs.js js/tooltip.js js/custom-select.js js/lightbox.js js/next-prompt-bar.js js/attachment-reorder.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico admin.html admin.css admin.js chatgpt.html _chatgpt
+//go:embed js/toast.js js/ui-prefs.js js/tooltip.js js/custom-select.js js/lightbox.js js/next-prompt-bar.js js/attachment-reorder.js manifest.json manifest-zh-hant.json manifest-en.json manifest-ja.json manifest-tr.json sw.js icons favicon.ico auth.html auth.css auth.js admin.html admin.css admin.js chatgpt.html _chatgpt
 var staticFiles embed.FS
 
 //go:embed js/attachment-reorder.js
@@ -430,7 +430,7 @@ func GzipHandler(next http.Handler) http.Handler {
 
 func setCacheHeaders(w http.ResponseWriter, r *http.Request, path string) {
 	// Service worker, admin/chatgpt shells and web app manifests must always revalidate
-	if path == "sw.js" || path == "admin.html" || path == "chatgpt.html" || path == "" ||
+	if path == "sw.js" || path == "auth.html" || path == "admin.html" || path == "chatgpt.html" || path == "" ||
 		(strings.HasPrefix(path, "manifest") && strings.HasSuffix(path, ".json")) {
 		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		return
@@ -455,6 +455,39 @@ func setCacheHeaders(w http.ResponseWriter, r *http.Request, path string) {
 // GetFS returns the underlying embedded filesystem.
 func GetFS() fs.FS {
 	return staticFiles
+}
+
+// ServeAuthPage serves the embedded unified multi-user auth/setup/pending page.
+func ServeAuthPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if a, ok := loadAsset("auth.html"); ok {
+		setCacheHeaders(w, r, "auth.html")
+		serveAsset(w, r, a)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// ServeAuthAsset serves auth.css and auth.js directly with ETag & gzip support.
+func ServeAuthAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if name != "auth.css" && name != "auth.js" {
+		http.NotFound(w, r)
+		return
+	}
+	if a, ok := loadAsset(name); ok {
+		setCacheHeaders(w, r, name)
+		serveAsset(w, r, a)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 // ServeAdminPage serves the embedded standalone /admin configuration console HTML.

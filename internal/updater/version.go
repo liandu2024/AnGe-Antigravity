@@ -77,6 +77,13 @@ func parseSemVer(raw string) parsedSemVer {
 	}
 }
 
+// IsMajorUpgrade reports whether target has a strictly higher valid SemVer major version than current.
+func IsMajorUpgrade(current, target string) bool {
+	pc := parseSemVer(current)
+	pt := parseSemVer(target)
+	return pc.valid && pt.valid && pc.major > 0 && pt.major > pc.major
+}
+
 // CompareVersions compares two semantic version strings (with or without leading "v").
 // Returns 1 if a > b, -1 if a < b, and 0 if equal.
 func CompareVersions(a, b string) int {

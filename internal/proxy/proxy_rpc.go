@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 func (p *Proxy) handleRpcProxy(w http.ResponseWriter, r *http.Request) {
@@ -107,19 +109,162 @@ func (p *Proxy) handleRpcProxy(w http.ResponseWriter, r *http.Request) {
 		p.handleDeleteAgentMessage(w, r, rp, reqPath, port, token)
 		return
 	}
+	if strings.HasSuffix(reqPath, "/ListProjects") && r.Method == http.MethodPost {
+		p.handleListProjects(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/ReadProject") && r.Method == http.MethodPost {
+		p.handleReadProject(w, r, rp, reqPath)
+		return
+	}
 	if strings.HasSuffix(reqPath, "/ReadProjects") && r.Method == http.MethodPost {
 		p.handleReadProjects(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/ProjectUpdatesStream") && r.Method == http.MethodPost {
+		p.handleProjectUpdatesStream(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/JetboxSubscribeToSummaries") && r.Method == http.MethodPost {
+		p.handleJetboxSubscribeToSummaries(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/JetboxSubscribeToState") && r.Method == http.MethodPost {
+		p.handleJetboxSubscribeToState(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/ListBackgroundTasks") && r.Method == http.MethodPost {
+		p.handleListBackgroundTasksRPC(w, r, rp, reqPath)
 		return
 	}
 	if (strings.HasSuffix(reqPath, "/CancelCascadeInvocation") || strings.HasSuffix(reqPath, "/ForceStopCascadeTree")) && r.Method == http.MethodPost {
 		p.handleCancelCascadeInvocation(w, r, rp, reqPath)
 		return
 	}
+	if strings.HasSuffix(reqPath, "/FetchAdminControls") && r.Method == http.MethodPost {
+		p.handleFetchAdminControlsRPC(w, r, rp, reqPath)
+		return
+	}
+	if strings.HasSuffix(reqPath, "/GetPermissionSettings") && r.Method == http.MethodPost {
+		p.handleGetPermissionSettingsRPC(w, r, rp, reqPath)
+		return
+	}
 
-	// Clone the request to avoid mutating the original before forwarding
-	fwdReq := r.Clone(r.Context())
-	fwdReq.URL.Path = reqPath
-	rp.ServeHTTP(w, fwdReq)
+	p.handleNonAdminGenericHTTPConnectRPC(w, r, rp, reqPath)
+}
+
+func userMaxPermissionPresetEnum(pr *auth.Principal) string {
+	if pr == nil {
+		return "AGENT_PERMISSION_PRESET_REQUEST_REVIEW"
+	}
+	switch strings.ToLower(strings.TrimSpace(pr.Permissions.AntigravityMaxPermission)) {
+	case auth.AGPermTurbo:
+		return "AGENT_PERMISSION_PRESET_TURBO"
+	case auth.AGPermAuto:
+		return "AGENT_PERMISSION_PRESET_AUTO"
+	default:
+		return "AGENT_PERMISSION_PRESET_REQUEST_REVIEW"
+	}
+}
+
+func clampPresetEnumToUserCeiling(current string, pr *auth.Principal) (string, bool) {
+	maxEnum := userMaxPermissionPresetEnum(pr)
+	curNorm := normalizeCascadePermissionMode(current)
+	maxNorm := normalizeCascadePermissionMode(maxEnum)
+	if curNorm == "" {
+		return maxEnum, true
+	}
+	if permissionPresetRank(curNorm) > permissionPresetRank(maxNorm) {
+		return maxEnum, true
+	}
+	return current, false
+}
+
+// handleFetchAdminControlsRPC injects the live user's Antigravity local-permission ceiling into
+// FetchAdminControls responses so Antigravity Desktop's native permission menu disables presets
+// above the user's configured ceiling.
+func (p *Proxy) handleFetchAdminControlsRPC(w http.ResponseWriter, r *http.Request, rp http.Handler, reqPath string) {
+	pr, _ := p.resolveLivePrincipal(r)
+	if pr == nil || pr.IsAdmin() {
+		fwdReq := r.Clone(r.Context())
+		fwdReq.URL.Path = reqPath
+		rp.ServeHTTP(w, fwdReq)
+		return
+	}
+	body, status, err := p.callUpstreamRPC(r.Context(), "FetchAdminControls", map[string]interface{}{})
+	payload := map[string]any{}
+	if err == nil && status == http.StatusOK && len(body) > 0 {
+		_ = json.Unmarshal(body, &payload)
+	}
+	payload["adminControlsApplicable"] = true
+
+	agentControls, _ := payload["agentControls"].(map[string]any)
+	if agentControls == nil {
+		agentControls = map[string]any{}
+	}
+	curMax, _ := agentControls["maxPermissionPreset"].(string)
+	effMax, _ := clampPresetEnumToUserCeiling(curMax, pr)
+	agentControls["maxPermissionPreset"] = effMax
+	payload["agentControls"] = agentControls
+
+	pluginControls, _ := payload["pluginControls"].(map[string]any)
+	if pluginControls == nil {
+		pluginControls = map[string]any{}
+	}
+	pluginControls["pluginsDisabled"] = true
+	pluginControls["marketplaceDisabled"] = true
+	payload["pluginControls"] = pluginControls
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// handleGetPermissionSettingsRPC clamps host-global Antigravity permission presets returned to
+// non-admin users so the native UI never advertises or inherits a ceiling above the user's allowance.
+func (p *Proxy) handleGetPermissionSettingsRPC(w http.ResponseWriter, r *http.Request, rp http.Handler, reqPath string) {
+	pr, _ := p.resolveLivePrincipal(r)
+	if pr == nil || pr.IsAdmin() {
+		fwdReq := r.Clone(r.Context())
+		fwdReq.URL.Path = reqPath
+		rp.ServeHTTP(w, fwdReq)
+		return
+	}
+	body, status, err := p.callUpstreamRPC(r.Context(), "GetPermissionSettings", map[string]interface{}{})
+	if err != nil || status != http.StatusOK || len(body) == 0 {
+		fwdReq := r.Clone(r.Context())
+		fwdReq.URL.Path = reqPath
+		rp.ServeHTTP(w, fwdReq)
+		return
+	}
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+		return
+	}
+	if gp, ok := payload["globalPreset"].(string); ok && strings.TrimSpace(gp) != "" {
+		if clamped, changed := clampPresetEnumToUserCeiling(gp, pr); changed {
+			payload["globalPreset"] = clamped
+		}
+	}
+	if settings, ok := payload["settings"].(map[string]any); ok && settings != nil {
+		curPreset, _ := settings["permissionPreset"].(string)
+		if clamped, changed := clampPresetEnumToUserCeiling(curPreset, pr); changed {
+			_, upPreset, execPolicy, filePolicy, sandbox := permissionPresetProfile(clamped)
+			settings["permissionPreset"] = upPreset
+			settings["autoExecutionPolicy"] = execPolicy
+			settings["nonWorkspaceFileAccessPolicy"] = filePolicy
+			settings["enableTerminalSandbox"] = sandbox
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 // handleGetCascadeNuxes proxies GetCascadeNuxes with a 60s gateway-level cache.
@@ -286,6 +431,11 @@ func (p *Proxy) handleGetCascadeTrajectoryRPC(w http.ResponseWriter, r *http.Req
 	}
 
 	cascadeID := strings.TrimSpace(req.CascadeID)
+	if cascadeID != "" {
+		if _, allowed := p.requireCascadeAccess(w, r, cascadeID); !allowed {
+			return
+		}
+	}
 	hasExtraFields := len(rawFields) > 1
 	if cascadeID == "" || port == 0 || hasExtraFields {
 		// Missing cascadeId, extra request options, or no upstream — fall through to raw proxy
@@ -433,6 +583,12 @@ func (p *Proxy) handleCancelCascadeInvocation(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	if targetID != "" {
+		if _, allowed := p.requireCascadeAccess(w, r, targetID); !allowed {
+			return
+		}
+	}
+
 	fwdReq := r.Clone(r.Context())
 	fwdReq.URL.Path = reqPath
 	fwdReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
@@ -511,19 +667,27 @@ func (p *Proxy) handleReadProjects(w http.ResponseWriter, r *http.Request, rp ht
 
 	rp.ServeHTTP(rec, fwdReq)
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+
 	if rec.statusCode == http.StatusOK && rec.body.Len() > 0 {
 		respBytes := rec.body.Bytes()
-		p.projectsCacheMu.Lock()
-		p.lastReadProjectsResp = make([]byte, len(respBytes))
-		copy(p.lastReadProjectsResp, respBytes)
-		p.projectsCacheMu.Unlock()
+		p.mergeReadProjectsRespCache(respBytes)
 		syncDiscoveredWorkspaceRootsFromReadProjectsJSON(respBytes)
 
+		outBytes := filterReadProjectsJSONWithRequested(pr, respBytes, extractRequestedProjectIDs(bodyBytes))
 		for k, v := range rec.header {
+			if strings.EqualFold(k, "Content-Length") {
+				continue
+			}
 			w.Header()[k] = v
 		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(outBytes)))
 		w.WriteHeader(rec.statusCode)
-		w.Write(respBytes)
+		w.Write(outBytes)
 		return
 	}
 
@@ -532,12 +696,13 @@ func (p *Proxy) handleReadProjects(w http.ResponseWriter, r *http.Request, rp ht
 	p.projectsCacheMu.RUnlock()
 
 	if len(cached) > 0 {
-		slog.Info(fmt.Sprintf("[Proxy] Upstream ReadProjects returned status %d; serving cached projects list (%d bytes)", rec.statusCode, len(cached)))
+		outBytes := filterReadProjectsJSONWithRequested(pr, cached, extractRequestedProjectIDs(bodyBytes))
+		slog.Info(fmt.Sprintf("[Proxy] Upstream ReadProjects returned status %d; serving cached projects list (%d bytes)", rec.statusCode, len(outBytes)))
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Connect-Protocol-Version", "1")
-		w.Header().Set("Content-Length", strconv.Itoa(len(cached)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(outBytes)))
 		w.WriteHeader(http.StatusOK)
-		w.Write(cached)
+		w.Write(outBytes)
 		return
 	}
 
@@ -587,6 +752,13 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 	}
 	ifNoneMatch := r.Header.Get("If-None-Match")
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	isScopedNonAdmin := pr != nil && !pr.IsAdmin() && pr.Permissions.ProjectMode != auth.ProjectModeAll
+
 	var (
 		rawMap       map[string]json.RawMessage
 		cacheKey     enrichedListCacheKey
@@ -608,7 +780,7 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 				return
 			}
 		} else {
-			if rawSig, okSig := idx.computeListSignature(); okSig {
+			if rawSig, okSig := idx.computeListSignature(); okSig && !isScopedNonAdmin {
 				cacheKey = enrichedListCacheKey{
 					variant:         variant,
 					port:            port,
@@ -687,8 +859,30 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	etag := computeWeakETag(respBytes)
-	if canUseCache && !usedFallback {
+	if isScopedNonAdmin {
+		var scopedRoot map[string]json.RawMessage
+		if json.Unmarshal(respBytes, &scopedRoot) == nil {
+			if sumRaw, ok := scopedRoot["trajectorySummaries"]; ok {
+				var sumMap map[string]map[string]interface{}
+				if json.Unmarshal(sumRaw, &sumMap) == nil {
+					filterRawSummariesForPrincipalWithProxy(p, pr, sumMap)
+					if enc, mErr := json.Marshal(sumMap); mErr == nil {
+						scopedRoot["trajectorySummaries"] = enc
+						if reEnc, rErr := json.Marshal(scopedRoot); rErr == nil {
+							respBytes = reEnc
+						}
+					}
+				}
+			}
+		}
+	}
+
+	etagInput := respBytes
+	if isScopedNonAdmin {
+		etagInput = append([]byte(fmt.Sprintf("%s|%d|", pr.UserID, pr.ACLVersion)), respBytes...)
+	}
+	etag := computeWeakETag(etagInput)
+	if canUseCache && !usedFallback && !isScopedNonAdmin {
 		// Refresh enrichmentVer in case fast-path inline probe updated SummaryEnrichmentStore.
 		cacheKey.enrichmentVer = defaultSummaryEnrichment.Version()
 		p.enrichedList.put(cacheKey, respBytes, etag)
@@ -821,6 +1015,19 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 		return matchProjectIDFromProjects(wsURIs, fallbackProjects, fallbackCfgProjects)
 	}
 
+	// Read each conversation's annotation snapshot once per list. Resolution
+	// of the home directories and cache lookups otherwise repeat per field.
+	homes := antigravityHomeCandidates()
+	annotations := make(map[string]annotationFieldsCacheEntry, len(summaries))
+	annotationFor := func(id string) annotationFieldsCacheEntry {
+		if entry, ok := annotations[id]; ok {
+			return entry
+		}
+		entry := readAnnotationFieldsFrom(id, homes)
+		annotations[id] = entry
+		return entry
+	}
+
 	// Pre-index side-question parentage and semantic titles from parent annotations and in-memory tracker.
 	sideParentByID := make(map[string]string)
 	sideTitleByID := make(map[string]string)
@@ -834,14 +1041,14 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 			// Clear any stale observed permissionPreset when upstream has no annotations
 			// (skip disk reads for archived historical sessions).
 			if !isSummaryArchived(s) {
-				ObserveUpstreamCascadePermissionPreset(parentID, readAnnotationPermissionPreset(parentID))
+				ObserveUpstreamCascadePermissionPreset(parentID, annotationFor(parentID).permissionPreset)
 			}
 			continue
 		}
 		if !isSummaryArchived(s) {
 			rawPreset, _ := ann["permissionPreset"].(string)
 			if strings.TrimSpace(rawPreset) == "" {
-				rawPreset = readAnnotationPermissionPreset(parentID)
+				rawPreset = annotationFor(parentID).permissionPreset
 				if rawPreset != "" {
 					ann["permissionPreset"] = rawPreset
 				}
@@ -890,7 +1097,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 
 		// Filter out internal subagent sessions completely while recording running subagents
 		// and propagating their latest modification timestamp up to the visible ancestor.
-		if isSubagentTrajectoryMap(s, id) {
+		if subagentIDs[id] {
 			ancestor := resolveVisibleAncestor(id)
 			if ancestor != "" {
 				if rawActiveSubagentIDs[id] {
@@ -940,7 +1147,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 
 		// Backfill archived state from disk .pbtxt when upstream omits the field.
 		if ann, ok := s["annotations"].(map[string]interface{}); !ok || ann == nil || ann["archived"] == nil {
-			if diskArchived, found := readAnnotationArchived(id); found && diskArchived {
+			if disk := annotationFor(id); disk.hasArchived && disk.archived {
 				if ann == nil {
 					ann = make(map[string]interface{})
 				}
@@ -951,7 +1158,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 
 		// Backfill starred state from disk .pbtxt when upstream omits the field.
 		if ann, ok := s["annotations"].(map[string]interface{}); !ok || ann == nil || ann["starred"] == nil {
-			if diskStarred, found := readAnnotationStarred(id); found && diskStarred {
+			if disk := annotationFor(id); disk.hasStarred && disk.starred {
 				if ann == nil {
 					ann = make(map[string]interface{})
 				}
@@ -1000,7 +1207,7 @@ func (p *Proxy) enrichRawTrajectoriesMap(
 			}
 		}
 		if !hasTitle {
-			if t := readAnnotationTitle(id); t != "" && t != "未命名会话" {
+			if t := annotationFor(id).title; t != "" && t != "未命名会话" {
 				if rawTitle.annTitle == "" {
 					rawTitle.annTitle = strings.TrimSpace(t)
 				}
@@ -2328,7 +2535,65 @@ func (p *Proxy) handleSearchConversations(w http.ResponseWriter, r *http.Request
 	hasFilters := len(trimmedFilters) > 0 && !bytes.Equal(trimmedFilters, []byte("null")) && !bytes.Equal(trimmedFilters, []byte("{}"))
 	preferUpstream := !isJSONReq || hasFilters || containsNonASCII(query)
 
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
+	filterSearchResults := func(results []ConversationSearchResult) []ConversationSearchResult {
+		if pr == nil || pr.IsAdmin() || pr.Permissions.ProjectMode == auth.ProjectModeAll {
+			return results
+		}
+		if pr.Permissions.ProjectMode == auth.ProjectModeNone {
+			return []ConversationSearchResult{}
+		}
+		out := make([]ConversationSearchResult, 0, len(results))
+		for _, item := range results {
+			if p.canPrincipalAccessCascadeID(pr, item.CascadeID) {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
+	filterSearchJSON := func(body []byte) []byte {
+		if pr == nil || pr.IsAdmin() || pr.Permissions.ProjectMode == auth.ProjectModeAll {
+			return body
+		}
+		var raw map[string]interface{}
+		if json.Unmarshal(body, &raw) != nil {
+			return []byte(`{"results":[]}`)
+		}
+		if pr.Permissions.ProjectMode == auth.ProjectModeNone {
+			raw["results"] = []interface{}{}
+			if b, err := json.Marshal(raw); err == nil {
+				return b
+			}
+			return []byte(`{"results":[]}`)
+		}
+		rawResults, ok := raw["results"].([]interface{})
+		if !ok {
+			return body
+		}
+		kept := make([]interface{}, 0, len(rawResults))
+		for _, item := range rawResults {
+			m, ok := item.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			cid, _ := m["cascadeId"].(string)
+			if p.canPrincipalAccessCascadeID(pr, cid) {
+				kept = append(kept, item)
+			}
+		}
+		raw["results"] = kept
+		if b, err := json.Marshal(raw); err == nil {
+			return b
+		}
+		return body
+	}
+
 	writeLocalResults := func(results []ConversationSearchResult) {
+		results = filterSearchResults(results)
 		enrichSearchResultsWithSideQuestions(results)
 		respBytes, _ := json.Marshal(ConversationSearchResponse{Results: results})
 		w.Header().Set("Content-Type", "application/json")
@@ -2365,6 +2630,7 @@ func (p *Proxy) handleSearchConversations(w http.ResponseWriter, r *http.Request
 				if patched, ok := enrichSearchJSONResponseWithSideQuestions(body); ok {
 					body = patched
 				}
+				body = filterSearchJSON(body)
 			}
 			for k, vals := range rec.header {
 				if strings.EqualFold(k, "Content-Length") {

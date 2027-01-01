@@ -26,12 +26,12 @@ import (
 )
 
 const (
-	maxDraftsInStore                = 400
+	maxDraftsInStore                = 2000
 	maxDraftTextBytes               = 512 * 1024 // 512 KB canonical text
 	maxDraftRichTextBytes           = 512 * 1024 // 512 KB Lexical JSON sidecar
 	maxDraftAttachmentsPerDraft     = 24
 	maxDraftRemovedAttachmentIDs    = 64
-	draftTombstoneTTL               = 7 * 24 * time.Hour
+	draftTombstoneTTL               = 90 * 24 * time.Hour
 	draftUserInputReconcileGraceMs  = int64(2000)
 	draftPreservedToolInputWindowMs = int64(60000)
 	draftRecentSentGuardWindowMs    = int64(45000)
@@ -2834,6 +2834,18 @@ func markDraftSentInternal(p *Proxy, cascadeID string, payload []byte, extraScop
 	commitSentDrafts(p, snap, payload, true)
 }
 
+func attachmentsAllPredateInput(atts []DraftAttachment, lastInputMs int64) bool {
+	if lastInputMs <= 0 || len(atts) == 0 {
+		return false
+	}
+	for _, a := range atts {
+		if a.AddedAtMs <= 0 || lastInputMs <= a.AddedAtMs+draftUserInputReconcileGraceMs {
+			return false
+		}
+	}
+	return true
+}
+
 func collectActiveConvDraftsLocked() map[string]int64 {
 	var out map[string]int64
 	for scopeKey, d := range draftsStore {
@@ -2847,7 +2859,24 @@ func collectActiveConvDraftsLocked() map[string]int64 {
 		if out == nil {
 			out = make(map[string]int64, 4)
 		}
-		out[cid] = d.UpdatedAtMs
+		refMs := d.UpdatedAtMs
+		if d.NodeID == "" && d.Rev == 1 && strings.TrimSpace(d.Text) == "" && len(d.Attachments) > 0 {
+			var maxAttAddedMs int64
+			allStamped := true
+			for _, a := range d.Attachments {
+				if a.AddedAtMs <= 0 {
+					allStamped = false
+					break
+				}
+				if a.AddedAtMs > maxAttAddedMs {
+					maxAttAddedMs = a.AddedAtMs
+				}
+			}
+			if allStamped && maxAttAddedMs > 0 && (refMs == 0 || maxAttAddedMs < refMs) {
+				refMs = maxAttAddedMs
+			}
+		}
+		out[cid] = refMs
 	}
 	return out
 }
@@ -2927,6 +2956,10 @@ func reconcileDraftsCore(p *Proxy, activeConv map[string]int64, lastInputMsByCID
 		}
 		if cand.deletedCascade {
 			return "cleared", true
+		}
+		if existing.NodeID == "" && existing.Rev == 1 && strings.TrimSpace(existing.Text) == "" &&
+			attachmentsAllPredateInput(existing.Attachments, cand.lastInputMs) {
+			return "sent", true
 		}
 		if existing.UpdatedByWriterID != "" || existing.NodeID != "" ||
 			(existing.ProtectedRev == existing.Rev && existing.ProtectedInputUntilMs == 0) {
@@ -3099,6 +3132,11 @@ func (p *Proxy) HandleDrafts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Proxy) handleDraftsGet(w http.ResponseWriter, r *http.Request) {
+	pr, okPr := p.resolveLivePrincipal(r)
+	if !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	}
 	q := r.URL.Query()
 	scopeParam := strings.TrimSpace(q.Get("scopeKey"))
 	nodeParam := strings.TrimSpace(q.Get("nodeId"))
@@ -3114,7 +3152,7 @@ func (p *Proxy) handleDraftsGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if r.URL != nil && r.URL.Path == "/api/v1/drafts" {
+	if r.URL != nil && (r.URL.Path == "/api/v1/drafts" || r.URL.Path == "/gateway/drafts") {
 		p.reconcileDraftsFromTaskTimings()
 	}
 
@@ -3127,6 +3165,11 @@ func (p *Proxy) handleDraftsGet(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			draftsMu.Unlock()
 			http.Error(w, "invalid scopeKey", http.StatusBadRequest)
+			return
+		}
+		if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessDraftScope(pr, normKey) {
+			draftsMu.Unlock()
+			writePolicyForbidden(w, "project_forbidden", "当前账号无权访问该草稿作用域")
 			return
 		}
 		d := cloneDraft(lookupDraftForReadLocked(normKey, nodeParam))
@@ -3162,6 +3205,9 @@ func (p *Proxy) handleDraftsGet(w http.ResponseWriter, r *http.Request) {
 		outKey := d.ScopeKey
 		if outKey == "" {
 			outKey = k
+		}
+		if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessDraftScope(pr, outKey) {
+			continue
 		}
 		if prev, occupied := result[outKey]; occupied && nodeParam == "" {
 			if (prev.Deleted && !d.Deleted) || (prev.Deleted == d.Deleted && d.GlobalRev > prev.GlobalRev) {
@@ -3201,6 +3247,13 @@ func (p *Proxy) handleDraftsPut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid scopeKey", http.StatusBadRequest)
 		return
 	}
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessDraftScope(pr, scopeKey) {
+		writePolicyForbidden(w, "project_forbidden", "当前账号无权修改该草稿作用域")
+		return
+	}
 	if len(req.Text) > maxDraftTextBytes {
 		http.Error(w, "draft text exceeds 512KB limit", http.StatusRequestEntityTooLarge)
 		return
@@ -3216,6 +3269,21 @@ func (p *Proxy) handleDraftsPut(w http.ResponseWriter, r *http.Request) {
 	cleanRemoved := sanitizeRemovedIDs(req.RemovedAttachmentIDs)
 	isEmpty := req.Clear || (strings.TrimSpace(req.Text) == "" && len(cleanAtts) == 0)
 	nowMs := time.Now().UnixMilli()
+
+	var (
+		convCID         string
+		convLastInputMs int64
+		convDeleted     bool
+	)
+	if strings.HasPrefix(scopeKey, "conv:") && len(scopeKey) > len("conv:") && strings.TrimSpace(req.NodeID) == "" && !isEmpty && !req.Force {
+		convCID = scopeKey[len("conv:"):]
+		convDeleted = IsDeletedCascade(convCID)
+		if !convDeleted {
+			if m := snapshotLastUserInputMs([]string{convCID}); m != nil {
+				convLastInputMs = m[convCID]
+			}
+		}
+	}
 
 	draftsMu.Lock()
 	ensureDraftsLoadedLocked()
@@ -3390,6 +3458,62 @@ func (p *Proxy) handleDraftsPut(w http.ResponseWriter, r *http.Request) {
 				status = "superseded_by_delete"
 			}
 			draftsMu.Unlock()
+			writeDraftJSON(w, http.StatusOK, map[string]any{
+				"status":    status,
+				"globalRev": gRev,
+				"draft":     snap,
+			})
+			return
+		}
+	}
+
+	// Rule 2c: Zombie resurrection guard for brand-new (existing == nil) conv:* PUTs.
+	// Blocks deleted cascades, attachment-only payloads whose attachments all predate lastUserInputTime,
+	// or stale clientUpdatedAtMs predating lastUserInputTime even after a tombstone expired.
+	if existing == nil && !isEmpty && !req.Force && convCID != "" && resolvedNodeID == "" {
+		staleDeleted := convDeleted
+		staleAttOnly := !staleDeleted && strings.TrimSpace(req.Text) == "" && attachmentsAllPredateInput(cleanAtts, convLastInputMs)
+		staleClientTs := !staleDeleted && req.ClientUpdatedAtMs > 0 && convLastInputMs > 0 &&
+			convLastInputMs > req.ClientUpdatedAtMs+draftUserInputReconcileGraceMs
+		if staleDeleted || staleAttOnly || staleClientTs {
+			reason := "sent"
+			status := "superseded_by_sent"
+			if staleDeleted {
+				reason = "cleared"
+				status = "superseded_by_delete"
+			}
+			var tomb *RoamingDraft
+			if err := commitDraftMutationLocked(func() {
+				draftsGlobalRev++
+				tomb = &RoamingDraft{
+					ScopeKey:             scopeKey,
+					NodeID:               resolvedNodeID,
+					Rev:                  1,
+					GlobalRev:            draftsGlobalRev,
+					Text:                 "",
+					TextHash:             hashDraftText(""),
+					UpdatedAtMs:          nowMs,
+					ClientUpdatedAtMs:    req.ClientUpdatedAtMs,
+					ClientSeq:            req.ClientSeq,
+					WriterSeqs:           nextWriterSeqsMap(nil, writerID, req.WriterSessionID, deviceID, req.ClientSeq),
+					UpdatedByDeviceID:    "gateway",
+					UpdatedByWriterID:    writerID,
+					UpdatedByDeviceLabel: "Gateway",
+					Deleted:              true,
+					DeletedReason:        reason,
+				}
+				draftsStore[storeKey] = tomb
+			}); err != nil {
+				draftsMu.Unlock()
+				slog.Warn("[Drafts] failed to persist stale-resurrection tombstone; rolled back", "err", err)
+				writeDraftJSON(w, http.StatusInternalServerError, map[string]any{"status": "error", "error": "draft_persist_failed"})
+				return
+			}
+			snap := cloneDraft(tomb)
+			gRev := draftsGlobalRev
+			draftsMu.Unlock()
+			slog.Info("[Drafts] blocked stale conv resurrection PUT", "scope", scopeKey, "reason", reason, "staleDeleted", staleDeleted, "staleAttOnly", staleAttOnly, "staleClientTs", staleClientTs, "device", deviceLabel)
+			emitDraftChange(p, snap)
 			writeDraftJSON(w, http.StatusOK, map[string]any{
 				"status":    status,
 				"globalRev": gRev,
@@ -3845,6 +3969,13 @@ func (p *Proxy) handleDraftsDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid scopeKey", http.StatusBadRequest)
 		return
 	}
+	if pr, okPr := p.resolveLivePrincipal(r); !okPr {
+		writePolicyUnauthorized(w, "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() && !p.canPrincipalAccessDraftScope(pr, scopeKey) {
+		writePolicyForbidden(w, "project_forbidden", "当前账号无权删除该草稿作用域")
+		return
+	}
 	reason := normalizeDraftReason(q.Get("reason"), "cleared")
 	deviceID := strings.TrimSpace(q.Get("deviceId"))
 	writerID := strings.TrimSpace(q.Get("writerId"))
@@ -4239,22 +4370,31 @@ func (p *Proxy) HandleAttachmentRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	contentType := strings.TrimSpace(att.Mime)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	isInlinePDF := !forceDownload && (ext == ".pdf" || strings.HasPrefix(strings.ToLower(contentType), "application/pdf"))
+
 	etag := fmt.Sprintf(`"att-%s-%d"`, id, fi.Size())
 	if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
+		if isInlinePDF {
+			applyInlinePDFPreviewHeaders(w)
+		}
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	contentType := strings.TrimSpace(att.Mime)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
 	w.Header().Set("Content-Type", contentType)
 
 	disposition := "attachment"
 	csp := "default-src 'none'; sandbox"
-	if !forceDownload && isSafeInlineAttachment(ext, contentType) {
+	if isInlinePDF {
+		disposition = "inline"
+		csp = inlinePDFPreviewCSP
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	} else if !forceDownload && isSafeInlineAttachment(ext, contentType) {
 		disposition = "inline"
 		csp = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'none'; script-src 'none'; sandbox"
 	}

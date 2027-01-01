@@ -2652,3 +2652,45 @@ func TestHandleAIAssistActivitySummary(t *testing.T) {
 		t.Fatalf("expected edit segment to keep edit title, got %+v", realEditResp)
 	}
 }
+
+func TestGenerateShortConversationTitle(t *testing.T) {
+	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	p := NewProxy(inspector.NewInspector(time.Second))
+
+	longVoicePrompt := "你好我现在想开发一个这个目标管理系统啊目标管理系统那么这个目标管理系统呢就是能够在手机上用的就是告诉你给给二维码我手机扫他就能够使用了"
+
+	// 1. Without AI Assist enabled: very long (>24 rune) voice prompt gets clean deterministic short fallback,
+	//    while short prompt (<=24 rune) stays untouched.
+	fbTitle, fbOK := p.GenerateShortConversationTitle(context.Background(), longVoicePrompt)
+	if !fbOK || fbTitle == "" || strings.HasPrefix(fbTitle, "你好") || len([]rune(fbTitle)) > 20 {
+		t.Fatalf("expected concise deterministic fallback without filler prefix, got ok=%v title=%q", fbOK, fbTitle)
+	}
+	if shortOut, shortOK := p.GenerateShortConversationTitle(context.Background(), "画鹈鹕骑自行车的3d版svg"); shortOK || shortOut != "" {
+		t.Fatalf("short prompt without AI Assist should stay untouched, got ok=%v title=%q", shortOK, shortOut)
+	}
+
+	// 2. Enable builtin AI Assist engine -> uses model & cleans quotes/prefixes/native attachment wrapper
+	recPref := httptest.NewRecorder()
+	p.HandleAIAssistPrefs(recPref, httptest.NewRequest(http.MethodPost, "/gateway/ai-assist/prefs",
+		strings.NewReader(`{"engineMode":"builtin","titleTranslateEnabled":true}`)))
+	if recPref.Code != http.StatusOK {
+		t.Fatalf("enable builtin engine failed: %d %s", recPref.Code, recPref.Body.String())
+	}
+
+	var capturedPrompt string
+	p.lsModelResponseHook = func(ctx context.Context, prompt, modelEnum string) (string, error) {
+		capturedPrompt = prompt
+		return "标题：《AI 个人目标管理系统》。", nil
+	}
+
+	wrappedPrompt := "\n# Files mentioned by the user:\n\n## shot.png: /tmp/shot.png\nImage attachment: true\n\n## My request:\n" + longVoicePrompt
+	aiTitle, aiOK := p.GenerateShortConversationTitle(context.Background(), wrappedPrompt)
+	if !aiOK || aiTitle != "AI 个人目标管理系统" {
+		t.Fatalf("expected cleaned AI title 'AI 个人目标管理系统', got ok=%v title=%q", aiOK, aiTitle)
+	}
+	if strings.Contains(capturedPrompt, "Files mentioned by the user") {
+		t.Fatalf("prompt sent to model must strip native attachment wrapper, got: %s", capturedPrompt)
+	}
+}

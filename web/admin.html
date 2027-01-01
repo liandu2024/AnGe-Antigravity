@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#131c2e" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-title" content="AnGe-Gravity" />
   <meta name="application-name" content="AnGe-Gravity" />
-  <title>网关设置 · AnGe-Gravity</title>
+  <title>设置 · AnGe-Gravity</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6" />
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=6" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
@@ -48,36 +48,19 @@
         root.setAttribute("data-theme-mode", mode);
         root.classList.toggle("dark", resolved === "dark");
         rootStyle.setProperty("color-scheme", resolved);
-        try {
-          var tcColor = resolved === "dark" ? "#131c2e" : "#fafafa";
-          var tcMetas = document.querySelectorAll('meta[name="theme-color"]');
-          for (var ti = 0; ti < tcMetas.length; ti++) {
-            var tm = tcMetas[ti];
-            var mediaAttr = String(tm.getAttribute("media") || "").toLowerCase();
-            if (mode === "system" && mediaAttr.indexOf("prefers-color-scheme") >= 0) {
-              tm.setAttribute("content", mediaAttr.indexOf("dark") >= 0 ? "#131c2e" : "#fafafa");
-            } else {
-              tm.setAttribute("content", tcColor);
-            }
-          }
-        } catch (_) {}
         var sp = new URLSearchParams(window.location.search || "");
-        if (sp.get("embed") === "1") {
-          root.classList.add("is-embed");
-        }
-        if (sp.get("unified") === "1") {
-          root.classList.add("is-unified-embed");
-        }
+        if (sp.get("embed") === "1") root.classList.add("is-embed");
+        if (sp.get("unified") === "1") root.classList.add("is-unified-embed");
       } catch (_) {}
     })();
   </script>
-  <link rel="stylesheet" href="/admin.css?v=13" />
+  <link rel="stylesheet" href="/admin.css?v=17" />
 </head>
 <body>
   <!-- Global Top-Center 3000ms Floating Toast -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <button id="gate-embed-close-btn" type="button" class="icon-square-btn gate-embed-close hidden" data-mgy-tip="关闭网关设置" aria-label="关闭网关设置">
+  <button id="gate-embed-close-btn" type="button" class="icon-square-btn gate-embed-close hidden" data-mgy-tip="关闭设置" aria-label="关闭设置">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
       <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
     </svg>
@@ -94,41 +77,41 @@
         <span class="loading-inline-ring" aria-hidden="true"></span>
         <span class="loading-status-text">正在连接…</span>
       </div>
-      <p class="loading-reason-text" data-row="reason">网关设置服务连接中，就绪后自动进入</p>
+      <p class="loading-reason-text" data-row="reason">正在校验登录会话与权限</p>
     </div>
   </div>
 
-  <!-- Unified Gateway Settings Console (Aligned 1:1 with Project .mgy-sc-* Shell) -->
+  <!-- Unified Settings Console (Role-Aware: Personal Settings + Admin Gateway Management) -->
   <div id="view-console" class="console-shell hidden">
-    <!-- Standalone Top Bar (hidden in unified=1 embedded mode where outer Settings Center owns the top bar) -->
     <header class="top-bar">
       <div class="top-bar-inner">
         <div class="top-brand">
           <div class="brand-badge-sm" aria-hidden="true">
             <img src="/icons/icon.svg?v=6" alt="" width="18" height="18" />
           </div>
-          <span class="brand-title">网关设置</span>
-          <div id="status-badge" class="status-pill">
+          <span id="admin-brand-title" class="brand-title">网关与个人设置</span>
+          <div id="status-badge" class="status-pill" data-admin-only="1">
             <span class="dot dot-positive"></span>
-            <span id="status-badge-text">在线 · 58900</span>
+            <span id="status-badge-text">在线</span>
           </div>
         </div>
 
         <div class="top-actions">
+          <span id="topbar-user-pill" class="user-identity-pill hidden"></span>
           <a id="back-workbench-link" href="/desktop" class="btn btn-secondary btn-sm">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>
             </svg>
             <span>返回工作台</span>
           </a>
-          <button id="logout-btn" type="button" class="btn btn-ghost-danger btn-sm hidden">
+          <button id="logout-btn" type="button" class="btn btn-ghost-danger btn-sm">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
             </svg>
             <span>退出</span>
           </button>
           <span class="top-actions-divider embed-close-only" aria-hidden="true"></span>
-          <button id="embed-close-btn" type="button" class="icon-square-btn embed-close-only" data-mgy-tip="关闭网关设置" aria-label="关闭网关设置">
+          <button id="embed-close-btn" type="button" class="icon-square-btn embed-close-only" data-mgy-tip="关闭设置" aria-label="关闭设置">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
             </svg>
@@ -138,54 +121,60 @@
     </header>
 
     <!-- Mobile Horizontal Sub-Category Strip (<= 839px) -->
-    <nav id="admin-mobile-pills" class="mgy-sc-mobile-pills" role="tablist" aria-label="网关设置分类">
-      <button type="button" class="mgy-sc-mobile-pill is-active" role="tab" aria-selected="true" data-gw-tab="engines">接入平台</button>
-      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="pairing">扫码配对</button>
-      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="network">网络地址</button>
-      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="devices">
-        <span>已配对设备</span>
-        <span id="mobile-device-tab-count" class="tab-count-pill">0</span>
+    <nav id="admin-mobile-pills" class="mgy-sc-mobile-pills" role="tablist" aria-label="设置分类">
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="engines" data-admin-only="1">接入平台</button>
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="users" data-admin-only="1">
+        <span>用户与权限</span>
+        <span id="mobile-users-pending-pill" class="tab-count-pill tab-count-pill-warn hidden">0</span>
       </button>
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="oidc" data-admin-only="1">OIDC 登录</button>
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="network" data-admin-only="1">网络地址</button>
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="security">我的信息</button>
       <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="appearance">外观与任务</button>
-      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="system">提醒与文件限制</button>
-      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="security">安全与密码</button>
+      <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="system" id="mobile-system-pill">提醒与限制</button>
       <button type="button" class="mgy-sc-mobile-pill" role="tab" aria-selected="false" data-gw-tab="about">关于</button>
     </nav>
 
-    <!-- Two-Column Settings Shell (1:1 Project .mgy-sc-sidebar + .mgy-sc-main) -->
+    <!-- Two-Column Settings Shell -->
     <div class="mgy-sc-shell">
-      <aside class="mgy-sc-sidebar" aria-label="网关设置导航">
+      <aside class="mgy-sc-sidebar" aria-label="设置导航">
         <div id="admin-nav-wrap" class="mgy-sc-nav-wrap" role="tablist">
           <span id="admin-nav-indicator" class="mgy-sc-nav-indicator" aria-hidden="true"></span>
 
-          <div class="mgy-sc-nav-group-lbl">平台与连接</div>
-          <button type="button" class="mgy-sc-nav-btn is-active" role="tab" aria-selected="true" data-gw-tab="engines">
+          <div class="mgy-sc-nav-group-lbl" data-admin-only="1">网关管理</div>
+          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="engines" data-admin-only="1">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
             </svg>
             <span>接入平台</span>
           </button>
-          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="pairing">
+          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="users" data-admin-only="1">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM19 19h2v2h-2z"/>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
             </svg>
-            <span>扫码配对</span>
+            <span class="nav-btn-label">用户与权限</span>
+            <span id="users-pending-pill" class="tab-count-pill tab-count-pill-warn hidden">0</span>
           </button>
-          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="network">
+          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="oidc" data-admin-only="1">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>
+            </svg>
+            <span>OIDC 登录</span>
+          </button>
+          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="network" data-admin-only="1">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
             </svg>
             <span>网络地址</span>
           </button>
-          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="devices">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
-            </svg>
-            <span class="nav-btn-label">已配对设备</span>
-            <span id="device-tab-count" class="tab-count-pill">0</span>
-          </button>
 
-          <div class="mgy-sc-nav-group-lbl">外观与交互</div>
+          <div class="mgy-sc-nav-group-lbl" data-admin-only="1">个人设置</div>
+          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="security">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/>
+            </svg>
+            <span>我的信息</span>
+          </button>
           <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="appearance">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
@@ -196,16 +185,10 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
             </svg>
-            <span>提醒与文件限制</span>
+            <span id="system-nav-label">提醒与文件限制</span>
           </button>
 
-          <div class="mgy-sc-nav-group-lbl">安全与系统</div>
-          <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="security">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            <span>安全与密码</span>
-          </button>
+          <div class="mgy-sc-nav-group-lbl" data-admin-only="1">系统信息</div>
           <button type="button" class="mgy-sc-nav-btn" role="tab" aria-selected="false" data-gw-tab="about">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
@@ -213,22 +196,42 @@
             <span>关于</span>
           </button>
         </div>
+
+        <div id="sidebar-acct-footer" class="mgy-sc-acct-footer">
+          <button id="sidebar-acct-btn" type="button" class="mgy-sc-acct-main" aria-label="查看我的信息">
+            <span id="sidebar-acct-avatar" class="mgy-sc-acct-avatar" aria-hidden="true">A</span>
+            <span class="mgy-sc-acct-info">
+              <span id="sidebar-acct-name" class="mgy-sc-acct-name">admin</span>
+              <span id="sidebar-acct-email" class="mgy-sc-acct-email">@admin</span>
+            </span>
+          </button>
+          <button id="sidebar-logout-btn" type="button" class="icon-square-btn mgy-sc-acct-logout" data-mgy-tip="退出登录" aria-label="退出登录">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
       </aside>
 
       <!-- Right Main Content Pane -->
       <section class="mgy-sc-main">
-        <!-- Fixed Section Header -->
         <header class="mgy-sc-header">
           <div class="mgy-sc-header-copy">
             <div id="admin-section-title" class="mgy-sc-header-title">接入平台</div>
             <div id="admin-section-sub" class="mgy-sc-header-sub">管理本机启用的 AI 工作台引擎、运行条件预检与默认打开入口</div>
           </div>
           <div class="mgy-sc-header-actions">
-            <button id="recheck-engines-btn" type="button" class="mgy-sc-btn-sm">
+            <button id="recheck-engines-btn" type="button" class="mgy-sc-btn-sm hidden">
               <svg id="recheck-engines-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
               </svg>
               <span id="recheck-engines-label">重新检测</span>
+            </button>
+            <button id="open-create-user-btn" type="button" class="btn btn-primary btn-sm hidden">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span>新建用户</span>
             </button>
             <button id="about-check-update-btn" type="button" class="mgy-sc-btn-sm hidden">
               <svg id="about-check-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -236,155 +239,13 @@
               </svg>
               <span id="about-check-label">检测升级</span>
             </button>
+            <button id="security-logout-btn" type="button" class="btn btn-danger-outline btn-sm hidden">退出当前登录</button>
           </div>
         </header>
 
-        <!-- Scrollable Content Body -->
         <div id="admin-scroll-body" class="mgy-sc-body">
-          <!-- Inline Auth Gate: First-time Setup (shown in right pane when protected tab selected & uninitialized) -->
-          <div id="view-setup" class="inline-gate-wrap hidden">
-            <div class="gate-card">
-              <div class="gate-header-row">
-                <div class="brand-badge-lg" aria-hidden="true">
-                  <img src="/icons/icon.svg?v=6" alt="" width="24" height="24" />
-                </div>
-                <span class="status-pill">
-                  <span class="dot dot-accent"></span>
-                  <span>首次初始化</span>
-                </span>
-              </div>
-
-              <h1 class="gate-title">初始化管理密码</h1>
-              <p class="gate-subtitle">首次管理接入平台、扫码配对与网络地址前请设置访问密码，保存后当前浏览器将持久保持登录。</p>
-
-              <form id="setup-form" class="gate-form" novalidate>
-                <div class="field-group">
-                  <div class="field-label-row">
-                    <label for="setup-password">设置管理密码</label>
-                    <span id="setup-char-count" class="tabular-meta">0 / 4+</span>
-                  </div>
-                  <div class="input-wrap input-wrap-pwd">
-                    <input id="setup-password" type="password" autocomplete="new-password" placeholder="请输入至少 4 位密码" />
-                    <div class="pwd-tools">
-                      <button type="button" class="icon-inside-btn hidden" data-copy-pwd="setup-password" data-mgy-tip="复制已输入密码" aria-label="复制密码">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                        </svg>
-                      </button>
-                      <button type="button" class="icon-inside-btn" data-toggle-pwd="setup-password" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换密码可见状态">
-                        <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                        </svg>
-                        <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                  <p class="field-hint">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-                    </svg>
-                    <span>仅要求 4 位以上，无大小写或特殊字符限制</span>
-                  </p>
-                </div>
-
-                <div class="field-group">
-                  <div class="field-label-row">
-                    <label for="setup-confirm">再次确认密码</label>
-                  </div>
-                  <div class="input-wrap input-wrap-pwd">
-                    <input id="setup-confirm" type="password" autocomplete="new-password" placeholder="请再次输入相同密码" />
-                    <div class="pwd-tools">
-                      <button type="button" class="icon-inside-btn hidden" data-copy-pwd="setup-confirm" data-mgy-tip="复制已输入密码" aria-label="复制确认密码">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                        </svg>
-                      </button>
-                      <button type="button" class="icon-inside-btn" data-toggle-pwd="setup-confirm" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换确认密码可见状态">
-                        <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                        </svg>
-                        <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                  <div id="setup-match-hint" class="match-hint"></div>
-                </div>
-
-                <button id="setup-submit-btn" type="submit" class="btn btn-primary btn-full btn-lg">
-                  <span>保存密码并解锁管理</span>
-                </button>
-              </form>
-
-              <div class="gate-footer">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                </svg>
-                <span>密码采用随机盐哈希存盘，绝不明文保存</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Inline Auth Gate: Returning Login -->
-          <div id="view-login" class="inline-gate-wrap hidden">
-            <div class="gate-card">
-              <div class="gate-header-row">
-                <div class="brand-badge-lg" aria-hidden="true">
-                  <img src="/icons/icon.svg?v=6" alt="" width="24" height="24" />
-                </div>
-                <span class="status-pill">
-                  <span class="dot dot-positive"></span>
-                  <span id="login-gateway-meta">网关在线</span>
-                </span>
-              </div>
-
-              <h1 class="gate-title">解锁网关管理</h1>
-              <p class="gate-subtitle">输入管理密码以管理接入平台、扫码配对、网络地址与已配对设备，验证后将持久保持会话。</p>
-
-              <form id="login-form" class="gate-form" novalidate>
-                <div class="field-group">
-                  <div class="field-label-row">
-                    <label for="login-password">管理密码</label>
-                  </div>
-                  <div class="input-wrap input-wrap-pwd">
-                    <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入已设置的管理密码" />
-                    <div class="pwd-tools">
-                      <button type="button" class="icon-inside-btn hidden" data-copy-pwd="login-password" data-mgy-tip="复制已输入密码" aria-label="复制密码">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                        </svg>
-                      </button>
-                      <button type="button" class="icon-inside-btn" data-toggle-pwd="login-password" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换密码可见状态">
-                        <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                        </svg>
-                        <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <button id="login-submit-btn" type="submit" class="btn btn-primary btn-full btn-lg">
-                  <span>验证并解锁</span>
-                </button>
-              </form>
-
-              <div class="gate-footer">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-                <span>采用 HttpOnly 签名 Cookie，换密码立即失效旧会话</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Section 1: 接入平台 -->
-          <section id="card-engines" class="mgy-gw-page" data-gw-panel="engines">
+          <!-- Section 1: 接入平台 (Admin Only) -->
+          <section id="card-engines" class="mgy-gw-page hidden" data-gw-panel="engines" data-admin-only="1">
             <div class="mgy-sc-sec-group">
               <div class="mgy-sc-sec-title">已接入工作台</div>
               <div class="mgy-sc-card">
@@ -429,7 +290,7 @@
                 <div class="mgy-sc-row">
                   <div class="mgy-sc-meta">
                     <div class="mgy-sc-title">默认打开平台</div>
-                    <div class="mgy-sc-desc">访问网关根地址时自动进入的工作台</div>
+                    <div class="mgy-sc-desc">访问网关根地址时自动进入的工作台（按用户已开通平台自动适配）</div>
                   </div>
                   <div id="default-engine-seg" class="compact-seg" role="group" aria-label="默认打开平台">
                     <button type="button" class="compact-seg-btn active" data-default-engine="antigravity">Antigravity</button>
@@ -446,54 +307,142 @@
             </div>
           </section>
 
-          <!-- Section 2: 扫码配对 -->
-          <section id="card-qr" class="mgy-gw-page hidden" data-gw-panel="pairing">
+          <!-- Section 2: 用户与权限 (Admin Only) -->
+          <section id="card-users" class="mgy-gw-page hidden" data-gw-panel="users" data-admin-only="1">
             <div class="mgy-sc-sec-group">
-              <div class="mgy-sc-sec-title">移动端与跨端配对</div>
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title">允许新建项目的根目录</div>
+                <span class="tabular-meta">限制「指定项目」成员的新建与克隆路径</span>
+              </div>
               <div class="mgy-sc-card">
-                <div class="mgy-sc-row">
-                  <div class="mgy-sc-meta">
-                    <div class="mgy-sc-title">配对通道模式</div>
-                    <div class="mgy-sc-desc">高兼容模式支持局域网与反代直连；E2EE 模式提供端到端加密中继</div>
-                  </div>
-                  <div class="qr-controls-right">
-                    <span id="countdown-timer" class="countdown-pill" data-mgy-tip="当前配对码剩余有效期">05:00</span>
-                    <div class="compact-seg" role="tablist" aria-label="二维码兼容模式">
-                      <button type="button" id="mode-compat-btn" class="compact-seg-btn active" data-mode="compat">高兼容</button>
-                      <button type="button" id="mode-e2ee-btn" class="compact-seg-btn" data-mode="e2ee">E2EE</button>
+                <div class="mgy-sc-row setting-row-stack">
+                  <div id="project-roots-chips" class="root-chips-wrap"></div>
+                  <div class="input-action-row">
+                    <div class="input-wrap flex-1">
+                      <input id="new-project-root-input" type="text" class="mono-input" placeholder="输入本机绝对目录路径，例如 ~/Code" />
                     </div>
-                    <button id="open-zoom-btn" type="button" class="icon-square-btn" data-mgy-tip="全屏放大二维码" aria-label="全屏放大二维码">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="qr-body">
-                  <div id="qr-canvas-trigger" class="qr-stage" role="button" tabindex="0" data-mgy-tip="点击全屏放大二维码">
-                    <div id="main-qr-box" class="qr-svg-box"></div>
-                    <div id="qr-expired-overlay" class="qr-expired-overlay hidden">
-                      <p>配对码已过期</p>
-                      <button id="expired-refresh-btn" type="button" class="btn btn-primary btn-sm">刷新二维码</button>
-                    </div>
-                  </div>
-                  <p id="qr-caption" class="qr-caption">默认接入：Antigravity · 127.0.0.1:58900</p>
-                </div>
-
-                <div class="mgy-sc-row qr-foot-actions">
-                  <button id="regen-qr-btn" type="button" class="btn btn-primary btn-sm">刷新二维码</button>
-                  <div class="inline-btn-group">
-                    <button id="copy-uri-btn" type="button" class="btn btn-secondary btn-sm"><span>复制链接</span></button>
-                    <button id="copy-code-btn" type="button" class="btn btn-secondary btn-sm"><span>复制配对码</span></button>
+                    <button id="add-project-root-btn" type="button" class="btn btn-secondary btn-md">添加根目录</button>
                   </div>
                 </div>
               </div>
             </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title">成员账号与权限列表</div>
+                <div id="users-filter-seg" class="compact-seg" role="group" aria-label="筛选用户状态">
+                  <button type="button" class="compact-seg-btn active" data-user-filter="all">全部 <span id="users-count-all" class="tabular-meta">0</span></button>
+                  <button type="button" class="compact-seg-btn" data-user-filter="pending">待分配权限 <span id="users-count-pending" class="tabular-meta">0</span></button>
+                  <button type="button" class="compact-seg-btn" data-user-filter="disabled">已禁用 <span id="users-count-disabled" class="tabular-meta">0</span></button>
+                </div>
+              </div>
+              <div class="mgy-sc-card mgy-sc-card-flush">
+                <div id="users-list" class="users-list"></div>
+              </div>
+            </div>
           </section>
 
-          <!-- Section 3: 网络地址 -->
-          <section id="card-network" class="mgy-gw-page hidden" data-gw-panel="network">
+          <!-- Section 3: OIDC 单点登录 (Admin Only) -->
+          <section id="card-oidc" class="mgy-gw-page hidden" data-gw-panel="oidc" data-admin-only="1">
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title">单一 OIDC 提供方配置</div>
+              <form id="oidc-form" class="mgy-sc-card" novalidate>
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title">启用 OIDC 单点登录</div>
+                    <div class="mgy-sc-desc">开启后登录页将展示单点登录按钮；新 OIDC 账号首次登录自动创建零权限账号待审批</div>
+                  </div>
+                  <button id="oidc-enabled-switch" type="button" role="switch" aria-checked="false" aria-label="启用 OIDC 单点登录" class="switch-toggle">
+                    <span class="switch-knob"></span>
+                  </button>
+                </div>
+
+                <div class="mgy-sc-row setting-row-stack">
+                  <div class="field-group">
+                    <label for="oidc-callback-url">回调地址（Redirect URI）</label>
+                    <div class="input-action-row">
+                      <div class="input-wrap input-wrap-readonly flex-1">
+                        <input id="oidc-callback-url" type="text" class="mono-input" readonly />
+                      </div>
+                      <button id="copy-oidc-callback-btn" type="button" class="btn btn-secondary btn-md">复制回调地址</button>
+                    </div>
+                    <div class="mgy-sc-desc">请将此回调地址完整填入 Authentik / Authelia / Keycloak / Pocket ID 等 IdP 应用配置中</div>
+                  </div>
+                </div>
+
+                <div class="mgy-sc-row setting-row-stack">
+                  <div class="field-group">
+                    <label for="oidc-display-name">按钮显示名称</label>
+                    <div class="input-wrap">
+                      <input id="oidc-display-name" type="text" placeholder="例如 SSO / Authentik / 公司单点登录" />
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="oidc-issuer-url">Issuer URL</label>
+                    <div class="input-action-row">
+                      <div class="input-wrap flex-1">
+                        <input id="oidc-issuer-url" type="url" class="mono-input" placeholder="https://auth.example.com/application/o/ange-gravity/" />
+                      </div>
+                      <button id="oidc-test-btn" type="button" class="btn btn-secondary btn-md">测试连接</button>
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="oidc-client-id">Client ID</label>
+                    <div class="input-wrap">
+                      <input id="oidc-client-id" type="text" class="mono-input" placeholder="请输入 OIDC Client ID" />
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <div class="field-label-row">
+                      <label for="oidc-client-secret">Client Secret</label>
+                      <span id="oidc-secret-status" class="tabular-meta">未设置</span>
+                    </div>
+                    <div class="input-wrap input-wrap-pwd">
+                      <input id="oidc-client-secret" type="password" autocomplete="off" placeholder="留空表示保留当前已封存密钥（或公共客户端模式）" />
+                      <div class="pwd-tools">
+                        <button type="button" id="oidc-copy-secret-btn" class="icon-inside-btn hidden" data-mgy-tip="复制 Client Secret" aria-label="复制 Client Secret">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        </button>
+                        <button type="button" id="oidc-reveal-secret-btn" class="icon-inside-btn" aria-pressed="false" data-mgy-tip="查看或隐藏 Client Secret" aria-label="切换 Client Secret 可见状态">
+                          <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                          <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="mgy-sc-desc">采用宿主机本地 AES-256-GCM 密钥封存落盘，点击右侧眼睛按钮按需解密查看并支持一键复制</div>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="oidc-scopes">Scopes</label>
+                    <div class="input-wrap">
+                      <input id="oidc-scopes" type="text" class="mono-input" placeholder="openid profile email" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="mgy-sc-title">允许私网 / 内网 Issuer 发现</div>
+                    <div class="mgy-sc-desc">仅在自建局域网或 Docker 内网 IdP 时开启（云元数据地址始终禁用）</div>
+                  </div>
+                  <button id="oidc-private-switch" type="button" role="switch" aria-checked="false" aria-label="允许私网 Issuer 发现" class="switch-toggle">
+                    <span class="switch-knob"></span>
+                  </button>
+                </div>
+
+                <div class="mgy-sc-row card-foot-between">
+                  <span class="mgy-sc-desc">更换 Issuer URL 将自动解绑旧 IdP 的历史 OIDC 绑定</span>
+                  <button id="save-oidc-btn" type="submit" class="btn btn-primary btn-sm">保存 OIDC 配置</button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <!-- Section 4: 网络地址 (Admin Only) -->
+          <section id="card-network" class="mgy-gw-page hidden" data-gw-panel="network" data-admin-only="1">
             <div class="mgy-sc-sec-group">
               <div class="mgy-sc-sec-title">访问入口与局域网网卡</div>
               <form id="config-form" class="mgy-sc-card" novalidate>
@@ -502,7 +451,7 @@
                     <label for="wan-input">反向代理地址（可选）</label>
                     <div class="input-action-row">
                       <div class="input-wrap flex-1">
-                        <input id="wan-input" type="text" class="mono-input" placeholder="例如 https://agy.example.com:8443（留空则仅用私网直连）" />
+                        <input id="wan-input" type="text" class="mono-input" placeholder="例如 https://agy.example.com（同时用作 OIDC 回调基地址）" />
                       </div>
                       <button id="auto-wan-btn" type="button" class="btn btn-secondary btn-md">自动获取</button>
                     </div>
@@ -534,31 +483,18 @@
             </div>
           </section>
 
-          <!-- Section 4: 已配对设备 -->
-          <section id="card-devices" class="mgy-gw-page hidden" data-gw-panel="devices">
-            <div class="mgy-sc-sec-group">
-              <div class="mgy-sc-sec-head-row">
-                <div class="mgy-sc-sec-title">已授权终端列表</div>
-                <span id="device-count-pill" class="count-pill">0</span>
-              </div>
-              <div class="mgy-sc-card mgy-sc-card-flush">
-                <div id="devices-list" class="devices-list"></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- Section 5: 外观与任务 -->
+          <!-- Section 5: 外观与任务 (All Users) -->
           <section id="card-appearance" class="mgy-gw-page hidden" data-gw-panel="appearance">
             <div class="mgy-sc-sec-group">
               <div class="mgy-sc-sec-head-row">
                 <div class="mgy-sc-sec-title">外观与交互偏好</div>
-                <span class="tabular-meta">跨端实时同步</span>
+                <span class="tabular-meta">按当前账号跨端同步</span>
               </div>
               <div class="mgy-sc-card">
                 <div class="mgy-sc-row">
                   <div class="mgy-sc-meta">
                     <div class="mgy-sc-title">主题模式</div>
-                    <div class="mgy-sc-desc">同步应用至所有桌面与移动端工作台界面</div>
+                    <div class="mgy-sc-desc">同步应用至您登录的所有桌面与移动端工作台界面</div>
                   </div>
                   <div id="admin-theme-seg" class="compact-seg" role="group" aria-label="主题模式">
                     <button type="button" class="compact-seg-btn" data-admin-theme="system">跟随系统</button>
@@ -656,13 +592,13 @@
               </div>
             </div>
 
-            <div class="mgy-sc-sec-group">
+            <div class="mgy-sc-sec-group" data-admin-only="1">
               <div class="mgy-sc-sec-title">文件上传、预览与下载上限</div>
               <div class="mgy-sc-card">
                 <div class="mgy-sc-row">
                   <div class="mgy-sc-meta">
                     <div class="mgy-sc-title">单文件上传上限</div>
-                    <div class="mgy-sc-desc">直连局域网与反代支持设为不限制，突破原生 20 MB 限制；E2EE 中继受 64 MB 约束</div>
+                    <div class="mgy-sc-desc">支持设为不限制，突破原生 20 MB 上传限制</div>
                   </div>
                   <div class="setting-select-slot">
                     <button id="sys-upload-limit-select" type="button" class="mgy-sc-select-btn" aria-label="单文件上传上限"></button>
@@ -682,7 +618,7 @@
                 <div class="mgy-sc-row">
                   <div class="mgy-sc-meta">
                     <div class="mgy-sc-title">单文件下载上限</div>
-                    <div class="mgy-sc-desc">直连局域网与反代支持设为不限制（E2EE 中继受单响应上限约束）</div>
+                    <div class="mgy-sc-desc">限制单次直连文件下载的最大体积</div>
                   </div>
                   <div class="setting-select-slot">
                     <button id="sys-download-limit-select" type="button" class="mgy-sc-select-btn" aria-label="单文件下载上限"></button>
@@ -692,101 +628,146 @@
             </div>
           </section>
 
-          <!-- Section 7: 安全与密码 -->
+          <!-- Section 7: 我的信息 (All Users) -->
           <section id="card-security" class="mgy-gw-page hidden" data-gw-panel="security">
             <div class="mgy-sc-sec-group">
-              <div class="mgy-sc-sec-title">修改配置台密码</div>
-              <form id="change-password-form" class="mgy-sc-card" novalidate>
+              <div class="mgy-sc-sec-title">个人资料</div>
+              <form id="profile-form" class="mgy-sc-card" novalidate>
+                <div class="mgy-sc-row">
+                  <div class="user-row-main">
+                    <div id="me-avatar" class="user-avatar">A</div>
+                    <div class="mgy-sc-meta">
+                      <div class="user-title-line">
+                        <span id="me-display-name" class="mgy-sc-title">admin</span>
+                        <span id="me-role-pill" class="role-badge role-badge-admin">管理员</span>
+                        <span id="me-oidc-status-pill" class="role-badge role-badge-admin hidden"></span>
+                      </div>
+                      <div id="me-subline" class="mgy-sc-desc">@admin</div>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="mgy-sc-row setting-row-stack">
-                  <div class="field-group">
-                    <label for="cur-pwd">当前密码</label>
-                    <div class="input-wrap input-wrap-pwd">
-                      <input id="cur-pwd" type="password" autocomplete="current-password" placeholder="请输入当前管理密码" />
-                      <div class="pwd-tools">
-                        <button type="button" class="icon-inside-btn hidden" data-copy-pwd="cur-pwd" data-mgy-tip="复制已输入密码" aria-label="复制当前密码">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                          </svg>
-                        </button>
-                        <button type="button" class="icon-inside-btn" data-toggle-pwd="cur-pwd" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换当前密码可见状态">
-                          <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                          </svg>
-                          <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                          </svg>
-                        </button>
+                  <div class="drawer-grid-2">
+                    <div class="field-group">
+                      <label for="me-profile-display-name">昵称</label>
+                      <div class="input-wrap">
+                        <input id="me-profile-display-name" type="text" maxlength="64" autocomplete="nickname" placeholder="例如 张三 / 架构师" />
                       </div>
                     </div>
-                  </div>
-
-                  <div class="field-group">
-                    <label for="new-pwd">新密码（4 位以上）</label>
-                    <div class="input-wrap input-wrap-pwd">
-                      <input id="new-pwd" type="password" autocomplete="new-password" placeholder="请输入至少 4 位新密码" />
-                      <div class="pwd-tools">
-                        <button type="button" class="icon-inside-btn hidden" data-copy-pwd="new-pwd" data-mgy-tip="复制已输入新密码" aria-label="复制新密码">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                          </svg>
-                        </button>
-                        <button type="button" class="icon-inside-btn" data-toggle-pwd="new-pwd" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换新密码可见状态">
-                          <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                          </svg>
-                          <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="field-group">
-                    <label for="new-pwd-confirm">确认新密码</label>
-                    <div class="input-wrap input-wrap-pwd">
-                      <input id="new-pwd-confirm" type="password" autocomplete="new-password" placeholder="请再次输入新密码" />
-                      <div class="pwd-tools">
-                        <button type="button" class="icon-inside-btn hidden" data-copy-pwd="new-pwd-confirm" data-mgy-tip="复制已输入确认密码" aria-label="复制确认新密码">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                          </svg>
-                        </button>
-                        <button type="button" class="icon-inside-btn" data-toggle-pwd="new-pwd-confirm" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换确认新密码可见状态">
-                          <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-                          </svg>
-                          <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>
-                          </svg>
-                        </button>
+                    <div class="field-group">
+                      <label for="me-profile-email">邮箱（可选）</label>
+                      <div class="input-wrap">
+                        <input id="me-profile-email" type="email" maxlength="254" autocomplete="email" placeholder="name@example.com" />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div class="mgy-sc-row">
-                  <div class="mgy-sc-desc">仅要求 4 位以上；修改后其他已登录浏览器会话将自动失效</div>
+                <div class="mgy-sc-row card-foot-between">
+                  <span id="me-profile-hint" class="mgy-sc-desc">昵称用于多端顶部标识与成员列表展示，用户名不可修改</span>
+                  <button id="me-profile-save-btn" type="submit" class="btn btn-primary btn-sm" disabled>保存资料</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-title">OIDC 单点登录</div>
+              <div class="mgy-sc-card">
+                <div id="me-oidc-row" class="mgy-sc-row">
+                  <div class="mgy-sc-meta">
+                    <div class="user-title-line">
+                      <span id="me-oidc-title" class="mgy-sc-title">OIDC 单点登录</span>
+                      <span id="me-oidc-pill" class="role-badge">未绑定</span>
+                    </div>
+                    <div id="me-oidc-desc" class="mgy-sc-desc">尚未绑定外部 OIDC 账号</div>
+                  </div>
+                  <div class="inline-btn-group">
+                    <button id="me-oidc-bind-btn" type="button" class="btn btn-secondary btn-sm hidden">绑定 OIDC</button>
+                    <button id="me-oidc-unbind-btn" type="button" class="btn btn-danger-outline btn-sm hidden">解绑 OIDC</button>
+                    <button id="me-oidc-goto-config-btn" type="button" class="btn btn-secondary btn-sm hidden">前往 OIDC 配置</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mgy-sc-sec-group">
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title">登录密码</div>
+                <span id="me-pwd-status-pill" class="role-badge">已设置密码</span>
+              </div>
+              <form id="change-password-form" class="mgy-sc-card" novalidate>
+                <div class="mgy-sc-row setting-row-stack">
+                  <div id="cur-pwd-group" class="field-group">
+                    <label for="cur-pwd">当前密码</label>
+                    <div class="input-wrap input-wrap-pwd">
+                      <input id="cur-pwd" type="password" autocomplete="current-password" placeholder="请输入当前密码" />
+                      <div class="pwd-tools">
+                        <button type="button" class="icon-inside-btn hidden" data-copy-pwd="cur-pwd" data-mgy-tip="复制已输入密码" aria-label="复制当前密码">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        </button>
+                        <button type="button" class="icon-inside-btn" data-toggle-pwd="cur-pwd" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换当前密码可见状态">
+                          <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                          <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="drawer-grid-2">
+                    <div class="field-group">
+                      <label for="new-pwd">新密码（至少 8 位）</label>
+                      <div class="input-wrap input-wrap-pwd">
+                        <input id="new-pwd" type="password" autocomplete="new-password" placeholder="请输入至少 8 位新密码" />
+                        <div class="pwd-tools">
+                          <button type="button" class="icon-inside-btn hidden" data-copy-pwd="new-pwd" data-mgy-tip="复制新密码" aria-label="复制新密码">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                          </button>
+                          <button type="button" class="icon-inside-btn" data-toggle-pwd="new-pwd" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换新密码可见状态">
+                            <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="field-group">
+                      <label for="new-pwd-confirm">确认新密码</label>
+                      <div class="input-wrap input-wrap-pwd">
+                        <input id="new-pwd-confirm" type="password" autocomplete="new-password" placeholder="请再次输入新密码" />
+                        <div class="pwd-tools">
+                          <button type="button" class="icon-inside-btn hidden" data-copy-pwd="new-pwd-confirm" data-mgy-tip="复制确认密码" aria-label="复制确认新密码">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                          </button>
+                          <button type="button" class="icon-inside-btn" data-toggle-pwd="new-pwd-confirm" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换确认新密码可见状态">
+                            <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mgy-sc-row card-foot-between">
+                  <span id="me-pwd-hint" class="mgy-sc-desc">修改成功后，除当前会话外的其他登录终端将自动失效</span>
                   <button id="submit-pwd-modal-btn" type="submit" class="btn btn-primary btn-sm">更新密码</button>
                 </div>
               </form>
             </div>
 
             <div class="mgy-sc-sec-group">
-              <div class="mgy-sc-sec-title">管理会话</div>
-              <div class="mgy-sc-card">
-                <div class="mgy-sc-row">
-                  <div class="mgy-sc-meta">
-                    <div class="mgy-sc-title">锁定网关管理会话</div>
-                    <div class="mgy-sc-desc">退出当前浏览器的网关管理员登录态（不影响已配对设备正常使用）</div>
-                  </div>
-                  <button id="security-logout-btn" type="button" class="btn btn-danger-outline btn-sm">退出管理会话</button>
-                </div>
+              <div class="mgy-sc-sec-head-row">
+                <div class="mgy-sc-sec-title">我的活跃会话</div>
+                <span id="my-sessions-count" class="count-pill">0</span>
+              </div>
+              <div class="mgy-sc-card mgy-sc-card-flush">
+                <div id="my-sessions-list" class="devices-list"></div>
               </div>
             </div>
           </section>
 
-          <!-- Section 8: 关于 -->
+          <!-- Section 8: 关于 (All Users; Admin sees update controls) -->
           <section id="card-about" class="mgy-gw-page hidden" data-gw-panel="about">
             <div id="about-mount" class="mgy-ab-wrap"></div>
           </section>
@@ -795,52 +776,258 @@
     </div>
   </div>
 
-  <!-- Fullscreen High-Contrast QR Zoom Modal -->
-  <div id="fullscreen-qr-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="zoom-modal-title">
-    <div class="modal-card modal-qr-card">
-      <div class="modal-header-row modal-header-full">
-        <h3 id="zoom-modal-title">扫码配对 · 高对比全屏</h3>
-        <button id="close-zoom-btn" type="button" class="icon-square-btn" aria-label="关闭全屏二维码">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
+  <!-- Create User Modal -->
+  <div id="create-user-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
+    <div class="modal-card modal-form-card modal-create-user">
+      <div class="modal-header-row">
+        <h3 id="create-user-title">新建成员账号</h3>
+        <button id="close-create-user-btn" type="button" class="icon-square-btn" aria-label="关闭弹窗">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
-      <div class="qr-zoom-frame">
-        <div id="zoom-qr-box" class="qr-zoom-svg-box"></div>
-      </div>
-      <p id="zoom-modal-meta" class="tabular-meta"></p>
+      <form id="create-user-form" class="modal-body-form" novalidate>
+        <div class="field-group">
+          <label for="cu-username">用户名</label>
+          <div class="input-wrap">
+            <input id="cu-username" type="text" class="mono-input" placeholder="2-64 位小写字母、数字、点、下划线或短横线" required />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="cu-display-name">显示名称（可选）</label>
+          <div class="input-wrap">
+            <input id="cu-display-name" type="text" placeholder="例如 张三 / 前端研发" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="cu-email">邮箱（可选）</label>
+          <div class="input-wrap">
+            <input id="cu-email" type="email" placeholder="alice@example.com" />
+          </div>
+        </div>
+        <div class="field-group">
+          <div class="field-label-row">
+            <label for="cu-password">初始密码（至少 8 位）</label>
+            <button id="cu-gen-pwd-btn" type="button" class="link-btn link-btn-xs">随机生成</button>
+          </div>
+          <div class="input-wrap input-wrap-pwd">
+            <input id="cu-password" type="password" autocomplete="new-password" placeholder="请输入至少 8 位初始密码" required />
+            <div class="pwd-tools">
+              <button type="button" class="icon-inside-btn hidden" data-copy-pwd="cu-password" data-mgy-tip="复制初始密码" aria-label="复制初始密码">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" class="icon-inside-btn" data-toggle-pwd="cu-password" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换密码可见状态">
+                <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="cu-quick-perms">
+          <div class="mgy-sc-desc">创建后将自动打开右侧「编辑权限」抽屉，便于立即勾选项目与设置双平台权限上限。</div>
+        </div>
+        <div class="modal-footer-actions">
+          <button id="cancel-create-user-btn" type="button" class="btn btn-secondary btn-sm">取消</button>
+          <button id="submit-create-user-btn" type="submit" class="btn btn-primary btn-sm">创建并配置权限</button>
+        </div>
+      </form>
     </div>
   </div>
 
-  <!-- Takeover & Device Unbind Confirmation Modal -->
+  <!-- Right Slide-Over Drawer: Edit User Permissions -->
+  <div id="user-drawer-backdrop" class="user-drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-user-title">
+    <aside id="user-drawer" class="user-drawer">
+      <header class="drawer-head">
+        <div class="drawer-head-info">
+          <div class="user-title-line">
+            <h3 id="drawer-user-title" class="drawer-title">编辑权限</h3>
+            <span id="drawer-user-badge" class="role-badge">成员</span>
+          </div>
+          <div id="drawer-user-sub" class="mgy-sc-desc">@user</div>
+        </div>
+        <button id="close-user-drawer-btn" type="button" class="icon-square-btn" aria-label="关闭权限抽屉">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </header>
+
+      <div class="drawer-body">
+        <div class="drawer-section">
+          <div class="drawer-sec-title">基本信息与状态</div>
+          <div class="drawer-grid-2">
+            <div class="field-group">
+              <label for="du-display-name">显示名称</label>
+              <div class="input-wrap"><input id="du-display-name" type="text" placeholder="显示名称" /></div>
+            </div>
+            <div class="field-group">
+              <label for="du-email">邮箱</label>
+              <div class="input-wrap"><input id="du-email" type="email" placeholder="user@example.com" /></div>
+            </div>
+          </div>
+          <div id="du-enabled-row" class="drawer-toggle-row">
+            <div class="mgy-sc-meta">
+              <div class="mgy-sc-title">启用该账号</div>
+              <div class="mgy-sc-desc">停用后立即踢出全部活跃会话并阻断登录</div>
+            </div>
+            <button id="du-enabled-switch" type="button" role="switch" aria-checked="true" aria-label="启用该账号" class="switch-toggle">
+              <span class="switch-knob"></span>
+            </button>
+          </div>
+        </div>
+
+        <div id="du-rbac-block">
+          <div class="drawer-section">
+            <div class="drawer-sec-title">平台访问权限</div>
+            <div class="drawer-toggle-row">
+              <div class="mgy-sc-meta">
+                <div class="mgy-sc-title">Antigravity 平台</div>
+                <div class="mgy-sc-desc">允许访问 Antigravity 桌面与移动端工作台</div>
+              </div>
+              <button id="du-plat-ag-switch" type="button" role="switch" aria-checked="false" aria-label="Antigravity 平台权限" class="switch-toggle">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+            <div class="drawer-toggle-row">
+              <div class="mgy-sc-meta">
+                <div class="mgy-sc-title">ChatGPT · Codex 平台</div>
+                <div class="mgy-sc-desc">允许访问 ChatGPT · Codex 工作台</div>
+              </div>
+              <button id="du-plat-cx-switch" type="button" role="switch" aria-checked="false" aria-label="ChatGPT Codex 平台权限" class="switch-toggle">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-sec-title">项目访问范围</div>
+            <div id="du-project-mode-seg" class="compact-seg compact-seg-full" role="group" aria-label="项目访问范围">
+              <button type="button" class="compact-seg-btn" data-du-proj-mode="none">无权限</button>
+              <button type="button" class="compact-seg-btn" data-du-proj-mode="selected">指定项目</button>
+              <button type="button" class="compact-seg-btn" data-du-proj-mode="all">全部项目</button>
+            </div>
+
+            <div id="du-project-picker-wrap" class="project-picker-wrap hidden">
+              <div class="project-picker-toolbar">
+                <div class="input-wrap flex-1">
+                  <input id="du-project-search" type="search" placeholder="搜索项目名称、路径或节点…" />
+                </div>
+                <button id="du-proj-select-all" type="button" class="link-btn link-btn-xs">全选</button>
+                <button id="du-proj-clear-all" type="button" class="link-btn link-btn-xs">清空</button>
+              </div>
+              <div id="du-project-list" class="project-picker-list"></div>
+            </div>
+
+            <div class="drawer-toggle-row">
+              <div class="mgy-sc-meta">
+                <div class="mgy-sc-title">允许新建 / 克隆项目</div>
+                <div class="mgy-sc-desc">在「指定项目」模式下仅限在允许根目录内新建空目录或克隆，并自动加入该用户白名单</div>
+              </div>
+              <button id="du-can-create-switch" type="button" role="switch" aria-checked="false" aria-label="允许新建项目" class="switch-toggle">
+                <span class="switch-knob"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-sec-title">Antigravity 本地权限上限</div>
+            <div id="du-ag-ceiling-grid" class="perm-tier-grid" role="group" aria-label="Antigravity 本地权限上限">
+              <button type="button" class="perm-tier-btn" data-ag-ceiling="strict">
+                <span class="perm-tier-name">请求审查</span>
+                <span class="perm-tier-desc">在沙箱中运行；敏感操作前先询问</span>
+              </button>
+              <button type="button" class="perm-tier-btn" data-ag-ceiling="auto">
+                <span class="perm-tier-name">自动</span>
+                <span class="perm-tier-desc">自动决定是否运行命令</span>
+              </button>
+              <button type="button" class="perm-tier-btn" data-ag-ceiling="turbo">
+                <span class="perm-tier-name">极速</span>
+                <span class="perm-tier-desc">无限制运行所有命令</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="drawer-section">
+            <div class="drawer-sec-title">ChatGPT · Codex 执行权限上限</div>
+            <div id="du-cx-ceiling-grid" class="perm-tier-grid" role="group" aria-label="ChatGPT Codex 执行权限上限">
+              <button type="button" class="perm-tier-btn" data-cx-ceiling="read-only">
+                <span class="perm-tier-name">只读分析</span>
+                <span class="perm-tier-desc">仅读取代码与分析，禁止写入修改</span>
+              </button>
+              <button type="button" class="perm-tier-btn" data-cx-ceiling="workspace-write">
+                <span class="perm-tier-name">读写工作区</span>
+                <span class="perm-tier-desc">默认权限，仅允许修改工作区内文件</span>
+              </button>
+              <button type="button" class="perm-tier-btn" data-cx-ceiling="danger-full-access">
+                <span class="perm-tier-name">完全访问</span>
+                <span class="perm-tier-desc">不限制沙箱与命令审批，完全自动执行</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="du-admin-notice" class="drawer-admin-note hidden">
+          内置管理员 <code>admin</code> 始终拥有全部平台、全部项目及最高执行权限，不可降级或删除。
+        </div>
+
+        <div id="du-danger-section" class="drawer-section drawer-danger-zone">
+          <div class="drawer-sec-title">凭据与会话管理</div>
+          <div class="field-group">
+            <label for="du-reset-pwd">重置用户密码（至少 8 位）</label>
+            <div class="input-action-row">
+              <div class="input-wrap input-wrap-pwd flex-1">
+                <input id="du-reset-pwd" type="password" autocomplete="new-password" placeholder="输入新密码后点击重置" />
+                <div class="pwd-tools">
+                  <button type="button" class="icon-inside-btn hidden" data-copy-pwd="du-reset-pwd" data-mgy-tip="复制新密码" aria-label="复制新密码">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  </button>
+                  <button type="button" class="icon-inside-btn" data-toggle-pwd="du-reset-pwd" aria-pressed="false" data-mgy-tip="查看或隐藏明文" aria-label="切换重置密码可见状态">
+                    <svg class="eye-open-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+                    <svg class="eye-off-icon hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
+                  </button>
+                </div>
+              </div>
+              <button id="du-reset-pwd-btn" type="button" class="btn btn-secondary btn-md">重置密码</button>
+            </div>
+          </div>
+
+          <div class="drawer-action-row">
+            <button id="du-kick-sessions-btn" type="button" class="btn btn-secondary btn-sm">强制下线全部会话</button>
+            <button id="du-unbind-oidc-btn" type="button" class="btn btn-secondary btn-sm hidden">解绑 OIDC</button>
+            <button id="du-delete-user-btn" type="button" class="btn btn-danger-outline btn-sm">删除账号</button>
+          </div>
+        </div>
+      </div>
+
+      <footer class="drawer-foot">
+        <button id="cancel-user-drawer-btn" type="button" class="btn btn-secondary btn-sm">取消</button>
+        <button id="save-user-drawer-btn" type="button" class="btn btn-primary btn-sm">保存权限变更</button>
+      </footer>
+    </aside>
+  </div>
+
+  <!-- Confirmation Modal (Takeover & Delete User) -->
   <div id="takeover-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="takeover-modal-title">
     <div class="modal-card modal-form-card">
       <div class="modal-header-row">
         <div>
-          <h3 id="takeover-modal-title">一键接管桌面 ChatGPT.app</h3>
+          <h3 id="takeover-modal-title">确认操作</h3>
         </div>
         <button id="close-takeover-modal-btn" type="button" class="icon-square-btn" aria-label="关闭弹窗">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="takeover-modal-body">
-        <p id="takeover-modal-desc" class="takeover-warning-copy">将优雅退出并重新打开本机 ChatGPT.app 以接入共享守护服务。请先确认桌面端当前没有正在生成或等待审批的任务。</p>
+        <p id="takeover-modal-desc" class="takeover-warning-copy"></p>
       </div>
       <div class="modal-footer-actions">
         <button id="cancel-takeover-modal-btn" type="button" class="btn btn-secondary btn-sm">取消</button>
-        <button id="confirm-takeover-modal-btn" type="button" class="btn btn-primary btn-sm">确认接管</button>
+        <button id="confirm-takeover-modal-btn" type="button" class="btn btn-primary btn-sm">确认</button>
       </div>
     </div>
   </div>
 
-  <script src="/js/e2ee.js?v=6"></script>
   <script src="/js/toast.js?v=2"></script>
   <script src="/js/ui-prefs.js?v=6"></script>
   <script src="/js/tooltip.js?v=2"></script>
   <script src="/js/custom-select.js?v=10"></script>
-  <script src="/admin.js?v=13"></script>
+  <script src="/admin.js?v=17"></script>
 </body>
 </html>

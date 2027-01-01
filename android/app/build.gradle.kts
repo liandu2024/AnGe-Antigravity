@@ -47,8 +47,8 @@ android {
         applicationId = "com.ange.gravity"
         minSdk = 26
         targetSdk = 36
-        versionCode = 70
-        versionName = "1.9.0"
+        versionCode = 71
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -156,11 +156,7 @@ dependencies {
     // Serialization for persisted gateway host list
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
-    // QR Code Scanning (ZXing embedded, zero-GMS dependency)
-    implementation("com.google.zxing:core:3.5.3")
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-
-    // External links via Chrome Custom Tabs
+    // External links & mobile OIDC system browser via Chrome Custom Tabs
     implementation("androidx.browser:browser:1.8.0")
 
     // Persistent WebSocket client for zero-GMS lock-screen task completion notifications

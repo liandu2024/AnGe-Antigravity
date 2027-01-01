@@ -30,7 +30,7 @@ ios/
 ├── Multigravity/                   # 主应用 SwiftUI 源码与资源
 │   ├── Models/                     # 协议模型、会话状态、Live Activity 属性与小组件共享模型
 │   ├── ViewModels/                 # 核心状态机、流式渲染与配额引擎
-│   ├── Services/                   # E2EE 网络层、WS 长连接、语音通话与内置 Demo/ 离线演示数据
+│   ├── Services/                   # 网络层、WS 长连接、语音通话与内置 Demo/ 离线演示数据
 │   ├── Views/                      # 对话流、审批卡片、Swarm 蜂群、配额看板、设置与 iPhone Duo 布局
 │   ├── Resources/                  # 离线 KaTeX/mhchem 资源与系统提示音效
 │   └── Assets.xcassets/            # 应用图标与配色资产
@@ -101,10 +101,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ---
 
-## 🔑 7. 启动网关并扫码配对
+## 🔑 7. 启动网关并登录
 
 1. 在电脑终端启动 AnGe-Gravity 网关：
    ```bash
    aggy
    ```
-2. 打开手机上的 Multigravity App（可先点按入口体验零配置离线 Demo 模式，或直接点击 **「扫码配对」** 扫描终端二维码），1～2 秒即可建立端到端加密连接。
+2. 在电脑浏览器打开 `http://127.0.0.1:58900/admin`，完成首次初始化或确认现有账号。
+3. 在 iPhone 上输入手机可达的网关地址，保存后使用账号密码或已启用的 OIDC 登录。升级时需同步更新客户端和网关。

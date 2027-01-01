@@ -19,7 +19,7 @@ import (
 	"antigravity-mobile/web"
 )
 
-const powertoolsProtectedSelectors = `[data-no-i18n],[data-mgy-tasks-root],#mgy-ange-settings-panel,#mgy-tasks-tab-bar,#mgy-tasks-panel,#mgy-desktop-lang-select,#mgy-desktop-lang-popover,#mgy-ange-dismiss-popover,#mgy-convo-context-bar,#mgy-convo-context-popover,#mgy-ag-engine-switcher,#mgy-ag-engine-popover,`
+const powertoolsProtectedSelectors = `[data-no-i18n],[data-mgy-tasks-root],#mgy-ange-settings-panel,#mgy-tasks-tab-bar,#mgy-tasks-panel,#mgy-desktop-lang-select,#mgy-desktop-lang-popover,#mgy-desktop-account-btn,#mgy-desktop-logout-btn,#mgy-ange-dismiss-popover,#mgy-convo-context-bar,#mgy-convo-context-popover,#mgy-ag-engine-switcher,#mgy-ag-engine-popover,`
 
 type cachedPowertoolsI18nBundle struct {
 	loadedAt time.Time

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/i18n"
 	"github.com/gorilla/websocket"
 )
@@ -774,6 +775,43 @@ func (p *Proxy) runEventsDetector(ctx context.Context, nudge <-chan struct{}) {
 	}
 }
 
+type alertProjectResolver func(cascadeID, sourceNodeID string) (engine, projectID, projectPath string, rootPaths []string, ok bool)
+
+// SetProjectResolver shares the gateway's push-notification project lookup
+// with local /gateway/events subscribers, including Android background clients.
+func (p *Proxy) SetProjectResolver(resolve alertProjectResolver) {
+	p.mu.Lock()
+	p.projectResolver = resolve
+	p.mu.Unlock()
+}
+
+func (p *Proxy) canDeliverAlert(pr *auth.Principal, al EventsAlert) bool {
+	if pr == nil || pr.IsAdmin() {
+		return true
+	}
+	cid := strings.TrimSpace(al.CascadeID)
+	if !strings.HasPrefix(cid, "cx_") {
+		return pr.CanAccessPlatform(auth.EngineAntigravity) && p.canPrincipalAccessCascadeID(pr, cid)
+	}
+	if !pr.CanAccessPlatform(auth.EngineChatGPT) {
+		return false
+	}
+	if pr.Permissions.ProjectMode == auth.ProjectModeAll {
+		return true
+	}
+	if pr.Permissions.ProjectMode != auth.ProjectModeSelected || auth.NormalizeNodeID(al.SourceNodeID) != auth.LocalNodeID {
+		return false
+	}
+	p.mu.RLock()
+	resolve := p.projectResolver
+	p.mu.RUnlock()
+	if resolve == nil {
+		return false
+	}
+	engine, id, path, roots, ok := resolve(cid, auth.LocalNodeID)
+	return ok && engine == auth.EngineChatGPT && pr.CanAccessProject(auth.LocalNodeID, id, path, roots)
+}
+
 // HandleEvents serves GET /gateway/events.
 func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 	hasSinceRev := r.URL.Query().Has("sinceRev")
@@ -789,6 +827,11 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 	_ = conn.SetCompressionLevel(flate.BestSpeed)
 	defer conn.Close()
 	defer p.trackWSConn(conn)()
+	defer p.registerActiveWS(r, func() { _ = conn.Close() })()
+
+	livePrincipal := func() (*auth.Principal, bool) {
+		return p.resolveLivePrincipal(r)
+	}
 
 	sub, unsubscribe := p.events.subscribeWithOptions(p.runEventsDetector, wantDelta)
 	defer unsubscribe()
@@ -898,15 +941,23 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case d := <-sub.deltas:
+			livePr, okPr := livePrincipal()
+			if !okPr {
+				return
+			}
 			if d.delta != nil && d.delta.BaseRev == clientRev && d.rev > clientRev {
+				filteredDelta := p.filterSummariesDeltaForPrincipal(livePr, d.delta)
 				clientRev = d.rev
+				if filteredDelta == nil {
+					continue
+				}
 				if err := write(eventsFrame{
 					Type:             "summaries_delta",
 					Rev:              d.rev,
 					TS:               time.Now().UnixMilli(),
 					UIPrefsUpdatedAt: currentUIPrefsUpdatedAt(),
 					BgTaskSig:        resolveBgTaskSig(),
-					SummariesDelta:   d.delta,
+					SummariesDelta:   filteredDelta,
 				}); err != nil {
 					return
 				}
@@ -917,6 +968,14 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case acc := <-sub.accountEvents:
+			livePr, okPr := livePrincipal()
+			if !okPr {
+				return
+			}
+			// Host-global account switches & quota refreshes are strictly admin-only.
+			if livePr != nil && !livePr.IsAdmin() {
+				continue
+			}
 			accCopy := acc.payload
 			if err := write(eventsFrame{
 				Type:    acc.typ,
@@ -927,6 +986,13 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case al := <-sub.alerts:
+			livePr, okPr := livePrincipal()
+			if !okPr {
+				return
+			}
+			if !p.canDeliverAlert(livePr, al) {
+				continue
+			}
 			alCopy := al
 			if err := write(eventsFrame{Type: "alert", Rev: p.events.currentRev(), TS: time.Now().UnixMilli(), Alert: &alCopy}); err != nil {
 				return
@@ -940,6 +1006,13 @@ func (p *Proxy) HandleEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case ev := <-sub.drafts:
+			livePr, okPr := livePrincipal()
+			if !okPr {
+				return
+			}
+			if livePr != nil && !livePr.IsAdmin() && !p.canPrincipalAccessDraftScope(livePr, ev.ScopeKey) {
+				continue
+			}
 			evCopy := ev
 			if err := write(eventsFrame{Type: "drafts_changed", Rev: p.events.currentRev(), TS: time.Now().UnixMilli(), Draft: &evCopy}); err != nil {
 				return

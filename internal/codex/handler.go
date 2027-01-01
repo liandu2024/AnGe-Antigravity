@@ -174,6 +174,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	path := r.URL.Path
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() {
+		if !pr.CanAccessPlatform(auth.EngineChatGPT) {
+			writeCodexError(w, http.StatusForbidden, "platform_forbidden", "当前账号未开通 ChatGPT · Codex 平台权限")
+			return
+		}
+		if isAdminOnlyCodexRoute(r.Method, path) {
+			writeCodexError(w, http.StatusForbidden, "admin_required", "该功能仅限管理员访问")
+			return
+		}
+	}
+
 	if path == "/gateway/codex/ws" {
 		h.HandleWS(w, r)
 		return
@@ -189,7 +205,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.svc.EnsureRateLimitsFresh()
 		}
-		writeCodexJSON(w, http.StatusOK, h.svc.Status(r.Context()))
+		st := h.svc.Status(r.Context())
+		if pr != nil {
+			isAdm := pr.IsAdmin()
+			canCreate := pr.CanCreateProject()
+			st.IsAdmin = &isAdm
+			st.CanCreateProject = &canCreate
+			if isAdm {
+				st.UserMaxSandbox = auth.CodexSandboxFullAccess
+			} else {
+				st.UserMaxSandbox = auth.NormalizeCodexSandbox(pr.Permissions.CodexMaxSandbox)
+			}
+		}
+		writeCodexJSON(w, http.StatusOK, st)
 		return
 	}
 	if path == "/gateway/codex/takeover" {
@@ -231,16 +259,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if path == "/gateway/codex/task-reads" {
+		userID := ""
+		if pr != nil {
+			userID = pr.UserID
+		}
 		switch r.Method {
 		case http.MethodGet:
-			writeCodexJSON(w, http.StatusOK, h.svc.GetTaskReads())
+			writeCodexJSON(w, http.StatusOK, h.svc.GetTaskReadsForUser(userID))
 		case http.MethodPut:
 			var req TaskReadsUpdateRequest
 			if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&req); err != nil {
 				writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
 				return
 			}
-			snap, err := h.svc.UpdateTaskReads(req)
+			snap, err := h.svc.UpdateTaskReadsForUser(userID, req)
 			if err != nil {
 				writeCodexError(w, http.StatusInternalServerError, "task_reads_persist_failed", err.Error())
 				return
@@ -282,13 +314,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	}
 	path := r.URL.Path
 	if path == "/gateway/codex/projects" {
 		if r.Method != http.MethodGet {
 			writeCodexError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
 			return
 		}
-		snap := h.svc.ListNativeProjects(r.Context())
+		snap := h.filterProjectsSnapshot(pr, h.svc.ListNativeProjects(r.Context()))
 		writeCodexJSON(w, http.StatusOK, snap)
 		return
 	}
@@ -304,6 +341,10 @@ func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
 
 	switch path {
 	case "/gateway/codex/projects/create":
+		if pr != nil && !pr.IsAdmin() && !pr.CanCreateProject() {
+			writeCodexError(w, http.StatusForbidden, "project_create_forbidden", "当前账号未开通新建项目权限")
+			return
+		}
 		var req struct {
 			Name      string   `json:"name"`
 			Path      string   `json:"path"`
@@ -317,10 +358,45 @@ func (h *Handler) handleProjects(w http.ResponseWriter, r *http.Request) {
 		if len(roots) == 0 && strings.TrimSpace(req.Path) != "" {
 			roots = []string{req.Path}
 		}
+		if pr != nil && !pr.IsAdmin() {
+			if len(roots) != 1 {
+				writeCodexError(w, http.StatusForbidden, "project_root_forbidden", "普通用户创建项目仅允许指定单个目录路径")
+				return
+			}
+			users, _ := h.svc.getAuthStores()
+			var allowedRoots []string
+			if users != nil {
+				allowedRoots = users.AllowedProjectRoots()
+			}
+			canonPath, jErr := pr.CanCreateProjectAt(allowedRoots, roots[0], false)
+			if jErr != nil {
+				writeCodexError(w, http.StatusForbidden, "project_root_forbidden", jErr.Error())
+				return
+			}
+			if pr.Permissions.ProjectMode == auth.ProjectModeSelected && !pr.CanAccessPath(auth.LocalNodeID, canonPath) && !isDirEmptyOrNew(canonPath) {
+				writeCodexError(w, http.StatusForbidden, "project_attach_forbidden", "指定项目模式下仅允许将允许根目录内新建的空目录创建为项目")
+				return
+			}
+			roots = []string{canonPath}
+		}
 		res, err := h.svc.CreateNativeProject(r.Context(), req.Name, roots)
 		if err != nil {
 			writeCodexError(w, http.StatusBadRequest, "project_create_failed", err.Error())
 			return
+		}
+		if pr != nil && !pr.IsAdmin() && pr.Permissions.ProjectMode == auth.ProjectModeSelected {
+			users, _ := h.svc.getAuthStores()
+			if users == nil || res == nil || res.Project == nil || res.Project.Path == "" {
+				writeCodexError(w, http.StatusInternalServerError, "project_grant_failed", "项目已创建，无法确认账号授权，请刷新后重试")
+				return
+			}
+			key := auth.CanonicalLocalProjectKey(auth.LocalNodeID, res.Project.Path)
+			u, err := users.AppendUserProjectKey(pr.UserID, key)
+			if err != nil || u == nil {
+				writeCodexError(w, http.StatusInternalServerError, "project_grant_failed", "项目已创建，保存账号授权失败，请刷新后重试")
+				return
+			}
+			res.Snapshot = h.filterProjectsSnapshot(auth.NewPrincipalFromUser(*u, pr.SessionID), res.Snapshot)
 		}
 		writeCodexJSON(w, http.StatusOK, res)
 	case "/gateway/codex/projects/update":
@@ -381,6 +457,13 @@ func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if pr, okPr := h.resolveLivePrincipal(r); !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() && cwd != "" && !pr.CanAccessPath(auth.LocalNodeID, cwd) {
+		writeCodexError(w, http.StatusForbidden, "project_forbidden", "当前账号无权访问该目录")
+		return
+	}
 	cat, err := h.svc.GetCatalog(r.Context(), cwd)
 	if err != nil {
 		h.writeRPCFailure(w, err)
@@ -395,6 +478,15 @@ func (h *Handler) handleFilesSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if pr, okPr := h.resolveLivePrincipal(r); !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	} else if pr != nil && !pr.IsAdmin() {
+		if cwd == "" || !pr.CanAccessPath(auth.LocalNodeID, cwd) {
+			writeCodexError(w, http.StatusForbidden, "project_forbidden", "当前账号无权搜索该目录文件")
+			return
+		}
+	}
 	query := r.URL.Query().Get("q")
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	res, err := h.svc.SearchWorkspaceFiles(r.Context(), cwd, query, limit)
@@ -406,13 +498,18 @@ func (h *Handler) handleFilesSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleThreadsRoot(w http.ResponseWriter, r *http.Request) {
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		cursor := r.URL.Query().Get("cursor")
 		rawRefresh := strings.TrimSpace(r.URL.Query().Get("refresh"))
 		forceRefresh := rawRefresh == "1" || strings.EqualFold(rawRefresh, "true")
-		threads, nextCursor, err := h.svc.ListThreadsWithOptions(r.Context(), limit, cursor, forceRefresh)
+		threads, nextCursor, err := h.listVisibleThreads(r.Context(), pr, limit, cursor, forceRefresh)
 		if err != nil {
 			h.writeRPCFailure(w, err)
 			return
@@ -427,6 +524,25 @@ func (h *Handler) handleThreadsRoot(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil {
 			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
 			return
+		}
+		if pr != nil && !pr.IsAdmin() {
+			rawCwd := strings.TrimSpace(req.Cwd)
+			if IsNoProjectCwd(rawCwd) {
+				if !pr.CanAccessUnassigned() {
+					writeCodexError(w, http.StatusForbidden, "project_forbidden", "当前账号无权发起无归属项目的 Codex 会话")
+					return
+				}
+			} else if !pr.CanAccessPath(auth.LocalNodeID, rawCwd) {
+				writeCodexError(w, http.StatusForbidden, "project_forbidden", "当前账号无权在该项目目录下新建 Codex 会话")
+				return
+			}
+			sb, ap, stCode, errCode, errMsg := clampAndValidateSandbox(pr, req.Sandbox, req.ApprovalPolicy)
+			if stCode != 0 {
+				writeCodexError(w, stCode, errCode, errMsg)
+				return
+			}
+			req.Sandbox = sb
+			req.ApprovalPolicy = ap
 		}
 		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
 		startAt := time.Now()
@@ -493,6 +609,16 @@ func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
 	action := ""
 	if len(parts) == 2 {
 		action = parts[1]
+	}
+
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	}
+	if pr != nil && !pr.IsAdmin() && !h.canPrincipalAccessThread(r.Context(), pr, threadID) {
+		writeCodexError(w, http.StatusForbidden, "project_forbidden", "当前账号无权访问该 Codex 会话")
+		return
 	}
 
 	switch action {
@@ -602,6 +728,15 @@ func (h *Handler) handleThreadSubroute(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
 			return
+		}
+		if pr != nil && !pr.IsAdmin() {
+			sb, ap, stCode, errCode, errMsg := clampAndValidateSandbox(pr, req.Sandbox, req.ApprovalPolicy)
+			if stCode != 0 {
+				writeCodexError(w, stCode, errCode, errMsg)
+				return
+			}
+			req.Sandbox = sb
+			req.ApprovalPolicy = ap
 		}
 		req.ClientSubmissionID = extractClientSubmissionID(r, req.ClientSubmissionID)
 		req.ThreadID = threadID
@@ -754,7 +889,16 @@ func (h *Handler) handleApprovalSubmit(w http.ResponseWriter, r *http.Request) {
 		writeCodexError(w, http.StatusBadRequest, "missing_approval_key", "approvalKey is required")
 		return
 	}
+	pr, okPr := h.resolveLivePrincipal(r)
+	if !okPr {
+		writeCodexError(w, http.StatusUnauthorized, "unauthorized", "登录态已失效或账号已停用")
+		return
+	}
 	if r.Method == http.MethodGet {
+		if stCode, errCode, errMsg := h.checkApprovalAgainstPrincipal(r.Context(), pr, approvalKey, "", false); stCode != 0 {
+			writeCodexError(w, stCode, errCode, errMsg)
+			return
+		}
 		q := r.URL.Query()
 		rev, _ := strconv.ParseUint(q.Get("approvalRev"), 10, 64)
 		epoch, _ := strconv.ParseUint(q.Get("connEpoch"), 10, 64)
@@ -780,6 +924,10 @@ func (h *Handler) handleApprovalSubmit(w http.ResponseWriter, r *http.Request) {
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, (256<<10)+1))
 	if readErr != nil || len(body) > 256<<10 || json.Unmarshal(body, &req) != nil {
 		writeCodexError(w, http.StatusBadRequest, "invalid_json", "请求体 JSON 无效")
+		return
+	}
+	if stCode, errCode, errMsg := h.checkApprovalAgainstPrincipal(r.Context(), pr, approvalKey, req.Decision, true); stCode != 0 {
+		writeCodexError(w, stCode, errCode, errMsg)
 		return
 	}
 
@@ -864,11 +1012,50 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	_ = conn.SetCompressionLevel(flate.BestSpeed)
 	defer conn.Close()
 
+	// Register live Codex WS with ActiveConnRegistry for instant disconnect on revocation/ACL edit.
+	if _, sessions := h.svc.getAuthStores(); sessions != nil {
+		if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil && pr.SessionID != "" {
+			unreg := sessions.ActiveConns().Register(pr.UserID, pr.SessionID, func() { _ = conn.Close() })
+			defer unreg()
+		}
+	}
+
 	sub, unsub := h.svc.State().Subscribe()
 	defer unsub()
 
+	filterEventForLivePrincipal := func(ev WSEvent) (WSEvent, bool, bool) {
+		livePr, okPr := h.resolveLivePrincipal(r)
+		if !okPr {
+			return ev, false, true
+		}
+		if livePr == nil || livePr.IsAdmin() {
+			return ev, true, false
+		}
+		if !livePr.CanAccessPlatform(auth.EngineChatGPT) {
+			return ev, false, true
+		}
+		if ev.PendingApprovals != nil {
+			ev.PendingApprovals = h.filterPendingApprovals(r.Context(), livePr, ev.PendingApprovals)
+		}
+		if ev.Approval != nil && !h.canPrincipalAccessThread(r.Context(), livePr, ev.Approval.ThreadID) {
+			return ev, false, false
+		}
+		if strings.TrimSpace(ev.ThreadID) != "" && !h.canPrincipalAccessThread(r.Context(), livePr, ev.ThreadID) {
+			return ev, false, false
+		}
+		return ev, true, false
+	}
+
 	var writeMu sync.Mutex
 	writeEvent := func(ev WSEvent) error {
+		filteredEv, keep, terminate := filterEventForLivePrincipal(ev)
+		if terminate {
+			return ErrConnClosed
+		}
+		if !keep {
+			return nil
+		}
+		ev = filteredEv
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		_ = conn.SetWriteDeadline(time.Now().Add(codexWSWriteTimeout))
@@ -880,7 +1067,9 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if len(raw) > maxSubscriberQueueBytes {
-			ev = buildBoundedResyncEvent(ev.Seq, ev, nil, h.svc.State().PendingApprovals(""))
+			livePr, _ := h.resolveLivePrincipal(r)
+			pendingAll := h.filterPendingApprovals(r.Context(), livePr, h.svc.State().PendingApprovals(""))
+			ev = buildBoundedResyncEvent(ev.Seq, ev, nil, pendingAll)
 			raw, err = json.Marshal(ev)
 			if err != nil {
 				return err

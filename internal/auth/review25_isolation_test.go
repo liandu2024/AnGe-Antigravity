@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,7 @@ import (
 )
 
 func TestReview25ExternalConfigDuringPreflight(t *testing.T) {
-	ac, _, _, cookie, _ := setupInitializedReview23Admin(t)
+	ac, cookie, _ := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 	touched := false
 	ac.SetEngineHooks(func(_ context.Context, e, b string) map[string]EnginePreflightResult {
@@ -50,7 +49,7 @@ func TestReview25ExternalConfigDuringPreflight(t *testing.T) {
 }
 
 func TestReview25EnvAppendDuringJSONCommit(t *testing.T) {
-	ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+	ac, cookie, dir := setupInitializedReview23Admin(t)
 	ac.envUpdater = config.UpdateEnvVariables
 	p := filepath.Join(dir, ".env")
 	if err := os.WriteFile(p, []byte("KEEP=1\n"), 0600); err != nil {
@@ -79,8 +78,8 @@ func TestReview25EnvAppendDuringJSONCommit(t *testing.T) {
 	}
 	ours := strings.Contains(string(buf), "pending.example.org")
 	outside := strings.Contains(string(buf), "EXTERNAL=kept")
-	t.Logf("post=%d externalRetained=%t rejectedURLInEnv=%t rejectedURLInJSON=%t rejectedURLInHandler=%t", res.Code, outside, ours, strings.Contains(string(cfg), "pending.example.org"), strings.Contains(handler.PublicURL(), "pending.example.org"))
-	if res.Code != 409 || !outside || ours || strings.Contains(string(cfg), "pending.example.org") || strings.Contains(handler.PublicURL(), "pending.example.org") {
+	t.Logf("post=%d externalRetained=%t rejectedURLInEnv=%t rejectedURLInJSON=%t rejectedURLInConsole=%t", res.Code, outside, ours, strings.Contains(string(cfg), "pending.example.org"), strings.Contains(ac.PublicURL(), "pending.example.org"))
+	if res.Code != 409 || !outside || ours || strings.Contains(string(cfg), "pending.example.org") || strings.Contains(ac.PublicURL(), "pending.example.org") {
 		t.Error("non-committed URL remains in env file or external edit lost")
 	}
 }
@@ -93,7 +92,7 @@ func TestReview25EnvPreflightPreservesConcurrentChanges(t *testing.T) {
 		{"DDNS_HOST", 409}, {"MULTIGRAVITY_PUBLIC_URL", 409}, {"OTHER", 200},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
-			ac, _, handler, cookie, dir := setupInitializedReview23Admin(t)
+			ac, cookie, dir := setupInitializedReview23Admin(t)
 			ac.envUpdater = config.UpdateEnvVariables
 			p := filepath.Join(dir, ".env")
 			external := tc.key + "=external.example.org\n"
@@ -108,28 +107,21 @@ func TestReview25EnvPreflightPreservesConcurrentChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res.Code != tc.status || !strings.Contains(string(raw), external) || strings.Contains(handler.PublicURL(), "pending.example.org") != (tc.status == 200) {
-				t.Fatalf("status=%d body=%s file=%q url=%s", res.Code, res.Body, raw, handler.PublicURL())
+			if res.Code != tc.status || !strings.Contains(string(raw), external) || strings.Contains(ac.PublicURL(), "pending.example.org") != (tc.status == 200) {
+				t.Fatalf("status=%d body=%s file=%q url=%s", res.Code, res.Body, raw, ac.PublicURL())
 			}
 		})
 	}
 }
 
-func TestReview25AdminPairingUsesHandlerGateway(t *testing.T) {
-	ac, _, handler, cookie, _ := setupInitializedReview23Admin(t)
-	handler.SetGatewayIdentity("GB", "test")
+func TestReview25AdminPairingRetiredReturns410(t *testing.T) {
+	ac, cookie, _ := setupInitializedReview23Admin(t)
+	ac.SetGatewayIdentity("GB", "test")
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/pair", strings.NewReader(`{"mode":"compat"}`))
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	ac.HandleHTTP(rec, req)
-	var data struct {
-		URI string `json:"uri"`
-	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &data) != nil {
-		t.Fatalf("pairing status %d", rec.Code)
-	}
-	u, err := url.Parse(data.URI)
-	if err != nil || u.Query().Get("gw") != "GB" {
-		t.Fatal("pairing URI missing configured gateway")
+	if rec.Code != http.StatusGone {
+		t.Fatalf("retired pairing endpoint expected 410, got %d", rec.Code)
 	}
 }

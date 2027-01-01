@@ -1998,21 +1998,22 @@ html.dark .cx-group-header.has-running .cx-group-folder-icon,
   color: var(--muted-foreground);
 }
 
-/* #mgy-desktop-footer-row (1:1 frameless transparent settings + language) */
+/* #mgy-desktop-footer-row (1:1 frameless transparent settings + language + account/logout) */
 #mgy-desktop-footer-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
+  min-width: 0;
 }
 
 #cx-open-settings-btn {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   min-height: 32px;
-  padding: 6px 8px;
-  gap: 8px;
-  display: flex;
+  padding: 6px 6px;
+  gap: 5px;
+  display: inline-flex;
   align-items: center;
   justify-content: flex-start;
   background: transparent;
@@ -2020,8 +2021,9 @@ html.dark .cx-group-header.has-running .cx-group-folder-icon,
   border-radius: var(--agy-radius-field, 18px);
   color: var(--foreground);
   font-family: var(--agy-font-sans);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 400;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 130ms var(--ease-out), transform 120ms var(--ease-out);
 }
@@ -2040,10 +2042,11 @@ html.dark .cx-group-header.has-running .cx-group-folder-icon,
 
 #mgy-desktop-lang-select {
   flex: 0 0 auto;
+  min-width: 0;
   min-height: 28px;
-  max-width: 120px;
-  padding: 4px 8px;
-  gap: 4px;
+  max-width: 78px;
+  padding: 4px 5px;
+  gap: 2px;
   display: inline-flex;
   align-items: center;
   border: 1px solid transparent;
@@ -2073,6 +2076,92 @@ html.dark .cx-group-header.has-running .cx-group-folder-icon,
   opacity: 1;
   background: var(--sidebar-secondary);
   border-color: var(--border);
+}
+
+#mgy-desktop-footer-account-group {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+#mgy-desktop-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 24px;
+  max-width: 108px;
+  height: 28px;
+  padding: 0 4px 0 3px;
+  border: 1px solid transparent;
+  border-radius: var(--agy-radius-field, 18px);
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--agy-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 130ms var(--ease-out), opacity 130ms var(--ease-out);
+}
+
+#mgy-desktop-account-btn:hover {
+  background: var(--sidebar-muted);
+}
+
+.mgy-footer-acct-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--sidebar-secondary);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mgy-footer-acct-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  opacity: 0.85;
+}
+
+#mgy-desktop-logout-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--agy-radius-field, 18px);
+  background: transparent;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 130ms var(--ease-out), background-color 130ms var(--ease-out);
+}
+
+#mgy-desktop-logout-btn:hover:not(:disabled) {
+  color: var(--status-error, #b91c1c);
+  background: rgba(185, 28, 28, 0.08);
+}
+
+html.dark #mgy-desktop-logout-btn:hover:not(:disabled) {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.14);
+}
+
+#mgy-desktop-logout-btn:disabled {
+  opacity: 0.45;
+  cursor: wait;
 }
 
 /* 3. Connected White-Paper Split Workspace ([data-testid="aux-pane-split"]) */
@@ -2654,6 +2743,58 @@ body.dark .cx-overlay-scrollbar:hover .cx-overlay-scrollbar-thumb,
   margin: 0;
 }
 
+/* Native ChatGPT.app <send_user_message_question_reply> Bubble (1:1 iZ6E) */
+.cx-question-reply-bubble {
+  padding: 12px 16px;
+}
+
+.cx-question-reply-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cx-question-reply-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cx-question-reply-q {
+  color: var(--foreground);
+  opacity: 0.68;
+  font-size: 13.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cx-question-reply-a {
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.cx-question-reply-a > p {
+  margin: 0;
+}
+
+.cx-question-reply-a > p + p {
+  margin-top: 6px;
+}
+
+.cx-async-question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--agy-radius-card, 19px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  max-width: min(100%, 640px);
+}
+
 .cx-user-bubble p + p {
   margin-top: 8px;
 }
@@ -3117,7 +3258,7 @@ body.theme-dark .cx-user-doc-chip,
   line-height: inherit;
   text-align: left;
   display: inline-flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 5px;
   cursor: pointer;
   vertical-align: baseline;
@@ -3135,7 +3276,7 @@ body.theme-dark .cx-user-doc-chip,
 .cx-ws-file-icon {
   flex-shrink: 0;
   color: currentColor;
-  align-self: center;
+  margin-top: 4px;
 }
 
 .cx-ws-file-icon {
@@ -5959,6 +6100,7 @@ body.theme-dark .cx-send-btn,
 }
 
 .mgy-sc-topbar-left {
+  grid-column: 1;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5966,6 +6108,7 @@ body.theme-dark .cx-send-btn,
 }
 
 .mgy-sc-topbar-center {
+  grid-column: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5973,6 +6116,8 @@ body.theme-dark .cx-send-btn,
 }
 
 .mgy-sc-topbar-right {
+  grid-column: 3;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -8544,9 +8689,20 @@ body.is-workspace-subpage #cx-mobile-context-bar {
     display: none;
   }
 
+  .mgy-sc-non-admin .mgy-sc-topbar-left {
+    display: inline-flex;
+    grid-column: 1;
+  }
+
   .mgy-sc-topbar-center {
+    grid-column: 1;
     width: 100%;
     justify-content: stretch;
+  }
+
+  .mgy-sc-topbar-right {
+    grid-column: 2;
+    justify-self: end;
   }
 
   .mgy-sc-top-seg {

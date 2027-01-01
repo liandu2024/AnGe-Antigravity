@@ -499,8 +499,8 @@ func (h *Hub) enabledCodexRemoteNodes() []NodeConfig {
 	return out
 }
 
-func (h *Hub) pickDefaultCodexTarget() (NodeConfig, bool) {
-	if f := h.store.ActiveFilter(); f != "" && !strings.EqualFold(f, LocalNodeID) && !strings.EqualFold(f, h.localNodeDisplayName()) {
+func (h *Hub) pickDefaultCodexTarget(r *http.Request) (NodeConfig, bool) {
+	if f := h.activeFilterForRequest(r); f != "" && !strings.EqualFold(f, LocalNodeID) && !strings.EqualFold(f, h.localNodeDisplayName()) {
 		if n, ok := h.store.GetNodeByID(f); ok && n.Enabled && nodeSupportsEngine(n, "chatgpt") {
 			return n, true
 		}
@@ -892,8 +892,14 @@ func (h *Hub) handleCodexStatusRoute(w http.ResponseWriter, r *http.Request, loc
 }
 
 func (h *Hub) collectAggregatedCodexStatus(ctx context.Context, local http.Handler) (map[string]any, bool) {
-	remoteNodes := h.enabledCodexRemoteNodes()
-	includeLocal := !h.opts.Headless && local != nil
+	filter := h.store.userFilter(filterOwner(ctx))
+	remoteNodes := make([]NodeConfig, 0)
+	for _, node := range h.enabledCodexRemoteNodes() {
+		if activeFilterMatches(filter, node.ID, node.Name) {
+			remoteNodes = append(remoteNodes, node)
+		}
+	}
+	includeLocal := !h.opts.Headless && local != nil && activeFilterMatches(filter, LocalNodeID, h.localNodeDisplayName())
 
 	type statusItem struct {
 		nodeID   string
@@ -1026,10 +1032,23 @@ func (h *Hub) collectAggregatedCodexStatus(ctx context.Context, local http.Handl
 }
 
 func (h *Hub) handleCodexThreadsListRoute(w http.ResponseWriter, r *http.Request, local http.Handler, explicitNodeID, cleanQuery string) {
+	pr, ok := h.resolveLivePrincipal(r)
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if pr != nil && !pr.CanAccessPlatform(auth.EngineChatGPT) {
+		writeJSONError(w, http.StatusForbidden, "platform forbidden")
+		return
+	}
 	if explicitNodeID != "" {
 		remoteNode, useRemote, errStatus, errMsg := h.resolveExplicitCodexTargetNode(explicitNodeID, local)
 		if errStatus != 0 {
 			writeJSONError(w, errStatus, errMsg)
+			return
+		}
+		if useRemote && pr != nil && !pr.IsAdmin() && pr.Permissions.ProjectMode != auth.ProjectModeAll {
+			h.mergeCodexThreadPages(w, r, local, pr, []NodeConfig{remoteNode}, cleanQuery, true)
 			return
 		}
 		code, hdr, body, ownerID, ownerName, tErr := h.executeCodexNodeHTTP(r.Context(), r, local, useRemote, remoteNode, r.URL.Path, cleanQuery, nil, h.listTimeout)
@@ -1056,115 +1075,17 @@ func (h *Hub) handleCodexThreadsListRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	// A display filter must not reduce the node set for write ownership probes.
-	remoteNodes := h.filteredRemoteNodes()
-	includeLocal := h.includeLocalInAggregation() && local != nil
-
-	type threadsRes struct {
-		nodeID   string
-		nodeName string
-		threads  []map[string]any
+	var nodes []NodeConfig
+	if h.includeLocalInAggregation(r) && local != nil {
+		nodes = append(nodes, NodeConfig{ID: LocalNodeID, Name: h.localNodeDisplayName()})
 	}
-
-	var results []threadsRes
-	var failedNodes []string
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-
-	record := func(nodeID, name string, code int, headers http.Header, body []byte, err error) {
-		threads, _, disabled, valid := parseValidCodexThreadsListProbeResponse(code, body)
-		if disabled {
-			// An explicitly disabled engine has no rows to keep from the previous snapshot.
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if err != nil || !valid || len(body) > maxHubCodexBodyBytes || headers.Get(HeaderHubPartialNodes) != "" {
-			failedNodes = append(failedNodes, nodeID)
-			return
-		}
-		results = append(results, threadsRes{nodeID: nodeID, nodeName: name, threads: threads})
-	}
-	if includeLocal {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			code, headers, body, _, _, err := h.executeCodexNodeHTTP(r.Context(), r, local, false, NodeConfig{}, "/gateway/codex/threads", cleanQuery, nil, h.listTimeout)
-			record(LocalNodeID, h.localNodeDisplayName(), code, headers, body, err)
-		}()
-	}
-
-	remoteListTimeout := h.listTimeout
-	rawRefresh := strings.TrimSpace(r.URL.Query().Get("refresh"))
-	forceRefresh := rawRefresh == "1" || strings.EqualFold(rawRefresh, "true")
-	if !forceRefresh && remoteListTimeout > 1500*time.Millisecond {
-		fastBudget := min(max(h.probeTimeout, 1000*time.Millisecond), 1200*time.Millisecond)
-		if fastBudget < remoteListTimeout {
-			remoteListTimeout = fastBudget
+	for _, node := range h.filteredRemoteNodes(r) {
+		if nodeSupportsEngine(node, auth.EngineChatGPT) {
+			nodes = append(nodes, node)
 		}
 	}
-
-	for _, n := range remoteNodes {
-		if !nodeSupportsEngine(n, "chatgpt") {
-			continue
-		}
-		wg.Add(1)
-		go func(node NodeConfig) {
-			defer wg.Done()
-			lctx, cancel := context.WithTimeout(r.Context(), remoteListTimeout)
-			defer cancel()
-			code, headers, body, err := h.doNodeRequest(lctx, h.listClient, node, http.MethodGet, "/gateway/codex/threads", cleanQuery, nil, "")
-			if !h.proofMatchesCurrentNode(proofFromNodeConfig(node)) {
-				record(node.ID, node.Name, 0, nil, nil, nil)
-				return
-			}
-			if err != nil {
-				h.markNodeError(node.ID, err)
-			}
-			record(node.ID, node.Name, code, headers, body, err)
-		}(n)
-	}
-	wg.Wait()
-
-	if len(results) == 0 {
-		writeJSONError(w, http.StatusServiceUnavailable, "no available Codex nodes reachable")
-		return
-	}
-
-	merged := make([]map[string]any, 0, 32)
-	for _, res := range results {
-		for _, td := range res.threads {
-			if td == nil {
-				continue
-			}
-			stampAndIndexCodexThreadMap(h, td, res.nodeID, res.nodeName)
-			merged = append(merged, td)
-		}
-	}
-
-	sort.SliceStable(merged, func(i, j int) bool {
-		ti := codexThreadSortTimestampMs(merged[i])
-		tj := codexThreadSortTimestampMs(merged[j])
-		if ti != tj {
-			return ti > tj
-		}
-		idi, _ := merged[i]["id"].(string)
-		idj, _ := merged[j]["id"].(string)
-		return idi < idj
-	})
-	if limit > 0 && len(merged) > limit {
-		merged = merged[:limit]
-	}
-
-	response := map[string]any{"threads": merged}
-	if len(failedNodes) > 0 {
-		sort.Strings(failedNodes)
-		w.Header().Set(HeaderHubPartialNodes, strings.Join(failedNodes, ","))
-		// Relay clients may only see the JSON envelope, not the response headers.
-		response["partialNodes"] = failedNodes
-	}
-	writeJSON(w, http.StatusOK, response)
+	h.mergeCodexThreadPages(w, r, local, pr, nodes, cleanQuery, false)
 }
 
 func (h *Hub) verifyCodexWorkspaceOwnersClusterWide(ctx context.Context, rawCwd string, local http.Handler) (owners []nodeOwnershipProof, hadUnreachable bool, hadUnexhaustedPagination bool) {
@@ -2057,7 +1978,7 @@ func (h *Hub) handleCodexDefaultRoute(
 			writeJSONError(w, http.StatusConflict, "target node must be specified explicitly for write in multi-node Hub mode")
 			return
 		}
-		remoteNode, useRemote = h.pickDefaultCodexTarget()
+		remoteNode, useRemote = h.pickDefaultCodexTarget(r)
 		if !useRemote && (h.opts.Headless || local == nil) {
 			writeJSONError(w, http.StatusServiceUnavailable, "no available active node in headless hub mode")
 			return
@@ -2450,7 +2371,13 @@ func (h *Hub) serveAggregatedCodexWS(w http.ResponseWriter, r *http.Request, loc
 		return
 	}
 
-	supCtx, cancelSup := context.WithCancel(h.rootCtx)
+	// Keep the Hub shutdown signal while preserving the member for the local
+	// WebSocket and for the per-member status in the initial hello.
+	baseCtx := h.rootCtx
+	if pr, ok := auth.PrincipalFromContext(r.Context()); ok {
+		baseCtx = auth.WithPrincipal(baseCtx, pr)
+	}
+	supCtx, cancelSup := context.WithCancel(baseCtx)
 	stopCh := make(chan struct{})
 	inCh := make(chan nodeWSIncoming, 256)
 	firstOutcomeCh := make(chan struct{}, len(targets)*2)

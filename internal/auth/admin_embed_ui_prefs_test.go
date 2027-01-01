@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"antigravity-mobile/internal/e2ee"
 )
 
 func TestSecurityHeadersMiddleware_AllowsSameOriginIframeForAdminOnly(t *testing.T) {
@@ -56,18 +54,28 @@ func TestSecurityHeadersMiddleware_AllowsSameOriginIframeForAdminOnly(t *testing
 	}
 }
 
-func TestAdminConsole_E2EESessionTokenHeaderAndUIPrefsPassThrough(t *testing.T) {
-	ac, store, _, _ := setupTestAdminConsole(t)
+func TestAccountAuth_SessionCookieNoBodyLeakAndCSRF(t *testing.T) {
+	dir, _ := isolateAdminTestEnv(t)
+	users, err := NewUsersStore(dir)
+	if err != nil {
+		t.Fatalf("NewUsersStore: %v", err)
+	}
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatalf("NewSessionStore: %v", err)
+	}
+	acct := NewAccountHandler(users, sessions, "2.0.0-test")
+	t.Cleanup(acct.Close)
 
-	// 1) Plaintext direct setup MUST NOT expose session_token in JSON body (HttpOnly cookie only).
+	// 1) Setup MUST NOT expose session_token in JSON body (HttpOnly agy_sess cookie only).
 	setupBody := `{"password":"StrongAdminPass#2026","confirm_password":"StrongAdminPass#2026"}`
-	reqDirectSetup := httptest.NewRequest(http.MethodPost, "/api/v1/admin/setup", strings.NewReader(setupBody))
+	reqDirectSetup := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(setupBody))
 	reqDirectSetup.Host = "127.0.0.1:58900"
 	reqDirectSetup.RemoteAddr = "127.0.0.1:51234"
 	reqDirectSetup.Header.Set("Content-Type", "application/json")
 	reqDirectSetup.Header.Set("Sec-Fetch-Site", "same-origin")
 	recDirectSetup := httptest.NewRecorder()
-	ac.HandleHTTP(recDirectSetup, reqDirectSetup)
+	acct.HandleAuthRoutes(recDirectSetup, reqDirectSetup)
 	if recDirectSetup.Code != http.StatusOK {
 		t.Fatalf("direct setup status=%d body=%s", recDirectSetup.Code, recDirectSetup.Body.String())
 	}
@@ -76,162 +84,100 @@ func TestAdminConsole_E2EESessionTokenHeaderAndUIPrefsPassThrough(t *testing.T) 
 		t.Fatalf("unmarshal direct setup: %v", err)
 	}
 	if _, leaked := directSetupJSON["session_token"]; leaked {
-		t.Fatalf("plaintext direct setup must NOT expose session_token: %v", directSetupJSON)
+		t.Fatalf("setup must NOT expose session_token: %v", directSetupJSON)
 	}
-	var adminCookie *http.Cookie
-	for _, c := range recDirectSetup.Result().Cookies() {
-		if c.Name == AdminSessionCookieName && c.Value != "" {
-			adminCookie = c
-		}
-	}
-	if adminCookie == nil || !adminCookie.HttpOnly {
-		t.Fatalf("expected HttpOnly %s cookie on direct setup", AdminSessionCookieName)
+	sessCookie := extractCookie(recDirectSetup, SessionCookieName)
+	if sessCookie == nil || sessCookie.Value == "" || !sessCookie.HttpOnly {
+		t.Fatalf("expected HttpOnly %s cookie on setup, got %+v", SessionCookieName, sessCookie)
 	}
 
-	// 2) Plaintext direct login MUST NOT expose session_token either.
-	loginBody := `{"password":"StrongAdminPass#2026"}`
-	reqDirectLogin := httptest.NewRequest(http.MethodPost, "/api/v1/admin/login", strings.NewReader(loginBody))
+	// 2) Direct login MUST NOT expose session_token either.
+	loginBody := `{"username":"admin","password":"StrongAdminPass#2026"}`
+	reqDirectLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
 	reqDirectLogin.Host = "127.0.0.1:58900"
 	reqDirectLogin.RemoteAddr = "127.0.0.1:51235"
 	reqDirectLogin.Header.Set("Content-Type", "application/json")
 	reqDirectLogin.Header.Set("Sec-Fetch-Site", "same-origin")
 	recDirectLogin := httptest.NewRecorder()
-	ac.HandleHTTP(recDirectLogin, reqDirectLogin)
+	acct.HandleAuthRoutes(recDirectLogin, reqDirectLogin)
 	if recDirectLogin.Code != http.StatusOK {
 		t.Fatalf("direct login status=%d body=%s", recDirectLogin.Code, recDirectLogin.Body.String())
 	}
 	var directLoginJSON map[string]any
 	_ = json.Unmarshal(recDirectLogin.Body.Bytes(), &directLoginJSON)
 	if _, leaked := directLoginJSON["session_token"]; leaked {
-		t.Fatalf("plaintext direct login must NOT expose session_token: %v", directLoginJSON)
+		t.Fatalf("direct login must NOT expose session_token: %v", directLoginJSON)
+	}
+	loginCookie := extractCookie(recDirectLogin, SessionCookieName)
+	if loginCookie == nil || !loginCookie.HttpOnly {
+		t.Fatalf("expected HttpOnly %s cookie on login", SessionCookieName)
 	}
 
-	// 3) E2EE-tunneled login MUST return session_token, and X-Admin-Session header must authenticate admin endpoints.
-	reqE2EELogin := httptest.NewRequest(http.MethodPost, "/api/v1/admin/login", strings.NewReader(loginBody))
-	reqE2EELogin = reqE2EELogin.WithContext(e2ee.WithE2EEDecrypted(reqE2EELogin.Context(), "dev_test"))
-	reqE2EELogin.Host = "127.0.0.1:58900"
-	reqE2EELogin.RemoteAddr = "127.0.0.1:51236"
-	reqE2EELogin.Header.Set("Content-Type", "application/json")
-	reqE2EELogin.Header.Set("Sec-Fetch-Site", "same-origin")
-	recE2EELogin := httptest.NewRecorder()
-	ac.HandleHTTP(recE2EELogin, reqE2EELogin)
-	if recE2EELogin.Code != http.StatusOK {
-		t.Fatalf("e2ee login status=%d body=%s", recE2EELogin.Code, recE2EELogin.Body.String())
-	}
-	var e2eeLoginJSON map[string]any
-	if err := json.Unmarshal(recE2EELogin.Body.Bytes(), &e2eeLoginJSON); err != nil {
-		t.Fatalf("unmarshal e2ee login: %v", err)
-	}
-	sessTok, _ := e2eeLoginJSON["session_token"].(string)
-	if strings.TrimSpace(sessTok) == "" {
-		t.Fatalf("E2EE login must return non-empty session_token, got %v", e2eeLoginJSON)
-	}
-
-	reqStatusHdr := httptest.NewRequest(http.MethodGet, "/api/v1/admin/status", nil)
-	reqStatusHdr = reqStatusHdr.WithContext(e2ee.WithE2EEDecrypted(reqStatusHdr.Context(), "dev_test"))
-	reqStatusHdr.Header.Set(AdminSessionHeaderName, sessTok)
-	recStatusHdr := httptest.NewRecorder()
-	ac.HandleHTTP(recStatusHdr, reqStatusHdr)
-	if recStatusHdr.Code != http.StatusOK || !strings.Contains(recStatusHdr.Body.String(), `"authenticated":true`) {
-		t.Fatalf("expected authenticated:true with %s header, got code=%d body=%s", AdminSessionHeaderName, recStatusHdr.Code, recStatusHdr.Body.String())
-	}
-
-	// 4) AuthMiddlewareWithPolicy + AdminSessionValidator allows ONLY /gateway/ui-prefs and /gateway/ui-preferences
-	//    for valid admin sessions (both cookie and X-Admin-Session), while rejecting other endpoints with 401.
-	protected := AuthMiddlewareWithPolicy(store, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// 3) AccountAuthMiddleware enforces authenticated session + same-origin CSRF on writes.
+	protected := AccountAuthMiddleware(users, sessions, AccountAuthPolicy{}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
-	}), AuthPolicy{
-		AdminSessionValidator: ac.HasValidSession,
-	})
+	}))
 
 	for _, uiPath := range []string{"/gateway/ui-prefs", "/gateway/ui-preferences"} {
+		reqUnauth := httptest.NewRequest(http.MethodGet, uiPath, nil)
+		reqUnauth.Host = "127.0.0.1:58900"
+		recUnauth := httptest.NewRecorder()
+		protected.ServeHTTP(recUnauth, reqUnauth)
+		if recUnauth.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated GET %s expected 401, got %d", uiPath, recUnauth.Code)
+		}
+
 		reqGet := httptest.NewRequest(http.MethodGet, uiPath, nil)
 		reqGet.Host = "127.0.0.1:58900"
-		reqGet.AddCookie(adminCookie)
+		reqGet.AddCookie(loginCookie)
 		recGet := httptest.NewRecorder()
 		protected.ServeHTTP(recGet, reqGet)
 		if recGet.Code != http.StatusOK {
-			t.Fatalf("admin cookie GET %s expected 200, got %d (%s)", uiPath, recGet.Code, recGet.Body.String())
+			t.Fatalf("session cookie GET %s expected 200, got %d (%s)", uiPath, recGet.Code, recGet.Body.String())
 		}
 
 		reqPost := httptest.NewRequest(http.MethodPost, uiPath, strings.NewReader(`{}`))
 		reqPost.Host = "127.0.0.1:58900"
 		reqPost.Header.Set("Sec-Fetch-Site", "same-origin")
-		reqPost.AddCookie(adminCookie)
+		reqPost.AddCookie(loginCookie)
 		recPost := httptest.NewRecorder()
 		protected.ServeHTTP(recPost, reqPost)
 		if recPost.Code != http.StatusOK {
-			t.Fatalf("admin cookie same-origin POST %s expected 200, got %d (%s)", uiPath, recPost.Code, recPost.Body.String())
+			t.Fatalf("session cookie same-origin POST %s expected 200, got %d (%s)", uiPath, recPost.Code, recPost.Body.String())
 		}
 
 		reqCSRF := httptest.NewRequest(http.MethodPost, uiPath, strings.NewReader(`{}`))
 		reqCSRF.Host = "127.0.0.1:58900"
 		reqCSRF.Header.Set("Sec-Fetch-Site", "cross-site")
-		reqCSRF.AddCookie(adminCookie)
+		reqCSRF.AddCookie(loginCookie)
 		recCSRF := httptest.NewRecorder()
 		protected.ServeHTTP(recCSRF, reqCSRF)
 		if recCSRF.Code != http.StatusForbidden {
-			t.Fatalf("admin cookie cross-site POST %s expected 403, got %d", uiPath, recCSRF.Code)
-		}
-
-		reqHdrPut := httptest.NewRequest(http.MethodPut, uiPath, strings.NewReader(`{}`))
-		reqHdrPut = reqHdrPut.WithContext(e2ee.WithE2EEDecrypted(reqHdrPut.Context(), "dev_test"))
-		reqHdrPut.Host = "127.0.0.1:58900"
-		reqHdrPut.Header.Set(AdminSessionHeaderName, sessTok)
-		recHdrPut := httptest.NewRecorder()
-		protected.ServeHTTP(recHdrPut, reqHdrPut)
-		if recHdrPut.Code != http.StatusOK {
-			t.Fatalf("X-Admin-Session PUT %s expected 200, got %d (%s)", uiPath, recHdrPut.Code, recHdrPut.Body.String())
+			t.Fatalf("session cookie cross-site POST %s expected 403, got %d", uiPath, recCSRF.Code)
 		}
 	}
 
-	for _, forbiddenPath := range []string{"/gateway/drafts", "/gateway/codex/threads", "/api/v1/files/raw"} {
-		reqOther := httptest.NewRequest(http.MethodGet, forbiddenPath, nil)
-		reqOther.Host = "127.0.0.1:58900"
-		reqOther.AddCookie(adminCookie)
-		reqOther.Header.Set(AdminSessionHeaderName, sessTok)
-		recOther := httptest.NewRecorder()
-		protected.ServeHTTP(recOther, reqOther)
-		if recOther.Code != http.StatusUnauthorized {
-			t.Fatalf("admin session must NOT bypass paired-device auth on %s: got %d", forbiddenPath, recOther.Code)
-		}
-	}
-
-	// 5) Changing password bumps PasswordVersion and immediately invalidates old X-Admin-Session token!
+	// 4) Changing password revokes other sessions and rotates cookie cleanly.
 	chgBody := `{"current_password":"StrongAdminPass#2026","new_password":"NewerAdminPass#2027","confirm_password":"NewerAdminPass#2027"}`
-	reqChg := httptest.NewRequest(http.MethodPost, "/api/v1/admin/password", strings.NewReader(chgBody))
-	reqChg = reqChg.WithContext(e2ee.WithE2EEDecrypted(reqChg.Context(), "dev_test"))
+	reqChg := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", strings.NewReader(chgBody))
 	reqChg.Host = "127.0.0.1:58900"
 	reqChg.RemoteAddr = "127.0.0.1:51237"
 	reqChg.Header.Set("Content-Type", "application/json")
 	reqChg.Header.Set("Sec-Fetch-Site", "same-origin")
-	reqChg.Header.Set(AdminSessionHeaderName, sessTok)
+	reqChg.AddCookie(loginCookie)
 	recChg := httptest.NewRecorder()
-	ac.HandleHTTP(recChg, reqChg)
+	acct.HandleAuthRoutes(recChg, reqChg)
 	if recChg.Code != http.StatusOK {
-		t.Fatalf("e2ee change password status=%d body=%s", recChg.Code, recChg.Body.String())
-	}
-	var chgJSON map[string]any
-	_ = json.Unmarshal(recChg.Body.Bytes(), &chgJSON)
-	newSessTok, _ := chgJSON["session_token"].(string)
-	if strings.TrimSpace(newSessTok) == "" || newSessTok == sessTok {
-		t.Fatalf("expected rotated session_token on E2EE password change, got %q", newSessTok)
+		t.Fatalf("change password status=%d body=%s", recChg.Code, recChg.Body.String())
 	}
 
+	// Earlier setup session must now be revoked (401).
 	reqOld := httptest.NewRequest(http.MethodGet, "/gateway/ui-prefs", nil)
-	reqOld.Header.Set(AdminSessionHeaderName, sessTok)
+	reqOld.AddCookie(sessCookie)
 	recOld := httptest.NewRecorder()
 	protected.ServeHTTP(recOld, reqOld)
 	if recOld.Code != http.StatusUnauthorized {
-		t.Fatalf("revoked X-Admin-Session must fail with 401 after password change, got %d", recOld.Code)
-	}
-
-	reqNew := httptest.NewRequest(http.MethodGet, "/gateway/ui-prefs", nil)
-	reqNew.Header.Set(AdminSessionHeaderName, newSessTok)
-	recNew := httptest.NewRecorder()
-	protected.ServeHTTP(recNew, reqNew)
-	if recNew.Code != http.StatusOK {
-		t.Fatalf("rotated X-Admin-Session expected 200, got %d", recNew.Code)
+		t.Fatalf("revoked session cookie must fail with 401 after password change, got %d", recOld.Code)
 	}
 }

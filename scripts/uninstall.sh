@@ -7,8 +7,8 @@ set -euo pipefail
 # Supports native zh / en / ja auto-detection (override via MGY_LANG or --lang)
 #
 # Usage:
-#   ./scripts/uninstall.sh               # Full uninstall (binaries, configs & pairing data)
-#   ./scripts/uninstall.sh --keep-config # Keep config & pairing data directories
+#   ./scripts/uninstall.sh               # Full uninstall (binaries, configs & account and session data)
+#   ./scripts/uninstall.sh --keep-config # Keep config & account and session data directories
 #   ./scripts/uninstall.sh --lang en     # Override UI language (zh | en | ja)
 # ==============================================================================
 
@@ -162,9 +162,9 @@ if [ "${SHOW_HELP}" = "true" ]; then
         "Options:" \
         "オプション:"
     msg \
-        "  --keep-config, -k   保留配置目录（包含配对数据与 Token）" \
-        "  --keep-config, -k   Keep config directory (pairing data & tokens)" \
-        "  --keep-config, -k   設定ディレクトリ（ペアリング情報・トークン）を保持"
+        "  --keep-config, -k   保留配置目录（包含账号和会话数据与 Token）" \
+        "  --keep-config, -k   Keep config directory (account and session data & tokens)" \
+        "  --keep-config, -k   設定ディレクトリ（アカウントとセッション情報・トークン）を保持"
     msg \
         "  --lang <zh|en|ja>   指定输出语言（默认自动识别系统语言）" \
         "  --lang <zh|en|ja>   Override output language (default: auto-detect locale)" \
@@ -444,17 +444,31 @@ fi
 # Restore only this installation's bridge. Keep the key and backup available
 # until both launchd values have been restored. Never source the backup.
 restore_codex_bridge_environment() {
-    local dir="$1" key="" current="" flag="" old_flag="" old_url="" extra=""
+    local dir="$1" key="" current="" flag="" old_flag="" old_url="" extra="" sock=""
     local key_file="${dir}/codex_local_bridge.key" backup="${dir}/codex_launchctl.previous"
     local url_name=CODEX_APP_SERVER_WS_URL flag_name=CODEX_APP_SERVER_USE_LOCAL_DAEMON
     local owned_url='^ws://(127\.0\.0\.1|\[::1\]):[0-9]{1,5}/internal/codex-daemon-rpc/([0-9a-f]{64})$'
+    local direct_url='^ws[+]unix:///[-A-Za-z0-9/._~@]+/app-server-control/app-server-control\.sock:/rpc$'
     [ -f "$key_file" ] && [ ! -L "$key_file" ] || return 0
     key="$(<"$key_file")" || return 1
     [[ "$key" =~ ^[0-9a-fA-F]{64}$ ]] || return 0
-    current="$(launchctl getenv "$url_name" 2>/dev/null)" || return 0
-    [[ "$current" =~ $owned_url ]] || return 0
-    [ "${BASH_REMATCH[2]}" = "$(printf '%s' "$key" | tr 'A-F' 'a-f')" ] || return 0
+    current="$(launchctl getenv "$url_name" 2>/dev/null || true)"
     flag="$(launchctl getenv "$flag_name" 2>/dev/null || true)"
+    if [[ "$current" =~ $owned_url ]]; then
+        [ "${BASH_REMATCH[2]}" = "$(printf '%s' "$key" | tr 'A-F' 'a-f')" ] || return 0
+    elif [[ "$current" =~ $direct_url ]]; then
+        sock="${current#ws+unix://}"
+        sock="${sock%:/rpc}"
+        case "$sock" in
+            *..*|*//*) return 0 ;;
+        esac
+        [ "${#sock}" -le 100 ] || return 0
+        [ -f "$backup" ] && [ ! -L "$backup" ] || return 0
+    elif [ -z "$current" ] && [ "$flag" = 1 ] && [ -f "$backup" ] && [ ! -L "$backup" ]; then
+        :
+    else
+        return 0
+    fi
     if [ -e "$backup" ] || [ -L "$backup" ]; then
         [ -f "$backup" ] && [ ! -L "$backup" ] || return 1
         {
@@ -533,9 +547,9 @@ if [ -d "${CONF_DIR}" ]; then
     if [ "${KEEP_CONFIG}" = false ]; then
         rm -rf "${CONF_DIR}"
         msg \
-            "✅ 已彻底清除配置与数据目录: ${CONF_DIR} (包含配对数据、授权令牌与缓存)" \
-            "✅ Removed config & data directory: ${CONF_DIR} (pairing data, tokens & cache)" \
-            "✅ 設定・データディレクトリを削除しました: ${CONF_DIR}（ペアリング情報・トークン・キャッシュを含む）"
+            "✅ 已彻底清除配置与数据目录: ${CONF_DIR} (包含账号和会话数据、授权令牌与缓存)" \
+            "✅ Removed config & data directory: ${CONF_DIR} (account and session data, tokens & cache)" \
+            "✅ 設定・データディレクトリを削除しました: ${CONF_DIR}（アカウントとセッション情報・トークン・キャッシュを含む）"
     else
         msg \
             "💡 已保留配置与数据目录: ${CONF_DIR} (--keep-config)" \

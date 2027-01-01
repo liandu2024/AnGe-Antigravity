@@ -12,7 +12,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -323,34 +322,5 @@ func TestReloadingTLSConfigHotReloadAndHSTS(t *testing.T) {
 	serial3, _ := fetchSerial()
 	if serial3 != 2002 {
 		t.Fatalf("expected fallback to previous cert serial 2002 on malformed file, got %d", serial3)
-	}
-}
-
-func TestWrapForceE2EEHandler_IPv6Classification(t *testing.T) {
-	router := setupTestRouter(t)
-	forced := wrapForceE2EEHandler(router, true)
-
-	// Loopback, ULA, and Tailscale IPv6 direct peers bypass ForceE2EE.
-	for _, addr := range []string{
-		"[::1]:54321",
-		"[fd00::10]:54321",
-		"[fd7a:115c:a1e0::1]:54321",
-	} {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-		req.RemoteAddr = addr
-		rr := httptest.NewRecorder()
-		forced.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("expected 200 for private/loopback IPv6 peer %s, got %d", addr, rr.Code)
-		}
-	}
-
-	// Public global unicast IPv6 peer must be gated with 426 Upgrade Required under ForceE2EE.
-	reqPub := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-	reqPub.RemoteAddr = "[2408:8207::1]:54321"
-	rrPub := httptest.NewRecorder()
-	forced.ServeHTTP(rrPub, reqPub)
-	if rrPub.Code != http.StatusUpgradeRequired {
-		t.Fatalf("expected 426 for public IPv6 peer under ForceE2EE, got %d body=%s", rrPub.Code, rrPub.Body.String())
 	}
 }

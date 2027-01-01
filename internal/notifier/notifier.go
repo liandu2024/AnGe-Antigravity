@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"antigravity-mobile/internal/auth"
 	"antigravity-mobile/internal/config"
 	"antigravity-mobile/internal/proxy"
 )
@@ -24,26 +25,33 @@ const (
 
 // PushPayload is the unified notification envelope dispatched across APNs and FCM channels.
 type PushPayload struct {
-	Title        string `json:"title"`
-	Body         string `json:"body"`
-	Icon         string `json:"icon,omitempty"`
-	Group        string `json:"group,omitempty"`
-	URL          string `json:"url,omitempty"`
-	Level        string `json:"level,omitempty"` // "active", "timeSensitive", "passive"
-	Sound        string `json:"sound,omitempty"`
-	Badge        int    `json:"badge,omitempty"`
-	Category     string `json:"category,omitempty"`
-	CascadeID    string `json:"cascade_id,omitempty"`
-	EventID      string `json:"event_id,omitempty"`
-	SourceNodeID string `json:"source_node_id,omitempty"`
-	GatewayID    string `json:"gateway_id,omitempty"`
-	GatewayName  string `json:"gateway_name,omitempty"`
-	Silent       bool   `json:"silent,omitempty"`
-	Action       string `json:"action,omitempty"`
-	Forwarded    bool   `json:"-"`
+	Title        string   `json:"title"`
+	Body         string   `json:"body"`
+	Icon         string   `json:"icon,omitempty"`
+	Group        string   `json:"group,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	Level        string   `json:"level,omitempty"` // "active", "timeSensitive", "passive"
+	Sound        string   `json:"sound,omitempty"`
+	Badge        int      `json:"badge,omitempty"`
+	Category     string   `json:"category,omitempty"`
+	CascadeID    string   `json:"cascade_id,omitempty"`
+	EventID      string   `json:"event_id,omitempty"`
+	SourceNodeID string   `json:"source_node_id,omitempty"`
+	GatewayID    string   `json:"gateway_id,omitempty"`
+	GatewayName  string   `json:"gateway_name,omitempty"`
+	Silent       bool     `json:"silent,omitempty"`
+	Action       string   `json:"action,omitempty"`
+	Forwarded    bool     `json:"-"`
+	Engine       string   `json:"-"` // "antigravity" | "chatgpt" | ""
+	ProjectID    string   `json:"-"`
+	ProjectPath  string   `json:"-"`
+	RootPaths    []string `json:"-"`
+	AdminOnly    bool     `json:"-"`
 	// Localize optionally renders Title and Body for a specific device language ("zh"/"zh-Hant"/"en"/"ja"/"tr").
 	// Ignored by JSON serialization and legacy senders that read Title/Body directly.
 	Localize func(lang string) (title, body string) `json:"-"`
+	// UserAlertPrefs optionally returns per-user alert category toggles for recipient-level filtering.
+	UserAlertPrefs func(userID string) AlertPreferences `json:"-"`
 }
 
 // WebAlertEvent carries structured metadata (including business EventID and SourceNodeID)
@@ -70,6 +78,7 @@ type channelDeliveryFlight struct {
 
 // Notifier dispatches alerts to push notification channels (APNs, FCM, etc.).
 type Notifier struct {
+	sessions           *auth.SessionStore
 	mu                 sync.RWMutex
 	cfg                config.NotificationConfig
 	senders            []NotificationSender
@@ -90,6 +99,8 @@ type Notifier struct {
 	hubLiveEnd         func(cascadeID, title, state string, totalSteps int)
 	webAlertSink       func(kind, cascadeID, title, body string)
 	webAlertEventSink  func(ev WebAlertEvent)
+	usersStore         *auth.UsersStore
+	projectResolver    CascadeProjectResolver
 }
 
 // NewNotifier creates an initialized Notifier instance with configured push senders (e.g. FCM).
@@ -179,6 +190,20 @@ func (n *Notifier) AlertPreferences() AlertPreferences {
 	return store.Get()
 }
 
+// AlertPreferencesForUser returns the per-user push alert preferences (falling back to global defaults).
+func (n *Notifier) AlertPreferencesForUser(userID string) AlertPreferences {
+	if n == nil {
+		return DefaultAlertPreferences()
+	}
+	n.mu.RLock()
+	store := n.alertPrefs
+	n.mu.RUnlock()
+	if store == nil {
+		return DefaultAlertPreferences()
+	}
+	return store.GetForUser(userID)
+}
+
 // UpdateAlertPreferences applies a partial preference update and persists it.
 func (n *Notifier) UpdateAlertPreferences(patch AlertPreferencesPatch) (AlertPreferences, error) {
 	if n == nil {
@@ -191,6 +216,20 @@ func (n *Notifier) UpdateAlertPreferences(patch AlertPreferencesPatch) (AlertPre
 	store := n.alertPrefs
 	n.mu.Unlock()
 	return store.Update(patch)
+}
+
+// UpdateAlertPreferencesForUser updates per-user push alert preferences atomically.
+func (n *Notifier) UpdateAlertPreferencesForUser(userID string, patch AlertPreferencesPatch) (AlertPreferences, error) {
+	if n == nil {
+		return DefaultAlertPreferences(), nil
+	}
+	n.mu.Lock()
+	if n.alertPrefs == nil {
+		n.alertPrefs = NewAlertPreferencesStore("")
+	}
+	store := n.alertPrefs
+	n.mu.Unlock()
+	return store.UpdateForUser(userID, patch)
 }
 
 // SetSender updates the notification sender (e.g. for testing or alternative channels).
@@ -302,6 +341,9 @@ func (n *Notifier) AttachPushStore(store *PushDeviceStore) {
 		fcmCfg := n.cfg
 		fcmCfg.FCMEnabled = true
 		fcmClient = NewFCMClient(fcmCfg)
+		fcmClient.SetUsersStore(n.usersStore)
+		fcmClient.SetProjectResolver(n.projectResolver)
+		fcmClient.SetPushStore(store)
 		n.senders = append(n.senders, fcmClient)
 		if store.HasFCMTargets() {
 			n.cfg.Enabled = true
@@ -355,6 +397,7 @@ func (n *Notifier) UpsertFCMDeviceWithSounds(
 	}
 	if store == nil {
 		store, _ = NewPushDeviceStore("")
+		store.sessions = n.sessions
 		n.pushStore = store
 	}
 	n.mu.Unlock()
@@ -400,6 +443,9 @@ func (n *Notifier) UpsertFCMDeviceWithSounds(
 		fcmCfg.FCMEnabled = true
 		n.cfg.Enabled = true
 		fcmClient = NewFCMClient(fcmCfg)
+		fcmClient.SetUsersStore(n.usersStore)
+		fcmClient.SetProjectResolver(n.projectResolver)
+		fcmClient.SetPushStore(store)
 		n.senders = append(n.senders, fcmClient)
 	} else if fcmClient != nil && (cleanToken != "" || hasTargets) {
 		n.cfg.Enabled = true
@@ -1012,6 +1058,9 @@ func (n *Notifier) sendToAllWithKey(ctx context.Context, dedupKey string, payloa
 	}
 	payload.Title = SanitizePushText(payload.Title)
 	payload.Body = SanitizePushText(payload.Body)
+	if payload.UserAlertPrefs == nil {
+		payload.UserAlertPrefs = n.AlertPreferencesForUser
+	}
 
 	n.mu.RLock()
 	gwID := n.gatewayID
@@ -1566,14 +1615,15 @@ func (n *Notifier) notifyQuotaAlertWithLevel(level, key, title, body string, cri
 	}
 
 	payload := PushPayload{
-		Title:    title,
-		Body:     body,
-		Icon:     n.cfg.IconURL,
-		Group:    n.cfg.Group,
-		URL:      "antigravity://quota",
-		Level:    "active",
-		Category: "quota_alert",
-		Localize: localize,
+		Title:     title,
+		Body:      body,
+		Icon:      n.cfg.IconURL,
+		Group:     n.cfg.Group,
+		URL:       "antigravity://quota",
+		Level:     "active",
+		Category:  "quota_alert",
+		AdminOnly: true,
+		Localize:  localize,
 	}
 	if critical {
 		// 紧急一档：时效性通知 + 告警音，能穿透专注模式（但不用 critical，那会无视静音开关）

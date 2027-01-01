@@ -153,7 +153,7 @@ var (
 	reCookieQuoted = regexp.MustCompile(`(?i)(\b(?:set-)?cookie(?:\\?["'])?\s*[:=]\s*\\?")([^"\\\r\n]+)`)
 	reCookieHeader = regexp.MustCompile(`(?i)(\b(?:set-)?cookie\s*:\s*)([^\r\n"'\\]+)`)
 	reQuerySecret  = regexp.MustCompile(`(?i)([?&](?:token|auth_token|access_token|refresh_token|id_token|device_token|relay_token|session_token|cf_tunnel_token|ticket|ws_ticket|code|invite_code|pk|secret|client_secret|hub_secret|key|api_key|apikey|auth|csrf|csrf_token|jwt|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token)=)([^&\s"'<>\\]+)`)
-	reSensitiveKV  = regexp.MustCompile(`(?i)(\b(?:token|access_token|refresh_token|auth_token|admin_token|csrf_token|device_token|relay_token|session_token|cf_tunnel_token|id_token|csrf|ticket|ws_ticket|pair_code|pairing_code|invite_code|secret|hub_secret|client_secret|password|passwd|api_key|apikey|device_key|private_key|x-auth-token|x-admin-token|x-codeium-csrf-token|x-mgy-hub-token|agy_dt|cookie|set-cookie|jwt|sig|signature|x-amz-signature|pk)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\s"&,;'\]{}\\]+)`)
+	reSensitiveKV  = regexp.MustCompile(`(?i)(\b(?:token|access_token|refresh_token|auth_token|admin_token|csrf_token|device_token|relay_token|session_token|cf_tunnel_token|id_token|csrf|ticket|ws_ticket|pair_code|pairing_code|invite_code|code_verifier|secret|hub_secret|client_secret|password|passwd|api_key|apikey|device_key|private_key|x-auth-token|x-admin-token|x-codeium-csrf-token|x-mgy-hub-token|agy_sess|agy_dt|cookie|set-cookie|jwt|sig|signature|x-amz-signature|pk)(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)([^\s"&,;'\]{}\\]+)`)
 )
 
 // SanitizeDiagnosticLine redacts tokens, pairing links, cookies, keys, and credentials from a log line.

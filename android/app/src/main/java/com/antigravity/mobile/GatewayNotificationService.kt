@@ -58,21 +58,16 @@ interface PersistedUrlStore {
 
 enum class BackgroundEventsConnectAction {
     CONNECT,
-    SUSPEND_PURE_RELAY,
-    SUSPEND_MISSING_PUBLIC_COOKIE,
+    SUSPEND_MISSING_SESSION_COOKIE,
     SUSPEND_AUTH_REJECTED
 }
 
 enum class BackgroundChannelCapability {
     FOREGROUND_WS_SUPPORTED,
-    UNSUPPORTED_PURE_RELAY_E2EE_ONLY,
     REQUIRES_WEB_SESSION_COOKIE,
-    BLOCKED_AUTH_TERMINAL,
-    BLOCKED_UPGRADE_REQUIRED
+    BLOCKED_AUTH_TERMINAL
 }
 
-// NotificationManager uses (tag, id). PendingIntent ignores extras when matching.
-// Use the same unambiguous route in both keys, including for Java hash collisions.
 internal fun taskNotificationKey(gateway: String, node: String, cascade: String): String {
     if (cascade.isEmpty()) return "event-${UUID.randomUUID()}"
     return "task-${gateway.length}:$gateway${node.length}:$node$cascade"
@@ -80,10 +75,9 @@ internal fun taskNotificationKey(gateway: String, node: String, cascade: String)
 
 object BackgroundEventsPolicy {
     private const val MAX_TERMINAL_CACHE_ENTRIES = 128
-    // Keep this allowlist aligned with internal/auth.DeviceCookieName.
-    private const val DEVICE_COOKIE = "agy_dt"
+    // Keep aligned with internal/auth.SessionCookieName (v2.0.0 accounts_v2).
+    const val SESSION_COOKIE = "agy_sess"
     private val terminalLock = Any()
-    private val sharedRelay426Origins = LinkedHashSet<String>()
     private val sharedAuthRejectedCookieByOrigin = LinkedHashMap<String, String>()
 
     private fun normalizeOriginKey(origin: String?): String {
@@ -102,38 +96,12 @@ object BackgroundEventsPolicy {
             val key = trimmed.substring(0, eqIdx).trim()
             val value = trimmed.substring(eqIdx + 1).trim()
             if (key.isEmpty() || value.isEmpty()) continue
-            if (key != DEVICE_COOKIE) continue
+            if (key != SESSION_COOKIE) continue
             pairs.add("$key=$value")
         }
         if (pairs.isEmpty()) return ""
         pairs.sort()
         return pairs.joinToString("; ")
-    }
-
-    fun isPureRelayHost(rawHost: String?): Boolean {
-        val host = PairingLinkParser.normalizeHostKey(rawHost) ?: return false
-        if (PairingLinkParser.isPrivateOrLocalHost(host)) return false
-        val firstLabel = host.substringBefore('.')
-        return firstLabel.startsWith("r-") && firstLabel.length > 2
-    }
-
-    fun recordRelay426Origin(origin: String) {
-        val norm = normalizeOriginKey(origin)
-        if (norm.isEmpty()) return
-        synchronized(terminalLock) {
-            sharedRelay426Origins.remove(norm)
-            sharedRelay426Origins.add(norm)
-            while (sharedRelay426Origins.size > MAX_TERMINAL_CACHE_ENTRIES) {
-                val oldest = sharedRelay426Origins.iterator().next()
-                sharedRelay426Origins.remove(oldest)
-            }
-        }
-    }
-
-    fun isRelay426Origin(origin: String): Boolean {
-        val norm = normalizeOriginKey(origin)
-        if (norm.isEmpty()) return false
-        return synchronized(terminalLock) { norm in sharedRelay426Origins }
     }
 
     fun recordAuthRejectedCookie(origin: String, cookie: String) {
@@ -176,69 +144,47 @@ object BackgroundEventsPolicy {
         val norm = normalizeOriginKey(origin)
         if (norm.isEmpty()) return
         synchronized(terminalLock) {
-            sharedRelay426Origins.remove(norm)
             sharedAuthRejectedCookieByOrigin.remove(norm)
         }
     }
 
     fun clearAllTerminalStates() {
         synchronized(terminalLock) {
-            sharedRelay426Origins.clear()
             sharedAuthRejectedCookieByOrigin.clear()
         }
     }
 
-    fun isBlockedByTerminalState(host: String, origin: String, cookie: String?): Boolean {
-        if (isPureRelayHost(host) || isRelay426Origin(origin)) return true
+    fun isBlockedByTerminalState(origin: String, cookie: String?): Boolean {
         val cleanCookie = cookie?.trim().orEmpty()
         return resolveAuthRejectedCookie(origin, cleanCookie) != null
     }
 
     fun describeCapability(
-        distributionChannel: String,
-        host: String,
         origin: String,
         cookie: String?
     ): BackgroundChannelCapability {
-        if (isPureRelayHost(host)) {
-            return BackgroundChannelCapability.UNSUPPORTED_PURE_RELAY_E2EE_ONLY
-        }
-        if (isRelay426Origin(origin)) {
-            return BackgroundChannelCapability.BLOCKED_UPGRADE_REQUIRED
-        }
         val cleanCookie = cookie?.trim().orEmpty()
         val authFp = extractAuthCookieFingerprint(cleanCookie)
-        val isLocal = PairingLinkParser.isPrivateOrLocalHost(host)
-        if (!isLocal && authFp.isEmpty()) {
+        if (authFp.isEmpty()) {
             return BackgroundChannelCapability.REQUIRES_WEB_SESSION_COOKIE
         }
         if (resolveAuthRejectedCookie(origin, cleanCookie) != null) {
             return BackgroundChannelCapability.BLOCKED_AUTH_TERMINAL
         }
-        // Both "direct" and "play" builds use the direct foreground WebSocket channel when reachable.
-        return if (distributionChannel.isNotEmpty()) {
-            BackgroundChannelCapability.FOREGROUND_WS_SUPPORTED
-        } else {
-            BackgroundChannelCapability.FOREGROUND_WS_SUPPORTED
-        }
+        return BackgroundChannelCapability.FOREGROUND_WS_SUPPORTED
     }
 
     fun decide(
-        host: String,
         origin: String,
         cookie: String?,
-        relay426Origins: Set<String> = emptySet(),
         rejectedCookieForOrigin: String? = null
     ): BackgroundEventsConnectAction {
         val normOrigin = normalizeOriginKey(origin)
-        if (isPureRelayHost(host) || normOrigin in relay426Origins || isRelay426Origin(normOrigin)) {
-            return BackgroundEventsConnectAction.SUSPEND_PURE_RELAY
-        }
         val cleanCookie = cookie?.trim().orEmpty()
         val authFp = extractAuthCookieFingerprint(cleanCookie)
-        val isLocal = PairingLinkParser.isPrivateOrLocalHost(host)
-        if (!isLocal && authFp.isEmpty()) {
-            return BackgroundEventsConnectAction.SUSPEND_MISSING_PUBLIC_COOKIE
+        // v2.0.0: Zero unauthenticated LAN/local bypass — every gateway requires a valid agy_sess cookie.
+        if (authFp.isEmpty()) {
+            return BackgroundEventsConnectAction.SUSPEND_MISSING_SESSION_COOKIE
         }
         val effectiveRejected = rejectedCookieForOrigin?.let { extractAuthCookieFingerprint(it).ifEmpty { it } }
             ?: resolveAuthRejectedCookie(normOrigin, cleanCookie)
@@ -250,7 +196,7 @@ object BackgroundEventsPolicy {
 
     fun shouldScheduleReconnectAfterFailure(httpStatusCode: Int?): Boolean {
         if (httpStatusCode == null) return true
-        return httpStatusCode != 426 && httpStatusCode != 401 && httpStatusCode != 403
+        return httpStatusCode != 401 && httpStatusCode != 403 && httpStatusCode != 410
     }
 }
 
@@ -287,7 +233,6 @@ class NotificationServiceController(
 
     private var activeSocket: ManagedEventSocket? = null
     private var reconnectDelayMs: Long = 3_000L
-    private val relay426Origins = HashSet<String>()
     private val authRejectedCookieByOrigin = HashMap<String, String>()
 
     private data class EndpointTarget(
@@ -322,7 +267,6 @@ class NotificationServiceController(
                 stopLocked(clearPersistedUrl = true)
                 shouldStopSvc = true
             } else if (!hasConfiguredProfiles()) {
-                // M05: All hosts deleted — reject even an explicit late baseUrl without persisting or dialing.
                 stopLocked(clearPersistedUrl = true)
                 shouldStopSvc = true
             } else {
@@ -331,7 +275,6 @@ class NotificationServiceController(
                 val cleanExplicit = explicitBaseUrl?.trim()?.takeIf { it.isNotEmpty() }
                 val explicitTarget = parseEndpointTarget(cleanExplicit)
                 if (cleanExplicit != null && (explicitTarget == null || !isAllowedEndpoint(explicitTarget.origin))) {
-                    // M05: Explicit URL is malformed or belongs to a removed host while other hosts remain.
                     val curOrig = currentOrigin
                     if (activeSocket != null && curOrig != null && isAllowedEndpoint(curOrig)) {
                         return@synchronized
@@ -360,9 +303,6 @@ class NotificationServiceController(
                         shouldStopSvc = true
                     } else {
                         if (currentOrigin == null && priorPersistedTarget == null) {
-                            // Fresh profile/urlStore lifecycle (no persisted URL): clear stale process-wide terminal cache
-                            // for this origin, while preserving terminal 401/426 across Service destroy/recreate when
-                            // persisted lastUrl still points to the same profile origin.
                             BackgroundEventsPolicy.clearTerminalOrigin(target.origin)
                         }
                         isStopped = false
@@ -377,8 +317,6 @@ class NotificationServiceController(
                         if (lastConnectAction == BackgroundEventsConnectAction.CONNECT && activeSocket != null) {
                             shouldStartFg = true
                         } else {
-                            // M06: Suspended (pure relay, missing cookie, or auth rejected) — never promote
-                            // or keep an idle foreground service running with zero active connections.
                             suspendIdleLocked()
                             shouldStopSvc = true
                         }
@@ -471,10 +409,8 @@ class NotificationServiceController(
         val sharedRejected = BackgroundEventsPolicy.resolveAuthRejectedCookie(normOrigin, cookie)
 
         val action = BackgroundEventsPolicy.decide(
-            host = target.bareHost,
             origin = target.origin,
             cookie = cookie,
-            relay426Origins = relay426Origins,
             rejectedCookieForOrigin = authRejectedCookieByOrigin[normOrigin] ?: sharedRejected
         )
         lastConnectAction = action
@@ -520,13 +456,7 @@ class NotificationServiceController(
                     if (isStopped || myGen != connGeneration) return
                     if (activeSocket != null && socketRef != null && activeSocket !== socketRef) return
                     activeSocket = null
-                    if (httpCode == 426) {
-                        relay426Origins.add(normOrigin)
-                        BackgroundEventsPolicy.recordRelay426Origin(normOrigin)
-                        lastConnectAction = BackgroundEventsConnectAction.SUSPEND_PURE_RELAY
-                        suspendIdleLocked()
-                        shouldStopOnSuspend = true
-                    } else if (httpCode == 401 || httpCode == 403) {
+                    if (httpCode == 401 || httpCode == 403 || httpCode == 410) {
                         authRejectedCookieByOrigin[normOrigin] = authFp
                         BackgroundEventsPolicy.recordAuthRejectedCookie(normOrigin, cookie)
                         lastConnectAction = BackgroundEventsConnectAction.SUSPEND_AUTH_REJECTED
@@ -670,12 +600,8 @@ class GatewayNotificationService : Service() {
     }
 
     private fun demoteAndStopSelf() {
-        if (isInForeground) {
-            isInForeground = false
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        } else {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        }
+        isInForeground = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { stopSelf() }
     }
 
@@ -768,8 +694,6 @@ class GatewayNotificationService : Service() {
         if (frame.optString("type") != "alert") return
         val alert = frame.optJSONObject("alert") ?: return
         val eventId = alert.optString("eventId", frame.optString("eventId", "")).trim()
-        // The socket origin and the verified pairing must agree. A frame from
-        // one configured server cannot target another saved gateway.
         fun identity(vararg aliases: String): String? =
             listOf(alert, frame).flatMap { item ->
                 aliases.mapNotNull { key -> if (item.has(key)) (item.opt(key) as? String)?.trim().orEmpty() else null }
@@ -812,26 +736,7 @@ class GatewayNotificationService : Service() {
     }
 
     private fun buildOkHttpClient(host: String): OkHttpClient {
-        val builder = OkHttpClient.Builder()
-            .pingInterval(20, TimeUnit.SECONDS)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-
-        if (PairingLinkParser.isPrivateOrLocalHost(host)) {
-            runCatching {
-                val trustAll = object : X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                }
-                val ssl = SSLContext.getInstance("TLS").apply {
-                    init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
-                }
-                builder.sslSocketFactory(ssl.socketFactory, trustAll)
-                builder.hostnameVerifier { _, _ -> true }
-            }
-        }
-        return builder.build()
+        return buildGatewayOkHttpClient(host, pingIntervalSec = 20, readTimeoutMs = 0)
     }
 
     companion object {
@@ -851,6 +756,34 @@ class GatewayNotificationService : Service() {
         private val dedupLock = Any()
         private var lastDedupKey: String = ""
         private var lastDedupAt: Long = 0L
+
+        fun buildGatewayOkHttpClient(
+            host: String,
+            pingIntervalSec: Long = 0,
+            readTimeoutMs: Long = 8_000L
+        ): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            if (pingIntervalSec > 0) {
+                builder.pingInterval(pingIntervalSec, TimeUnit.SECONDS)
+            }
+            if (PairingLinkParser.isPrivateOrLocalHost(host)) {
+                runCatching {
+                    val trustAll = object : X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+                        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+                        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                    }
+                    val ssl = SSLContext.getInstance("TLS").apply {
+                        init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
+                    }
+                    builder.sslSocketFactory(ssl.socketFactory, trustAll)
+                    builder.hostnameVerifier { _, _ -> true }
+                }
+            }
+            return builder.build()
+        }
 
         fun clearPersistedLastUrl(context: Context) {
             context.applicationContext
@@ -914,23 +847,18 @@ class GatewayNotificationService : Service() {
                 return
             }
             val bareHost = rawHost.trim('[', ']')
-            if (BackgroundEventsPolicy.isPureRelayHost(bareHost)) {
-                clearPersistedLastUrl(appCtx)
-                runCatching { appCtx.stopService(Intent(appCtx, GatewayNotificationService::class.java)) }
-                return
-            }
             val wireHost = if (bareHost.contains(':')) "[$bareHost]" else bareHost
             val isDefaultPort = (scheme == "https" && parsed.port == 443) || (scheme == "http" && parsed.port == 80)
             val portPart = if (parsed.port > 0 && !isDefaultPort) ":${parsed.port}" else ""
             val origin = "$scheme://$wireHost$portPart"
             val cookie = runCatching { CookieManager.getInstance().getCookie(origin) }.getOrNull()?.trim().orEmpty()
             val authCookieFp = BackgroundEventsPolicy.extractAuthCookieFingerprint(cookie)
-            if (!PairingLinkParser.isPrivateOrLocalHost(bareHost) && authCookieFp.isEmpty()) {
+            if (authCookieFp.isEmpty()) {
                 clearPersistedLastUrl(appCtx)
                 runCatching { appCtx.stopService(Intent(appCtx, GatewayNotificationService::class.java)) }
                 return
             }
-            if (BackgroundEventsPolicy.isBlockedByTerminalState(bareHost, origin, cookie)) {
+            if (BackgroundEventsPolicy.isBlockedByTerminalState(origin, cookie)) {
                 clearPersistedLastUrl(appCtx)
                 runCatching { appCtx.stopService(Intent(appCtx, GatewayNotificationService::class.java)) }
                 return

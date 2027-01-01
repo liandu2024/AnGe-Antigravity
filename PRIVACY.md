@@ -11,13 +11,16 @@ AnGe-Antigravity 是运行在您自己主机上的自托管网关，默认**不�
 
 ## 2. Data Storage / 数据存储
 
-All conversations, workspace files, device pairing credentials (`~/.agy/auth_store.json`), E2EE keys (`~/.agy/e2ee_identity.json`), and admin console hashes (`~/.agy/admin_console.json`) remain solely on your own host and your paired devices.
+Conversation records and workspace files remain on your own host and connected devices. The gateway stores accounts, password hashes, permissions and OIDC settings in `~/.agy/users.json` by default. Session records are in `~/.agy/sessions.json`. Clients store a login cookie. On upgrade from v1.9, the gateway imports the existing admin password hash and keeps a backup of the original console configuration.
 
-所有会话记录、工作区文件、设备配对凭证、E2EE 密钥与配置台哈希密码均仅保存在您的本机与已配对设备中。
+会话记录和工作区文件保存在您自己的主机与已连接设备中。网关默认将账号、密码哈希、权限和 OIDC 配置保存在 `~/.agy/users.json`，将登录会话保存在 `~/.agy/sessions.json`。客户端保存登录 Cookie。从 v1.9 升级时，网关会导入已有管理密码的哈希并保留原配置备份。
 
 ## 3. Reverse Proxy & Optional Features / 反向代理与可选功能
 
-- When you deploy AnGe-Antigravity behind your own reverse proxy (Nginx / Caddy / Traefik), network traffic flows exclusively between your client devices and your proxy/host. You may optionally enable `MGY_FORCE_E2EE=1` to add application-layer AES-256-GCM encryption.
+- When you use a reverse proxy, it handles traffic between your devices and gateway. Version 2 retires the optional application-layer E2EE relay.
+- If you enable OIDC, your browser and gateway communicate with the configured identity provider during sign-in. The gateway uses identity claims to link or create the local account.
+- 使用反向代理时，代理会处理设备与网关之间的流量。v2 已移除旧版可选的应用层 E2EE 中继。
+- 启用 OIDC 后，浏览器和网关在登录时会与配置的身份提供方通信。网关使用返回的身份信息关联或创建本地账号。
 - Push notifications (APNs / FCM) are disabled by default and are only used if you explicitly configure your own relay/endpoint.
 - Optional version update checks query GitHub Releases (`liandu2024/AnGe-Antigravity`) and can be disabled completely by setting `MULTIGRAVITY_UPDATE_CHECK=0`.
 

@@ -17,8 +17,8 @@
 4. [方式一（推荐）：DDNS + 网关原生 HTTPS（免反代）](#4-方式一推荐ddns--网关原生-https免反代)
 5. [方式二：DDNS + 反向代理（Lucky / Caddy / Nginx）](#5-方式二ddns--反向代理lucky--caddy--nginx)
 6. [方式三：Tailscale / 局域网私网 IPv6 直连](#6-方式三tailscale--局域网私网-ipv6-直连)
-7. [手机端配置与自动路由优先级](#7-手机端配置与自动路由优先级)
-8. [进阶选项：反代强制 E2EE / 受信任反代 / 后台自启服务](#8-进阶选项反代强制-e2ee--受信任反代--后台自启服务)
+7. [手机端登录](#7-手机端登录)
+8. [进阶选项](#8-进阶选项)
 9. [参数与环境变量速查表](#9-参数与环境变量速查表)
 10. [常见问题排查（FAQ）](#10-常见问题排查faq)
 
@@ -55,9 +55,9 @@ aggy help | grep -E "ipv6|tls-"
 | **方式三：Tailscale / 私网 IPv6** | 已组建 Tailscale 异地组网，或仅在局域网内用私网 IPv6 | 不需要（走加密隧道或局域网） | ⭐⭐⭐⭐ 零域名方案 |
 
 > **为什么不支持「无域名无证书的公网裸 IPv6 明文 HTTP」（如 `http://[2408:...]:58900`）？**
-> 1. **安全原因**：公网明文 HTTP 会直接暴露设备认证令牌（Bearer Token）与对话内容；
+> 1. **安全原因**：公网明文 HTTP 会直接暴露登录信息与对话内容；
 > 2. **系统限制**：iOS 系统级 ATS 与 Android 客户端安全拦截器均默认禁止向公网地址发送明文 HTTP；
-> 3. **地址稳定性**：家庭宽带 IPv6 前缀与系统临时隐私地址会定期轮换，裸 IP 配对后过一两天就会失联，使用 DDNS 域名（AAAA 记录）才稳定省心。
+> 3. **地址稳定性**：家庭宽带 IPv6 前缀与系统临时隐私地址会定期轮换，使用裸 IP 保存的地址可能失效，使用 DDNS 域名（AAAA 记录）才稳定省心。
 
 ---
 
@@ -87,7 +87,7 @@ aggy help | grep -E "ipv6|tls-"
 
 ## 4. 方式一（推荐）：DDNS + 网关原生 HTTPS（免反代）
 
-这种方式无需部署任何反向代理。`aggy` 会在独立端口（默认 `58943`）启用原生 **TLS 1.2+**，同时保留原 `58900` HTTP 端口供本机 CLI（`aggy pair` / `list` / `clear`）与 Wi-Fi 局域网使用。
+这种方式无需部署任何反向代理。`aggy` 会在独立端口（默认 `58943`）启用原生 **TLS 1.2+**，同时保留原 `58900` HTTP 端口供本机 CLI与 Wi-Fi 局域网使用。
 
 ### 步骤 1：准备 DDNS（AAAA 记录）与 PEM 证书
 
@@ -202,7 +202,7 @@ server {
 }
 ```
 
-> **跨机反向代理提示**：若 Nginx / Caddy / Traefik / Lucky 运行在另一台设备（如软路由 `192.168.1.1` 或 Docker 容器网段 `172.17.0.0/16`），请在网关 `.env` 中配置 `MULTIGRAVITY_TRUSTED_PROXIES=192.168.1.1,172.17.0.0/16`，并设置 `MULTIGRAVITY_PUBLIC_URL=https://home.example.com:58943`，以便准确提取客户端真实 IP 并生成正确的配对二维码。
+> **跨机反向代理提示**：若 Nginx / Caddy / Traefik / Lucky 运行在另一台设备（如软路由 `192.168.1.1` 或 Docker 容器网段 `172.17.0.0/16`），请在网关 `.env` 中配置 `MULTIGRAVITY_TRUSTED_PROXIES=192.168.1.1,172.17.0.0/16`，并设置 `MULTIGRAVITY_PUBLIC_URL=https://home.example.com:58943`，以便准确提取客户端真实 IP 并生成正确的 OIDC 回调地址。
 
 #### Lucky（国内软路由 / NAS 常用神器）
 
@@ -226,29 +226,19 @@ server {
    # MULTIGRAVITY_HOST=fd7a:115c:a1e0::xxxx
    ```
 2. 重启 `aggy`；
-3. 手机端在「自定义地址」填入 `http://[fd7a:115c:a1e0::xxxx]:58900`（需手机端支持 Tailscale IPv6 明文放行；也可继续使用 Tailscale IPv4 `http://100.x.x.x:58900` 或 MagicDNS `http://你的机器名.tailxxxx.ts.net:58900`）。
+3. 手机端添加网关时填入 `http://[fd7a:115c:a1e0::xxxx]:58900`（需手机端支持 Tailscale IPv6 明文放行；也可继续使用 Tailscale IPv4 `http://100.x.x.x:58900` 或 MagicDNS `http://你的机器名.tailxxxx.ts.net:58900`）。
 
 ---
 
-## 7. 手机端配置与自动路由优先级
+## 7. 手机端登录
 
-1. 如果尚未配对，先用手机扫描 `aggy` 启动时（或 `aggy pair`）生成的二维码完成配对；
-2. 打开手机端 **设置 → 网络连接 → 自定义地址**；
-3. 填入你的直连地址并保存，例如：
-   ```text
-   https://home.example.com:58943
-   ```
-4. 无需任何额外开关，手机端会自动按以下顺序智能选路：
-
-```text
-① Wi-Fi 局域网直连（同 Wi-Fi 下毫秒级延迟，优先命中）
-   ↓ 离开家 / 切 5G 蜂窝网络或跨网访问
-② 反向代理 HTTPS 地址 / Tailscale 私网直连（高带宽低延迟，零第三方公网中继）
-```
+1. 在网关主机打开 `http://127.0.0.1:58900/admin` 完成账号初始化。
+2. 在更新后的 iOS 或 Android 客户端添加可用的网关地址，例如 `https://home.example.com:58943`。
+3. 保存后，用账号密码或已配置的 OIDC 登录。若从 v1.x 升级，请重新登录。
 
 ---
 
-## 8. 进阶选项：反代强制 E2EE / 受信任反代 / 后台自启服务
+## 8. 进阶选项
 
 ### 8.1 配置反向代理外部地址与受信任反代网段
 
@@ -260,17 +250,11 @@ MULTIGRAVITY_PUBLIC_URL=https://home.example.com:58943
 MULTIGRAVITY_TRUSTED_PROXIES=192.168.1.1,172.17.0.0/16
 ```
 
-配置后，配对二维码与 `/api/v1/auth/endpoints` 会自动带上该外部 HTTPS 地址，浏览器 Origin 校验也会自动放行对应域名与端口。
+网关使用此地址生成 OIDC 回调地址，同时将对应域名及端口加入浏览器 Origin 白名单。
 
-### 8.2 在自有反代 / CDN 后强制叠加零知识 E2EE
+### 8.2 反向代理与登录
 
-如果你通过第三方反代或 CDN 转发流量，希望反代节点也完全看不到聊天明文，可在 `.env` 开启：
-
-```env
-MGY_FORCE_E2EE=1
-```
-
-开启后，所有经由反代或公网来源的请求都必须走端到端加密通道（iOS / Android 会自动识别 `HTTP 426` 并无缝切换 E2EE，本机 CLI 与局域网直连不受影响）。
+在对外开放网关前配置 HTTPS 并完成 `admin` 初始化。使用 OIDC 时，将管理页显示的完整回调地址登记到提供方。v2 已移除旧 E2EE 中继。
 
 ### 8.3 配合 `aggy service` 开机后台自启
 
@@ -295,10 +279,9 @@ MGY_FORCE_E2EE=1
 | `-tls-cert <路径>` | `MGY_TLS_CERT` / `MULTIGRAVITY_TLS_CERT` | `""` | 原生 HTTPS 完整证书链路径（PEM），需与 `-tls-key` 同时配置 |
 | `-tls-key <路径>` | `MGY_TLS_KEY` / `MULTIGRAVITY_TLS_KEY` | `""` | 原生 HTTPS 私钥路径（PEM），支持 ACME 续期自动热重载 |
 | `-tls-port <端口>` | `MGY_TLS_PORT` / `MULTIGRAVITY_TLS_PORT` | `58943` | 原生 HTTPS 独立监听端口（不可与 `-port` 相同） |
-| `-ddns <域名>` | `DDNS_HOST` | `""` | 公网 DDNS 域名，用于看板显示与配对端点 |
-| `-public-url <URL>` | `MULTIGRAVITY_PUBLIC_URL` | `""` | 反向代理完整访问 URL（用于配对二维码、Endpoints 与 Origin 自动白名单） |
+| `-ddns <域名>` | `DDNS_HOST` | `""` | 公网 DDNS 域名，用于看板显示 |
+| `-public-url <URL>` | `MULTIGRAVITY_PUBLIC_URL` | `""` | 反向代理完整访问 URL（用于OIDC 回调与 Origin 自动白名单） |
 | — | `MULTIGRAVITY_TRUSTED_PROXIES` | loopback | 受信任反向代理 IP/CIDR 列表（逗号分隔），用于提取真实客户端 IP |
-| — | `MGY_FORCE_E2EE` | `0` | 设为 `1` 强制所有经反向代理/外部来源的流量走零知识 E2EE |
 
 ---
 
@@ -315,7 +298,7 @@ MGY_FORCE_E2EE=1
 3. **手机提示「公网地址不支持明文 HTTP」？**
    - 手机端出于安全策略（iOS ATS / Android 拦截器）禁止公网明文 HTTP，请配置域名证书或反代并使用 `https://` 地址。
 4. **为什么不能把 `-tls-port` 设成和 `-port` 一样（例如都用 `58900`）？**
-   - 保持独立 HTTPS 端口可以让本机 `aggy pair` / `aggy list` / `aggy clear`、`aggy service status` 健康检查以及 Wi-Fi 局域网 HTTP 零干扰正常运行，同时方便你在路由器防火墙里只暴露 HTTPS 端口、把 HTTP 端口留在内网。
+   - 保持独立 HTTPS 端口可以让本机 `aggy service status` 健康检查以及 Wi-Fi 局域网 HTTP 零干扰正常运行，同时方便你在路由器防火墙里只暴露 HTTPS 端口、把 HTTP 端口留在内网。
 5. **开启 `-ipv6` 后，原有的 IPv4 局域网和 `127.0.0.1` 还能连吗？**
    - 可以。未指定具体 IPv6 地址（`-host ""` 或 `-host ::`）时，Go 网关绑定的是标准 **IPv4/IPv6 双栈套接字**，`127.0.0.1`、`192.168.x.x` 与 IPv6 会同时正常工作。
 6. **在没有 IPv6 的公司 Wi-Fi 下如何访问？**

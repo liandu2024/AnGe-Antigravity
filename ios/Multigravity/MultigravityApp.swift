@@ -7,23 +7,19 @@ struct MultigravityApp: App {
     @UIApplicationDelegateAdaptor(AppQuickActionDelegate.self) private var appDelegate
     @StateObject private var store = GatewayStore()
     @State private var showHostManager = false
-    @State private var showQRScanner = false
 
     var body: some Scene {
         WindowGroup {
             ContentView(
                 store: store,
-                showHostManager: $showHostManager,
-                showQRScanner: $showQRScanner
+                showHostManager: $showHostManager
             )
             .onOpenURL { url in
                 _ = store.handleIncomingURL(url)
             }
             .onReceive(NotificationCenter.default.publisher(for: .agyQuickAction)) { note in
                 guard let action = note.object as? String else { return }
-                if action.hasSuffix(".scan-qr") {
-                    showQRScanner = true
-                } else if action.hasSuffix(".open-hosts") {
+                if action.hasSuffix(".open-hosts") {
                     showHostManager = true
                 }
             }
@@ -65,8 +61,6 @@ final class PushNotificationHub {
     private var cascadeTracker = CascadeNavigationTracker()
     private var lastRegisteredKey: String?
     private var inFlightRegistrationKey: String?
-    private var e2eeClockOffsetMs: Int64 = 0
-    private var cachedWebAuthByOrigin: [String: GatewayWebAuthSnapshot] = [:]
 
     private init() {}
 
@@ -175,37 +169,28 @@ final class PushNotificationHub {
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
-    private func originKey(for url: URL) -> String? {
-        guard let scheme = url.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
-              let host = PairingLinkParser.normalizeHostKey(url.host)
-        else {
-            return nil
-        }
-        let port = url.port ?? (scheme == "https" ? 443 : 80)
-        return "\(scheme)://\(host):\(port)"
+    func resetRegistrationCache() {
+        lastRegisteredKey = nil
     }
 
     func registerTokenWithGateway(
         pageURL: URL,
-        cookies: [HTTPCookie],
-        webAuth: GatewayWebAuthSnapshot? = nil
+        cookies: [HTTPCookie]
     ) {
         guard let token = latestAPNsToken, !token.isEmpty,
               let scheme = pageURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = pageURL.host,
-              let origKey = originKey(for: pageURL)
+              let host = pageURL.host
         else {
             return
         }
 
-        if let webAuth,
-           (webAuth.e2eeDeviceID != nil || webAuth.bearerToken != nil)
-        {
-            cachedWebAuthByOrigin[origKey] = webAuth
+        let matchedCookies = GatewayPushRegistrationBuilder.matchingCookies(from: cookies, forHost: host)
+        guard let sessionCookie = matchedCookies.first(where: { $0.name.lowercased() == GatewayPushRegistrationBuilder.sessionCookieName }),
+              !sessionCookie.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return
         }
-        let effectiveWebAuth = webAuth ?? cachedWebAuthByOrigin[origKey]
 
         var comps = URLComponents()
         comps.scheme = scheme
@@ -215,96 +200,35 @@ final class PushNotificationHub {
         guard let endpoint = comps.url else { return }
 
         let env = apnsEnvironment
-        let devTag = effectiveWebAuth?.e2eeDeviceID ?? "cookie"
-        let dedupKey = "\(endpoint.absoluteString)|\(devTag)|\(token)|\(env)"
+        let sessPrefix = String(sessionCookie.value.prefix(12))
+        let dedupKey = "\(endpoint.absoluteString)|\(sessPrefix)|\(token)|\(env)"
         guard dedupKey != lastRegisteredKey, dedupKey != inFlightRegistrationKey else { return }
 
         let lang = Locale.preferredLanguages.first ?? "zh"
-        sendPushRegistrationAttempt(
+        guard let prepared = GatewayPushRegistrationBuilder.buildRequest(
             pageURL: pageURL,
             token: token,
             apnsEnv: env,
             lang: lang,
-            cookies: cookies,
-            webAuth: effectiveWebAuth,
-            dedupKey: dedupKey,
-            forceEncrypted: false,
-            retriedClockSkew: false
-        )
-    }
-
-    private func sendPushRegistrationAttempt(
-        pageURL: URL,
-        token: String,
-        apnsEnv: String,
-        lang: String,
-        cookies: [HTTPCookie],
-        webAuth: GatewayWebAuthSnapshot?,
-        dedupKey: String,
-        forceEncrypted: Bool,
-        retriedClockSkew: Bool
-    ) {
-        guard let prepared = GatewayPushRegistrationBuilder.buildRequest(
-            pageURL: pageURL,
-            token: token,
-            apnsEnv: apnsEnv,
-            lang: lang,
-            cookies: cookies,
-            webAuth: webAuth,
-            forceEncrypted: forceEncrypted,
-            clockOffsetMs: e2eeClockOffsetMs
+            cookies: cookies
         ) else {
             return
         }
 
         inFlightRegistrationKey = dedupKey
-        URLSession.shared.dataTask(with: prepared.urlRequest) { [weak self] data, response, error in
+        GatewayLocalNetworkSession.shared.dataTask(with: prepared.urlRequest) { [weak self] data, response, error in
             let outcome = GatewayPushRegistrationBuilder.verifyResponse(
                 data: data,
                 response: response,
-                error: error,
-                transport: prepared.transport
+                error: error
             )
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.inFlightRegistrationKey == dedupKey {
                     self.inFlightRegistrationKey = nil
                 }
-                switch outcome {
-                case .succeeded:
+                if outcome == .succeeded {
                     self.lastRegisteredKey = dedupKey
-                case .retryEncrypted:
-                    if !forceEncrypted, webAuth?.e2eeDeviceID != nil, webAuth?.e2eeKeyB64 != nil {
-                        self.sendPushRegistrationAttempt(
-                            pageURL: pageURL,
-                            token: token,
-                            apnsEnv: apnsEnv,
-                            lang: lang,
-                            cookies: cookies,
-                            webAuth: webAuth,
-                            dedupKey: dedupKey,
-                            forceEncrypted: true,
-                            retriedClockSkew: retriedClockSkew
-                        )
-                    }
-                case .retryClockSkew(let serverTsMs):
-                    if !retriedClockSkew {
-                        let localNowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                        self.e2eeClockOffsetMs = serverTsMs - localNowMs
-                        self.sendPushRegistrationAttempt(
-                            pageURL: pageURL,
-                            token: token,
-                            apnsEnv: apnsEnv,
-                            lang: lang,
-                            cookies: cookies,
-                            webAuth: webAuth,
-                            dedupKey: dedupKey,
-                            forceEncrypted: forceEncrypted,
-                            retriedClockSkew: true
-                        )
-                    }
-                case .failed:
-                    break
                 }
             }
         }.resume()

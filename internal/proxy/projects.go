@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"antigravity-mobile/internal/auth"
 )
 
 // ProjectItem represents a discovered upstream project or workspace.
@@ -904,6 +906,9 @@ func (p *Proxy) HandleProjects(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write(errBytes)
 		return
+	}
+	if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil {
+		projects = filterProjectsForPrincipal(pr, projects)
 	}
 
 	data, err := json.Marshal(projects)

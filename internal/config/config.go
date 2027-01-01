@@ -358,18 +358,6 @@ func envBoolAny(keys ...string) bool {
 	return false
 }
 
-// GetForceE2EE reports whether external/proxied requests on the main HTTP server
-// must be strictly gated by E2EE (MGY_FORCE_E2EE=1).
-func GetForceE2EE() bool {
-	return envBoolAny("MGY_FORCE_E2EE", "MULTIGRAVITY_FORCE_E2EE")
-}
-
-// GetStrictE2EEReplay reports whether legacy E2EE requests without replay timestamps/IDs
-// should be rejected (MGY_E2EE_STRICT_REPLAY=1).
-func GetStrictE2EEReplay() bool {
-	return envBoolAny("MGY_E2EE_STRICT_REPLAY", "MULTIGRAVITY_E2EE_STRICT_REPLAY")
-}
-
 // GetEnableIPv6 reports whether the gateway should bind a dual-stack IPv4/IPv6 TCP socket
 // instead of the default IPv4-only ("tcp4") listener.
 // Controlled via MULTIGRAVITY_ENABLE_IPV6 or MGY_ENABLE_IPV6. Defaults to false.

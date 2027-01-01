@@ -19,6 +19,30 @@
       "android": "exempt",
       "note": "Read-only shadow diagnostics panel surfaced in Web PWA Context Audit sheet; mobile receives threshold alerts via push."
     },
+    "/api/v1/auth": {
+      "category": "auth",
+      "desktop_web": "supported",
+      "web_pwa": "supported",
+      "ios": "supported",
+      "android": "supported",
+      "note": "Unified v2.0.0 multi-user authentication, session, OIDC, and mobile PKCE exchange route prefix."
+    },
+    "/api/v1/e2ee": {
+      "category": "auth",
+      "desktop_web": "exempt",
+      "web_pwa": "exempt",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Retired v1 E2EE relay route prefix returning 410 Gone in v2.0.0."
+    },
+    "/api/v1/internal/cli": {
+      "category": "admin",
+      "desktop_web": "exempt",
+      "web_pwa": "exempt",
+      "ios": "exempt",
+      "android": "exempt",
+      "note": "Loopback-only host CLI recovery RPC prefix (reset-password, oidc/disable) authenticated by ~/.agy/admin_token."
+    },
     "/api/v1/auth/e2ee/upgrade": {
       "category": "auth",
       "desktop_web": "exempt",

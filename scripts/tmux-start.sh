@@ -68,7 +68,7 @@ fi
 echo "🚀 Starting AnGe-Gravity Gateway on port ${PORT} in tmux session '${SESSION_NAME}'..."
 tmux new-session -d -s "${SESSION_NAME}" -c "${PROJECT_DIR}"
 
-# MED-05: Quote all paths safely and disable automatic startup QR code dumping into log files.
+# MED-05: Quote all paths safely and preserve the service logging flag.
 LAUNCH_CMD="$(printf 'umask 077 && %q -port %q -qr=false 2>&1 | tee -a %q' "${BIN_CMD}" "${PORT}" "${LOG_FILE}")"
 tmux send-keys -t "${SESSION_NAME}" "${LAUNCH_CMD}" Enter
 
@@ -78,7 +78,7 @@ if tmux has-session -t "${SESSION_NAME}" 2>/dev/null; then
     echo "✅ Gateway started successfully!"
     echo "   Local URL: http://127.0.0.1:${PORT}"
     echo "   Log file:  ${LOG_FILE} (mode 0600)"
-    echo "   Pair CLI:  aggy pair -port ${PORT}"
+    echo "   Sign in:   http://127.0.0.1:${PORT}/admin"
     echo "   Attach:    tmux attach -t ${SESSION_NAME}"
     echo "   Stop:      ./scripts/tmux-stop.sh"
 else

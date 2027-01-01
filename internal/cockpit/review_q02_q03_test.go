@@ -212,7 +212,7 @@ func TestQ02_SelectAutoSwitchCandidateSkipsPlaceholdersAndInvalidAccounts(t *tes
 }
 
 func TestQ03_TokenUsageEstimateIsolatedAcrossAccountSwitchHistoryAndRestart(t *testing.T) {
-	now := time.Date(2026, 12, 22, 13, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	resetAt := now.Add(3 * time.Hour).Format(time.RFC3339)
 
 	makeResp := func(id, email string) *CockpitQuotaResponse {

@@ -464,15 +464,12 @@ func ApplyNativeProjectOverlay(threads []ThreadDetail, snap *NativeProjectsSnaps
 				continue
 			}
 		}
-		normCwd := normalizeCodexProjectPath(td.Cwd)
-		if normCwd != "" {
-			if proj, ok := snap.rootToProject[normCwd]; ok {
-				td.ProjectID = proj.ID
-				td.ProjectPath = proj.Path
-				td.ProjectName = proj.Name
-				td.Projectless = false
-				continue
-			}
+		if proj, ok := matchNativeProjectByPath(snap, td.Cwd); ok {
+			td.ProjectID = proj.ID
+			td.ProjectPath = proj.Path
+			td.ProjectName = proj.Name
+			td.Projectless = false
+			continue
 		}
 		td.ProjectID = ""
 		td.ProjectPath = ""

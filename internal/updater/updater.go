@@ -55,8 +55,9 @@ var (
 	repoPattern           = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	sha256HexRe           = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 	releaseTagRe          = regexp.MustCompile(`/releases/tag/([^/?#]+)`)
-	errNotFound           = errors.New("not found")
-	checksumsRetryBackoff = 500 * time.Millisecond
+	errNotFound                       = errors.New("not found")
+	ErrMajorUpgradeConfirmationRequired = errors.New("major version upgrade requires explicit confirmation (--allow-major)")
+	checksumsRetryBackoff             = 500 * time.Millisecond
 )
 
 // Options configures an update check or self-update run.
@@ -66,6 +67,7 @@ type Options struct {
 	Repo           string // Defaults to MULTIGRAVITY_REPO or DefaultRepo.
 	CheckOnly      bool   // Only check for updates without downloading or replacing.
 	Force          bool   // Reinstall even if already on the target/latest version.
+	AllowMajor     bool   // Explicitly allow crossing a SemVer major version boundary (e.g. 1.x -> 2.x).
 	TargetPath     string // Optional override for executable path (defaults to current binary).
 	Out            io.Writer
 	Lang           string                     // Optional UI language ("zh", "zh-Hant", "en", "ja", "tr"); empty falls back to gateway i18n.GetLang().
@@ -864,6 +866,15 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	if res.UpToDate && !o.Force {
 		return res, nil
+	}
+	if !o.AllowMajor && IsMajorUpgrade(curVer, latestVer) {
+		return res, fmt.Errorf("%w: "+i18n.T5For(l,
+			"即将从 v%s 跨大版本升级至 v%s（v2.0 全面切换为多用户账号/OIDC 登录，旧扫码配对与 E2EE 中继将下线）；请追加 --allow-major 或在设置中勾选确认后重试",
+			"即將從 v%s 跨大版本升級至 v%s（v2.0 全面切換為多使用者帳號/OIDC 登入，舊掃碼配對與 E2EE 中繼將下線）；請追加 --allow-major 或在設定中勾選確認後重試",
+			"upgrading across major versions v%s -> v%s (v2.0 switches to multi-user account/OIDC login and retires QR pairing and E2EE relay); pass --allow-major or confirm major upgrade in Settings",
+			"v%s から v%s へのメジャーアップグレード（v2.0 でアカウント/OIDC 認証へ移行し、旧 QR ペアリング・E2EE リレーは廃止）には --allow-major の指定または確認が必要です",
+			"v%s -> v%s ana sürüm yükseltmesi (v2.0 çoklu kullanıcı/OIDC oturumuna geçer, QR eşleştirme ve E2EE kaldırılır) için --allow-major veya açık onay gerekir",
+		), ErrMajorUpgradeConfirmationRequired, curVer, latestVer)
 	}
 
 	targetPath, err := resolveExecutablePath(o.TargetPath, o.GOOS)

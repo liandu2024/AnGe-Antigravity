@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"antigravity-mobile/internal/auth"
-	"antigravity-mobile/internal/e2ee"
 	"antigravity-mobile/internal/i18n"
 )
 
@@ -220,19 +219,25 @@ func RemoveHubLinkOffline(dataDir, idOrName string) (HubLink, bool, error) {
 
 // isDirectLANOrLoopback enforces that Hub secondary-code pairing and IP-verify endpoints
 // are strictly reachable from direct private LAN or loopback callers, NEVER via public
-// internet, reverse proxies, Cloudflare Tunnel, or E2EE relay transport.
+// internet, reverse proxies, or Cloudflare Tunnel.
 func isDirectLANOrLoopback(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	if e2ee.IsRelayTransport(r.Context()) || auth.IsProxiedRequest(r) {
+	if auth.IsProxiedRequest(r) {
 		return false
 	}
 	return auth.IsLoopbackAddr(r.RemoteAddr) || auth.IsPrivateLANAddr(r.RemoteAddr)
 }
 
 func isLocalAdminCaller(r *http.Request) bool {
-	if r == nil || e2ee.IsRelayTransport(r.Context()) || auth.IsProxiedRequest(r) {
+	if r == nil {
+		return false
+	}
+	if pr, ok := auth.PrincipalFromContext(r.Context()); ok && pr != nil {
+		return pr.IsAdmin()
+	}
+	if auth.IsProxiedRequest(r) {
 		return false
 	}
 	if auth.IsLoopbackAddr(r.RemoteAddr) {

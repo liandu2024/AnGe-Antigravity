@@ -47,20 +47,17 @@ func TestDesktopBrandNameUnifiedToAnGeGravity(t *testing.T) {
 		}
 	}
 
-	// 2. main.js 多语言词典中的品牌词条统一为 AnGe-Gravity
-	sample := []byte(`const brand = "Google Antigravity"; const item = { title: "Antigravity" }; const desc = "Manage Antigravity app settings.";`)
-	for _, lang := range []string{i18n.LangZh, i18n.LangZhHant, i18n.LangJa} {
-		out := string(LocalizeMainJSForLang(sample, lang))
-		if !strings.Contains(out, `"AnGe-Gravity"`) {
-			t.Errorf("LocalizeMainJSForLang[%s] expected AnGe-Gravity brand, got: %s", lang, out)
-		}
-		if strings.Contains(out, "Multigravity") {
-			t.Errorf("LocalizeMainJSForLang[%s] should not output legacy Multigravity, got: %s", lang, out)
-		}
+	// 2. main.js 品牌名补丁统一为 AnGe-Gravity（语言无关）
+	sample := []byte(`let l=T_d(),m=X_d(),n={nameShort:m,nameLong:m,aliasName:l,applicationName:l};var x=uE("app.name","Antigravity");`)
+	out := PatchMainJS(sample)
+	if !bytes.Contains(out, []byte(`nameShort:"AnGe-Gravity",nameLong:"AnGe-Gravity"`)) || !bytes.Contains(out, []byte(`("app.name","AnGe-Gravity")`)) {
+		t.Errorf("PatchMainJS expected AnGe-Gravity brand, got: %s", string(out))
 	}
-	enOut := LocalizeMainJSForLang(sample, i18n.LangEn)
-	if containsHan(enOut) {
-		t.Errorf("LocalizeMainJSForLang[en] must not contain Han characters, got: %s", string(enOut))
+	if bytes.Contains(out, []byte("Multigravity")) {
+		t.Errorf("PatchMainJS should not output legacy Multigravity, got: %s", string(out))
+	}
+	if containsHan(out) {
+		t.Errorf("PatchMainJS must remain language-independent without Han characters, got: %s", string(out))
 	}
 }
 
